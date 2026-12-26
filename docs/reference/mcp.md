@@ -127,11 +127,14 @@ Existing session numeric settings and lift context retain precedence; an
 unknown manifest label stays descriptive, while an explicit unknown calibre
 is an error. That error suggests `timegrapher calibres --search` with the
 name, which is `list_calibres` with `search`; `run_session`'s also lists the
-known names. `list_calibres` with no name or search lists the common
+known names. A name given that several calibres share is an error too, and
+lists them. `list_calibres` with no name or search lists the common
 calibres and the user's own.
 
-`list_watches` and `show_watch` only read the library (the app's own unless
-`library` names another), so they work while the app has it open. A take's
+`list_watches` and `show_watch` only read the library (`Timegrapher Data` in
+the home folder unless `library` names another, as it must for one moved
+elsewhere in the app's Settings, #3907), so they work while the app has it
+open. A take's
 `reading` is its own reading, its last position as `run_session` reads it,
 worked out once (about a minute for a 9 h take) and kept in the user's
 settings folder (null for a take a stand turned through positions, where
@@ -148,7 +151,7 @@ folder with `record_position` and then reads the folder with `run_session`.
 Without a `folder`, `watch` names a watch in the app's library (as
 `show_watch` finds it): the first take makes a new test folder among that
 watch's takes, the watch's calibre, beat rate and lift angle fill in those
-not given, and the lead names the folder, which the next positions take as
+not given (the calibre's own as they are now where it has them), and the lead names the folder, which the next positions take as
 `folder`. Recording into the library, or into a folder that is one of its
 takes, is refused while the app has the library open.
 Before each take it tells you how to place the watch and waits for you; your
@@ -320,7 +323,9 @@ the timegrapher app draws them:
   8, 10, 12, 20, 30 or 60 s; 10 if left out), which each chart states.
   Under 10 s the amplitude and the unlock beat error are read over the
   last 10 s, and their charts say so; the rate and the drop beat error
-  keep the average chosen. As in the app, no reading reaches across the
+  keep the average chosen. A point whose amplitude or unlock was found in
+  fewer than 60% of its 2 s windows reads that figure over the last minute,
+  and gives none from fewer than 3 windows (#3977). As in the app, no reading reaches across the
   take's breaks, moves, settling ends or masks, and the rates are on the
   take's clock where it corrects them, which the rate chart states.
 - `run_session`: the characteristic values (with the largest beat error
@@ -405,8 +410,11 @@ The charts use the app's colours for each reading (rate red, amplitude
 purple, beat error yellow, Tick blue, Tock orange) and its scales, which
 the core works out for both: a chart over time holds every point of its
 lines, padded a little, and the steadiness views leave out the 1% at each
-end and lone wild values, so one knock doesn't flatten them. Beat error is shown as a size, without a sign, because which
-beat counts as the Tick can change between runs of the same recording.
+end and lone wild values, so one knock doesn't flatten them. The tiles and the chart of a
+recording as it runs show the beat error as a size, without a sign, because
+which beat counts as the Tick can change between runs of the same recording;
+a saved recording's beat error over time keeps its sign, because it compares
+readings within one run.
 A period axis is marked, as in the app, at times a watchmaker reads (5 s,
 1 min, 1 h, 24 h), as many as have room, from the same list in the core.
 The Periods and FFT views and the maps mark the named wheels' turns
@@ -418,8 +426,8 @@ grey line on Periods and FFT: periods alone, named after no wheel. The lines are
 app's rules for named lines: above the Periods and FFT plots in a lane of
 two rows, a wheel's name placed first, a name that would touch another a
 row out and slid along with a leader where that row is taken, or inside
-along the plot's top when it is short; beside a map, at its right, by the
-wheel's short name ("4th Wheel"). The app's tests and the view's run the
+along the plot's top when it is short; beside a map, at its right, a word to
+a line. The app's tests and the view's run the
 same cases for these rules. A marked point (the period found, the lag
 the readings repeat at, the tallest peak) keeps its dot on the trace, and
 its note sits in the nearest clear space the trace doesn't cross, above

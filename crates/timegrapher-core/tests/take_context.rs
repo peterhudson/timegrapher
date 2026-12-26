@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::session::Manifest;
 use timegrapher_core::stream::StreamConfig;
-use timegrapher_core::take::{self, EntrySettings};
+use timegrapher_core::take::{self, EntrySettings, NoReading};
 use timegrapher_core::take_context::{
     entry_layout, in_files, masks_in_take, EntryWindow, FilePart, Masks, TakeContext,
 };
@@ -400,7 +400,7 @@ fn a_takes_holes_are_the_gaps_its_stretches_leave() {
         |_, _| {},
     )
     .unwrap();
-    let read = ctx.spans(&m).expect("two positions").read;
+    let read = ctx.spans(&m).unwrap().expect("two positions").read;
     let mut gaps = vec![(0.0, read[0].0)];
     gaps.extend(read.windows(2).map(|w| (w[0].1, w[1].0)));
     assert_eq!(ctx.holes(&m), gaps);
@@ -418,7 +418,7 @@ fn a_takes_holes_are_the_gaps_its_stretches_leave() {
 /// Stretches read and holes, take seconds.
 type Read = (Vec<(f64, f64)>, Vec<(f64, f64)>);
 
-fn spans_of(dir: &Path, toml: &str) -> Option<Read> {
+fn spans_of(dir: &Path, toml: &str) -> Result<Option<Read>, NoReading> {
     let m: Manifest = toml::from_str(toml).unwrap();
     let (ctx, _) = TakeContext::open(
         dir,
@@ -430,7 +430,7 @@ fn spans_of(dir: &Path, toml: &str) -> Option<Read> {
         |_, _| {},
     )
     .unwrap();
-    ctx.spans(&m).map(|s| (s.read, s.holes))
+    Ok(ctx.spans(&m)?.map(|s| (s.read, s.holes)))
 }
 
 /// The stretches `series` and `long` read are the entries' windows in
@@ -440,7 +440,7 @@ fn spans_of(dir: &Path, toml: &str) -> Option<Read> {
 #[test]
 fn a_takes_stretches_are_its_entries_windows() {
     let dir = synthetic_take("spans");
-    let spans = |toml: &str| spans_of(&dir, toml);
+    let spans = |toml: &str| spans_of(&dir, toml).unwrap();
     let s = take::SETTLE_S;
     let read = |r: &[(f64, f64)]| Some((r.to_vec(), Vec::new()));
     // One file in one position, from its settling.
@@ -549,6 +549,13 @@ fn a_takes_stretches_are_its_entries_windows() {
         two("start_s = 30.0\nmeasure_s = 0.0\n"),
         read(&[(5.0, 30.0)])
     );
+    // With nothing left of any entry, the first one's reason, never the
+    // whole take (#4010).
+    let none = spans_of(
+        &dir,
+        "settle_s = 60.0\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n",
+    );
+    assert!(matches!(none, Err(NoReading::Unsettled { .. })), "{none:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -843,4 +850,90 @@ fn entries_measured_at_once_are_each_as_measured_alone() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A reading rests on its own recording alone (#4139): entries naming one
+/// file, however spelt, are of one recording, laid at its place; the other
+/// recordings are masked, and only the stops in its own are borrowed from. A
+/// stretch that ends where the next recording begins, but for a rounding, is
+/// not in it.
+#[test]
+fn a_reading_rests_on_its_own_recording() {
+    use timegrapher_core::session::in_own_recordings;
+    let m: Manifest = toml::from_str(
+        "[[recording]]\nfile = 'a.wav'\n[[recording]]\nfile = './a.wav'\n\
+         [[recording]]\nfile = 'b.wav'\n",
+    )
+    .unwrap();
+    let file = |name: &str, offset_s| FilePart {
+        path: name.into(),
+        offset_s,
+        duration_s: 80.0,
+    };
+    let window = |part: usize| EntryWindow {
+        entry: 0,
+        position: None,
+        parts: part..part + 1,
+        offset_s: part as f64 * 80.0,
+        window: Err(NoReading::Nothing),
+    };
+    let laid = |windows: &[EntryWindow]| {
+        let files = [file("a.wav", 0.0), file("b.wav", 80.0)];
+        timegrapher_core::take_context::recordings(
+            Path::new("take"),
+            &m.recordings,
+            &files,
+            windows,
+        )
+    };
+    let two = laid(&[window(0), window(0), window(1)]);
+    let at: Vec<_> = two
+        .iter()
+        .map(|r| (r.file.as_path(), r.start_s, r.end_s))
+        .collect();
+    let (a, b) = (Path::new("take/a.wav"), Path::new("take/b.wav"));
+    assert_eq!(at, [(a, 0.0, 80.0), (b, 80.0, 160.0)]);
+
+    let stops = [(20.0, 40.0), (50.0, 80.0 + 1e-10), (100.0, 160.0)];
+    // The end of the settling its recording starts with is no cut; one after
+    // another stop there is, and so is a pause.
+    let at = |audio_s, gap_s| timegrapher_core::breaks::Break { audio_s, gap_s };
+    let breaks = [at(30.0, 1.0), at(50.0, 0.0), at(100.0, 0.0)];
+    let own = |span: (f64, f64)| {
+        let o = in_own_recordings(&two, &[span], &breaks, &[(30.0, 31.0)], &stops);
+        let cuts: Vec<f64> = o.breaks.iter().map(|b| b.audio_s).collect();
+        let kept = if span.0 == 100.0 { 2 } else { 3 };
+        assert_eq!(cuts, [30.0, 50.0, 100.0][..kept]);
+        (o.files, o.masked, o.read)
+    };
+    let (a, b) = (PathBuf::from("take/a.wav"), PathBuf::from("take/b.wav"));
+    assert_eq!(
+        own(stops[1]),
+        (
+            vec![a.clone()],
+            vec![(30.0, 31.0), (80.0, 160.0)],
+            stops[..2].to_vec()
+        )
+    );
+    assert_eq!(
+        own(stops[2]),
+        (vec![b.clone()], vec![(0.0, 80.0)], stops[2..].to_vec())
+    );
+    // Over both, both are its own.
+    assert_eq!(
+        own((50.0, 160.0)),
+        (vec![a, b], vec![(30.0, 31.0)], stops.to_vec())
+    );
+    // A take that is one recording: as it was.
+    let one = in_own_recordings(&[], &stops[2..], &breaks, &[], &stops[2..]);
+    assert_eq!((one.breaks.len(), &one.read[..]), (3, &stops[2..]));
+    let paused = [at(100.0, 1.0)];
+    let own = in_own_recordings(&two, &stops[2..], &paused, &[], &stops);
+    assert_eq!(own.breaks.len(), 1);
+    // Kept as its analysis alone, it has no sound files: one, all of it.
+    let kept = EntryWindow {
+        parts: 0..0,
+        ..window(0)
+    };
+    assert_eq!(laid(&[kept])[0].end_s, f64::INFINITY);
 }

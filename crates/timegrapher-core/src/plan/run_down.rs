@@ -261,6 +261,16 @@ fn gone_words(steps: &[usize]) -> Option<String> {
     )
 }
 
+/// The steps whose take's folder holds a take that doesn't name the run and
+/// the step (#3932), in words.
+fn not_its_own_words(steps: &[usize]) -> Option<String> {
+    steps_words(
+        steps,
+        "left out: the take filed under its name wasn't made by this step.",
+        "left out: the takes filed under their names weren't made by these steps.",
+    )
+}
+
 /// The steps cut short before the positions they turned through were kept
 /// ([`turns`]), in words.
 fn unplaced_words(steps: &[usize]) -> Option<String> {
@@ -357,8 +367,8 @@ pub struct RunDown {
     /// The caption over its hours, saying what they are the mean of
     /// ([`hours_caption`]).
     pub hours_caption: String,
-    /// The steps not read at all, in words: a take that is gone, one cut
-    /// before its positions were kept.
+    /// The steps not read at all, in words: a take that is gone, one that
+    /// isn't the step's own, one cut before its positions were kept.
     pub unread: Vec<String>,
     /// The steps left out of the isochronism alone ([`left_out_words`]).
     pub other_rate: Option<String>,
@@ -367,12 +377,16 @@ pub struct RunDown {
 }
 
 /// Read the run `run` of `plan`, its takes in the watch's folder
-/// `watch_dir`, as one run-down.
+/// `watch_dir`, as one run-down. Only a take the step
+/// itself made is read ([`Run::made`]).
 pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String> {
-    let (mut takes, mut gone, mut unplaced) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut takes, mut gone) = (Vec::new(), Vec::new());
+    let (mut not_its_own, mut unplaced) = (Vec::new(), Vec::new());
     for (i, dir) in steps_read(watch_dir, plan, run) {
         if matches!(dir.try_exists(), Ok(false)) {
             gone.push(i);
+        } else if !run.made(i, &dir)? {
+            not_its_own.push(i);
         } else if turns(plan, i) && power_reserve::read_in(&dir)?.is_none() {
             unplaced.push(i);
         } else {
@@ -390,10 +404,14 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
     Ok(RunDown {
         hours_caption: hours_caption(&caption, &takes),
         caption,
-        unread: [gone_words(&gone), unplaced_words(&unplaced)]
-            .into_iter()
-            .flatten()
-            .collect(),
+        unread: [
+            gone_words(&gone),
+            not_its_own_words(&not_its_own),
+            unplaced_words(&unplaced),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         other_rate: left_out_words(&left_out),
         hours: placed_hours(&takes),
         by_position,
@@ -419,15 +437,39 @@ pub fn take_dirs(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<PathBuf> {
 }
 
 /// The take in the folder `dir`, opened whole as every surface opens it
-/// ([`take::open_entry`]), and its session file.
+/// ([`take::open_entry`]), on its own settings, its calibre's too, and its
+/// session file.
 pub fn whole_take(dir: &Path) -> Result<(Manifest, TakeContext, BeatLog), String> {
     let (m, _) = crate::take_path::take_of(dir)?
         .ok_or_else(|| format!("{}: no {}", dir.display(), take::MANIFEST))?;
-    let settings = take::EntrySettings {
-        stream: take::stream_settings(&m, None, take::Given::default()),
-        card_clock: false,
-        settle_s: None,
-    };
+    open_whole(dir, m)
+}
+
+/// The take in `dir` of the run started at `started_utc`, as [`whole_take`]
+/// opens it. A folder `timegrapher record` was given holds each recording in
+/// a folder of its own, listed under the time it started: the run's is
+/// opened, not one added since, and none where its entry is gone (#4289).
+pub fn whole_run(
+    dir: &Path,
+    started_utc: &str,
+) -> Result<(Manifest, TakeContext, BeatLog), String> {
+    open_whole(dir, manifest_of_run(dir, started_utc)?)
+}
+
+/// The session file [`whole_run`] opens the run's take by: its own entries.
+pub(crate) fn manifest_of_run(dir: &Path, started_utc: &str) -> Result<Manifest, String> {
+    if let Some((m, _)) = crate::take_path::take_of(dir)? {
+        return Ok(m);
+    }
+    let mut m = crate::library::manifest_of(dir)?;
+    let runs = |e: &crate::session::RecordingEntry| e.date.as_deref() == Some(started_utc);
+    m.recordings.retain(runs);
+    Ok(m)
+}
+
+/// The take of session file `m` in `dir`, opened whole on its own settings.
+fn open_whole(dir: &Path, m: Manifest) -> Result<(Manifest, TakeContext, BeatLog), String> {
+    let settings = crate::library::own_settings(&m)?;
     let (ctx, log) = TakeContext::open(
         dir,
         &m,
@@ -450,8 +492,15 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
     // before the sound, so it is said at once.
     let mut results = power_reserve::read_in(dir)?;
     let (m, ctx, log) = whole_take(dir)?;
-    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
-        r.read_hours_in(&ctx, &log);
+    let now = power_reserve::ReadAt {
+        lift_deg: log.lift_deg,
+        escapement: log.escapement,
+        masked: ctx.masked.clone(),
+    };
+    if let Some(r) = results.as_mut() {
+        if r.to_read_again(Some(&now), crate::recorder::off_its_sound(dir)) {
+            r.read_hours_in(&ctx, &log);
+        }
     }
     let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
     let reserve_s = results.as_ref().map(power_reserve::Results::reserve_s);

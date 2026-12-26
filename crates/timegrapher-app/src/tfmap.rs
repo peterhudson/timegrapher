@@ -358,6 +358,12 @@ fn note(ui: &mut egui::Ui, text: &str) {
 mod tests {
     use super::*;
 
+    /// The plot a test draws a map on: `draw` puts it on its Grid, and
+    /// `no_plot_draws_the_library_grid` counts one of each in this file.
+    fn base() -> Plot<'static> {
+        Plot::new("map")
+    }
+
     fn map(values: Vec<Vec<f64>>, t: Vec<f64>, hop: Option<f64>) -> TimeFrequency {
         TimeFrequency {
             series: "amplitude",
@@ -488,7 +494,7 @@ mod tests {
                 let label = |v: f64| format!("{v}");
                 draw(
                     ui,
-                    Plot::new("map"),
+                    base(),
                     egui::Id::new("map"),
                     &m,
                     3600.0,
@@ -510,6 +516,104 @@ mod tests {
         assert!(
             picture > background,
             "picture {picture}, background {background}"
+        );
+    }
+
+    /// Each name beside a map is whole, however short the pane, clear of
+    /// the next: where they don't all fit, the meshes' are left out before
+    /// a wheel's, and in a tall pane none is (#4347).
+    #[test]
+    fn the_names_beside_a_short_map_are_whole() {
+        use timegrapher_core::periodicity::Wheel;
+        use timegrapher_core::train::MeshLine;
+        let m = map(
+            vec![vec![1.0, 2.0, 3.0]; 3],
+            vec![600.0, 900.0, 1200.0],
+            Some(300.0),
+        );
+        let wheels = [
+            ("third wheel", 60.0),
+            ("fourth wheel", 20.0),
+            ("escape wheel", 5.0),
+        ]
+        .map(|(name, period_s)| Wheel {
+            name: name.into(),
+            period_s,
+        });
+        let meshes = [
+            ("centre pinion", 100.0),
+            ("third pinion", 12.0),
+            ("escape pinion", 1.0),
+        ]
+        .map(|(name, period_s)| MeshLine {
+            name: name.into(),
+            wheel: String::new(),
+            period_s,
+            about: String::new(),
+        });
+        let marks = Marks {
+            wheels: &wheels,
+            meshes: &meshes,
+            wheels_on: true,
+            meshes_on: true,
+        };
+        let names = |height: f32| -> Vec<String> {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, height));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut pane = egui::Rect::NOTHING;
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pane = ui.max_rect();
+                    let label = |v: f64| format!("{v}");
+                    let id = egui::Id::new("map");
+                    draw(ui, base(), id, &m, 3600.0, false, Some(marks), label, label);
+                });
+            });
+            let mut shown: Vec<(String, egui::Rect)> = Vec::new();
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    let (words, r) = (t.galley.text(), t.visual_bounding_rect());
+                    if words.contains("Wheel") || words.contains("Mesh") {
+                        assert!(
+                            c.clip_rect.intersect(pane).contains_rect(r),
+                            "{height}: {words:?} is cut"
+                        );
+                        shown.push((words.replace('\n', " "), r));
+                    }
+                }
+            }
+            shown.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+            for w in shown.windows(2) {
+                assert!(w[0].1.bottom() < w[1].1.top(), "{height}: {w:?}");
+            }
+            shown.into_iter().map(|(words, _)| words).collect()
+        };
+        let all = [
+            "Centre Pinion Mesh",
+            "Third Wheel",
+            "Fourth Wheel",
+            "Third Pinion Mesh",
+            "Escape Wheel",
+            "Escape Pinion Mesh",
+        ];
+        assert_eq!(names(400.0), all);
+        for height in (90..400).step_by(10) {
+            let got = names(height as f32);
+            let count = |what: &str| got.iter().filter(|n| n.ends_with(what)).count();
+            assert!(!got.is_empty(), "{height}: none");
+            assert!(
+                count("Mesh") == 0 || count("Wheel") == 3,
+                "{height}: {got:?}"
+            );
+        }
+        assert_eq!(
+            names(180.0),
+            ["Third Wheel", "Fourth Wheel", "Escape Wheel"]
         );
     }
 }

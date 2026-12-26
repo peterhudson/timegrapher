@@ -2,10 +2,10 @@
 # a watch already ticking on the stand.
 output = "mic-setup.png"
 
-# 1 the microphone menu and Rescan, 2 Show Every Input, 3 Input Level,
-# 4 Peak and its shaded band, 5 the sheet's status line, 6 Not Now and Done.
-marks = [[1, 1190, 448], [2, 1190, 478], [3, 1190, 597], [4, 1190, 626],
-         [5, 1190, 687], [6, 1190, 742]]
+# 1 the microphone menu, 2 Input Level, 3 Peak and its shaded band, 4 the
+# sheet's status line, 5 Not Now and Done.
+marks = [[1, 1190, 441], [2, 1190, 561], [3, 1190, 590], [4, 1190, 651],
+         [5, 1190, 750]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 

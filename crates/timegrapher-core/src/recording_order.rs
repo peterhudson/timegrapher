@@ -61,6 +61,7 @@ pub fn order_warning(files: &[PathBuf]) -> Option<String> {
 /// read and the WAV left out, and an entry naming the WAV ranks the FLAC.
 /// A FLAC only takes its name once it is checked against the WAV
 /// ([`crate::flac::encode_wav`]), so the WAV is left over until deleted.
+/// A take's last file is left out while it is still empty ([`only_begun`]).
 pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
         return in_folder(path, listed, Vec::new());
@@ -76,7 +77,7 @@ pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, Str
 /// (#503), whether or not its WAV is deleted yet; any other path as it
 /// is. A take's hour can be kept as FLAC while it is read (the recorder
 /// keeps the hour closed at a Stop so on a thread of its own, #2945).
-fn as_kept(p: &Path) -> PathBuf {
+pub(crate) fn as_kept(p: &Path) -> PathBuf {
     let f = crate::flac::flac_path(p);
     match crate::flac::is_wav(p) && f.is_file() {
         true => f,
@@ -156,7 +157,34 @@ fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<P
             .position(|name| name == &file_name(file))
             .unwrap_or(usize::MAX)
     });
+    if matches!(&files[..], [.., before, last] if only_begun(before, last)) {
+        files.pop();
+    }
     Ok(files)
+}
+
+/// Whether `last`, a take's last file, had only just begun, after the file
+/// `before`, when its program stopped: it is empty, as its header is
+/// written with its first sound, so there is nothing in it to read
+/// (#4373). The take's `session.json` then lists `before` and not `last`.
+/// An empty file anywhere else, one it lists, or one with no such list to
+/// tell by, may be sound lost, and is still refused by its readers.
+fn only_begun(before: &Path, last: &Path) -> bool {
+    let empty = |p: &Path| p.metadata().is_ok_and(|m| m.len() == 0);
+    if !crate::audio::recorded(last) || !empty(last) || empty(before) {
+        return false;
+    }
+    let record = last.with_file_name(crate::take::RECORD);
+    let Ok(Some(about)) = crate::breaks::read_session(&record) else {
+        return false;
+    };
+    let kept = |name: &str| crate::flac::kept_name(Path::new(name));
+    let listed = |file: &Path| {
+        let segments = about["segments"].as_array().into_iter().flatten();
+        let mut names = segments.filter_map(|s| s.as_str());
+        names.any(|s| kept(s) == kept(&file_name(file)))
+    };
+    listed(before) && !listed(last)
 }
 
 /// Numbers in names count as numbers, without integer overflow. Otherwise

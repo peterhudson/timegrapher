@@ -1059,8 +1059,15 @@ fn a_takes_microphone_is_kept_through_a_listing_without_it() {
     app.stands.pairing.inputs = || Some(vec![usb(1)]);
     let base = std::env::temp_dir().join(format!("otg-app-pairing-relist-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
+    let own = Some(("own".to_string(), Some("mic-a".to_string())));
+    app.bench.recording.unplugged = own;
     app.relist_inputs();
     assert_eq!(app.bench.recording.device.as_deref(), Some("mic-a"));
+    assert_eq!(
+        app.bench.recording.own_mic(),
+        Some("own"),
+        "stands in still"
+    );
     let _ = std::fs::remove_dir_all(base);
 }
 

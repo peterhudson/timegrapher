@@ -2,8 +2,8 @@
 
 ![A guided Positions Test measuring the sixth position, marks 1 to 16](images/positions-test.png)
 
-**What it shows:** the rate, amplitude and beat error in each of the six
-positions, and the figures that sum up how they differ.
+**What it shows:** the rate, amplitude and beat error in each position,
+and the figures that sum up how they differ.
 
 **Why you'd use it:** a watch runs at a different rate in each position,
 and on the wrist it turns through all of them. A positions test shows how
@@ -111,6 +111,11 @@ you press nothing between positions.
   its limits, or couldn't be read back, a note under the table says so
   for that position. The note is kept with the saved take, and shows
   under its table again when you open it.
+  That position's figures still count in the Average and the Largest
+  Difference, and in a Dynamic Poise result, as any other's do.
+  **In a test plan**, with nobody there to ask, a stand found more than
+  2° from the position turns back and measures it again
+  ([chapter 20d](20d-test-plans.md#if-something-goes-wrong)).
 - **Stop Test**, the test's end and quitting stop a move where the stand
   is, torque off.
 - **If the stand can't turn the watch**, such as a position outside its
@@ -140,7 +145,7 @@ regular beat, clipping, under 10 s of beats, or a beat error read as a
 size. The table gives no verdict and no pass or fail.
 
 **In the picture,** the five positions measured so far range from −22.7
-s/d crown up to +73.4 s/d crown left, a largest difference of 96.1 s/d,
+s/d crown up to +73.3 s/d crown left, a largest difference of 96.1 s/d,
 with the amplitude 242° to 267°.
 
 ## On the Strip
@@ -150,7 +155,7 @@ each phase in its own grey:
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 13 | **Not Used for Positions Test** | Hatched: the time while the watch is turned, a measurement given up for a restart or a pause, the pause itself, and a position cut short by Stop Test. |
+| 13 | **Not Used for Positions Test** | Hatched: the time while you turn the watch (a turn by a motorised stand reads **Masked**), a measurement given up for a restart or a pause, the pause itself, and a position cut short by Stop Test. |
 | 14 | **Settling** | A light shade over each settle. |
 | 15 | A position's stretch | The darkest shade, named by the position: the seconds that count. |
 | 16 | The status bar | The test and the position under way: "Positions Test · No watch picked · CR, 6 of 6". |

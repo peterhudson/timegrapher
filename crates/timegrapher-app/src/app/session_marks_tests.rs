@@ -233,6 +233,7 @@ fn changed_and_opened(
             position,
             start_s,
             end_s,
+            file: None,
         })
         .collect();
     let painted = entries_of(&before.0, &before.1);
@@ -389,6 +390,27 @@ fn a_settling_dragged_over_a_join_opens_again_as_it_showed() {
         });
         assert_eq!(before, after, "{to}: {saved:?}");
         assert_eq!(before.1, settles, "{to}");
+    }
+}
+
+/// Dragged over the end of an entry and back, a change and its settling are
+/// as they were, though the entry's end parted the settling (#4378).
+#[test]
+fn a_change_dragged_over_a_join_and_back_is_as_it_was() {
+    let entries = [
+        ("DU", 0.0, Some(20.0), 0.0, 0.0),
+        ("DD", 20.0, None, 10.0, 24.0),
+    ];
+    for to in [15.0, 5.0] {
+        let (before, after, _) = changed_and_opened("over-and-back", &entries, 60.0, |s, now| {
+            let as_it_was = (s.stretches(), s.settles());
+            let now = s.move_change(20.0, to, now, 60.0);
+            assert_ne!((s.stretches(), s.settles()), as_it_was);
+            let now = s.move_change(to, 20.0, now, 60.0);
+            assert_eq!((s.stretches(), s.settles()), as_it_was, "{to}");
+            now
+        });
+        assert_eq!(before, after, "{to}");
     }
 }
 

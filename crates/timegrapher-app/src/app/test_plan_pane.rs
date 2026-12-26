@@ -151,6 +151,17 @@ impl TimegrapherApp {
             .or_else(|| kept.plans.first())
     }
 
+    /// The Plan menu's own text: the plan picked, but the one running where
+    /// it is kept no more (#3871).
+    pub(super) fn plan_menu_text(&self) -> Option<String> {
+        let t = &self.bench.test;
+        let kept = |n: &str| (self.plans.kept.as_ref()).is_ok_and(|s| s.get(n).is_some());
+        let gone = (t.plan_run.as_ref())
+            .filter(|_| self.plan_running() && !t.plan.as_deref().is_some_and(kept))
+            .map(|r| r.run.plan.name.clone());
+        gone.or_else(|| self.plan_picked().map(|p| p.name.clone()))
+    }
+
     /// The pane's toolbar: Plan (with Edit Plans…), New Test or Cancel Test, and
     /// its "?".
     pub(super) fn plan_tools(&mut self, ui: &mut egui::Ui, title: &str) {
@@ -161,7 +172,7 @@ impl TimegrapherApp {
     }
 
     fn plan_settings(&mut self, ui: &mut egui::Ui) {
-        let picked = self.plan_picked().map(|p| p.name.clone());
+        let picked = self.plan_menu_text();
         let names: Vec<String> = self.plans.list().iter().map(|p| p.name.clone()).collect();
         let mut pick = None;
         let mut edit_plans = false;
@@ -325,7 +336,8 @@ pub(super) struct StepRow {
     pub(super) mark: Option<&'static str>,
     /// The step running now, where its length is known: how far through.
     pub(super) progress: Option<f32>,
-    /// The visits a Cycle left out, a line each, under its settings.
+    /// The visits a Cycle left out, or the positions a test's stand turned
+    /// back to, a line each, under its settings.
     pub(super) left_out: Vec<String>,
 }
 
@@ -340,6 +352,9 @@ pub(super) struct RunningRows {
     pub(super) rows: Vec<StepRow>,
     /// What the step under way waits for, and whether Continue ends it.
     pub(super) waits: Option<(String, bool)>,
+    /// Whether that is a warning: the next step's stand or microphone isn't
+    /// connected.
+    pub(super) warns: bool,
 }
 
 /// A step done, and the step running now.
@@ -395,9 +410,10 @@ impl TimegrapherApp {
             })
             .collect();
         Some(RunningRows {
-            title: words::running_title(&r.run, &r.watch),
+            title: words::running_title(&r.run, self.plan_watch_name(r)),
             stopped_why: r.stopped_why().map(str::to_string),
             waits: self.plan_waits(),
+            warns: self.plan_needs_gone().is_some(),
             rows,
         })
     }
@@ -424,7 +440,11 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
     if let Some((waits, continues)) = &rows.waits {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(waits).color(pal.text));
+            if rows.warns {
+                theme::alert_label(ui, theme::Alert::Warning, waits, false);
+            } else {
+                ui.label(RichText::new(waits).color(pal.text));
+            }
             if *continues {
                 pressed = ui
                     .add(theme::primary(ui, CONTINUE))
@@ -580,4 +600,4 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<f32>, w: f32) {
 
 #[cfg(test)]
 #[path = "test_plan_tests.rs"]
-mod tests;
+pub(super) mod tests;

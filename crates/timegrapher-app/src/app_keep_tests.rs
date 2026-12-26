@@ -44,8 +44,9 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
         drawn.contains("No watches yet") && drawn.contains("New Watch…"),
         "{drawn}"
     );
-    // Nothing is made on disk until the first watch.
-    assert!(!root.exists());
+    // A folder chosen is made at once: one without a library, later, is a
+    // drive that isn't there (#4261).
+    assert!(library::Library::is_library(&root));
 
     let mut w = library::Watch::new("Pepsi");
     w.lift = Some(53.0);
@@ -196,7 +197,7 @@ fn daytona_and_reverso(base: &Path) -> (PathBuf, PathBuf, [String; 2]) {
 }
 
 /// One frame of the whole window, through the app's own update.
-fn one_window_frame(app: &mut TimegrapherApp) {
+pub(super) fn one_window_frame(app: &mut TimegrapherApp) {
     let ctx = super::tests::themed();
     let mut frame = eframe::Frame::_new_kittest();
     let _ = ctx.run(
@@ -1724,6 +1725,81 @@ fn a_moved_take_takes_its_new_watchs_settings() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take on show moved to a wrong watch and back, or on to Unsorted
+/// Takes, is read again as it was recorded, not with the wrong watch's
+/// calibre, lift angle and beat rate (#4268); so is one with a mask not
+/// saved yet, which stays.
+#[test]
+fn a_take_moved_by_mistake_and_back_is_read_as_recorded() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let tank = lib.add(&library::Watch::new("Tank")).unwrap();
+    let mut wrong = library::Watch::new("Wrong");
+    wrong.calibre = Some("Rolex 3235".into());
+    lib.add(&wrong).unwrap();
+    let mut slim = library::Watch::new("Slim");
+    slim.lift = Some(41.0);
+    lib.add(&slim).unwrap();
+    let id = |name: &str| lib.find(name).unwrap().watch.id.clone();
+    let (tank_id, wrong_id, slim_id) = (id("Tank"), id("Wrong"), id("Slim"));
+    drop(lib);
+    let take = tank.join(library::TAKES).join("a take");
+    let mut app = super::tests::opened_recording(&take, "take_part01-001.wav", 20.0);
+    std::fs::write(
+        take.join(MANIFEST),
+        "watch = \"Tank\"\nlift = 52.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\n\
+         position = \"DU\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        take.join(timegrapher_core::take::RECORD),
+        r#"{"watch": "Tank", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#,
+    )
+    .unwrap();
+    app.use_library(Some(root.clone()));
+    let read = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.watches_view.take_readings.wait();
+        let take = &app.bench.take;
+        let known = app.lift_known();
+        (take.calibre.clone(), take.lift_deg, known, take.bph)
+    };
+    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    let first = read(&mut app);
+    assert_eq!(first, (String::new(), 52.0, false, None));
+    let wrongs = ("Rolex 3235".to_string(), 55.0, true, Some(28_800));
+    for (back, mask) in [(&tank_id[..], false), ("", false), (&tank_id[..], true)] {
+        let on_show = app.take_on_show().unwrap();
+        app.move_take(&on_show, &wrong_id);
+        assert_eq!(read(&mut app), wrongs, "{back}");
+        if mask {
+            app.set_masked(vec![(5.0, 6.0)]);
+            assert!(app.marks_unsaved());
+        }
+        let on_show = app.take_on_show().unwrap();
+        app.move_take(&on_show, back);
+        assert_eq!(read(&mut app), first, "{back} {mask}");
+        assert_eq!(app.marks_unsaved(), mask);
+    }
+    // With Auto's guess for its file's beat rate: on Auto still, in a watch
+    // with a lift angle alone.
+    let on_show = app.take_on_show().unwrap();
+    let file = on_show.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("bph = 28800\n{text}")).unwrap();
+    app.move_take(&on_show, &slim_id);
+    assert_eq!(read(&mut app), (String::new(), 41.0, true, None));
+    assert!(app.marks_unsaved());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take whose lift its session file says wasn't known, moved to a
 /// watch of that same lift: the lift is the watch's now, so known, and
 /// the take is read again (#1283).
@@ -3179,12 +3255,10 @@ fn a_stop_withholds_the_faint_sides_of_the_open_chunk() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// A finished test whose take is kept by Save Analysis Only has no sound
-/// to be read again from: its table says its figures are the listening's,
-/// and its file says `listened` (#2070, Hugh 5's words). A full save never
-/// shows that note: its test is read again instead.
+/// A test not finished is left as it is by Save Analysis Only, with no
+/// note (Trevor on #2080).
 #[test]
-fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
+fn an_unfinished_test_is_not_read_from_its_kept_analysis() {
     let base = std::env::temp_dir().join(format!("tg-app-2070-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -3213,8 +3287,6 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
     for samples in audio.samples.chunks(960) {
         app.bench.recording.live.as_mut().unwrap().push(samples);
     }
-    // A test not finished is left as it is, with no note (Trevor on
-    // #2080).
     app.bench.test.guided = Some(guided::Test::poise());
     assert!(app.can_save_analysis());
     app.start_analysis_save(&base.join("unfinished"));
@@ -3227,41 +3299,6 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
     let t = app.bench.test.guided.as_ref().unwrap();
     assert_eq!(t.saved_read, guided::SavedRead::NotRead);
     assert_eq!(t.saved_read_note(), None);
-    app.bench.keeping.analysis_kept_to = None;
-    let mut test = guided::Test::poise();
-    test.saved_read = guided::SavedRead::Pending;
-    app.bench.test.guided = Some(test);
-    assert_eq!(
-        app.bench.test.guided.as_ref().unwrap().saved_read_note(),
-        None
-    );
-    assert!(app.can_save_analysis());
-    app.start_analysis_save(&base.join("kept"));
-    wait_for_jobs(&mut app);
-    assert!(
-        app.bench.keeping.analysis_kept_to.is_some(),
-        "{:?}",
-        app.message
-    );
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert_eq!(t.saved_read, guided::SavedRead::NoSound);
-    assert!(t.listened());
-    assert_eq!(
-        t.saved_read_note().as_deref(),
-        Some(
-            "These are the figures heard while listening: the take was saved without its \
-             sound, so it couldn't be analysed again. Opened again, the take may read \
-             differently."
-        )
-    );
-    // Saved in full after: read again from the sound that save keeps, so
-    // the note goes (Hugh 5 on #2080).
-    app.save_into(&base.join("full"));
-    app.wait_for_save();
-    assert!(app.bench.session.saved_to().is_some());
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert_ne!(t.saved_read, guided::SavedRead::NoSound);
-    assert_ne!(t.saved_read, guided::SavedRead::Pending);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -3489,7 +3526,7 @@ fn later_goes_on(streamed: bool) {
     let drawn = draw(&mut app, None);
     has(&drawn, "Unsaved Take Found…");
     let notice = match streamed {
-        true => "Open Timegrapher stopped while \"Take\"",
+        true => "The recording of \"Take\" into its folder was cut off",
         false => "Sound from an earlier session",
     };
     has(
@@ -3500,6 +3537,103 @@ fn later_goes_on(streamed: bool) {
     draw(&mut app, Some(later));
     assert!(app.last_run.kept.is_empty());
     assert!(dirs.iter().all(|d| d.is_dir()), "all still on the disk");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take that couldn't be written for a while before the app stopped
+/// lacks far more than its last few seconds (#4032): the copy left is then
+/// offered as the only one, with what the take lacks, never as sound the
+/// take holds.
+#[test]
+fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
+    let base = std::env::temp_dir().join(format!("tg-app-longer-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let record = |at: PathBuf, secs: usize| {
+        let mut r = Recorder::start(&at, app.info("Kept", 8000, 16)).unwrap();
+        r.write(&timegrapher_core::capture::Block {
+            samples: vec![0.0; 8000 * secs],
+            at: std::time::SystemTime::now(),
+        })
+        .unwrap();
+        r.flush().unwrap();
+        r.dir().to_path_buf()
+    };
+    let note = timegrapher_core::recorder::STREAMED_TO;
+    let left = |take_s: usize| {
+        let take = record(base.join(format!("take {take_s}")), take_s);
+        let own = base.join(format!("left {take_s}"));
+        let copy = record(own.clone(), 52);
+        std::fs::write(copy.join(note), take.to_string_lossy().as_bytes()).unwrap();
+        kept_sounds(&own)
+    };
+    let (short, whole) = (left(16), left(48));
+    let ctx = super::tests::themed();
+    let drawn = |app: &mut TimegrapherApp, ask: bool| {
+        app.last_run.kept_delete_ask = ask.then(|| app.last_run.kept[0].dir.clone());
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| match ask {
+                    true => app.kept_delete_dialog(ctx),
+                    false => app.kept_notice(ui),
+                });
+            });
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+        }
+        app.last_run.kept_delete_ask = None;
+        texts.join("\n")
+    };
+    app.last_run.kept = whole;
+    let said = drawn(&mut app, false);
+    assert!(
+        said.contains("holds all but its last few seconds"),
+        "{said}"
+    );
+    assert!(said.contains("Open Take"), "{said}");
+
+    app.last_run.kept = short;
+    let copy = app.last_run.kept[0].dir.clone();
+    let said = drawn(&mut app, false);
+    assert!(
+        said.contains("the take there lacks 0:36 of its sound"),
+        "{said}"
+    );
+    assert!(said.contains("kept here, 0:52 long"), "{said}");
+    for wrong in [
+        "last few seconds",
+        "only the last part",
+        "Open Take",
+        "Delete Copy",
+    ] {
+        assert!(!said.contains(wrong), "{wrong}: {said}");
+    }
+    let said = drawn(&mut app, true);
+    assert!(said.contains("Its take lacks 0:36 of its sound"), "{said}");
+    assert!(!said.contains("last few seconds"), "{said}");
+    // A copy whose sound can't be read is never taken for one of a whole
+    // take.
+    let own = base.join("left 48");
+    let copy_48 = kept_sounds(&own).remove(0).dir;
+    std::fs::write(copy_48.join("audio-001.wav"), "torn").unwrap();
+    assert_eq!(
+        kept_sounds(&own)[0].take_lacks.as_deref(),
+        Some("may lack some of its sound")
+    );
+    // Moved, it is no longer the copy of a take.
+    let own = base.join("my own");
+    std::fs::create_dir_all(&own).unwrap();
+    app.move_kept_into(&copy, &own, "sound");
+    assert!(app.last_run.kept.is_empty(), "{:?}", app.message);
+    let moved = own.join(copy.file_name().unwrap());
+    assert!(moved.join("audio-001.wav").is_file());
+    assert!(!moved.join(note).exists());
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -3519,6 +3653,7 @@ fn an_unsaved_take_names_no_station_it_cannot_tell() {
         duration_s: None,
         bytes: 0,
         streamed_to: None,
+        take_lacks: None,
         parts: false,
         partial: false,
         device_id: Some("coreaudio:b".into()),
@@ -3657,6 +3792,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open Take");
     assert_eq!(shown(&app), 1, "Station 2 recorded it");
     assert_eq!(path(&app), take.display().to_string());
+    super::take_tab_tests::read_whole(&mut app);
     assert_eq!(app.last_run.kept, kept[1..], "the rest go with it");
     let left = app.bench_at(0);
     assert_eq!(left.recording.file_path, before, "Station 1 is as it was");
@@ -3664,6 +3800,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 1, "no station has its microphone");
     assert_eq!(path(&app), kept[1].dir.display().to_string());
+    super::take_tab_tests::read_whole(&mut app);
 
     // Station 1 has sound of its own not saved.
     app.show_bench(0);
@@ -3687,6 +3824,8 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     app.show_bench(0);
     app.bench.recording.capture = None;
     app.show_bench(1);
+    // Let go here, or it would show on this tab, which has it (#3943).
+    app.new_session();
     app.last_run.kept = offered;
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 0);
@@ -3697,4 +3836,69 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     );
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch whose file can't be read is not in the list, so a line there
+/// names it, whether it is the only one or not, and is gone once the file
+/// is put right (#4038).
+#[test]
+fn a_watch_that_cant_be_read_is_named_in_the_list() {
+    let base = std::env::temp_dir().join(format!("tg-app-unread-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let file = (lib.add(&library::Watch::new("Alpha")).unwrap()).join(library::WATCH_FILE);
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "").unwrap();
+    drop(lib);
+    let mut app = synthetic(5.0, 0.0);
+    app.use_library(Some(root.clone()));
+    let ctx = super::tests::themed();
+    let drawn = |app: &mut TimegrapherApp| {
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.watch_pane(ui));
+        });
+        format!("{:?}", out.shapes)
+    };
+    let line = "Alpha can't be read";
+    let alone = drawn(&mut app);
+    assert!(alone.contains(line), "{alone}");
+    assert!(!alone.contains("No watches yet"), "{alone}");
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("a library");
+    };
+    lib.add(&library::Watch::new("Beta")).unwrap();
+    let both = drawn(&mut app);
+    assert!(both.contains(line) && both.contains("Beta"), "{both}");
+    // A search hides no line: what can't be read can't be searched.
+    app.watches_view.watch_search = "Beta".into();
+    assert!(drawn(&mut app).contains(line));
+    app.watches_view.watch_search.clear();
+    std::fs::write(&file, good).unwrap();
+    app.scan_library();
+    let right = drawn(&mut app);
+    assert!(right.contains("Alpha") && !right.contains(line), "{right}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Open on an unsaved take's notice leaves Watches for the tab that shows
+/// the take (#3992).
+#[test]
+fn an_unsaved_take_opened_from_watches_shows_its_tab() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let k = KeptSound {
+        dir: std::env::temp_dir().join("otg-unsaved-from-watches-none"),
+        started: None,
+        duration_s: None,
+        bytes: 0,
+        streamed_to: None,
+        take_lacks: None,
+        parts: false,
+        partial: false,
+        device_id: None,
+    };
+    app.last_run.kept.push(k.clone());
+    app.watches_view.view = View::Watches;
+    app.open_kept(&k, &k.dir);
+    assert_eq!(app.watches_view.view, View::Bench);
 }

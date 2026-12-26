@@ -61,8 +61,12 @@ impl TimegrapherApp {
         self.pick(picker);
     }
 
-    /// Open the recording or folder picked in Open's dialog, or ask first.
+    /// Open the recording or folder picked in Open's dialog, or ask first;
+    /// a take another tab has shows that tab.
     pub(super) fn open_picked(&mut self, p: PathBuf) {
+        if self.goes_to_its_tab(&p) {
+            return;
+        }
         match self.open_ask_for(&p) {
             Some(a) => self.bench.keeping.open_ask = Some(a),
             None => self.open_recording(&p, true),
@@ -86,7 +90,10 @@ impl TimegrapherApp {
             if let Some(dir) = super::compare_take::take_dir_of(&path).filter(|_| !results) {
                 a.read_compare_take(dir);
             } else if let Some(full) = a.read_full_wind(&path) {
-                a.full_wind_loaded(full, &file_name(&path));
+                match super::compare_take::take_dir_of(&path) {
+                    Some(dir) => a.compare_with_results(dir, super::compare_take::Results::File),
+                    None => a.full_wind_loaded(full, &file_name(&path)),
+                }
             }
         }));
     }

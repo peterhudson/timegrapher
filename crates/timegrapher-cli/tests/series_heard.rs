@@ -1,7 +1,7 @@
 //! `series` reads only the stretches a watch is heard in, as the app's
 //! steadiness and distributions panes do (#2480): a lone sound file, a
 //! take folder, and a take whose settling would otherwise reach into the
-//! first reading.
+//! first reading. `long` reads the same stretches (#3493).
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -132,5 +132,100 @@ fn series_reads_the_heard_flags_cut_at_a_settling() {
         (settle_s..settle_s + 2.0).contains(&from),
         "the run is read from {from} s, not from the settling's end: {runs}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `long` leaves out the stretches `series` does, of a lone file and of a
+/// take, and reads the same runs (Norm on #3493).
+#[test]
+fn long_reads_the_stretches_series_reads() {
+    let dir = folder("long");
+    watch_with(&dir, 120, QUIET, 3);
+    let same = |what: &str| {
+        let out = run(&dir, &["long", what, "--json", "--out", "out"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        let long: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let series = series(&dir, what);
+        let m = masked(&long);
+        assert!(leaves_out(&m, QUIET), "{what}: {m:?}");
+        for key in ["masked", "stretches"] {
+            let of = |v: &Value| v["input"]["settings"][key].clone();
+            assert_eq!(of(&long), of(&series), "{what}: {key}");
+        }
+        // The time left out holds no beats to expect (#3913).
+        let clean = long["clean_fraction"].as_f64().unwrap();
+        assert!(clean > 0.97, "{what}: {clean}");
+        let page = std::fs::read_to_string(dir.join("out/report.html")).unwrap();
+        assert!(page.contains("<td>2:00 (0:") && page.contains(" left out) at "));
+    };
+    same("w.wav");
+    std::fs::write(
+        dir.join("session.toml"),
+        "bph = 28800\nlift = 52\n\n[wheels]\n\"Own wheel\" = 75.0\n\n\
+         [[recording]]\nfile = \"w.wav\"\nposition = \"DU\"\n",
+    )
+    .unwrap();
+    same(".");
+    // Both name the wheels the session file gives.
+    let long = run(&dir, &["long", ".", "--json", "--out", "out"]);
+    for doc in [
+        serde_json::from_slice(&long.stdout).unwrap(),
+        series(&dir, "."),
+    ] {
+        let named = doc["input"]["settings"]["named_wheels"].as_array().unwrap();
+        assert!(named.iter().any(|w| w["name"] == "Own wheel"), "{named:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A watch heard only outside the stretch a take's entry reads: `long`
+/// says it found no regular beat there and gives no figure, as `series`
+/// and `session` give none. Peak 300 is noise a 30 s reading takes for a
+/// watch though no 10 s reading does.
+#[test]
+fn long_gives_no_figure_where_the_stretch_read_holds_no_watch() {
+    let dir = folder("outside");
+    for peak in [300, 8000] {
+        watch_with(&dir, 120, (0.0, 60.0), peak);
+        std::fs::write(
+            dir.join("session.toml"),
+            "bph = 28800\nlift = 52\n\n[[recording]]\nfile = \"w.wav\"\n\
+             position = \"DU\"\nend_s = 50.0\n",
+        )
+        .unwrap();
+        let out = run(&dir, &["long", ".", "--out", "out"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("No regular beat found"), "{peak}: {text}");
+        assert!(!text.contains("s/d over the run"), "{peak}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One reading that passes in 5 minutes of noise doesn't leave out the
+/// rest: `long` and `series` say no regular beat was found, as the whole
+/// take reads. A watch on for 45 s of it is read alone (#4248).
+#[test]
+fn one_reading_heard_in_noise_is_no_watch() {
+    let dir = folder("chance");
+    let long = || {
+        let out = run(&dir, &["long", "w.wav", "--bph", "28800", "--out", "out"]);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    watch_with(&dir, 300, (0.0, 286.0), 8000);
+    let series = run(&dir, &["series", "w.wav", "--bph", "28800"]);
+    let series = String::from_utf8_lossy(&series.stdout).into_owned();
+    for text in [long(), series] {
+        assert!(
+            text.contains("No regular beat found (timing scatter"),
+            "{text}"
+        );
+        assert!(!text.contains("s/d over the run"), "{text}");
+        assert!(!text.contains("left out) at"), "{text}");
+    }
+    watch_with(&dir, 300, (0.0, 255.0), 8000);
+    let text = long();
+    assert!(text.contains("s/d over the run"), "{text}");
+    assert!(text.contains("left out) at"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

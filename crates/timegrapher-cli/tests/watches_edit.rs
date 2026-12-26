@@ -235,6 +235,37 @@ fn takes_are_added_moved_kept_as_analysis_and_deleted() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// `keep-analysis-only` on a take whose lift no reader accepts removes
+/// nothing and names it (#3934); with the lift put right, it is kept.
+#[test]
+fn a_take_no_reader_accepts_keeps_its_sound() {
+    let base = scratch("keep-refused");
+    ok(&base, &["watches", "new", "Pepsi"]);
+    let outside = base.join("2026-11-12 09.00 Dial Up");
+    take(&outside);
+    let doc = ok(
+        &base,
+        &["watches", "add-take", "Pepsi", outside.to_str().unwrap()],
+    );
+    let kept = PathBuf::from(doc["take"].as_str().unwrap());
+    let toml = kept.join("session.toml");
+    let good = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("lift = 95.0\n{good}")).unwrap();
+    let args = ["watches", "keep-analysis-only", kept.to_str().unwrap()];
+    let e = refused(&base, &args);
+    assert!(e.contains("nothing was changed"), "{e}");
+    assert!(
+        e.contains("lift angle must be from 10 to 90 degrees, not 95"),
+        "{e}"
+    );
+    assert!(kept.join("take_part01-001.wav").is_file());
+    assert!(!kept.join("analysis").exists());
+    std::fs::write(&toml, format!("lift = 90.0\n{good}")).unwrap();
+    ok(&base, &args);
+    assert!(!kept.join("take_part01-001.wav").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// `keep-analysis-only` says the take's size now and before, with no word
 /// that it got smaller: a short take's analysis can be larger than the
 /// sound it replaces (#3046).
@@ -714,5 +745,105 @@ fn a_take_being_recorded_is_not_given_a_note() {
     assert!(e.contains("is being recorded now"), "{e}");
     assert!(!r.dir().join("session.toml").exists());
     drop(r);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take `record --watch` filed, moved by `move-take` to a wrong watch and
+/// back: its session folder's file and its own say the new watch and its
+/// settings (#4309), then what they were recorded with (#4268).
+#[test]
+fn a_take_recorded_for_a_watch_and_moved_twice_reads_as_recorded() {
+    let base = scratch("move-back");
+    ok(&base, &["watches", "new", "Tank"]);
+    let args = ["watches", "new", "Wrong", "--calibre", "Rolex 3235"];
+    ok(&base, &args);
+    let folder = PathBuf::from(show(&base, "Tank")["folder"].as_str().unwrap());
+    let session = folder.join(TAKES).join("2026-12-25 10.00");
+    let inner = session.join("a_DU");
+    take(&inner);
+    let head = "watch = \"Tank\"\nlift = 52.0\nlift_known = false\n\n[[recording]]\n";
+    let list = |file: &str| format!("{head}file = \"{file}\"\nposition = \"DU\"\n");
+    std::fs::write(session.join("session.toml"), list("a_DU")).unwrap();
+    std::fs::write(inner.join("session.toml"), list(".")).unwrap();
+    let json = r#"{"watch": "Tank", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+    std::fs::write(inner.join("session.json"), json).unwrap();
+    let mut at = session;
+    for (to, calibre, lift, bph) in [
+        ("Wrong", Some("Rolex 3235"), 55.0, Some(28_800)),
+        ("Tank", None, 52.0, None),
+    ] {
+        let args = ["watches", "move-take", at.to_str().unwrap(), "--to", to];
+        let doc = ok(&base, &args);
+        assert_eq!(doc["settings_changed"], true, "{to}");
+        at = PathBuf::from(doc["take"].as_str().unwrap());
+        for dir in [at.clone(), at.join("a_DU")] {
+            let text = std::fs::read_to_string(dir.join("session.toml")).unwrap();
+            let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+            assert_eq!(m.watch.as_deref(), Some(to), "{text}");
+            assert_eq!(m.calibre.as_deref(), calibre, "{text}");
+            assert_eq!((m.lift, m.bph), (Some(lift), bph), "{text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take begun with no watch and saved by the app once it was given the
+/// wrong one, filed under it or still in Unsorted Takes: moved to the right
+/// one it has that one's wind, and is read as it was recorded (#4344).
+#[test]
+fn a_take_kept_in_the_wrong_watch_and_moved_reads_as_recorded() {
+    use timegrapher_core::recorder::{utc, Recorder, SessionInfo};
+    let base = scratch("kept-wrong");
+    let args = ["watches", "new", "Wrong", "--calibre", "Rolex 3235"];
+    ok(&base, &args);
+    ok(&base, &["watches", "new", "Right"]);
+    let ago = |h: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(h * 3600);
+    let mut lib = Library::open(&base.join("lib")).unwrap();
+    for (name, h) in [("Wrong", 5), ("Right", 3)] {
+        let mut w = lib.find(name).unwrap().watch.clone();
+        w.full_wind = Some(utc(ago(h)));
+        lib.update(&w).unwrap();
+    }
+    let filed = lib.find("Wrong").unwrap().dir.join(TAKES);
+    let unsorted = lib.unsorted_dir().unwrap();
+    drop(lib);
+    let info = |watch: &str, lift_deg, bph, calibre: &str| SessionInfo {
+        watch: watch.into(),
+        position: "DU".into(),
+        lift_deg,
+        bph,
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: calibre.into(),
+        escapement: None,
+    };
+    let toml = "watch = \"Wrong\"\ncalibre = \"Rolex 3235\"\nbph = 28800\nlift = 55.0\n\
+        lift_known = true\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nwind_h = 5.0\n";
+    for into in [filed, unsorted] {
+        let mut r = Recorder::start(&base.join("live"), info("", 52.0, None, "")).unwrap();
+        let block = timegrapher_core::capture::Block {
+            samples: vec![0.1; 8000],
+            at: std::time::SystemTime::now(),
+        };
+        r.write(&block).unwrap();
+        r.set_info(info("Wrong", 55.0, Some(28_800), "Rolex 3235"))
+            .unwrap();
+        let files = [("session.toml", toml.as_bytes())];
+        let kept = r.save_copy_with_files(&into, "", None, &files).unwrap();
+        drop(r);
+        let kept = kept.to_str().unwrap();
+        let doc = ok(&base, &["watches", "move-take", kept, "--to", "Right"]);
+        assert_eq!(doc["settings_changed"], true);
+        let (at, m) = moved(&doc);
+        assert_eq!((m.watch.as_deref(), &m.calibre), (Some("Right"), &None));
+        assert_eq!(
+            (m.lift, m.lift_known, m.bph),
+            (Some(52.0), Some(false), None)
+        );
+        assert!(timegrapher_core::set_rate::recorded_on_auto(&at));
+        assert_eq!(m.recordings[0].wind_h, Some(3.0), "{}", into.display());
+    }
     let _ = std::fs::remove_dir_all(&base);
 }

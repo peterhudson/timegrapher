@@ -196,6 +196,8 @@ fn takes_build_up_a_session() {
             .unwrap_or_else(|| panic!("{report} in {r0}"));
         assert!((a - b).abs() < 1e-9, "{check}: record {a}, session {b}");
     }
+    assert_eq!(du["beat_error_source"], "unlock", "{du}");
+    assert_eq!(du["beat_error_source"], r0["beat_error_source"], "{r0}");
 
     // An entry given more settling than its take holds reads nothing: it
     // is noted and left out, and the rest are still read.
@@ -473,5 +475,61 @@ fn a_watch_lost_after_settling_is_not_told_its_scatter() {
         toml.contains("# No regular beat found (too few beats to time)\n"),
         "{toml}"
     );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Another watch heard in the take is left out of the beats expected as it
+/// is out of the beats found, and named in the JSON and the text (#4007).
+#[test]
+fn another_watch_is_left_out_of_the_beats_expected() {
+    let d = scratch("other-watch");
+    let watch = |bph: u32, duration_s: f64| {
+        let c = timegrapher_core::synth::SynthConfig {
+            bph,
+            duration_s,
+            ..Default::default()
+        };
+        timegrapher_core::synth::generate(&c, |_| 270.0, |_| 0.0)
+    };
+    let mut audio = watch(28_800, 80.0);
+    let gap = audio.samples.len() + 10 * audio.sample_rate as usize;
+    audio.samples.resize(gap, 0.0);
+    audio.samples.extend(watch(21_600, 70.0).samples);
+    let wav = d.join("two.wav");
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    let args = |folder: &str, json: bool| {
+        let mut c = bin();
+        c.args(["record", d.join(folder).to_str().unwrap(), "--file"]);
+        c.args([
+            wav.to_str().unwrap(),
+            "--position",
+            "DU",
+            "--seconds",
+            "160",
+        ]);
+        c.args(json.then_some("--json")).output().unwrap()
+    };
+    let check = doc(&args("json", true))["check"].clone();
+    assert_eq!(check["bph"], 28800, "{check}");
+    let beats = |k: &str| check[k].as_f64().unwrap();
+    // Of the 140 s read, some 70 s are the other watch's: 560 beats are
+    // expected, the silence between them included, not 1120.
+    let expected = beats("beats_expected");
+    assert!((expected - 560.0).abs() < 20.0, "{check}");
+    assert!((beats("beats_found") - 480.0).abs() < 5.0, "{check}");
+    let session = bin()
+        .args(["session", d.join("json").to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let m = doc(&session)["readings"][0]["measurement"].clone();
+    let s = |k: &str| m[k].as_f64().unwrap();
+    let measured_s = s("end_s") - s("start_s") - s("masked_s");
+    assert_eq!(expected, (measured_s * 8.0).round(), "{m}");
+    let caveats = check["caveats"].as_array().unwrap();
+    let codes: Vec<_> = caveats.iter().map(|c| &c["code"]).collect();
+    assert_eq!(codes, ["other_rate_heard"], "{check}");
+    assert_eq!(caveats[0]["heard"], 21600);
+    let text = String::from_utf8(args("text", false).stdout).unwrap();
+    assert!(text.contains("beats were heard at 21600 bph"), "{text}");
     let _ = fs::remove_dir_all(&d);
 }

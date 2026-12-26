@@ -65,7 +65,9 @@ pub enum Change {
     /// Move a take of the library (its folder, as `watches show` gives it)
     /// to another watch; a take in Unsorted is filed under the watch so.
     /// The take is read from then on with the watch's name, calibre, lift
-    /// angle and beat rate, as the app's move gives it.
+    /// angle and beat rate, as the app's move gives it. One begun with no
+    /// watch, and no wind of its own, takes its hours since the watch's
+    /// full wind.
     MoveTake {
         /// The take's folder, as `watches show` gives it.
         take: PathBuf,
@@ -184,21 +186,12 @@ fn locked(lib: Library, to_add: bool) -> Result<Library, String> {
     }
 }
 
-fn watch<'a>(lib: &'a Library, name: &str) -> Result<&'a WatchEntry, String> {
-    lib.find(name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in the library",
-            name.trim()
-        )
-    })
-}
-
 /// `p` absolute, as the library's own folders are, to find it among them.
 fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn user_calibres() -> Result<UserCalibres, String> {
+pub(crate) fn user_calibres() -> Result<UserCalibres, String> {
     match calibre_store::default_path() {
         Some(p) => UserCalibres::load(&p),
         None => Ok(UserCalibres::default()),
@@ -225,7 +218,7 @@ fn apply(w: &mut Watch, d: &Details) -> Result<(), String> {
         if name.trim().is_empty() {
             w.pick_calibre("", FromCalibre::default(), was);
         } else {
-            let c = take::calibre_named(name, &user_calibres()?).ok_or_else(|| {
+            let c = take::calibre_typed(name, &user_calibres()?)?.ok_or_else(|| {
                 format!(
                     "\"{}\" is not in the calibre table: `timegrapher calibres --search` finds \
                      its name there",
@@ -366,7 +359,7 @@ fn edit(
     remove: &[String],
 ) -> Result<Done, String> {
     let mut lib = open(library, false)?;
-    let mut w = watch(&lib, name)?.watch.clone();
+    let mut w = lib.named(name)?.watch.clone();
     if let Some(n) = rename {
         w.name = n.trim().to_string();
     }
@@ -388,7 +381,7 @@ fn add_take(
     move_it: bool,
 ) -> Result<Done, String> {
     let mut lib = open(library, true)?;
-    let id = watch(&lib, name)?.watch.id.clone();
+    let id = lib.named(name)?.watch.id.clone();
     let (to, left) = lib.add_take(&absolute(from), &id, !move_it)?;
     let how = if move_it { "moved" } else { "copied" };
     Ok(Done {
@@ -401,12 +394,15 @@ fn add_take(
 
 fn move_take(library: Option<&Path>, take: &Path, to: &str) -> Result<Done, String> {
     let mut lib = open(library, false)?;
-    let w = watch(&lib, to)?.watch.clone();
+    let w = lib.named(to)?.watch.clone();
     // Read before the move, so a calibre file that can't be read refuses it.
     let user = user_calibres()?;
-    let moved = lib.move_take(&absolute(take), &w.id)?;
+    let take = absolute(take);
+    let from = lib.watch_left(&take).map(|f| f.watch.clone());
+    let moved = lib.move_take(&take, &w.id)?;
     // What it is read with from now on, as the app's move writes it (#2453).
-    let (settings_changed, left) = match library::file_take_under(&moved, &w, &user) {
+    let (settings_changed, left) = match library::file_take_under(&moved, from.as_ref(), &w, &user)
+    {
         Ok(changed) => (Some(changed), None),
         Err(e) => (
             None,
@@ -468,16 +464,17 @@ fn keep_analysis_only(library: Option<&Path>, take: &Path) -> Result<Done, Strin
     let mut lib = open(library, false)?;
     let take = absolute(take);
     let watch = take_of(&lib, &take)?;
-    let plan = analysis_take::plan_keep(&take, &user_calibres()?)
-        .map_err(|e| format!("the sound couldn't be removed, so nothing was changed: {e}"))?;
+    let unchanged = |e| format!("the sound couldn't be removed, so nothing was changed: {e}");
+    let plan = analysis_take::plan_keep(&take, &user_calibres()?).map_err(unchanged)?;
     let before = library::folder_bytes(&take);
     eprintln!(
         "reading {} ({:.0} s of sound, read twice)",
         take.display(),
         plan.total_s
     );
-    let kept = analysis_take::write_kept(&take, &plan, output::software(), |_| {})?;
-    let left = lib.put_kept(&take, &kept)?;
+    let kept =
+        analysis_take::write_kept(&take, &plan, output::software(), |_| {}).map_err(unchanged)?;
+    let left = lib.put_kept(&take, &kept, &plan.stamp)?;
     let after = library::folder_bytes(&take);
     Ok(Done {
         watch,
@@ -512,7 +509,7 @@ fn delete_take(library: Option<&Path>, take: &Path, yes: bool) -> Result<Done, S
 
 fn add_photos(library: Option<&Path>, name: &str, files: &[PathBuf]) -> Result<Done, String> {
     let mut lib = open(library, false)?;
-    let id = watch(&lib, name)?.watch.id.clone();
+    let id = lib.named(name)?.watch.id.clone();
     let files: Vec<PathBuf> = files.iter().map(|f| absolute(f)).collect();
     let added = lib.add_photos(&id, &files)?;
     Ok(Done {

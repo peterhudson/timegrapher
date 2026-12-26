@@ -391,16 +391,29 @@ impl TimegrapherApp {
     /// Results the take isn't read as any more are read again first
     /// ([`results_again`], #3696).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
+        self.load_saved_results(dir);
+        self.saved_test_wind(dir);
+        self.load_test_marks(dir);
+    }
+
+    /// Its results alone, as its take is read now: once masks are saved
+    /// into it too (#4223).
+    pub(super) fn load_saved_results(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
+        self.bench.results.bg.results_on_auto = false;
+        self.bench.results.bg.results_as_kept = true;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir);
+            // At what is on show for an opened take: a beat rate or Auto
+            // just picked is written to the take only after this starts.
+            let opened = !self.bench.keeping.opened_path.is_empty();
+            let at = opened.then(|| self.at_on_show());
+            self.read_results_again(dir, at);
         }
-        self.load_test_marks(dir);
     }
 
     /// The Positions Test, if that is the guided test on the Bench.
@@ -728,7 +741,8 @@ impl TimegrapherApp {
     /// With a guided test's take on show and no test on the Bench, how
     /// long each of its positions was read, as the `kind` of pane's table gives it, so the
     /// two never disagree (Walter on #1843): the Complication Test's own
-    /// stretches on its pane, else the This Take table's. One length to
+    /// stretches on its pane, what a Positions Test's own figures beside it
+    /// were measured over ([`Self::kept_lengths`]), else the This Take table's. One length to
     /// the second, or "1 to 2 min" where they differ (Hugh, #1733). None
     /// until the table is read, or with nothing read, the fields then
     /// staying the app's.
@@ -743,11 +757,13 @@ impl TimegrapherApp {
         let lengths: Vec<f64> = if kind == guided::Kind::Complication {
             let t = self.bench.test.complication_saved.as_ref()?;
             t.stretches().iter().map(|s| s.2 - s.1).collect()
-        } else if !self.bench.test.positions_take {
+        } else if !self.bench.test.positions_take && !self.opened_poise_test() {
             // A plain take: the toolbar keeps the settings, for the next
             // test; its lengths are in the table's Duration (Hugh on
             // #1969: a 67 h take showed "67:29:10" as Each Position).
             return None;
+        } else if let Some(kept) = self.kept_lengths(kind) {
+            kept
         } else {
             let t = self.free_table_shown(ctx)?;
             t.six
@@ -758,6 +774,30 @@ impl TimegrapherApp {
                 .collect()
         };
         lengths_words(&lengths)
+    }
+
+    /// Beside a Positions Test's own figures, how long each was measured
+    /// over, which a change moves only once it is saved, as it does them
+    /// (#4326, #4390). Those it kept: by the marks it kept, less what was
+    /// masked then, as some of that sound can be gone since (#4336). Read
+    /// again, or with no marks kept: by the take as it is saved, where a
+    /// position with no figures, dashes in its row, has no length.
+    fn kept_lengths(&self, kind: guided::Kind) -> Option<Vec<f64>> {
+        let full = (self.positions_saved()).filter(|_| kind == guided::Kind::Positions)?;
+        let bg = &self.bench.results.bg;
+        let marked = bg.results_as_kept && !self.bench.test.guided_measured.is_empty();
+        let Some((marks, _)) = bg.opened_marks.as_ref().filter(|_| marked) else {
+            return self.lengths_as_saved(&full.positions);
+        };
+        let lengths = marks
+            .measured
+            .iter()
+            .zip(&full.positions)
+            .map(|(&(a, b), row)| {
+                let masked = timegrapher_core::session::masked_spans(&row.masked);
+                timegrapher_core::session::settled_s(&masked, a, b)
+            });
+        Some(lengths.collect())
     }
 
     /// With a guided test's take on show and no test on the Bench, how
@@ -773,14 +813,45 @@ impl TimegrapherApp {
         if test.guided.is_some() || self.take_on_show().is_none() || !tests_take {
             return None;
         }
+        Some(lengths_words(&self.settled_lengths()).unwrap_or_else(|| "—".into()))
+    }
+
+    /// How long the watch settled before each stretch measured, by the
+    /// marks an opened take's test kept: none where it kept none.
+    pub(super) fn settled_lengths(&self) -> Vec<f64> {
+        let test = &self.bench.test;
         // Each stretch measured, by the last settling before it.
         let settled = |&(from, _): &(f64, f64)| {
             (test.guided_unused.iter().rev())
                 .find(|u| u.2 == guided::SETTLING && u.0 < from)
                 .map(|u| u.1 - u.0)
         };
-        let lengths: Vec<f64> = test.guided_measured.iter().filter_map(settled).collect();
-        Some(lengths_words(&lengths).unwrap_or_else(|| "—".into()))
+        test.guided_measured.iter().filter_map(settled).collect()
+    }
+
+    /// The Settle of what is on show, for words that give one: an opened
+    /// test's by its marks, to the second as [`Self::recorded_settle`]
+    /// has it, the middle one where they differ. Its session's settlings
+    /// hold the wait before each Start too, so [`Session::settle_read`]
+    /// is for a take whose marks give none (#4369).
+    pub(super) fn settle_shown(&self) -> f64 {
+        let opened = self.bench.test.guided.is_none() && self.take_on_show().is_some();
+        let mut kept = match opened {
+            true => self.settled_lengths(),
+            false => Vec::new(),
+        };
+        kept.sort_by(f64::total_cmp);
+        (kept.get(kept.len() / 2)).map_or_else(|| self.bench.session.settle_read(), |s| s.round())
+    }
+
+    /// When an opened take's test began, seconds into the take, by the
+    /// marks it kept: the first after the time before it.
+    pub(super) fn opened_test_began_s(&self) -> Option<f64> {
+        let test = &self.bench.test;
+        let measured = test.guided_measured.first()?.0;
+        let marks = test.guided_unused.iter();
+        let first = marks.filter(|u| u.2 != guided::BEFORE_TEST).map(|u| u.0);
+        Some(first.fold(measured, f64::min))
     }
 
     /// The Positions Test settings' Save as CSV…, Save as Text…, Copy and
@@ -798,7 +869,8 @@ impl TimegrapherApp {
     fn positions_results(&mut self, ui: &mut egui::Ui) {
         let kept = self.positions_kept(ui.ctx());
         let saved = self.positions_saved().cloned();
-        let nothing = (!self.positions_measured(ui.ctx())).then_some("Nothing measured yet");
+        let measured = self.positions_measured(ui.ctx());
+        let nothing = self.no_export(measured);
         theme::bar_gap(ui);
         let about = self.guided_about();
         if theme::tool_button(
@@ -810,8 +882,10 @@ impl TimegrapherApp {
             nothing,
         ) {
             if let Some(file) = self.positions_csv_file(ui.ctx()) {
-                let d =
-                    guided::csv_dialog(guided::Kind::Positions, &about.watch, &self.guided_dir());
+                let kind = guided::Kind::Positions;
+                let take = self.test_take_name(kind);
+                let dir = self.guided_dir();
+                let d = guided::csv_dialog(kind, &about.watch, take.as_deref(), &dir);
                 self.save_text_as(d, "the Positions Test", file);
             }
         }
@@ -846,7 +920,7 @@ impl TimegrapherApp {
         }
         // Only a full-wind test's results are for the 24 hour half, and
         // only when it read a position (#1911).
-        let kept = (nothing.is_none())
+        let kept = measured
             .then(|| self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)))
             .flatten();
         if let Some(k) = kept.filter(|k| k.wind_h.is_none()) {
@@ -861,12 +935,24 @@ impl TimegrapherApp {
                 "Save Results for 24 Hours…",
                 &hint,
                 false,
-                None,
+                nothing,
             ) {
                 let d = guided::results_dialog(&k, &self.guided_dir());
                 self.save_text_as(d, "the Positions Test's results", k.to_json());
             }
         }
+    }
+
+    /// Why a guided test's table can't be saved or copied: nothing
+    /// `measured`, or its figures being read from its saved take, so that
+    /// none leaves the app that the next moment replaces (#4166).
+    pub(super) fn no_export(&self, measured: bool) -> Option<&'static str> {
+        let test = self.bench.test.guided.as_ref();
+        if !measured {
+            return Some("Nothing measured yet");
+        }
+        test.is_some_and(guided::Test::reads_saved)
+            .then_some("Analysing the saved take: wait for its figures")
     }
 
     /// The table the pane shows as core `csv_report` writes it, fields
@@ -899,13 +985,14 @@ impl TimegrapherApp {
     }
 
     /// An opened 24 hour half's saved results, or those of a test of
-    /// positions picked, as the pane shows them with no test on the Bench (#1706, #3062).
+    /// positions picked, as the pane shows them with no test on the Bench
+    /// (#1706, #3062): none at a lift angle no longer on show (#4211).
     pub(super) fn positions_saved(&self) -> Option<&guided::FullWind> {
         self.bench
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_settings())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,
@@ -933,6 +1020,17 @@ impl TimegrapherApp {
         self.bench.test.positions_take && self.bench.test.guided.is_none() && !self.running()
     }
 
+    /// The name of the take the test of this `kind` on show is in, which
+    /// starts with when it began: as saved, or as opened; before it is
+    /// saved, the test's own start, named the same way.
+    pub(super) fn test_take_name(&self, kind: guided::Kind) -> Option<String> {
+        let saved = (self.bench.session.saved_to().map(Path::to_path_buf))
+            .or_else(|| self.take_on_show())
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let test = self.bench.test.guided.as_ref().filter(|t| t.kind == kind);
+        saved.or_else(|| test.map(guided::began_name))
+    }
+
     /// Save as Text…: the plain-text report (core `text_report`) of the
     /// test of this `kind`, an opened 24 hour half's `saved_test` results,
     /// or an opened take's `kept` readings, to a file the person picks:
@@ -945,36 +1043,18 @@ impl TimegrapherApp {
         kept: Option<&[timegrapher_core::session::Reading]>,
     ) {
         let dir = self.guided_dir();
-        // The take's name, which starts with when it began: as saved, or
-        // as opened; before it is saved, the test's own start, named the
-        // same way.
-        let saved = self
-            .bench
-            .session
-            .saved_to()
-            .map(Path::to_path_buf)
-            .or_else(|| self.take_on_show())
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let take = self.test_take_name(kind);
+        let take = take.as_deref();
         let lift_known = self.lift_known();
         let test = self.bench.test.guided.as_ref().filter(|t| t.kind == kind);
         let text = match (test, saved_test, kept) {
-            (Some(t), ..) => {
-                let take = saved.unwrap_or_else(|| guided::began_name(t));
-                guided::report_text(t, about, lift_known, Some(&take))
-            }
-            (None, Some(s), _) => Some(guided::saved_report_text(
-                s,
-                about,
-                lift_known,
-                saved.as_deref(),
-            )),
-            (None, None, Some(k)) => {
-                guided::kept_report_text(k, kind, about, lift_known, saved.as_deref())
-            }
+            (Some(t), ..) => guided::report_text(t, about, lift_known, take),
+            (None, Some(s), _) => Some(guided::saved_report_text(s, about, lift_known, take)),
+            (None, None, Some(k)) => guided::kept_report_text(k, kind, about, lift_known, take),
             _ => None,
         };
         let Some(text) = text else { return };
-        let d = guided::text_dialog(kind, &about.watch, &dir);
+        let d = guided::text_dialog(kind, &about.watch, take, &dir);
         self.save_text_as(d, "the text report", text);
     }
 
@@ -1054,7 +1134,7 @@ impl TimegrapherApp {
             self.bench.test.guided_saved.as_ref(),
             free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
-            self.bench.session.settle_len(),
+            self.settle_shown(),
             self.open_watch().is_some(),
             note.as_deref(),
             (
@@ -1131,9 +1211,11 @@ impl TimegrapherApp {
 
     /// Whether the take a guided test on the Bench ran in can carry on
     /// listening, noted on the test for its banner each frame, before the
-    /// panes draw (#3012).
+    /// panes draw (#3012). Not while a plan runs: its step is over, and a
+    /// position measured again hours into the wait would count as measured
+    /// at full wind (#4246).
     fn note_take_carries_on(&mut self) {
-        let on = self.can_resume();
+        let on = self.can_resume() && !self.plan_running();
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.take_carries_on = on;
         }

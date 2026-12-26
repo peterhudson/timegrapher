@@ -33,12 +33,12 @@ gaining 10 s/d beats every 124.9855 ms: each beat comes about
 80 beats, that adds up to 1.2 ms, which the fit can see.
 
 **Jitter**, in the Rate card's hover, is the robust standard deviation of
-the beats about the line, in microseconds: the spread of the dots across
-the strip.
+the beats about a line fitted to each 10 s window, the median of the
+windows, in microseconds: the spread of the dots across the strip.
 
 **Over several stretches,** separated by breaks, each stretch is fitted on
 its own, and the rates are averaged weighted by the beats each used. A
-stretch whose beats span under 10 s gives no rate.
+stretch under 10 s long gives no rate.
 
 **A long reading,** one that hears 35 min or more, gives the time the
 watch gained over the time it was heard, worked out from the beats at

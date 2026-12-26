@@ -5,7 +5,7 @@
 output = "calibre-picker.png"
 
 # 1 search, 2 the matches, 3 Manage Calibres….
-marks = [[1, 665, 207], [2, 665, 237], [3, 665, 529]]
+marks = [[1, 638, 207], [2, 638, 237], [3, 638, 529]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 

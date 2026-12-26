@@ -12,7 +12,7 @@ fn a_test_holds_the_rate_the_watch_is_heard_at() {
     let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
     let steps = [
         (Some(72_000), 30.0, 72_000),
-        (Some(28_800), 40.0, 28_800),
+        (Some(28_800), 100.0, 28_800),
         (None, 400.0, 28_800),
         (Some(72_000), 731.0, 28_800),
     ];
@@ -21,6 +21,13 @@ fn a_test_holds_the_rate_the_watch_is_heard_at() {
         assert_eq!(t.hold_bph(upto, lock), Some(want), "at {at} s");
         assert_eq!(t.bph, Some(want), "at {at} s");
     }
+    // The stop is told by the watch's own rate 8 s into it (Norm 262 on
+    // #4081).
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    for (lock, at) in [(72_000, 30.0), (28_800, 40.0)] {
+        t.hold_bph(&b[..b.partition_point(|x| x.time <= at)], Some(lock));
+    }
+    assert_eq!((t.bph, t.run_beat_s()), (Some(72_000), 0.125));
 }
 
 fn beats(from: f64, to: f64, step: f64) -> Vec<Beat> {
@@ -135,6 +142,14 @@ fn the_results_copy_as_a_table() {
             || text.ends_with("0,100,4.3,281,0.40,,1.4,90\n"),
         "{text}"
     );
+    // A co-axial's hours say once that its amplitudes are estimates.
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    assert!(!text.contains(said), "{text}");
+    let mut coaxial = r.clone();
+    coaxial.hours[0].caveats = vec![timegrapher_core::measure::Caveat::CoaxialEstimate];
+    coaxial.hours.push(coaxial.hours[0].clone());
+    let text = results_text(&coaxial, "Pepsi", ',');
+    assert_eq!(text.matches(said).count(), 1, "{text}");
     // Whole seconds, as the run's own words count them: 99.8 s is
     // "1 min 39 s", never a second over.
     assert_eq!(hour_label(&r.hours[0]), "0–0.1 h");
@@ -426,6 +441,25 @@ fn thin_figures_are_grey_and_keyed() {
     );
 }
 
+/// The pane's Info says once that a co-axial's hours are estimates, and a
+/// lever's never (#4286).
+#[test]
+fn info_says_a_co_axials_amplitude_is_an_estimate() {
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    let mut t = finished_run(3);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let times = |t: &Test| {
+        let drawn = drawn_texts(&ctx, t, true);
+        drawn.iter().filter(|(l, _)| l == said).count()
+    };
+    assert_eq!(times(&t), 0);
+    for h in &mut t.results.as_mut().unwrap().hours {
+        h.caveats = vec![timegrapher_core::measure::Caveat::CoaxialEstimate];
+    }
+    assert_eq!(times(&t), 1);
+}
+
 /// The texts the pane draws for `t` at 900 x 900, with the Info panel
 /// open (`info`) or not, and each one's colour.
 fn drawn_texts(ctx: &egui::Context, t: &Test, info: bool) -> Vec<(String, Option<egui::Color32>)> {
@@ -586,6 +620,52 @@ fn the_run_line_moves_into_its_homes() {
     }
 }
 
+/// The title as a pane `w` wide draws it: how many lines, and whether it
+/// is cut short.
+fn title_drawn(t: &Test, w: f32) -> (usize, bool) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut found = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, 900.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let words = ("Position", "Pepsi");
+                pane(ui, Some(t), None, words, true, (false, [true; 3]));
+            });
+        });
+        found = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(s) if s.galley.text() == run_title(t) => {
+                Some((s.galley.rows.len(), s.galley.elided))
+            }
+            _ => None,
+        });
+    }
+    found.expect("the title drawn")
+}
+
+/// An ended run's title is whole in a narrow pane, on a second line: how
+/// it ended is not cut off a later plan step's (Walter 297 on #4107).
+/// While it runs it keeps to one line, so nothing under it moves.
+#[test]
+fn an_ended_runs_title_is_whole_in_a_narrow_pane() {
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    t.wind_s = 200.0;
+    assert_eq!(title_drawn(&t, 160.0), (1, true), "running");
+    let mut t = finished_run(2);
+    let r = t.results.as_mut().unwrap();
+    (r.wind_s, r.ending) = (200.0, power_reserve::Ending::PlanEnded);
+    assert!(run_title(&t).contains(" from the wind \u{b7} Ended by its test plan"));
+    assert_eq!(title_drawn(&t, 260.0), (2, false), "ended");
+    assert_eq!(title_drawn(&t, 900.0), (1, false), "ended, wide");
+}
+
 /// A plan Cycle's run so far counts from the plan's wind, as its
 /// results will, so its title doesn't jump as it ends (Hugh 199 on
 /// #3291); a test outside a plan reads its own run, as before.
@@ -611,7 +691,7 @@ fn a_plan_cycles_running_title_counts_from_the_wind() {
     t.wind_s = 24.0 * 3600.0;
     let from_wind = run_title(&t);
     assert!(
-        from_wind.starts_with("24 h 00 min \u{b7} Running"),
+        from_wind.starts_with("24 h 00 min from the wind \u{b7} Running"),
         "{from_wind}"
     );
     let info = info_lines(&t, "", &[]);
@@ -631,7 +711,10 @@ fn a_plan_cycles_running_title_counts_from_the_wind() {
     r.wind_s = 24.0 * 3600.0;
     t.results = Some(r);
     let from_wind = run_title(&t);
-    assert!(from_wind.starts_with("Ran 24 h 00 min"), "{from_wind}");
+    assert!(
+        from_wind.starts_with("Ran 24 h 00 min from the wind \u{b7} "),
+        "{from_wind}"
+    );
     // And its Info line says the figure is from the plan's wind.
     let info = info_lines(&t, "", &[]);
     assert!(
@@ -1429,6 +1512,34 @@ fn whole_hours(rates: &[f64]) -> Vec<power_reserve::Hour> {
             bph: Some(28_800),
         })
         .collect()
+}
+
+/// A running test's whole hours are kept as the rest are measured again,
+/// unless it is read at another lift angle or escapement, or with other
+/// masks, by then: one reading says what they all were read at (#4344).
+#[test]
+fn whole_hours_so_far_are_kept_only_at_what_they_were_read_at() {
+    use timegrapher_core::escapement::Escapement;
+    let at = |lift_deg, escapement| power_reserve::ReadAt {
+        lift_deg,
+        escapement,
+        masked: Vec::new(),
+    };
+    let lever = at(52.0, Escapement::default());
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    t.so_far = whole_hours(&[4.5, 2.5]);
+    t.so_far_at = Some(lever.clone());
+    assert_eq!(t.settled_at(&lever), 2);
+    assert_eq!(t.settled_at(&at(44.0, Escapement::default())), 0);
+    assert_eq!(t.settled_at(&at(52.0, Escapement::CoAxial)), 0);
+    let masked = power_reserve::ReadAt {
+        masked: vec![(20.0, 30.0)],
+        ..lever.clone()
+    };
+    assert_eq!(t.settled_at(&masked), 0);
+    t.settled = Some(1);
+    assert_eq!(t.settled_at(&lever), 1);
+    assert_eq!(t.settled_at(&at(44.0, Escapement::default())), 0);
 }
 
 /// One hour hovered in the table or the charts is the same hour in

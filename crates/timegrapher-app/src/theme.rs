@@ -151,6 +151,12 @@ impl Sheet {
 /// in the order they opened.
 const SHEETS_OPEN: &str = "sheets open";
 
+/// Whether a key pressed is for `layer`: as with a click, not while a
+/// sheet is open over it (#4230).
+pub fn takes_keys(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    ctx.memory(|m| m.allows_interaction(layer))
+}
+
 /// A masked stretch is hatched in the faint text colour: on the track at
 /// full strength, down the plot at [`MASK_WASH`] of it.
 pub const MASK_WASH: f32 = 0.35;
@@ -432,6 +438,8 @@ fn style(style: &mut egui::Style, dark: bool) {
     s.interact_size = Vec2::new(24.0, 24.0);
     s.slider_rail_height = 4.0;
     s.combo_height = 300.0;
+    // The tallest a menu can first open.
+    s.default_area_size.y = 600.0;
     s.menu_margin = Margin::same(6);
     s.window_margin = Margin::same(10);
     s.tooltip_width = 320.0;
@@ -1472,11 +1480,11 @@ fn menu_was_open(ui: &Ui) -> bool {
 
 /// Return on a dialog's button row presses its default button. While a
 /// drop-down or menu is open Return is the menu's, and never reaches the
-/// dialog (#2377). Esc is the E-STOP alone (#3285): it never reaches a
-/// dialog.
+/// dialog (#2377); nor does it reach one behind another. Esc is the
+/// E-STOP alone (#3285): it never reaches a dialog.
 pub fn dialog_keys(ui: &Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     let menu_was_open = menu_was_open(ui);
-    let free = ui.memory(|m| m.focused().is_none());
+    let free = ui.memory(|m| m.focused().is_none()) && takes_keys(ui.ctx(), ui.layer_id());
     let find = |role| {
         buttons
             .iter()
@@ -3269,26 +3277,120 @@ pub fn info_text(ui: &mut Ui, id: egui::Id, (caption, lines): (&str, &[String]),
     });
 }
 
-/// An Info panel's scrolling body, `id` its own: no taller than `max_h`,
-/// the room on screen, its bar always showing so what is below the edge
-/// is not missed, and opening at its top again whenever it was not drawn
-/// the pass before.
-pub fn info_scroll(ui: &mut Ui, id: egui::Id, max_h: f32, body: impl FnOnce(&mut Ui)) {
+/// A menu that lists every watch: `items` as tall as they are, or, in a
+/// window too low for them all, scrolled inside it, with a bar at rest to
+/// say there are more. It opens at its top each time, and scrolls to the
+/// item the keyboard moves to.
+pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
+    let margins = Frame::menu(ui.style()).total_margin().sum().y;
+    let room = ui.ctx().content_rect().height() - margins;
+    // egui keeps a menu to the height it first opened at; this lets it
+    // grow, as when a watch is added.
+    ui.set_max_height(room);
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    // Each item on one line, the menu as wide as its longest and the bar:
+    // a watch's name broke at its hyphen (#2129).
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    // Items stop at the menu's own edge: one cut there, reaching past it,
+    // opened its submenu over the menu, having no room beside it.
+    ui.visuals_mut().clip_rect_margin = 0.0;
+    let id = ui.id().with("long menu");
+    let area = scroll(egui::ScrollArea::vertical())
+        .id_salt(id)
+        .max_height(room);
+    let shown = from_the_top(ui, id, area).show(ui, |ui| {
+        arrows_in_order(ui);
+        let inner = items(ui);
+        follow_focus(ui, id.with("focus"));
+        inner
+    });
+    shown.inner
+}
+
+/// Whether a widget at `rect` is an item of the scrolled menu `ui`: not its
+/// bar, nor the menu itself, which egui's Tab also stops at.
+fn is_item(ui: &Ui, layer: egui::LayerId, rect: egui::Rect) -> bool {
+    layer == ui.layer_id() && ui.max_rect().x_range().contains(rect.left())
+}
+
+/// The item of the scrolled menu `ui` that the keyboard is on.
+fn focused_item(ui: &Ui) -> Option<Response> {
+    let on = ui.memory(|m| m.focused())?;
+    let item = ui.ctx().read_response(on)?;
+    is_item(ui, item.layer_id, item.rect).then_some(item)
+}
+
+/// From an item of the scrolled menu `ui`, ↑ and ↓ go to the next one
+/// above and below, and stop at the ends. Left to egui they go to whatever
+/// is nearest, which can be a button behind the menu. Called before the
+/// items are drawn.
+fn arrows_in_order(ui: &Ui) {
+    let pressed = |k| ui.input(|i| i.key_pressed(k));
+    let up = pressed(egui::Key::ArrowUp);
+    if !up && !pressed(egui::Key::ArrowDown) {
+        return;
+    }
+    let Some(on) = focused_item(ui).map(|r| r.rect) else {
+        return;
+    };
+    let next = ui.ctx().viewport(|v| {
+        (v.prev_pass.widgets.get_layer(ui.layer_id()))
+            .filter(|w| w.enabled && w.sense.is_focusable() && is_item(ui, w.layer_id, w.rect))
+            .map(|w| (w.rect.top() - on.top(), w.id))
+            .filter(|(by, _)| if up { *by < 0.0 } else { *by > 0.0 })
+            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+    });
+    ui.memory_mut(|m| {
+        m.move_focus(egui::FocusDirection::None);
+        if let Some((_, id)) = next {
+            m.request_focus(id);
+        }
+    });
+}
+
+/// Scroll the menu `ui` to the item the keyboard has just moved to.
+/// `id` keeps the last it was on: egui's `gained_focus` misses a move by
+/// its own arrow keys. At once, not eased, so a held key never runs ahead
+/// of the list.
+fn follow_focus(ui: &Ui, id: egui::Id) {
+    let item = focused_item(ui);
+    let on = item.as_ref().map(|r| r.id);
+    let was = ui.data_mut(|d| {
+        let was = d.get_temp::<Option<egui::Id>>(id).flatten();
+        d.insert_temp(id, on);
+        was
+    });
+    if let Some(r) = item.filter(|_| on != was) {
+        r.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+    }
+}
+
+/// `area`, kept as `id`, at its top again whenever it was not drawn the
+/// pass before.
+fn from_the_top(ui: &Ui, id: egui::Id, area: egui::ScrollArea) -> egui::ScrollArea {
     let pass = ui.ctx().cumulative_pass_nr();
     let last = ui.ctx().data_mut(|d| {
         let last = d.get_temp::<u64>(id);
         d.insert_temp(id, pass);
         last
     });
-    let mut area = scroll(egui::ScrollArea::vertical())
+    match last {
+        Some(l) if l + 1 >= pass => area,
+        _ => area.vertical_scroll_offset(0.0),
+    }
+}
+
+/// An Info panel's scrolling body, `id` its own: no taller than `max_h`,
+/// the room on screen, its bar always showing so what is below the edge
+/// is not missed, and opening at its top again whenever it was not drawn
+/// the pass before.
+pub fn info_scroll(ui: &mut Ui, id: egui::Id, max_h: f32, body: impl FnOnce(&mut Ui)) {
+    let area = scroll(egui::ScrollArea::vertical())
         .id_salt(id)
         .max_height(max_h)
         .auto_shrink([false, true])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
-    if last.is_none_or(|l| l + 1 < pass) {
-        area = area.vertical_scroll_offset(0.0);
-    }
-    area.show(ui, body);
+    from_the_top(ui, id, area).show(ui, body);
 }
 
 /// Where an open Info panel drawn over a pane's body starts, in a pane

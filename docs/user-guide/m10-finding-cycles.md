@@ -26,8 +26,8 @@ and its cycle is what Cycle folds (chapter 12).
    when the rate changes.
 
 2. **The series.** For the rate, the **timing offset** of every clean beat
-   from a steady rate, in 0.25 s bins (0.5 s for takes over 12 hours, 4 s
-   over 80 hours). For the amplitude and the beat error, their 2 s
+   from a steady rate, in bins of one beat (for takes over 12 hours, the
+   fewest whole beats that last 0.5 s, and over 80 hours 4 s). For the amplitude and the beat error, their 2 s
    windows.
 
 3. **Slow change off.** A running median over 30 minutes is taken off
@@ -37,7 +37,9 @@ and its cycle is what Cycle folds (chapter 12).
    doesn't take its cycles with it. The take is cut at every stop and
    restart, and each piece is treated on its own.
 
-4. **Score.** The spectrum is divided by the shape the series' own
+4. **Score.** The beat timing's first and last 5% are faded in and out,
+   so a jump at an end of the take doesn't read as cycles. The spectrum is
+   divided by the shape the series' own
    noise gives (AR(1), a first-order autoregressive model in which each
    reading carries a share ρ of the one before, for readings; a random walk plus white
    jitter for the beat timing) and by its local median, and each trial
@@ -55,13 +57,19 @@ and its cycle is what Cycle folds (chapter 12).
    simulated range".
 
 5. **Listed** when the false-alarm chance is under 1% across the whole
-   search (the dashed line in Periods), the cycle explains at least 0.5%
-   of the series' variation, and it passes Holm's correction with every
-   other test of the take (M9).
+   search (the dashed line in Periods) and it passes Holm's correction
+   with every other test of the take (M9). An amplitude or beat error
+   cycle must also explain at least 0.5% of the series' variation; a rate
+   cycle must be big enough not to read as 0: 0.05 s/d, or 0.0005 ms of
+   beat timing when it is under 30 s. One under a twentieth of a stronger
+   rate cycle, both in ms and in ms per second of its period, isn't
+   listed, as it can't be told from that one's trace.
 
 6. **Fold and take off.** The strongest period is refined, the series is
    folded at it (the median at each point of the turn), that average
-   cycle is taken off, and the search runs again on what is left.
+   cycle is taken off, and the search runs again on what is left, up to
+   four times. Four cycles listed are the strongest four, not all there
+   are.
 
 7. **Name.** A line matches a wheel when their periods agree to within 1%,
    or to the take's resolution, whichever is wider:

@@ -6,6 +6,7 @@ use super::tests::{
     opened_recording, painted_text, save_failure_fixture, screen, synthetic, themed,
 };
 use super::*;
+use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The first launch asks which microphone; once one is set up (or has
 /// opened), every launch starts Quick Listen, unless Listen When the
@@ -155,7 +156,7 @@ fn return_in_the_sheets_microphone_menu_stays_in_the_menu() {
         run(&mut app, vec![]);
     }
     let out = run(&mut app, vec![]);
-    let at = drawn(&out, "Choose a Microphone").expect("the microphone menu") + Vec2::new(4.0, 6.0);
+    let at = drawn(&out, &app.picked_label()).expect("the microphone menu") + Vec2::new(4.0, 6.0);
     let press = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
@@ -716,6 +717,63 @@ fn a_chart_labels_no_time_before_the_start() {
     assert_eq!(chart_time_label(9.4, 0.2, &r), "0:09.4");
 }
 
+/// A move of the Watches folder that fails says why under its button too,
+/// not only in the status bar behind Settings, until another is pressed
+/// (#3908).
+#[test]
+fn a_failed_move_is_said_under_its_button() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, full) = (base.join("here"), base.join("full"));
+    drop(library::Library::create(&root).unwrap());
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("notes.txt"), "mine").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.open_settings(Tab::General);
+    let ctx = themed();
+    let text = |app: &mut TimegrapherApp| {
+        // A window tall enough for the whole page.
+        let input = egui::RawInput::default;
+        let _ = ctx.run(input(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(input(), |ctx| app.settings_window(ctx));
+        format!("{:?}", out.shapes)
+    };
+    app.move_library(root.clone(), full);
+    let t = Instant::now();
+    while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+        app.poll_library_move(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(library::Library::is_library(&root), "left where it was");
+    let failed = "Your watches couldn't be moved: ";
+    let drawn = text(&mut app);
+    assert!(drawn.contains(failed), "{drawn}");
+    // Pressed again, and refused for a take being read: no folder is asked.
+    app.watches_view.take_readings.set_now(Some(root.join("t")));
+    app.library_action(settings_window::LibraryAction::Move);
+    app.watches_view.take_readings.set_now(None);
+    assert!(!text(&mut app).contains(failed));
+    // Nor is it there when Settings is opened again.
+    app.library_move_failed = Some(failed.into());
+    app.open_settings(Tab::General);
+    assert!(!text(&mut app).contains(failed));
+    // A move that left something behind says so there too, and so does one
+    // that stopped.
+    for left in [Some("Some of it is still there."), None] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.library_moving = Some((root.clone(), rx));
+        if let Some(why) = left {
+            tx.send(Ok(Some(why.into()))).unwrap();
+        }
+        drop(tx);
+        app.poll_library_move(&ctx);
+        let why = left.unwrap_or("Moving your watches stopped without finishing.");
+        assert!(text(&mut app).contains(why), "{why}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Settings' Library section reads the library at the folder chosen,
 /// draws what it holds, moves it and keeps using it where it went,
 /// and the choice is kept between runs.
@@ -816,10 +874,11 @@ fn settings_moves_the_library_and_keeps_its_place() {
     again.apply_settings(app.settings());
     assert_eq!(again.library_root().as_deref(), Some(to.as_path()));
 
-    // A folder with no library yet reads as none, and is left alone.
+    // A folder chosen with no library yet has one made there at once: one
+    // without, later, is a drive that isn't there (#4261).
     app.use_library(Some(base.join("empty")));
-    assert!(matches!(app.library, Ok(None)));
-    assert!(!base.join("empty").exists());
+    assert!(matches!(app.library, Ok(Some(_))));
+    assert!(library::Library::is_library(&base.join("empty")));
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -959,6 +1018,7 @@ fn settings_forgets_a_kept_clock() {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB Mic".into(),
         id: None,
+        port: None,
         shown: "USB Mic".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1102,6 +1162,7 @@ fn invalid_clock_store_blocks_fresh_listening_and_keep_without_hardware() {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB".into(),
         id: None,
+        port: None,
         shown: "USB".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1147,6 +1208,7 @@ fn the_input_clock_is_offered_after_twenty_minutes() {
     let mut t = ClockTrack {
         device: "Test Mic".into(),
         id: None,
+        port: None,
         shown: "Test Mic".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1175,6 +1237,7 @@ fn the_input_clock_is_offered_after_twenty_minutes() {
     let kept = |ppm: f64| clockstore::DeviceClock {
         device: "Test Mic".into(),
         id: None,
+        port: None,
         ppm,
         ppm_sd: Some(0.1),
         span_s: 1200.0,
@@ -1513,6 +1576,130 @@ fn the_strips_readings_follow_the_clock_and_the_average() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// 100 s of a synthetic watch opened from its file, and the same just
+/// stopped, each with no run for the strip.
+fn opened_and_just_stopped(name: &str) -> [(TimegrapherApp, PathBuf); 2] {
+    let cfg = SynthConfig {
+        duration_s: 100.0,
+        rate_s_per_day: 20.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let base = |how: &str| {
+        let dir = std::env::temp_dir().join(format!("otg-{name}-{how}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let (dir, live) = (base("opened"), base("stopped"));
+    let file = dir.join("take.wav");
+    timegrapher_core::audio::write_wav(&file, &audio).unwrap();
+    let opened = super::tests::reopened(&file);
+    assert!(opened.stopped_take().is_none());
+    let stopped = super::whole_tests::stopped_listened(&live, &audio, |_| {});
+    let mut both = [(opened, dir), (stopped, live)];
+    for (app, _) in &mut both {
+        assert!(!app.running());
+        app.bench.results.trend.clear();
+    }
+    both
+}
+
+/// Dragged back a step, a stopped or opened take works out only the one
+/// reading come into view: the others stand, and are what working every
+/// one out again gives. All of the window's again at each step left the
+/// strip of a long take jerking behind the mouse (#4295).
+#[test]
+fn dragged_back_a_stopped_take_keeps_the_readings_still_in_view() {
+    for (mut app, dir) in opened_and_just_stopped("dragged") {
+        let average_s = app.bench.take.average_s;
+        let (first, step) = app.strip_trend(60.0, 85.0, average_s);
+        // Marked, so one worked out again shows.
+        for (p, _) in &mut app.bench.results.strip_points.as_mut().unwrap().1 {
+            p.amplitude_deg = Some(-1.0);
+        }
+        let (back, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        assert_eq!(back.len(), first.len());
+        assert_ne!(back[0].amplitude_deg, Some(-1.0));
+        assert!(back[1..].iter().all(|p| p.amplitude_deg == Some(-1.0)));
+        // Unmarked, they are what working every one out again gives.
+        app.bench.results.strip_points = None;
+        let _ = app.strip_trend(60.0, 85.0, average_s);
+        let (kept, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        app.bench.results.strip_points = None;
+        let (fresh, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        assert_eq!(kept, fresh);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Whatever the readings rest on, changed between two steps of a drag, on
+/// a take opened and one just stopped: the strip shows the new ones at
+/// once, and again once the take is read at it, never one kept from before
+/// (#4295).
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's clock fixture, not a take being opened"
+)]
+fn each_change_to_a_stopped_take_shows_on_the_strip_at_once() {
+    type Change = (&'static str, fn(&mut TimegrapherApp));
+    let changes: [Change; 8] = [
+        ("Average Over", |a| a.set_average(20.0)),
+        ("lift angle", |a| a.set_lift(45.0)),
+        ("mask", |a| a.set_masked(vec![(65.0, 72.0)])),
+        ("mask off", |a| a.set_masked(Vec::new())),
+        ("clock", |a| {
+            let clock = timegrapher_core::clock::ClockFit::fixed(50.0, 40.0);
+            a.put_take_clock(Some(clock), None);
+        }),
+        ("Length", |a| a.bench.panes_view.strip.span_s = 250.0),
+        ("calibre", |a| a.set_calibre("ETA 2892-A2".into())),
+        ("beat rate", |a| a.change_bph(Some(21_600))),
+    ];
+    for (mut app, dir) in opened_and_just_stopped("changed") {
+        app.bench.panes_view.strip.span_s = 25.0;
+        // The strip's readings a step of a drag further back, which are
+        // what working every one out again gives.
+        let mut end = 90.0;
+        let mut drag = |app: &mut TimegrapherApp, name: &str| {
+            app.bench.results.trend.clear();
+            end -= 1.0;
+            let from = end - app.bench.panes_view.strip.span_s;
+            let average_s = app.bench.take.average_s;
+            let kept = app.strip_trend(from, end, average_s);
+            app.bench.results.strip_points = None;
+            let fresh = app.strip_trend(from, end, average_s);
+            assert_eq!(format!("{kept:?}"), format!("{fresh:?}"), "{name}");
+            fresh
+        };
+        let mut was = drag(&mut app, "as read");
+        for (name, change) in changes {
+            // A stopped take's clock comes with its own read.
+            if name == "clock" && app.stopped_take().is_some() {
+                continue;
+            }
+            change(&mut app);
+            drag(&mut app, name);
+            let start = Instant::now();
+            loop {
+                app.poll();
+                app.poll_stop_read();
+                if app.bench.recording.batch.is_none() && app.stop_read_waits().is_none() {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(120), "{name}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let now = drag(&mut app, name);
+            let same = |p: &TrendPoint| was.0.iter().any(|w| w == p);
+            let moved = now.0.iter().any(|p| p.t > 64.0 && !same(p));
+            assert!(moved || now.1 != was.1, "{name} moves nothing here");
+            was = now;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// Listening for 100 s of a synthetic watch, with no run for the strip.
 fn listening_with_a_sparse_run(name: &str) -> (TimegrapherApp, std::path::PathBuf, impl Sized) {
     let mut app = synthetic(100.0, 20.0);
@@ -1833,6 +2020,7 @@ fn a_kept_clocks_decimals_follow_its_plus_minus() {
     let kept = clockstore::DeviceClock {
         device: "Test Mic".into(),
         id: None,
+        port: None,
         ppm: 0.84,
         ppm_sd: Some(0.06),
         span_s: 1200.0,
@@ -2026,4 +2214,263 @@ fn calibres_is_wide_from_a_1600_window() {
     };
     assert!(wide(1600.0));
     assert!(!wide(1599.0));
+}
+
+/// The app keeps its settings in its own file too, and opens on them with
+/// nothing in eframe's; where none could be read it says so (#4001).
+#[test]
+fn the_apps_own_settings_file_is_kept_and_opened() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-own-settings-{}", std::process::id()));
+    let file = dir.join("settings.json");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.settings_file = Some(file.clone());
+    app.bench.test.ten_positions = true;
+    eframe::App::save(&mut app, &mut Kept(None));
+    let kept = crate::settings_file::open(Some(&Kept(None)), Some(file.clone()), None);
+    let back = TimegrapherApp::opened(None, kept);
+    assert!(back.bench.test.ten_positions && back.settings_unread.is_none());
+    assert_eq!(back.settings_file, Some(file.clone()));
+    std::fs::write(&file, "").unwrap();
+    let kept = crate::settings_file::open(Some(&Kept(None)), Some(file), None);
+    let mut back = TimegrapherApp::opened(None, kept);
+    // Said before Set Up the Microphone asks, which waits for OK.
+    (back.setup_sheet, back.setup_tried) = (true, true);
+    let ctx = themed();
+    let mut drawn = |keys: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events: keys,
+            ..screen()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let out = ctx.run(input, |ctx| eframe::App::update(&mut back, ctx, &mut frame));
+        let texts: Vec<String> = painted_at(&out).into_iter().map(|(t, _)| t).collect();
+        texts.join("|")
+    };
+    drawn(Vec::new());
+    let said = drawn(Vec::new());
+    assert!(said.contains("Your settings couldn't be read"), "{said}");
+    assert!(said.contains("settings unread "), "{said}");
+    assert!(!said.contains("Set Up the Microphone"), "{said}");
+    drawn(vec![egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    drawn(Vec::new());
+    let after = drawn(Vec::new());
+    assert!(!after.contains("couldn't be read"), "{after}");
+    assert!(after.contains("Set Up the Microphone"), "{after}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While the settings can't be saved the status bar says so, and why once
+/// clicked; it goes with the first save that works (#4057).
+#[test]
+fn settings_that_cannot_be_saved_are_said_until_they_are() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-refused-settings-{}", std::process::id()));
+    let _ = std::fs::remove_file(&dir);
+    std::fs::write(&dir, "in its folder's place").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.settings_file = Some(dir.join("settings.json"));
+    let ctx = themed();
+    let bar = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.status_notices(ui));
+        });
+        painted_at(&out)
+    };
+    let chip = "Settings Not Saved…";
+    let shown = |drawn: &[(String, egui::Pos2)], s: &str| drawn.iter().any(|(t, _)| t.contains(s));
+    assert!(!shown(&bar(&mut app, Vec::new()), chip));
+    eframe::App::save(&mut app, &mut Kept(None));
+    let drawn = bar(&mut app, Vec::new());
+    let pos = drawn.iter().find(|(t, _)| t == chip).expect("said").1 + Vec2::splat(4.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bar(
+        &mut app,
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+    );
+    bar(&mut app, Vec::new());
+    let drawn = bar(&mut app, Vec::new());
+    assert!(
+        shown(&drawn, "may be missing at the next start"),
+        "{drawn:?}"
+    );
+    std::fs::remove_file(&dir).unwrap();
+    eframe::App::save(&mut app, &mut Kept(None));
+    assert!(!shown(&bar(&mut app, Vec::new()), chip), "saved since");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The app open twice: what each copy changed is there at the next start,
+/// whichever quits last (#4027).
+#[test]
+fn two_copies_of_the_app_keep_each_others_settings() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-two-copies-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("settings.json");
+    let opened = || {
+        let kept = crate::settings_file::open(Some(&Kept(None)), Some(file.clone()), None);
+        TimegrapherApp::opened(None, kept)
+    };
+    eframe::App::save(&mut opened(), &mut Kept(None));
+    let (mut one, mut two) = (opened(), opened());
+    one.add_station();
+    eframe::App::save(&mut one, &mut Kept(None));
+    two.no_beat_stop_min = 17;
+    for app in [&mut two, &mut one] {
+        eframe::App::save(app, &mut Kept(None));
+    }
+    let next = opened();
+    assert_eq!((next.stations.len(), next.no_beat_stop_min), (2, 17));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #4036: the Watches folder moved, a station added or removed, or
+/// Settings closed is saved with that frame, not with the first one drawn
+/// 30 s on; a frame that changes none of them saves nothing.
+#[test]
+fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
+    use bench_layout_tests::Kept;
+    /// Holds what it was given, and gives back only what is flushed.
+    struct Disk(Kept, Kept);
+    impl eframe::Storage for Disk {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.1.get_string(key)
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.set_string(key, value);
+        }
+        fn flush(&mut self) {
+            self.1 = Kept(self.0 .0.clone());
+        }
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut saved = |change: fn(&mut TimegrapherApp)| -> Option<Settings> {
+        change(&mut app);
+        let mut disk = Disk(Kept(None), Kept(None));
+        app.save_settings_that_cannot_wait(Some(&mut disk));
+        crate::settings::load(&disk)
+    };
+    assert!(saved(|_| {}).is_none(), "the first frame");
+    let moved = saved(|a| a.library_dir = Some("/moved/Watches".into())).unwrap();
+    assert_eq!(moved.library, Some("/moved/Watches".into()));
+    assert_eq!(saved(|a| a.add_station()).unwrap().stations.len(), 2);
+    // One station alone is kept without a list, as v1.2 reads it.
+    assert!(saved(|a| a.remove_station(1)).unwrap().stations.is_empty());
+    assert!(saved(|a| a.settings_tab = Some(a.settings_last)).is_none());
+    assert!(saved(|_| {}).is_none(), "Settings open");
+    assert!(saved(|a| a.settings_tab = None).is_some());
+    assert!(saved(|_| {}).is_none());
+    // Each frame of the window looks. (eframe gives a test's frame no
+    // storage, so what is saved is asked of the look itself, above.)
+    app.settings_were = None;
+    super::keep_tests::one_window_frame(&mut app);
+    assert!(app.settings_were.is_some());
+}
+
+/// A key goes to the window on top and to nothing behind it (#4230):
+/// Return in Settings, opened over Edit Watch, neither saves nor closes
+/// the form, and a menu's shortcut runs nothing behind a sheet.
+#[test]
+fn a_key_never_reaches_the_window_behind_the_one_on_top() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let ctx = themed();
+    let run = |app: &mut TimegrapherApp, key: Option<(egui::Key, egui::Modifiers)>| {
+        let input = egui::RawInput {
+            events: key
+                .map(|(key, modifiers)| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                })
+                .into_iter()
+                .collect(),
+            modifiers: key.map_or(egui::Modifiers::NONE, |k| k.1),
+            ..screen()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame))
+    };
+    let enter = Some((egui::Key::Enter, egui::Modifiers::NONE));
+    let watches = Some((egui::Key::Num2, egui::Modifiers::COMMAND));
+    // Nothing can be saved here: a Save asked for leaves its error.
+    app.watches_view.watch_form = Some(watches::Form {
+        watch: library::Watch::new("Reverso"),
+        new: true,
+        error: None,
+    });
+    let saved = |app: &TimegrapherApp| match &app.watches_view.watch_form {
+        Some(f) => f.error.is_some(),
+        None => true,
+    };
+    run(&mut app, None);
+    run(&mut app, None);
+    app.open_settings(app.settings_last);
+    for _ in 0..3 {
+        run(&mut app, None);
+    }
+    run(&mut app, enter);
+    run(&mut app, None);
+    assert!(app.settings_tab.is_some(), "Settings stays");
+    assert!(!saved(&app), "Return in Settings saved the form behind it");
+    app.settings_tab = None;
+    run(&mut app, None);
+    run(&mut app, None);
+    let view = app.watches_view.view;
+    assert!(view == View::Bench);
+    run(&mut app, watches);
+    assert!(app.watches_view.view == view, "the view behind changed");
+    let quit = Some((egui::Key::Q, egui::Modifiers::COMMAND));
+    let asked = run(&mut app, quit).viewport_output;
+    let closes = |v: &egui::ViewportOutput| v.commands.contains(&egui::ViewportCommand::Close);
+    assert!(asked.values().any(closes), "Quit works everywhere");
+    run(&mut app, enter);
+    assert!(saved(&app), "Return on the form itself is Save");
+    app.watches_view.watch_form = None;
+    run(&mut app, None);
+    run(&mut app, None);
+    run(&mut app, watches);
+    assert!(app.watches_view.view == View::Watches, "nothing on top");
+}
+
+/// A beat rate typed on the Calibre card and not entered is kept when a
+/// sheet opens over it, as when anywhere else is clicked (Felix 91 on
+/// #4251).
+#[test]
+fn a_beat_rate_typed_is_kept_when_a_sheet_opens_over_it() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let ctx = themed();
+    let run = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let _ = ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame));
+    };
+    run(&mut app, vec![]);
+    ctx.memory_mut(|m| m.request_focus(crate::fields::bph_field_id("bph")));
+    run(&mut app, vec![]);
+    run(&mut app, vec![]);
+    run(&mut app, vec![egui::Event::Text("21600".into())]);
+    assert_eq!(app.bench.take.bph, None, "not entered yet");
+    app.setup_sheet = true;
+    for _ in 0..3 {
+        run(&mut app, vec![]);
+    }
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    assert!(!ctx.wants_keyboard_input(), "typing goes on behind");
 }

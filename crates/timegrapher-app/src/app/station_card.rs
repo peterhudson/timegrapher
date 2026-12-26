@@ -301,12 +301,25 @@ impl TimegrapherApp {
         let caption = match &fault {
             _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
             Some(f) => theme::Caption::Short(theme::Alert::Warning, &face, f),
-            None => theme::Caption::Text(MIC_CAPTION),
+            None => match self.mic_doubt(i) {
+                Some(why) => theme::Caption::Alert(theme::Alert::Warning, why),
+                None => theme::Caption::Text(MIC_CAPTION),
+            },
         };
         g.row_under("Microphone", caption, MIC_HINT, |ui| match shown {
             true => self.input_menu(ui, ui.available_width(), true),
             false => self.station_menu(ui, ui.available_width(), true, i),
         });
+    }
+
+    /// Why the microphone station `i` listens on may be another's: its own
+    /// is unplugged, or was kept by a name its twin may have now (#4116).
+    fn mic_doubt(&self, i: usize) -> Option<&'static str> {
+        let away = (self.bench_of_station(i)).and_then(|b| b.recording.away());
+        match away.is_some() && self.station_mic(i).is_some() {
+            true => Some(MIC_STANDS_IN),
+            false => self.mic_unsure(i).then_some(MIC_UNSURE),
+        }
     }
 
     /// The input as the bench's ([`Self::with_station_input`]), `listening`
@@ -591,23 +604,32 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s microphone as its clock is kept: the input its bench
-    /// last listened to, as it was timed (the system default's own
-    /// endpoint, say); else its microphone by its id, and its name as the
-    /// system lists it.
+    /// listens to, as it is timed (the system default's own endpoint,
+    /// say), or last did, until another is picked (#4174); else its
+    /// microphone by its id, and its name as the system lists it. One kept
+    /// by its USB port goes by the card in it, as clocks do, also before
+    /// the inputs are listed (#4141).
     pub(super) fn station_input(&self, i: usize) -> Option<clockstore::InputId> {
-        let heard = self
-            .bench_of_station(i)
-            .and_then(|b| b.recording.clock_track.as_ref());
+        let mic = self.station_mic(i);
+        let heard = self.bench_of_station(i).and_then(|b| {
+            let rec = &b.recording;
+            let listening = rec.capture.as_ref().is_some_and(|c| !c.is_file);
+            let same = listening || rec.timed_as.as_deref() == mic;
+            (rec.clock_track.as_ref()).filter(|t| same || t.id.as_deref() == mic)
+        });
         if let Some(t) = heard {
             return Some(t.input());
         }
-        let id = self.station_mic(i)?;
+        let id = mic?;
+        let card = recording::inputs::card_id(id);
+        let id = card.as_deref().unwrap_or(id);
         let name = (self.bench.recording.devices.iter())
             .find(|d| d.id == id)
             .map(|d| d.name.clone())
             .unwrap_or_else(|| id.strip_prefix("alsa:").unwrap_or(id).to_string());
         Some(clockstore::InputId {
             id: Some(id.to_string()),
+            port: Some(self.switch_key(id)).filter(|port| capture::kept_by_port(port)),
             name,
         })
     }
@@ -620,10 +642,11 @@ impl TimegrapherApp {
         let Some(input) = self.station_input(i) else {
             return Ok(None);
         };
+        let twin = self.has_twin(&input);
         match &self.kept_clocks {
-            Ok(s) => match s.for_input(&input, self.has_twin(&input)) {
+            Ok(s) => match s.for_input(&input, twin) {
                 clockstore::Kept::One(c) => Ok(Some(c.clone())),
-                clockstore::Kept::Ambiguous => Err(clockstore::ambiguous_text(&input)),
+                clockstore::Kept::Ambiguous => Err(clockstore::unused_text(&input, twin)),
                 clockstore::Kept::None => Ok(None),
             },
             Err(e) => Err(format!("The kept corrections can't be read: {e}")),
@@ -658,14 +681,14 @@ pub(super) fn fault_face(f: &str) -> String {
     })
 }
 
-/// "Kept clocks of n other microphones ›", "‹" once open.
+/// "Kept clocks of n other microphones ›", "⏷" once open.
 fn other_clocks_words(n: usize, open: bool) -> String {
     let what = match n {
         1 => "Kept clock of 1 other microphone".to_string(),
         n => format!("Kept clocks of {n} other microphones"),
     };
     match open {
-        true => format!("{what} ⌄"),
+        true => format!("{what} ⏷"),
         false => format!("{what} ›"),
     }
 }
@@ -761,6 +784,9 @@ pub(super) const NOT_LISTENING: &str = "Not listening";
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
 pub(super) const MIC_CAPTION: &str = "The input the watch sits on.";
+const MIC_STANDS_IN: &str = "Its own microphone isn't connected. This one stands in.";
+const MIC_UNSURE: &str = "This may be the wrong microphone: the app can't tell which of two \
+                          this is. Pick the right one in the menu.";
 const MIC_HINT: &str = "The microphone this station's watch sits on. A microphone another \
                         station has is greyed out. Show Every Input, in the menu, lists every \
                         device the system offers.";

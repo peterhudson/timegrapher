@@ -1,5 +1,6 @@
 //! Source-aware position and session aggregates, sharing the legacy estimator.
 use super::*;
+use crate::take_context::EDGE_S;
 
 /// Position, rate, amplitude, unsigned beat error, its known source, and
 /// the figures' standard errors.
@@ -576,21 +577,16 @@ pub struct PositionsTable {
 /// together as one reading, as [`measure_masked`] reads a take: the time
 /// between them and the `masked` stretches (cleaned with [`masked_spans`])
 /// left out. A position is read once its duration reaches `min_s`; the
-/// indices are over the positions read.
+/// indices are over the positions read. Each row's ± is from its own of the
+/// `recordings` the take is joined from ([`in_own_recordings`]; none for a
+/// take that is one).
 pub fn positions_table(
-    log: &BeatLog,
-    clock: Option<&ClockFit>,
-    breaks: &[Break],
-    masked: &[(f64, f64)],
+    take: TakeRead<'_>,
+    recordings: &[Recording],
     stretches: &[(Position, f64, f64)],
     min_s: f64,
 ) -> PositionsTable {
-    let rows = position_rows(
-        &Position::ALL,
-        (log, clock, breaks, masked),
-        stretches,
-        min_s,
-    );
+    let rows = position_rows(&Position::ALL, take, recordings, stretches, min_s);
     PositionsTable {
         indices: indices_of(&rows),
         rows,
@@ -641,6 +637,66 @@ pub type TakeRead<'a> = (
     &'a [(f64, f64)],
 );
 
+/// One recording of a take read from several as one: what its session
+/// file's entries name ([`crate::take::recording_of`]), and where it lies,
+/// in take seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub file: std::path::PathBuf,
+    pub start_s: f64,
+    pub end_s: f64,
+}
+
+/// What a reading rests on in a take joined from several recordings
+/// ([`in_own_recordings`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Own {
+    /// The recordings it is in, by file.
+    pub files: Vec<std::path::PathBuf>,
+    /// The take's breaks, less the cut at the end of the settling its
+    /// recording starts with: no move comes before it there, and `session`
+    /// has none. One after another stop in the recording stays.
+    pub breaks: Vec<Break>,
+    /// The take's masks, with the other recordings left out too.
+    pub masked: Vec<(f64, f64)>,
+    /// The test's stops that are in its own.
+    pub read: Vec<(f64, f64)>,
+}
+
+/// What a reading of the stretches `spans` rests on in a take joined from
+/// `recordings` (none for a take that is one), of its `breaks`, its masks
+/// `masked` and its test's stops `read`. A reading's ± takes its noise from its
+/// own recording, as `session` reads it: another is another microphone,
+/// gain or day (#4139, Norm 263).
+pub fn in_own_recordings(
+    recordings: &[Recording],
+    spans: Spans<'_>,
+    breaks: &[Break],
+    masked: Spans<'_>,
+    read: Spans<'_>,
+) -> Own {
+    let meets = |r: &Recording, v: Spans<'_>| {
+        let (from, to) = (r.start_s + EDGE_S, r.end_s - EDGE_S);
+        v.iter().any(|&(a, b)| a < to && b > from)
+    };
+    let (own, others): (Vec<_>, Vec<_>) = recordings.iter().partition(|r| meets(r, spans));
+    let others: Vec<(f64, f64)> = others.iter().map(|r| (r.start_s, r.end_s)).collect();
+    let (mut breaks, mut read) = (breaks.to_vec(), read.to_vec());
+    if !recordings.is_empty() {
+        read.retain(|&s| own.iter().any(|r| meets(r, &[s])));
+        let from = spans.first().map_or(0.0, |s| s.0);
+        if read.iter().all(|s| s.1 > from + EDGE_S) {
+            breaks.retain(|b| b.gap_s > 0.0 || (b.audio_s - from).abs() > EDGE_S);
+        }
+    }
+    Own {
+        files: own.into_iter().map(|r| r.file.clone()).collect(),
+        breaks,
+        masked: super::with_holes(masked, &others),
+        read,
+    }
+}
+
 /// A row for each of `over`, in its order, read as [`positions_table`]
 /// reads each position: its settled `stretches` together, once their
 /// duration reaches `min_s`. The Dynamic Poise pane reads a take's eight
@@ -648,6 +704,7 @@ pub type TakeRead<'a> = (
 pub fn position_rows(
     over: &[Position],
     take: TakeRead<'_>,
+    recordings: &[Recording],
     stretches: &[(Position, f64, f64)],
     min_s: f64,
 ) -> Vec<PositionRow> {
@@ -658,7 +715,7 @@ pub fn position_rows(
                 .iter()
                 .filter(|s| s.0 == p)
                 .map(|&(_, a, b)| (a, b));
-            let (duration_s, measurement) = read_row(take, &read, spans, min_s);
+            let (duration_s, measurement) = read_row(take, recordings, &read, spans, min_s);
             PositionRow {
                 position: p,
                 duration_s,
@@ -702,6 +759,7 @@ pub fn holds_reading(held_s: f64, min_s: f64) -> bool {
 /// none that long, no reading, and the seconds of the longest.
 fn read_row(
     (log, clock, breaks, masked): TakeRead<'_>,
+    recordings: &[Recording],
     read: &[(f64, f64)],
     spans: impl Iterator<Item = (f64, f64)>,
     min_s: f64,
@@ -714,7 +772,12 @@ fn read_row(
     }
     spans.retain(|s| holds_reading(held(s), min_s));
     let duration_s = spans.iter().map(held).sum();
-    let measurement = measure_together(log, clock, breaks, masked, (&spans, read));
+    let own = in_own_recordings(recordings, &spans, breaks, masked, read);
+    let mut measurement =
+        measure_together(log, clock, &own.breaks, &own.masked, (&spans, &own.read));
+    if let Some(m) = &mut measurement {
+        m.recordings = own.files;
+    }
     (duration_s, measurement)
 }
 
@@ -849,7 +912,10 @@ pub fn comparison(
     let lifts = LiftGap::of(lifts);
     let rows = later
         .iter()
-        .filter_map(|f| {
+        .enumerate()
+        // One row a position, read twice or not (#4054).
+        .filter(|(i, f)| !later[..*i].iter().any(|g| g.0 == f.0))
+        .filter_map(|(_, f)| {
             let p = f.0;
             let a = first.positions.iter().find(|v| v.position == p)?;
             let b = last.positions.iter().find(|v| v.position == p)?;
@@ -889,6 +955,25 @@ mod tests {
             Some(source),
             FigureSes::NONE,
         )
+    }
+    /// A position read twice has one row, where it was first read, of its
+    /// readings' mean (#4054).
+    #[test]
+    fn a_position_read_twice_has_one_row() {
+        use BeatErrorSource::Unlock as U;
+        let at = |p: Position, amp: f64| {
+            let mut r = row(p, 0.2, U);
+            r.2 = Some(amp);
+            r
+        };
+        let (cd, du) = (Position::ALL[3], Position::ALL[0]);
+        let full = [at(cd, 280.0), at(du, 300.0), at(cd, 290.0)];
+        let later = [at(cd, 240.0), at(du, 260.0), at(cd, 250.0)];
+        let six: [&[Position]; 2] = [&Position::ALL; 2];
+        let c = comparison(&full, 24.0, &later, [Some(52.0); 2], six).unwrap();
+        let rows: Vec<_> = c.rows.iter().map(|(p, v)| (*p, v[3], v[4], v[5])).collect();
+        let want = |p, a, b| (p, Some(a), Some(b), Some(b - a));
+        assert_eq!(rows, [want(cd, 285.0, 245.0), want(du, 300.0, 260.0)]);
     }
     /// Two halves read at different lifts give no amplitude change and
     /// say both lifts; the same lift gives what it gave before lifts were
@@ -1462,6 +1547,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let mut m = measure(&log, None, 0.0, 60.0);
         m.rate_s_per_day = rate;

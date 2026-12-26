@@ -439,6 +439,13 @@ pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
     let guessed =
         cfg.bph.is_none() && !crate::stream::lock_heard_in(&heard, fs, read.summary.bph, cfg);
     let mut read = judge_lock(audio, cfg, &env, read);
+    let s = &read.summary;
+    if guessed && s.watch_heard && !crate::measure::heard_at_a_guess(s.jitter_us, s.bph) {
+        // Its verdict again, told that the rate is a guess (#3894).
+        let mut again = read_take(audio, cfg, Some(s.bph), &[]);
+        again.0.rate_guessed = true;
+        read = analyze_read(audio, cfg, &env, again, (s.bph, s.bph));
+    }
     if !guessed {
         // Another watch's part, looked for once the rate is settled: with
         // it in, the take's own watch may not be heard yet.
@@ -581,14 +588,16 @@ pub fn reads_better(again: &Summary, first: &Summary) -> bool {
 }
 
 /// A read's beats kept by its rate fit (at most as many as it holds), and
-/// the beats its span after any lead holds at its rate, counting the
-/// beats at both ends as the kept ones are counted.
+/// the beats its span holds at its rate, any lead of noise and other
+/// watch's parts left out, counting the beats at both ends as the kept ones
+/// are counted.
 fn kept_of(s: &Summary) -> Option<(f64, f64)> {
-    let lead = s.caveats.iter().find_map(|c| match c {
-        crate::measure::Caveat::LeadLeftOut { seconds } => Some(*seconds),
-        _ => None,
+    let left_out = s.caveats.iter().map(|c| match c {
+        crate::measure::Caveat::LeadLeftOut { seconds } => *seconds,
+        crate::measure::Caveat::OtherRateHeard { from_s, to_s, .. } => to_s - from_s,
+        _ => 0.0,
     });
-    let span = s.duration_s - lead.unwrap_or(0.0);
+    let span = s.duration_s - left_out.sum::<f64>();
     let held = crate::beats::expected_beats(span, s.bph) + 1.0;
     s.overall
         .filter(|_| span > 0.0)
@@ -604,14 +613,14 @@ fn analyze_read(
     (log, lead_s): (crate::stream::BeatLog, Option<f64>),
     (bph, guessed): (u32, u32),
 ) -> Analysis {
-    let fs = audio.sample_rate as f64;
     let from_s = lead_s.unwrap_or(0.0);
     let lock_rate = crate::timing::lock_rate(&log.beats, bph, &lock_cuts(&log.jumps, &log.beats));
     // Another watch's part, heard at another beat rate, is left out as a
     // mask is, and named (Norm on #3450).
     let others = crate::other_rate::spans(&log.other_rates);
     // Under 10 s the beats' averaged sound says whether a watch is heard.
-    let beat_sound = log.beat_sound(&log.beats, &cfg.amplitude);
+    let beat_sound = log.beat_sound((from_s, audio.duration()), &[], &[], &cfg.amplitude);
+    let at = (bph, log.rate_guessed);
     let beats = log.beats;
     let amplitude_windows = log.amplitude_windows;
     let fits = fit_take(
@@ -632,7 +641,7 @@ fn analyze_read(
     let se = |f: &dyn Fn(&AmplitudeWindow) -> Option<f64>| {
         crate::confidence::amplitude_windows_se(take.iter().copied(), &take, f)
     };
-    let heard = hear(audio, &beats, bph, &fits, (from_s, &others), beat_sound);
+    let heard = hear(audio, &beats, at, &fits, (from_s, &others), beat_sound);
     let watch_heard = heard.no_watch.is_none();
     let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
@@ -653,7 +662,8 @@ fn analyze_read(
     }
     let mut caveats = assessment.caveats;
     say_of_log(&mut caveats, log.lock_template_kept, &log.other_rates);
-    let shape = (watch_heard && !heard.awaiting).then(|| take_shape(env, fs, &beats, &fits, bph));
+    let shape = (watch_heard && !heard.awaiting)
+        .then(|| take_shape(env, audio.sample_rate, &beats, &fits, bph, cfg));
     let mut summary = Summary {
         bph_set: cfg.bph,
         bph_set_from: cfg.bph.and(cfg.bph_from),
@@ -763,12 +773,14 @@ impl Heard {
 /// The shape of a take's beats in `env` at `fs`, on its fitted beat period.
 fn take_shape(
     env: &[f32],
-    fs: f64,
+    sample_rate: u32,
     beats: &[Beat],
     fits: &Fits,
     bph: u32,
+    cfg: &AnalysisConfig,
 ) -> crate::shape::Measures {
-    let r = beats_shape(env, fs, beats, fits.overall.as_ref(), bph);
+    let (fs, escapement) = (f64::from(sample_rate), cfg.amplitude.escapement);
+    let r = beats_shape(env, fs, beats, fits.overall.as_ref(), bph, escapement);
     crate::shape::Measures::of(&r, &fits.clear)
 }
 
@@ -780,9 +792,14 @@ fn beats_shape(
     beats: &[Beat],
     overall: Option<&TimingFit>,
     bph: u32,
+    escapement: crate::escapement::Escapement,
 ) -> crate::shape::ShapeReport {
     let beat_s = crate::timing::beat_period_s(overall, bph);
-    crate::shape::analyze(env, fs, beats, beat_s, &Default::default())
+    let cfg = crate::shape::ShapeConfig {
+        escapement,
+        ..Default::default()
+    };
+    crate::shape::analyze(env, fs, beats, beat_s, &cfg)
 }
 
 /// The shape of the beats [`analyze`] read from `audio` with `cfg` (`a`):
@@ -803,7 +820,8 @@ pub fn shape_report(
     let env = envelope(&heard, fs, &cfg.envelope);
     let s = &a.summary;
     let beats: &[Beat] = if s.shape.is_some() { &a.beats } else { &[] };
-    beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph)
+    let escapement = cfg.amplitude.escapement;
+    beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph, escapement)
 }
 
 /// Whether a watch is heard in `beats` at `bph`, listened to from
@@ -812,7 +830,7 @@ pub fn shape_report(
 fn hear(
     audio: &Audio,
     beats: &[Beat],
-    bph: u32,
+    (bph, only_guessed): (u32, bool),
     fits: &Fits,
     (from_s, others): (f64, crate::session::Spans<'_>),
     beat_sound: Option<bool>,
@@ -820,14 +838,14 @@ fn hear(
     let fs = audio.sample_rate as f64;
     let to_s = audio.duration();
     let listened_s = to_s - from_s - crate::session::masked_within(others, from_s, to_s);
-    let jitter_us = crate::session::scatter_jitter_us(&fits.rate_windows);
+    let jitter_us = fits.jitter_us;
     let assessed = crate::measure::regularity_assessed(listened_s, fits.holds_window);
     // Its beats are the whole take's, every run counted.
     let (no_watch, awaiting) = crate::measure::verdict_heard(
         audio.duration(),
         crate::measure::no_watch_reason_of(
             jitter_us,
-            bph,
+            (bph, only_guessed),
             (assessed, beat_sound),
             (beats, f64::NEG_INFINITY),
         ),
@@ -840,7 +858,8 @@ fn hear(
         expected: crate::beats::expected_beats(listened_s, bph),
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
-        every_place: crate::measure::skipped_places::holds_every_place(beats, from_s),
+        every_place: no_watch != Some(NoWatchReason::SkipsPlaces)
+            && crate::measure::skipped_places::holds_every_place(beats, from_s),
     }
 }
 
@@ -916,7 +935,9 @@ fn assess_take(
         &fits.clear.iter().collect::<Vec<_>>(),
         &context,
     );
-    if let Some(seconds) = lead_s {
+    if let Some(t) = lead_s {
+        // Another watch's part before it is named by itself (#3702).
+        let seconds = t - crate::session::masked_within(others, 0.0, t);
         crate::measure::add(
             &mut assessment.caveats,
             crate::measure::Caveat::LeadLeftOut { seconds },
@@ -935,7 +956,7 @@ fn assess_take(
     // as a saved take's reading says it (#2625).
     let clear: Vec<&AmplitudeWindow> = fits.clear.iter().collect();
     let read = heard.no_watch.is_none() && !heard.awaiting;
-    crate::session::say_out_of_range_floored(
+    crate::session::say_no_amplitude_why_floored(
         &mut assessment.caveats,
         &clear,
         &fits.figures,
@@ -961,7 +982,10 @@ struct Fits {
     figures: crate::session::WindowFigures,
     /// Each beat's timing residual.
     residuals: Vec<f64>,
-    /// The rate windows from `from_s` on.
+    /// The timing scatter of every rate window from `from_s` on, which
+    /// says whether a watch is heard.
+    jitter_us: Option<f64>,
+    /// Those whose rate is a figure ([`crate::clean::counted`]).
     rate_windows: Vec<WindowFit>,
     /// Whether a whole rate window fits from `from_s` on, clear of the
     /// jumps ([`crate::session::holds_scatter_window`]), so regularity is
@@ -1011,7 +1035,8 @@ fn fit_take(
         fit: overall,
         turned,
         figures,
-    } = crate::session::stretch_fits(beats, Some(bph), &cuts, &clear.iter().collect::<Vec<_>>());
+    } = crate::session::stretch_fits(beats, Some(bph), &cuts, &clear.iter().collect::<Vec<_>>())
+        .on_enough(beats, &cuts, duration - from_s);
     let residuals =
         timing::residuals_pieces(beats, &cuts).unwrap_or_else(|| vec![f64::NAN; beats.len()]);
     let part = crate::session::window_part_s(amplitude_windows);
@@ -1043,7 +1068,8 @@ fn fit_take(
         turned,
         figures,
         residuals,
-        rate_windows,
+        jitter_us: crate::session::scatter_jitter_us(&rate_windows),
+        rate_windows: crate::clean::counted(rate_windows, beats),
         holds_window,
     }
 }
@@ -1079,9 +1105,20 @@ fn read_take(
     // The beats and the amplitude windows come from the chunked stream,
     // the one beat pipeline every reading of a recording rests on (session,
     // long, series and regress read files through it).
-    let mut log =
-        crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &stream_config(cfg, bph));
-    crate::other_rate::leave_out(&mut log, others.to_vec());
+    let stream = stream_config(cfg, bph);
+    let from = |from: usize, stream: &crate::stream::StreamConfig| {
+        let sound = &audio.samples[from.min(audio.samples.len())..];
+        crate::stream::analyze_samples(sound, audio.sample_rate, stream)
+    };
+    let mut log = from(0, &stream);
+    if !others.is_empty() {
+        let heard = (cfg.usb_whine).heard(&audio.samples, f64::from(audio.sample_rate));
+        let feed: crate::other_rate::Feed =
+            &|spans, take| crate::other_rate::feed_held(&heard, spans, take);
+        let others = others.to_vec();
+        crate::other_rate::read_own(&mut log, &stream, others, feed, &|at, s| Ok(from(at, s)))
+            .expect("sound held in memory reads without error");
+    }
     // A lead of noise before the watch is left out (#844).
     let lead_s = lead_of(&log, audio.duration());
     if let Some(t) = lead_s {
@@ -1213,6 +1250,66 @@ fn lead_of(log: &crate::stream::BeatLog, duration: f64) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
+
+    /// A whole take whose good beats span under 4 s is fitted on none of
+    /// them by `analyze`, as by `session`; from 4 s on it is (#2833).
+    #[test]
+    fn analyze_gives_no_rate_on_a_short_fit() {
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            ..Default::default()
+        };
+        let a = generate(&cfg, |_| 280.0, |_| 0.0);
+        let sc = crate::stream::StreamConfig::default();
+        let mut log = crate::stream::analyze_samples(&a.samples, a.sample_rate, &sc);
+        let all = log.beats.clone();
+        for (s, fitted) in [(3.5, false), (4.5, true)] {
+            log.beats.clone_from(&all);
+            for b in &mut log.beats {
+                if !(12.0..12.0 + s).contains(&b.time) {
+                    b.quality = 0.0;
+                }
+            }
+            let fits = fit_take(
+                &log.beats,
+                &[],
+                (&[], &[]),
+                log.bph,
+                0.0,
+                30.0,
+                &AnalysisConfig::default(),
+            );
+            assert_eq!(fits.overall.is_some(), fitted, "{s} s");
+        }
+    }
+
+    /// `analyze`'s 10 s rates are read across no count gap, as `session`'s
+    /// aren't: 3 ms lost with 1.2 s of beats is no 26 s/d. How the beats
+    /// scatter, which says whether a watch is heard, is read from every
+    /// window, so with a gap in each there is still a scatter (#3936,
+    /// Vernon 406).
+    #[test]
+    fn analyzes_rates_are_read_across_no_count_gap() {
+        let read = |lost: fn(i64) -> bool| {
+            let beats: Vec<Beat> = (0..480)
+                .filter(|&i| !lost(i))
+                .map(|i| Beat {
+                    index: i,
+                    time: 0.125 * i as f64 + if i < 240 { 0.0 } else { 0.003 },
+                    quality: 1.0,
+                })
+                .collect();
+            let cfg = AnalysisConfig::default();
+            let fits = fit_take(&beats, &[], (&[], &[]), 28_800, 0.0, 60.0, &cfg);
+            (fits.rates(), fits.jitter_us)
+        };
+        let (rates, _) = read(|i| (240..250).contains(&i));
+        assert!(rates.len() >= 6, "{rates:?}");
+        assert!(rates.iter().all(|r| r.abs() < 0.01), "{rates:?}");
+        let (rates, scatter) = read(|i| i % 40 < 10);
+        assert!(rates.is_empty(), "{rates:?}");
+        assert!(scatter.is_some(), "the scatter's windows are gone");
+    }
 
     /// `analyze`'s periods are named at the resolution the timing's own
     /// span gives (#2394): on 10 min at 21,600 bph (escape wheel 5 s with

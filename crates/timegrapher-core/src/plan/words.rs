@@ -125,6 +125,15 @@ pub fn nothing_heard_stopped() -> String {
     format!("{PLAN_STOPPED}\n{}", crate::test_marks::NOTHING_HEARD)
 }
 
+/// The plan stopping as step `i` (from 0) ended and its take couldn't be
+/// saved (#3960).
+pub fn take_not_saved_stopped(i: usize) -> String {
+    format!(
+        "{PLAN_STOPPED}\nStep {}'s take couldn't be saved. It is still on the Bench.",
+        i + 1
+    )
+}
+
 /// The pane's title, and the status bar's first words.
 pub const TEST_PLAN: &str = "Test Plan";
 
@@ -389,10 +398,17 @@ pub fn status_bar(run: &Run, watch: &str, i: usize) -> String {
     )
 }
 
+/// What the plan says while it waits to start step `i` (from 0) and `what`,
+/// the stand it turns the watch with (Hugh 216 on #3863) or its microphone
+/// (#4245), isn't connected, for the pane and the status bar.
+pub fn not_connected(what: &str, i: usize) -> String {
+    format!("{what} isn't connected. Step {} needs it.", i + 1)
+}
+
 /// A step row's state, at its right: "Done 10:41 · 1:12:30", "12:05 of
 /// 2:00:00", "3:12:05 so far", "Stopped 10:41 · 41:00", "Due 09:12 Fri,
-/// 24 h after winding", "Due 24 h after winding", "After step 3", "Never starts: after a Run
-/// Down", "Not run".
+/// 24 h after winding", "Due 24 h after winding", "After step 3", "After All Clear",
+/// "Never starts: after a Run Down", "Not run".
 pub fn row_state(state: RowState) -> String {
     row_state_in(state, &Local)
 }
@@ -410,14 +426,15 @@ where
             clock(ended_unix, "%H:%M", tz),
             length_text(length_s)
         ),
+        // Past its length, which leaves out the stand's turns, it is only
+        // how long so far: never "2:48 of 2:30" (#3871).
         RowState::Now {
             elapsed_s,
             length_s: Some(l),
-        } => format!("{} of {}", length_text(elapsed_s), length_text(l)),
-        RowState::Now {
-            elapsed_s,
-            length_s: None,
-        } => format!("{} so far", length_text(elapsed_s)),
+        } if elapsed_s.round() <= l.round() => {
+            format!("{} of {}", length_text(elapsed_s), length_text(l))
+        }
+        RowState::Now { elapsed_s, .. } => format!("{} so far", length_text(elapsed_s)),
         RowState::Stopped {
             stopped_unix,
             length_s,
@@ -436,6 +453,7 @@ where
             format!("After step {step}, {hours} h or more after winding")
         }
         RowState::After(n) => format!("After step {n}"),
+        RowState::AfterAllClear => "After All Clear".into(),
         RowState::NeverStarts => NEVER_STARTS.into(),
         RowState::Skipped { .. } => format!(
             "Skipped: the verticals had fallen under {}°",
@@ -507,14 +525,18 @@ where
     lines.join("\n")
 }
 
-/// The visits step `i` of `run` left out, one line each under its row
-/// ([`crate::power_reserve::cycle::left_out_text`]), in `names` (Hugh 211
-/// on #3415).
+/// The visits step `i` of `run`, a Cycle, left out, one line each under
+/// its row ([`crate::power_reserve::cycle::left_out_text`]), in `names`
+/// (Hugh 211 on #3415); for a test, the positions its stand turned back to
+/// ([`crate::power_reserve::cycle::turned_back_text`], #3855).
 pub fn left_out_lines(run: &Run, i: usize, names: PositionNames) -> Vec<String> {
+    use crate::power_reserve::cycle::{left_out_text, turned_back_text};
     let kept = run.steps.get(i).map_or(&[][..], |s| &s.left_out);
-    (kept.iter())
-        .map(|(p, why)| crate::power_reserve::cycle::left_out_text(p, *why, names))
-        .collect()
+    let text = match run.plan.steps.get(i) {
+        Some(Step::Cycle { .. }) => left_out_text,
+        _ => turned_back_text,
+    };
+    (kept.iter()).map(|(p, why)| text(p, *why, names)).collect()
 }
 
 /// Why a Cycle the watch stopped hadn't ended: "before the verticals
@@ -621,8 +643,8 @@ pub fn waiting(
 }
 
 /// Where a Cycle stands against Steady, in words: "not Steady yet, 12 of
-/// 60 min", "not Steady yet: restarted after a pause at 31.4 h", "not
-/// steady yet, amplitude −14°/h, rate +0.6 s/d per hour".
+/// 60 min", "not Steady yet, 64 min read, more rounds needed", "not Steady
+/// yet: restarted after a pause at 31.4 h", "not steady yet, amplitude −14°/h, rate +0.6 s/d per hour".
 fn steady_words(s: Steadiness, run: &Run) -> String {
     match s {
         Steadiness::Short {
@@ -631,6 +653,12 @@ fn steady_words(s: Steadiness, run: &Run) -> String {
         } => format!(
             "not Steady yet: restarted after a pause at {:.1} h",
             run.wind_h_at(at)
+        ),
+        // Two halves of whole rounds, each 30 min or more, can take longer
+        // than the 60 (#3871).
+        Steadiness::Short { read_s, .. } if read_s >= 2.0 * super::STEADY_HALF_S => format!(
+            "not Steady yet, {:.0} min read, more rounds needed",
+            (read_s / 60.0).floor()
         ),
         Steadiness::Short { read_s, .. } => format!(
             "not Steady yet, {:.0} of {:.0} min",

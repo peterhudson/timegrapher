@@ -39,7 +39,8 @@ Ask, in one message:
 Look the calibre up in the program's calibre table: `timegrapher
 calibres NAME --json` (a name not in the table is an error that points
 to `timegrapher calibres --search NAME`, which matches by number, maker
-or other name), then in
+or other name; for a name several calibres share, the error lists them:
+ask which it is), then in
 [reading-the-numbers.md](reading-the-numbers.md#lift-angle). Take the lift
 angle from the table, never from memory. Note bph and lift. If the calibre is not known, say so: you'll use 52° and let the
 beat rate be found, and the amplitude is then only as good as that

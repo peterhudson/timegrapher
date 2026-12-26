@@ -45,8 +45,8 @@ There are two figures, timed from two sounds.
 drop's, with the chip **Beat Error From the Drop**. The drop's is also
 shown instead of the unlock's:
 
-- **When the two sides disagree:** no window gives an unlock beat
-  error, and most that found both sides were left out because the
+- **When the two sides disagree:** fewer than a tenth of the windows
+  give an unlock beat error, and most that found both sides were left out because the
   sides disagree. The hover says so: "Tick's and Tock's unlock-to-drop
   times disagree, so one side's unlock was read on the wrong sound".
 - **When the unlock's windows disagree in sign more than their spread
@@ -104,8 +104,8 @@ hour table (chapter 21), never in place of the ms.
   unlock, and the app is checked against tg in its regression tests, so
   the two can be compared.
 - **The drop's figure in the hover:** the drop is louder, so its timing is
-  steadier. When the two figures differ, the two sides' unlock-to-drop
-  times differ.
+  steadier. When the two figures differ, the two sides' sounds differ: in
+  their unlock-to-drop times, or in where a loud impulse falls.
 - **Signed, but shown as a size:** which side is "Tick" is the app's label,
   so the sign alone says nothing about the watch. A change of sign within
   a take means the two sides' timing turned over, or that Tick and Tock

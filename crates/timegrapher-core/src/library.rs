@@ -42,6 +42,7 @@
 //! The command line's changes take the same lock, but for adding a
 //! take ([`Library::open_to_add`]), which needs none.
 
+use crate::position_names::PositionNames;
 use crate::session::{Manifest, Position};
 use crate::stand::note::{self, StandNote};
 use crate::take;
@@ -72,9 +73,11 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// 10: a take a stand turned lists every position it measured, and gained
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
-/// are facts, `session.json`'s too (#3191). 14: USB lines past 100 ppm
-/// correct a take whose clock log agrees with them (#3920).
-const CACHE_FORMAT: u32 = 14;
+/// are facts, `session.json`'s too (#3191). 13: a take gained
+/// `complication_test` (#3652). 14: a take's last part is as long as its
+/// own sound (#4227). 15: USB lines past 100 ppm correct a take
+/// whose clock log agrees with them (#3920).
+const CACHE_FORMAT: u32 = 15;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -116,6 +119,15 @@ pub fn default_location() -> Option<PathBuf> {
     };
     home.filter(|h| !h.is_empty())
         .map(|h| PathBuf::from(h).join(DEFAULT_NAME))
+}
+
+/// Why the library at `root` can't be used, where that folder holds none:
+/// most likely its drive is gone (#4261).
+pub fn not_there(root: &Path) -> String {
+    format!(
+        "there is no Watches folder at {}. Is its drive connected?",
+        root.display()
+    )
 }
 
 /// `path` as the library at `root` names it, when it is in it by another
@@ -250,6 +262,29 @@ impl Watch {
     pub fn hold_calibre(&mut self, given: FromCalibre) {
         self.lift = given.lift.or(self.lift);
         self.bph = given.bph.or(self.bph);
+    }
+
+    /// Follow the user's calibre `was`, renamed `now` or, with none,
+    /// deleted, where it is the watch's: renamed, it stays its calibre;
+    /// deleted, the watch has none, and keeps as its own the lift angle and
+    /// beat rate it last gave (#3556). Whether it was the watch's.
+    pub fn follow_calibre(
+        &mut self,
+        was: &crate::calibre_store::CustomCalibre,
+        now: Option<&str>,
+    ) -> bool {
+        if !(self.calibre.as_deref()).is_some_and(|c| was.is_called(c)) {
+            return false;
+        }
+        if now.is_none() {
+            let gave = crate::calibre_store::Entry::Custom(was);
+            self.hold_calibre(FromCalibre {
+                lift: gave.lift_angle_deg(),
+                bph: gave.bph(),
+            });
+        }
+        self.calibre = now.map(str::to_string);
+        true
     }
 
     /// The beat rate the watch is read at, when inside
@@ -411,22 +446,31 @@ impl Watch {
     }
 }
 
+/// Whether two names are one watch's: case and spaces at either end aside.
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// 16 hex digits of the hash of `bytes`.
+fn hex_id(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// 16 hex digits from the time, the process and a counter, hashed.
 pub(crate) fn new_id() -> String {
-    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let mut h = Sha256::new();
-    h.update(now.as_nanos().to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    h.update(COUNT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let mut of = now.as_nanos().to_le_bytes().to_vec();
+    of.extend(std::process::id().to_le_bytes());
+    of.extend(COUNT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    hex_id(&of)
 }
 
 /// Write `bytes` to a file beside `p`, then move it over `p`, so a reader
@@ -490,7 +534,7 @@ pub(crate) struct SwapSteps {
 }
 
 const SWAP_ON_DISK: SwapSteps = SwapSteps {
-    rename: |from, to| fs::rename(from, to),
+    rename: crate::recorder::rename_settled,
     remove_all: |p| fs::remove_dir_all(p),
 };
 
@@ -593,6 +637,28 @@ pub fn unused_dir(parent: &Path, base: &str) -> PathBuf {
 /// where it is missing. Returns the folder made, empty.
 pub fn make_unused_dir(parent: &Path, base: &str) -> std::io::Result<PathBuf> {
     make_free_dir(parent, base, " ")
+}
+
+/// Make the folder `dir`, unless it is there, inside one that is: never
+/// the folders above it, but [`UNSORTED`] in a library. A Watches folder
+/// moved or deleted while the app runs isn't made again as one that can't
+/// be read (#3989).
+pub(crate) fn make_dir_in_place(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let up = dir.parent().unwrap_or(dir);
+    let library = up.parent().filter(|_| up.ends_with(UNSORTED));
+    if library.is_some_and(|l| l.join(LIBRARY_FILE).is_file()) {
+        return fs::create_dir_all(dir);
+    }
+    fs::create_dir(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => std::io::Error::new(
+            e.kind(),
+            format!("the folder {} isn't there any more", up.display()),
+        ),
+        _ => e,
+    })
 }
 
 /// [`make_unused_dir`] with `sep` before the number (the recorder's own
@@ -732,9 +798,20 @@ pub struct Take {
     /// list tags such a take and its hover words them. None for any other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stand_notes: Vec<StandNote>,
+    /// The Complication Test its session file lists stretches of, whole or
+    /// stopped early ([`crate::complication::saved`]). None for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complication_test: Option<crate::complication::Saved>,
 }
 
 impl Take {
+    /// The guided test that made it, its folder `dir`: by the file that
+    /// marks it ([`take_test`]), or by its session file.
+    pub fn test(&self, dir: &Path) -> Option<TakeTest> {
+        let complication = self.complication_test.map(|_| TakeTest::Complication);
+        take_test(dir).or(complication)
+    }
+
     /// Whether it is a Power Reserve Test's, its run read or not: it has no
     /// one reading of its own.
     pub fn is_power_reserve(&self) -> bool {
@@ -742,8 +819,8 @@ impl Take {
     }
 
     /// What the take measured and is, as the facts the app and
-    /// `timegrapher watches` list for it: its kind when it is a Positions
-    /// Test's or a Dynamic Poise Test's (`test`, from [`take_test`]), a Power
+    /// `timegrapher watches` list for it: its kind when it is a guided
+    /// test's (`test`, from [`Take::test`]), a Power
     /// Reserve run, its positions, its length, the readings it ended on
     /// (beat error as its size; none for a test, whose last window doesn't
     /// stand for the test: its figures are in its table, or hour by hour)
@@ -753,15 +830,25 @@ impl Take {
             .at_end
             .as_ref()
             .map(|a| (a.rate(), a.amplitude_deg, a.beat_error_ms));
-        self.facts_with(test, figures)
+        self.facts_with(test, figures, PositionNames::Crown)
     }
 
     /// [`Take::facts`] with the figures of the take's own reading
     /// ([`reading`]) in place of the ones the app showed when it saved
     /// it: none when it has no reading, nor for a test, as there.
     pub fn facts_read(&self, test: Option<TakeTest>, reading: Option<&Reading>) -> Vec<String> {
+        self.facts_read_in(test, reading, PositionNames::Crown)
+    }
+
+    /// [`Take::facts_read`], its positions named in `names`.
+    pub fn facts_read_in(
+        &self,
+        test: Option<TakeTest>,
+        reading: Option<&Reading>,
+        names: PositionNames,
+    ) -> Vec<String> {
         let figures = reading.map(|r| (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms));
-        self.facts_with(test, figures)
+        self.facts_with(test, figures, names)
     }
 
     /// The facts with `figures`: rate, amplitude and signed beat error.
@@ -769,6 +856,7 @@ impl Take {
         &self,
         test: Option<TakeTest>,
         figures: Option<(Option<f64>, Option<f64>, Option<f64>)>,
+        names: PositionNames,
     ) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(k) = test {
@@ -793,19 +881,19 @@ impl Take {
             parts.push("Power Reserve".into());
             parts.push("Its results can't be read".into());
         }
-        let names: Vec<String> = self
+        let positions: Vec<String> = self
             .positions
             .iter()
             .map(|p| match Position::parse(p) {
                 // The stops as the Dynamic Poise pane names them: the hour
                 // at the top (#2002).
                 Some(x) if test == Some(TakeTest::Poise) => x.code().to_string(),
-                Some(x) => x.name().to_string(),
+                Some(x) => x.words_in(names),
                 None => p.clone(),
             })
             .collect();
-        if !names.is_empty() {
-            parts.push(names.join(", "));
+        if !positions.is_empty() {
+            parts.push(positions.join(", "));
         }
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
             parts.push(crate::take_length::length_text(d));
@@ -895,14 +983,15 @@ pub fn positions_test_list(take_dir: &Path) -> Result<Option<Vec<Position>>, Str
         .then(|| crate::stop::table::kept_list(&stops, &read)))
 }
 
-/// The guided test a take was made by, known by the file it keeps beside
-/// its sound ([`take_test`]): its row and its facts name the test, never
+/// The guided test a take was made by ([`Take::test`]): its row and its facts name the test, never
 /// one window of it as if it stood for the test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TakeTest {
     Positions,
     /// The eight upright stops (#2002).
     Poise,
+    /// A complication off, on, then off again, in one position.
+    Complication,
 }
 
 impl TakeTest {
@@ -910,11 +999,12 @@ impl TakeTest {
         match self {
             TakeTest::Positions => "Positions Test",
             TakeTest::Poise => "Dynamic Poise Test",
+            TakeTest::Complication => "Complication Test",
         }
     }
 }
 
-/// The guided test the take in the folder `take_dir` was made by, if any:
+/// The guided test marked by a file in the take's folder `take_dir`, if any:
 /// a Positions Test's ([`is_positions_test`]) or a Dynamic Poise Test's
 /// ([`is_poise_test`]).
 pub fn take_test(take_dir: &Path) -> Option<TakeTest> {
@@ -962,6 +1052,31 @@ pub fn size_text(n: u64) -> String {
     }
 }
 
+impl Take {
+    /// When it started, for its order and the watch's last take (#4266):
+    /// its `started_utc`, else its `named_start`, which has no zone, read
+    /// in this computer's. None when neither says.
+    pub fn start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.start_in(&chrono::Local)
+    }
+
+    /// [`Take::start`] in the time zone `tz`.
+    fn start_in<Tz: chrono::TimeZone>(&self, tz: &Tz) -> Option<chrono::DateTime<chrono::Utc>> {
+        if let Some(s) = &self.started_utc {
+            return Some(chrono::DateTime::parse_from_rfc3339(s).ok()?.to_utc());
+        }
+        let named =
+            chrono::NaiveDateTime::parse_from_str(self.named_start.as_ref()?, "%Y-%m-%dT%H:%M")
+                .ok()?;
+        // A minute the clocks here skip going forward is read as the hour
+        // after: it was a real one where the take was made.
+        [0, 1].into_iter().find_map(|h| {
+            let t = (named + chrono::Duration::hours(h)).and_local_timezone(tz.clone());
+            Some(t.earliest()?.to_utc())
+        })
+    }
+}
+
 /// One watch and its takes, newest first.
 #[derive(Debug, Clone)]
 pub struct WatchEntry {
@@ -984,6 +1099,23 @@ impl WatchEntry {
     pub fn take_dir(&self, take: &Take) -> PathBuf {
         self.dir.join(TAKES).join(&take.name)
     }
+
+    /// When its newest take started ([`Take::start`]).
+    pub fn last_start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.takes.iter().filter_map(Take::start).max()
+    }
+}
+
+/// A folder that looks like a watch or a take but couldn't be read: listed,
+/// never changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub dir: PathBuf,
+    /// Its name, a take's after its watch's: "Pepsi, 2026-10-21 10.00 Dial
+    /// Down".
+    pub name: String,
+    /// The file and what is wrong with it.
+    pub why: String,
 }
 
 /// The library as the last scan found it.
@@ -995,9 +1127,7 @@ pub struct Library {
     /// The takes in `Unsorted/`, newest first, as a watch called Unsorted
     /// with an empty id (no watch has one) and no photos.
     pub unsorted: WatchEntry,
-    /// Folders that look like a watch or a take but couldn't be read, and
-    /// why: listed, never changed.
-    pub unreadable: Vec<String>,
+    pub unreadable: Vec<Unread>,
     /// Why this copy of the app can only read the library (another copy
     /// has it open, or its folder can't be written), else `None`.
     pub read_only: Option<String>,
@@ -1081,6 +1211,10 @@ struct Cache {
     /// ([`Clocks::Later`]): each is read again at the next scan.
     #[serde(default)]
     clocks_unread: std::collections::BTreeSet<String>,
+    /// By each watch's folder, the id in its file and the one it is known
+    /// by, another for a copy ([`Library::part_copies`]).
+    #[serde(default)]
+    ids: BTreeMap<String, (String, String)>,
 }
 
 impl Library {
@@ -1218,8 +1352,13 @@ impl Library {
         true
     }
 
-    /// `Err` saying why, where this copy of the app can only read.
+    /// `Err` saying why, where this copy of the app can only read, or the
+    /// library isn't there any more: nothing is written into the place of
+    /// a drive gone since (#4261).
     fn writable(&self) -> Result<(), String> {
+        if !Library::is_library(&self.root) {
+            return Err(not_there(&self.root));
+        }
         self.read_only.clone().map_or(Ok(()), Err)
     }
 
@@ -1272,8 +1411,9 @@ impl Library {
             }
             let watch = match Watch::read(&dir) {
                 Ok(w) => w,
-                Err(e) => {
-                    self.unreadable.push(e);
+                Err(why) => {
+                    let name = file_name(&dir);
+                    self.unreadable.push(Unread { dir, name, why });
                     continue;
                 }
             };
@@ -1295,6 +1435,7 @@ impl Library {
                 plan_runs,
             });
         }
+        self.part_copies(&old, &mut cache);
         self.unsorted = unsorted_entry(&self.root);
         if self.unsorted_dir().is_ok() {
             let dir = self.unsorted.dir.clone();
@@ -1305,6 +1446,46 @@ impl Library {
         // A cache that can't be written is only slower next time.
         if let (None, Ok(b)) = (&self.read_only, serde_json::to_vec(&cache)) {
             let _ = write_atomic(&cache_path, &b);
+        }
+    }
+
+    /// Give each watch an id of its own where folders share one, as a
+    /// folder copied by hand does with the one it was copied from (#4260),
+    /// so a change by id goes to the watch it was made on. A folder keeps
+    /// the id it had at the last scan, also while its file can't be read
+    /// and once the other is gone. Of folders not seen before, the one
+    /// named as [`Library::add`] names it has the id in the file, else the
+    /// one of the shortest name: a copy's adds to it. Another's is made
+    /// from its folder's name, and only [`Library::update`] writes it into
+    /// its file.
+    fn part_copies(&mut self, old: &Cache, cache: &mut Cache) {
+        use std::collections::BTreeSet;
+        let in_files: BTreeSet<String> = self.watches.iter().map(|w| w.watch.id.clone()).collect();
+        let listed: BTreeSet<String> = self.watches.iter().map(|w| file_name(&w.dir)).collect();
+        cache.ids = (old.ids.iter())
+            .filter(|(f, _)| !listed.contains(*f) && self.root.join(f).is_dir())
+            .map(|(f, ids)| (f.clone(), ids.clone()))
+            .collect();
+        let mut taken: BTreeSet<String> = cache.ids.values().map(|(_, id)| id.clone()).collect();
+        let had = |w: &WatchEntry| {
+            let (file, id) = old.ids.get(&file_name(&w.dir))?;
+            (*file == w.watch.id).then(|| id.clone())
+        };
+        let mut watches: Vec<&mut WatchEntry> = self.watches.iter_mut().collect();
+        watches.sort_by_cached_key(|w| {
+            let folder = file_name(&w.dir);
+            let renamed = folder != folder_name(&w.watch.name);
+            (had(w).is_none(), renamed, folder.len(), folder)
+        });
+        for w in watches {
+            let (folder, in_file) = (file_name(&w.dir), w.watch.id.clone());
+            let mut id = had(w).unwrap_or_else(|| in_file.clone());
+            while taken.contains(&id) || (id != in_file && in_files.contains(&id)) {
+                id = hex_id(format!("{id}/{folder}").as_bytes());
+            }
+            taken.insert(id.clone());
+            w.watch.id.clone_from(&id);
+            cache.ids.insert(folder, (in_file, id));
         }
     }
 
@@ -1335,8 +1516,9 @@ impl Library {
                         }
                         take
                     }
-                    Err(e) => {
-                        self.unreadable.push(e);
+                    Err(why) => {
+                        let name = format!("{folder}, {}", file_name(&t));
+                        self.unreadable.push(Unread { dir: t, name, why });
                         continue;
                     }
                 },
@@ -1345,7 +1527,7 @@ impl Library {
             takes.push(take);
         }
         // Newest first: by when each started, then by name.
-        takes.sort_by(|a, b| (&b.started_utc, &b.name).cmp(&(&a.started_utc, &a.name)));
+        takes.sort_by_cached_key(|t| std::cmp::Reverse((t.start(), t.name.clone())));
         takes
     }
 
@@ -1394,10 +1576,51 @@ impl Library {
 
     /// The watch named `name`, ignoring case and spaces at either end.
     pub fn find(&self, name: &str) -> Option<&WatchEntry> {
-        let key = name.trim().to_lowercase();
-        self.watches
-            .iter()
-            .find(|w| w.watch.name.trim().to_lowercase() == key)
+        self.watches.iter().find(|w| same_name(&w.watch.name, name))
+    }
+
+    /// [`Library::find`], or why there is none to give: a watch that can't
+    /// be read is not said to be missing. Such a watch is known only by its
+    /// folder, which keeps the first name it had, so a name that matches no
+    /// folder may still be one of theirs. Nor is one of two watches of the
+    /// name, a folder and its copy, picked for the caller (#4260).
+    pub fn named(&self, name: &str) -> Result<&WatchEntry, String> {
+        let found = self.find(name);
+        let other = found.and_then(|w| {
+            let mut rest = self.watches.iter().filter(|o| o.dir != w.dir);
+            Some((w, rest.find(|o| same_name(&o.watch.name, name))?))
+        });
+        if let Some((a, b)) = other {
+            return Err(format!(
+                "there is more than one watch called \"{}\", in the folders \"{}\" and \"{}\": \
+                 give one another name in the app first",
+                name.trim(),
+                file_name(&a.dir),
+                file_name(&b.dir)
+            ));
+        }
+        found.ok_or_else(|| {
+            let unread: Vec<_> = (self.unreadable.iter())
+                .filter(|u| u.dir.parent() == Some(&*self.root))
+                .collect();
+            let name = name.trim();
+            let folder = folder_name(name).to_lowercase();
+            if let Some(u) = unread.iter().find(|u| u.name.to_lowercase() == folder) {
+                return format!("\"{name}\" is there but can't be read: {}", u.why);
+            }
+            let none = format!(
+                "there is no watch called \"{name}\" in {}",
+                self.root.display()
+            );
+            if unread.is_empty() {
+                return none;
+            }
+            let folders: Vec<_> = unread.iter().map(|u| &*u.name).collect();
+            format!(
+                "{none}, unless it is one that can't be read: {}",
+                folders.join(", ")
+            )
+        })
     }
 
     /// Add `watch`: its folder, named from its name, with its details,
@@ -1431,26 +1654,28 @@ impl Library {
             return Err("A watch needs a name".into());
         }
         unsorted_name(name)?;
-        if self.find(name).is_some_and(|w| w.watch.id != watch.id) {
-            return Err(format!("There is already a watch called \"{name}\""));
-        }
-        let dir = self
+        let now = self
             .watches
             .iter()
             .find(|w| w.watch.id == watch.id)
-            .map(|w| w.dir.clone())
             .ok_or_else(|| format!("\"{name}\" is no longer in your watches"))?;
+        // A folder's copy has its name until it is given another, and its
+        // other details can be changed meanwhile (#4260).
+        if !same_name(&now.watch.name, name) && self.find(name).is_some() {
+            return Err(format!("There is already a watch called \"{name}\""));
+        }
+        let dir = now.dir.clone();
         watch.write(&dir)?;
         self.scan();
         Ok(())
     }
 
     /// Follow the user's calibre `was`, renamed `now` or, with none,
-    /// deleted, in the file of every watch of it (#3556). Renamed, it stays
-    /// their calibre. Deleted, they have no calibre, and keep as their own
-    /// the lift angle and beat rate it last gave. Each file is read again
-    /// first, so nothing else in it changes. Gives each watch that couldn't
-    /// be written, by name, and why; the others are still done.
+    /// deleted, in the file of every watch of it
+    /// ([`Watch::follow_calibre`]). Each file is read again
+    /// first, so nothing else in it changes. Its takes keep its escapement
+    /// by [`Self::keep_escapements`], called with it. Gives each watch that
+    /// couldn't be written, by name, and why; the others are still done.
     pub fn follow_calibre(
         &mut self,
         was: &crate::calibre_store::CustomCalibre,
@@ -1461,28 +1686,14 @@ impl Library {
             .filter(|e| of(&e.watch))
             .map(|e| (e.watch.name.clone(), e.dir.clone()))
             .collect();
-        if dirs.is_empty() {
-            return Vec::new();
-        }
         if let Err(e) = self.writable() {
             return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
         }
-        let entry = crate::calibre_store::Entry::Custom(was);
-        let gave = FromCalibre {
-            lift: entry.lift_angle_deg(),
-            bph: entry.bph(),
-        };
         let mut failed = Vec::new();
         for (name, dir) in dirs {
-            let done = Watch::read(&dir).and_then(|mut w| {
-                if !of(&w) {
-                    return Ok(());
-                }
-                if now.is_none() {
-                    w.hold_calibre(gave);
-                }
-                w.calibre = now.map(str::to_string);
-                w.write(&dir)
+            let done = Watch::read(&dir).and_then(|mut w| match w.follow_calibre(was, now) {
+                true => w.write(&dir),
+                false => Ok(()),
             });
             if let Err(e) = done {
                 failed.push((name, e));
@@ -1490,6 +1701,33 @@ impl Library {
         }
         self.scan();
         failed
+    }
+
+    /// The user's calibre `was` renamed or deleted: [`hold_escapement`] for
+    /// every take listed, whatever watch it is in now, and for the folders
+    /// in it: one `timegrapher record` filed has its sound in a folder of its own, with its own session file, which
+    /// the app opens. Gives each watch, or [`UNSORTED`], with a take that
+    /// needed it and couldn't be written, by name, and why for the first;
+    /// the others are still done. None is looked at where `was` is a Swiss
+    /// lever.
+    pub fn keep_escapements(
+        &self,
+        was: &crate::calibre_store::CustomCalibre,
+    ) -> Vec<(String, String)> {
+        let gave = crate::calibre_store::Entry::Custom(was).escapement();
+        let Some(gave) = gave.and_then(|x| x.read_for()) else {
+            return Vec::new();
+        };
+        (self.watches.iter().chain([&self.unsorted]))
+            .filter_map(|e| {
+                let takes = e.takes.iter().map(|t| e.take_dir(t));
+                let dirs = takes.flat_map(|t| subfolders(&t).into_iter().chain([t]));
+                let failed: Vec<String> = dirs
+                    .filter_map(|d| hold_escapement(&d, was, gave, self.writable()).err())
+                    .collect();
+                Some((e.watch.name.clone(), failed.into_iter().next()?))
+            })
+            .collect()
     }
 
     /// The watch whose `takes/` holds the take folder `take`. A path that
@@ -1502,6 +1740,20 @@ impl Library {
         }
         let parent = take.parent()?;
         self.watches.iter().find(|w| w.dir.join(TAKES) == parent)
+    }
+
+    /// The watch the take folder `take` leaves when it is moved: the one it
+    /// is in, or for one in Unsorted the one its session file names, as a
+    /// take given a watch and not filed under it yet does (#4344). None
+    /// where two watches have that name.
+    pub fn watch_left(&self, take: &Path) -> Option<&WatchEntry> {
+        let named = || {
+            let name = self.is_unsorted(take).then(|| manifest_of(take).ok())??;
+            let name = name.watch.filter(|n| !n.is_empty())?;
+            let mut of = self.watches.iter().filter(|w| w.watch.name == name);
+            of.next().filter(|_| of.next().is_none())
+        };
+        self.watch_of(take).or_else(named)
     }
 
     /// Whether `take` is a take folder in Unsorted.
@@ -1572,17 +1824,29 @@ impl Library {
             return Ok(take.to_path_buf());
         }
         stays_readable(take, "move it again")?;
-        fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+        make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
-        fs::rename(take, &to).map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        // One filed under the watch its file names already leaves none.
+        let left = self
+            .watch_left(take)
+            .filter(|w| w.dir.join(TAKES) != takes)
+            .map(|e| e.watch.full_wind.clone());
+        crate::recorder::rename_settled(take, &to)
+            .map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        if let Some(full_wind) = left {
+            // The take is moved: a session file that can't be written is
+            // said by what writes its new watch, or none, into it next.
+            let _ = left_watch(&to, full_wind.as_deref());
+        }
         self.scan();
         Ok(to)
     }
 
     /// Copy the image files `files` into the `photos/` of the watch of id
     /// `watch_id`, each keeping its name, with a number added where the
-    /// watch has a photo of that name. A copy that fails leaves nothing
-    /// behind. Returns the copies.
+    /// watch has a photo of that name. All or none (#4269): when a copy
+    /// fails, those already in are taken out again, and the error names
+    /// any that couldn't be. Returns the copies.
     pub fn add_photos(
         &mut self,
         watch_id: &str,
@@ -1601,7 +1865,7 @@ impl Library {
                 f.display()
             ));
         }
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        make_dir_in_place(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut added = Vec::new();
         let mut failed = None;
         for f in files {
@@ -1616,7 +1880,13 @@ impl Library {
                 Ok(()) => added.push(to),
                 Err(e) => {
                     let _ = fs::remove_file(&part);
-                    failed = Some(format!("Copying {}: {e}", f.display()));
+                    let mut why = format!("Copying {}: {e}", f.display());
+                    for p in &added {
+                        if let Err(e) = fs::remove_file(p) {
+                            why += &format!("; {} is still in: {e}", p.display());
+                        }
+                    }
+                    failed = Some(why);
                     break;
                 }
             }
@@ -1687,11 +1957,13 @@ impl Library {
     /// deleted. On an error the take is as it was, and so is `kept`, unless
     /// the take couldn't be moved back either: then the error names the
     /// hidden folder its sound is in (#1890).
+    /// A take that is no longer as `read` says it was is left alone (#4094).
     /// `steps` are the disk's, but a test's, which makes any one fail.
     fn replace_take(
         &mut self,
         take: &Path,
         kept: &Path,
+        read: &str,
         steps: &SwapSteps,
     ) -> Result<Option<String>, String> {
         let aside = aside_of(take);
@@ -1708,6 +1980,12 @@ impl Library {
         self.take_to_change(take)?;
         if kept.parent() != take.parent() || !crate::analysis_take::is_analysis_only(kept) {
             return Err(format!("{} is not a kept take beside it", kept.display()));
+        }
+        if take_stamp(take) != read {
+            return Err(format!(
+                "{} changed, or another take was put there, while its sound was read",
+                take.display()
+            ));
         }
         // The take is in place, so anything aside is left from a swap that
         // put a kept take in and couldn't delete all of the old one.
@@ -1747,12 +2025,18 @@ impl Library {
     /// Keep Analysis Only's last step, one for the app and the CLI: the
     /// take `take` written as its analysis alone in `kept`
     /// ([`crate::analysis_take::write_kept`]) put in its place
-    /// ([`Library::replace_take`]). On an error `kept` is removed where it
+    /// ([`Library::replace_take`]), where the take is still as `read` (its
+    /// [`crate::analysis_take::KeepPlan::stamp`]). On an error `kept` is removed where it
     /// is the folder `write_kept` writes beside the take (never any other),
     /// and only once the take is back in place: while its sound is aside,
     /// `kept` stays (#1890).
-    pub fn put_kept(&mut self, take: &Path, kept: &Path) -> Result<Option<String>, String> {
-        self.put_kept_with(take, kept, &SWAP_ON_DISK)
+    pub fn put_kept(
+        &mut self,
+        take: &Path,
+        kept: &Path,
+        read: &str,
+    ) -> Result<Option<String>, String> {
+        self.put_kept_with(take, kept, read, &SWAP_ON_DISK)
     }
 
     /// [`Library::put_kept`] with `steps` ([`Library::replace_take`]).
@@ -1760,9 +2044,10 @@ impl Library {
         &mut self,
         take: &Path,
         kept: &Path,
+        read: &str,
         steps: &SwapSteps,
     ) -> Result<Option<String>, String> {
-        let placed = self.replace_take(take, kept, steps);
+        let placed = self.replace_take(take, kept, read, steps);
         let sound_aside = !take.is_dir() && aside_of(take).exists();
         if placed.is_err() && kept == crate::analysis_take::kept_beside(take) && !sound_aside {
             let _ = fs::remove_dir_all(kept);
@@ -1824,7 +2109,7 @@ impl Library {
             .find(|w| w.watch.id == watch_id)
             .ok_or("That watch is no longer in your watches")?;
         let takes = to_watch.dir.join(TAKES);
-        fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+        make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let name = take_folder_name(name);
         let to = unused_dir(&takes, &name);
         let staged = staging(&takes, &to);
@@ -2078,7 +2363,7 @@ pub fn move_library(from: &Path, to: &Path) -> Result<Option<String>, String> {
     // Checked, then let go of: Windows renames no folder with a file in
     // it held open.
     drop(lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?);
-    if fs::rename(from, to).is_ok() {
+    if crate::recorder::rename_settled(from, to).is_ok() {
         return Ok(None);
     }
     let held = lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?;
@@ -2537,6 +2822,12 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
     if let Some(m) = &manifest {
         stand_notes.extend(note::in_entries(&m.recordings));
     }
+    // Its first hours gone with the take it was recorded into, its
+    // session.json still says the whole take's length (#4227): the sound
+    // left says its own.
+    let part = audio
+        && !incomplete
+        && (about.as_ref()).is_some_and(|a| crate::recorder::hours_gone(dir, a));
     let name = file_name(dir);
     let take = Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),
@@ -2550,7 +2841,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         duration_s: crate::checkpoint::only(dir)
             .then(|| kept_length(dir))
             .flatten()
-            .or_else(|| about.as_ref().and_then(|a| at(a, "duration_s")))
+            .or_else(|| {
+                let whole = about.as_ref().filter(|_| !part)?;
+                at(whole, "duration_s")
+            })
             .or_else(|| {
                 let m = manifest.as_ref().filter(|_| audio && !incomplete)?;
                 sound_length(dir, m)
@@ -2564,6 +2858,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,
+        complication_test: manifest.as_ref().and_then(crate::complication::saved),
     };
     Ok((take, unread.get()))
 }
@@ -2573,10 +2868,13 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// the watch's name, and the calibre, lift angle and beat rate the watch
 /// has set (the calibre's own where the table or the user's calibres
 /// `user` give them, as a new take of it starts with), each in place of
-/// the take's. What the watch leaves unset stays as recorded, and so does
-/// the rest of the file, comments too. A take kept as its analysis alone
-/// keeps what it was measured with: its sound is gone, so it can't be
-/// read again. A take with no session.toml has nothing to change.
+/// the take's. What the watch leaves unset is as recorded: what the watch
+/// it leaves, `from`, had set in the take goes ([`put_back`], #4268). The
+/// rest of the file stays, comments too. A take kept as its analysis alone
+/// keeps what it was measured with: its sound is gone, so it can't be read
+/// again. A take with no session.toml has nothing to change. The takes a
+/// session folder lists, as `timegrapher record --watch` files them, are
+/// written with it (#4309).
 ///
 /// The watch's beat rate stands though the take was recorded on Auto
 /// (Peter on #2357): such a take's session.json is marked
@@ -2585,44 +2883,433 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// recorded at a set rate, or whose session.json can't be read, keeps
 /// that file as it is.
 ///
+/// A take begun with no watch, with no wind given, takes its hours since
+/// this watch's full wind, as one given its watch on the Bench does
+/// (#4236). No reading rests on it.
+///
 /// Whether what the take is read with changed, so it is read again. The
 /// one rule for every move of a take into a watch: the app's and
 /// `timegrapher watches move-take` (#2453).
 pub fn file_take_under(
     take: &Path,
+    from: Option<&Watch>,
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<bool, String> {
+    refile(take, from.filter(|f| f.id != w.id), Some(w), user)
+}
+
+/// The session file of the take in `take`, moved out of a watch last wound
+/// at `full_wind`, without that watch's wind
+/// ([`crate::full_wind::left_watch`]).
+fn left_watch(take: &Path, full_wind: Option<&str>) -> Result<(), String> {
     let file = take.join(take::MANIFEST);
     let Some((text, mut doc)) = session_doc(&file)? else {
-        return Ok(false);
+        return Ok(());
     };
-    if !w.name.is_empty() {
-        doc["watch"] = toml_edit::value(w.name.as_str());
+    crate::full_wind::left_watch(take, &mut doc, full_wind);
+    match doc.to_string() {
+        same if same == text => Ok(()),
+        new => write_atomic(&file, new.as_bytes()),
     }
-    let kept = crate::checkpoint::is_kept(take);
-    let mut changed = !kept && settings_of(&mut doc, w, user);
-    if doc.to_string() != text {
-        write_atomic(&file, doc.to_string().as_bytes())?;
-    }
-    if !kept && w.take_bph(user).is_some() && crate::set_rate::recorded_on_auto(take) {
-        changed |= crate::set_rate::mark_watch_rate(take)?;
-    }
-    Ok(changed)
 }
 
 /// The take in `take`, moved to Unsorted Takes, names no watch in its
-/// session file (#3506). It keeps the calibre, lift angle and beat rate it
-/// was read with, until it is filed under a watch again.
-pub fn unname_take(take: &Path) -> Result<(), String> {
+/// session file (#3506), and what the watch it leaves, `from`, had set in
+/// it goes ([`put_back`]). Whether what it is read with changed.
+pub fn unname_take(
+    take: &Path,
+    from: Option<&Watch>,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<bool, String> {
+    refile(take, from, None, user)
+}
+
+/// [`file_take_under`] for the watch `to`, or [`unname_take`] for none.
+/// Nothing is written where one of its session files can't be read.
+fn refile(
+    take: &Path,
+    from: Option<&Watch>,
+    to: Option<&Watch>,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<bool, String> {
+    use crate::set_rate::{mark_watch_rate, recorded_on_auto, unmark_watch_rate};
+    let mut dirs = vec![take.to_path_buf()];
+    // One whose list can't be read is given its own settings alone.
+    if take.join(take::MANIFEST).is_file() {
+        dirs.extend(listed_takes(take).unwrap_or_default());
+    }
+    let recorded = |d: &PathBuf| crate::recorder::recorded_setup(d).is_some();
+    let mut edits = Vec::new();
+    for dir in &dirs {
+        let file = dir.join(take::MANIFEST);
+        let Some((text, mut doc)) = session_doc(&file)? else {
+            continue;
+        };
+        // The wind of the take moved alone: that is all [`left_watch`] takes off.
+        if let Some(w) = to.filter(|_| dir == take) {
+            crate::full_wind::given_watch(dir, &mut doc, w.full_wind.as_deref());
+        }
+        match to {
+            Some(w) if !w.name.is_empty() => doc["watch"] = toml_edit::value(w.name.as_str()),
+            Some(_) => {}
+            None => {
+                take_out(&mut doc, "watch");
+            }
+        }
+        let kept = crate::checkpoint::is_kept(dir);
+        let was = read_with(&doc);
+        let mut unmark = false;
+        if !kept {
+            // `record`'s session folder has no session.json: its takes' says.
+            let heard = Some(dir).filter(|d| recorded(d));
+            let heard = heard.or_else(|| dirs[1..].iter().find(|d| dir == take && recorded(d)));
+            if let (Some(from), Some(heard)) = (from, heard) {
+                let marked = crate::recorder::rate_marked(heard);
+                if let Some(r) = crate::recorder::recorded_setup(heard) {
+                    let set = marked || (r.on_auto && heard != dir);
+                    unmark = put_back(&mut doc, &r, set, from, user) && marked;
+                }
+            }
+            if let Some(w) = to {
+                settings_of(&mut doc, w, user);
+            }
+        }
+        let changed = read_with(&doc) != was;
+        edits.push((dir, file, text, doc.to_string(), kept, unmark, changed));
+    }
+    let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());
+    let mut any = false;
+    for (dir, file, was, now, kept, unmark, changed) in edits {
+        if now != was {
+            write_atomic(&file, now.as_bytes())?;
+        }
+        any |= changed;
+        if !kept && sets_rate && recorded_on_auto(dir) {
+            any |= mark_watch_rate(dir)?;
+        } else if unmark && !sets_rate {
+            any |= unmark_watch_rate(dir)?;
+        }
+    }
+    Ok(any)
+}
+
+/// What the session file `doc` says a take is read with that a watch can
+/// set: calibre, escapement, lift angle, whether it is known, beat rate.
+fn read_with(doc: &toml_edit::DocumentMut) -> impl PartialEq {
+    let text = |key| doc.get(key).and_then(|i| i.as_str()).map(String::from);
+    (
+        (text("calibre"), text("escapement")),
+        number(doc, lift_key(doc)),
+        doc.get("lift_known").and_then(|i| i.as_bool()),
+        number(doc, "bph"),
+    )
+}
+
+/// Put back into the session file `doc` what its take was recorded with,
+/// for each setting it has as the watch it leaves, `from`, sets it (#4268):
+/// any other value stays, one picked for the take, or one that watch set
+/// before it was edited, as the two can't be told apart. `r` says what it
+/// was recorded with, and `set` whether a beat rate `doc` gives a take
+/// recorded on Auto was set since, so goes, and isn't Auto's guess. Whether
+/// it went.
+fn put_back(
+    doc: &mut toml_edit::DocumentMut,
+    r: &crate::recorder::RecordedSetup,
+    set: bool,
+    from: &Watch,
+    user: &crate::calibre_store::UserCalibres,
+) -> bool {
+    let named = doc.get("calibre").and_then(|i| i.as_str());
+    let given = from.calibre.as_deref().filter(|c| !c.is_empty());
+    // An older session.json (#2396) doesn't say whether there was one.
+    let says = r.calibre.is_some() || r.first_position.is_some();
+    if given.is_some() && named == given && r.calibre.as_deref() != given && says {
+        set_calibre(doc, r.calibre.as_deref().unwrap_or_default(), user);
+        if let Some(x) = r.escapement {
+            doc["escapement"] = toml_edit::value(x.key());
+        }
+    }
+    let lift = number(doc, lift_key(doc));
+    if let Some(l) = r.lift_deg {
+        if lift.is_some() && lift == from.take_lift(user) {
+            let m = Manifest {
+                calibre: doc.get("calibre").and_then(|i| i.as_str()).map(Into::into),
+                lift: Some(l),
+                ..Default::default()
+            };
+            let cal = (m.calibre.as_deref()).and_then(|c| take::calibre_named(c, user));
+            let known = take::file_lift_known(&m, cal.as_ref()) == Some(true);
+            // The same angle can have become known in that watch.
+            let said = doc.get("lift_known").and_then(|i| i.as_bool());
+            if lift != Some(l) || said.is_some_and(|k| k != known) {
+                set_lift(doc, l, known);
+            }
+        }
+    }
+    let bph = number(doc, "bph");
+    if bph.is_none() || bph != from.take_bph(user).map(f64::from) {
+        return false;
+    }
+    if let Some(b) = r.bph {
+        doc["bph"] = toml_edit::value(i64::from(b));
+        return false;
+    }
+    set && take_out(doc, "bph")
+}
+
+/// The settings `now`, held for the take in `take` and not in its file yet,
+/// once it is moved out of the watch `from`: as [`file_take_under`] and
+/// [`unname_take`] leave its file, by the same [`put_back`] (#4360).
+/// `recorded` is what its next save says it was recorded with
+/// ([`crate::recorder::Recorder::copy_setup`]), so what is picked and not
+/// saved yet stays as it does once saved. A beat rate in `now` is one set,
+/// never Auto's guess. None where nothing changes, as in a take kept as its
+/// analysis alone.
+pub fn let_go_of_watch(
+    take: &Path,
+    recorded: &crate::recorder::RecordedSetup,
+    from: &Watch,
+    now: &Manifest,
+    user: &crate::calibre_store::UserCalibres,
+) -> Option<Manifest> {
+    if crate::checkpoint::is_kept(take) {
+        return None;
+    }
+    let mut doc: toml_edit::DocumentMut = toml::to_string(now).ok()?.parse().ok()?;
+    let was = read_with(&doc);
+    put_back(&mut doc, recorded, true, from, user);
+    if read_with(&doc) == was {
+        return None;
+    }
+    toml::from_str(&doc.to_string()).ok()
+}
+
+/// The number the session file `doc` gives for `key`.
+fn number(doc: &toml_edit::DocumentMut, key: &str) -> Option<f64> {
+    let i = doc.get(key)?;
+    i.as_float().or(i.as_integer().map(|n| n as f64))
+}
+
+/// Take `key` out of the session file `doc`, the comment lines above it
+/// left for what comes next. Whether it was there.
+fn take_out(doc: &mut toml_edit::DocumentMut, key: &str) -> bool {
+    let next = |doc: &toml_edit::DocumentMut| {
+        let after = doc.iter().skip_while(|(k, _)| *k != key).skip(1);
+        let mut values = after.filter(|(_, i)| i.is_value());
+        values.next().map(|(k, _)| k.to_string())
+    };
+    let next = next(doc);
+    let above = (doc.key(key))
+        .and_then(|k| k.leaf_decor().prefix()?.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if doc.remove(key).is_none() {
+        return false;
+    }
+    if above.trim().is_empty() {
+        return true;
+    }
+    let under = |decor: &mut toml_edit::Decor| {
+        let own = decor.prefix().and_then(|p| p.as_str()).unwrap_or_default();
+        decor.set_prefix(format!("{above}{own}"));
+    };
+    if let Some(mut k) = next.and_then(|k| doc.key_mut(&k)) {
+        under(k.leaf_decor_mut());
+        return true;
+    }
+    // The last key of its own: over the first table, else at the end.
+    let first = doc.iter_mut().find_map(|(_, i)| match i {
+        toml_edit::Item::Table(t) => Some(t),
+        toml_edit::Item::ArrayOfTables(a) => a.get_mut(0),
+        _ => None,
+    });
+    match first {
+        Some(t) => under(t.decor_mut()),
+        None => {
+            let end = doc.trailing().as_str().unwrap_or_default().to_string();
+            doc.set_trailing(format!("{above}{end}"));
+        }
+    }
+    true
+}
+
+/// What was picked for a take, opened: each set where it was.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TakePick<'a> {
+    /// The calibre, empty for none.
+    pub calibre: Option<&'a str>,
+    /// The lift angle, and whether it is known rather than assumed.
+    pub lift: Option<(f64, bool)>,
+    /// The beat rate, none inside for Auto.
+    pub bph: Option<Option<u32>>,
+}
+
+/// `pick` put into the session file of the take in `take`: it reopens and
+/// lists with it (#4190, #4225). A take `timegrapher record` made is read
+/// from the session folder it is in, whose takes agree on how they are
+/// measured, so that folder's file and each of its takes' get it too
+/// ([`session_folders`]). Auto is a take's as it was recorded
+/// ([`crate::set_rate::keep_picked_rate`]); one that can't say so, and whose
+/// calibre gives a beat rate, is refused. Refused, nothing is written.
+pub fn keep_take_pick(
+    take: &Path,
+    pick: &TakePick,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<(), String> {
+    let mut edits = Vec::new();
+    for dir in session_folders(take)? {
+        let file = dir.join(take::MANIFEST);
+        if let Some((_, mut doc)) = session_doc(&file)? {
+            put_pick(&mut doc, &dir, pick, user)?;
+            edits.push((dir, file, doc.to_string()));
+        }
+    }
+    for (dir, file, text) in edits {
+        write_atomic(&file, text.as_bytes())?;
+        if let Some(bph) = pick.bph {
+            crate::set_rate::keep_picked_rate(&dir, bph)?;
+        }
+    }
+    Ok(())
+}
+
+/// The folders whose session files say how the take in `take` is read:
+/// itself, and where the folder it is in lists it, as `timegrapher record`
+/// makes them, that folder and the others it lists.
+fn session_folders(take: &Path) -> Result<Vec<PathBuf>, String> {
+    let alone = || vec![take.to_path_buf()];
+    let (Some(session), Some(name)) = (take.parent(), take.file_name()) else {
+        return Ok(alone());
+    };
+    if !session.join(take::MANIFEST).is_file() {
+        return Ok(alone());
+    }
+    let takes = listed_takes(session)?;
+    if !takes.iter().any(|t| t.file_name() == Some(name)) {
+        return Ok(alone());
+    }
+    Ok(takes.into_iter().chain([session.to_path_buf()]).collect())
+}
+
+/// The takes the session file of the folder `session` lists as folders in
+/// it, each by its name alone, as `timegrapher record` makes them.
+fn listed_takes(session: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut listed: Vec<PathBuf> = Vec::new();
+    for e in manifest_of(session)?.recordings {
+        let mut parts = Path::new(&e.file).components();
+        let one = matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        );
+        let take = session.join(&e.file);
+        if one && !listed.contains(&take) && take.is_dir() {
+            listed.push(take);
+        }
+    }
+    Ok(listed)
+}
+
+/// `pick` put into the session file `doc` of the folder `dir`.
+fn put_pick(
+    doc: &mut toml_edit::DocumentMut,
+    dir: &Path,
+    pick: &TakePick,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<(), String> {
+    if let Some(c) = pick.calibre {
+        set_calibre(doc, c, user);
+    }
+    if let Some((lift, known)) = pick.lift {
+        set_lift(doc, lift, known);
+    }
+    match pick.bph {
+        Some(Some(b)) => doc["bph"] = toml_edit::value(i64::from(b)),
+        Some(None) => {
+            let calibre = doc.get("calibre").and_then(|i| i.as_str());
+            let rate = calibre
+                .and_then(|c| take::calibre_named(c, user))
+                .and_then(|c| crate::set_rate::calibre_rate(&c));
+            if let Some(b) = rate.filter(|_| crate::recorder::recorded_setup(dir).is_none()) {
+                return Err(format!(
+                    "{} has no {} that can be read to say Auto in, so it is read at its \
+                     calibre's {b} bph",
+                    dir.display(),
+                    take::RECORD
+                ));
+            }
+            take_out(doc, "bph");
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+/// Put the calibre `name` into the session file `doc`, with its own wheels
+/// and escapement for one of the user's; empty takes it out.
+fn set_calibre(
+    doc: &mut toml_edit::DocumentMut,
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) {
+    use crate::calibre_store::{Catalog, Entry};
+    doc.remove("wheels");
+    let custom = match Catalog::new(user).find(name) {
+        Some(Entry::Custom(c)) if !name.is_empty() => Some(c),
+        _ => None,
+    };
+    // The calibre it has, picked again: the take's own escapement stays, as
+    // on show.
+    let had = doc.get("calibre").and_then(|i| i.as_str());
+    if had.unwrap_or_default() != name || !doc.contains_key("escapement") {
+        let gives = custom.and_then(|c| Entry::Custom(c).escapement()?.read_for());
+        match crate::escapement::Escapement::kept(name, gives) {
+            Some(x) => doc["escapement"] = toml_edit::value(x.key()),
+            None => {
+                take_out(doc, "escapement");
+            }
+        }
+    }
+    if name.is_empty() {
+        take_out(doc, "calibre");
+        return;
+    }
+    doc["calibre"] = toml_edit::value(name);
+    if let Some(custom) = custom.filter(|c| !c.wheels.is_empty()) {
+        let mut t = toml_edit::Table::new();
+        for wheel in &custom.wheels {
+            t.insert(&wheel.name, toml_edit::value(wheel.period_s));
+        }
+        doc["wheels"] = toml_edit::Item::Table(t);
+    }
+}
+
+/// Keep `gave`, what the user's calibre `was` gives, in the session file
+/// of the take in `take` where it is of that calibre and names no
+/// escapement, as one saved before takes kept it (#4263): once the calibre
+/// is renamed or deleted it can't be looked up, and the take would be read
+/// as a Swiss lever's. One being recorded is written by its recorder. Why
+/// not, where it can't be written: `writable`'s reason, where that is one.
+fn hold_escapement(
+    take: &Path,
+    was: &crate::calibre_store::CustomCalibre,
+    gave: crate::escapement::Escapement,
+    writable: Result<(), String>,
+) -> Result<(), String> {
     let file = take.join(take::MANIFEST);
     let Some((_, mut doc)) = session_doc(&file)? else {
         return Ok(());
     };
-    match doc.remove("watch") {
-        Some(_) => write_atomic(&file, doc.to_string().as_bytes()),
-        None => Ok(()),
+    let named = doc.get("calibre").and_then(|i| i.as_str());
+    if !named.is_some_and(|c| was.is_called(c))
+        || doc.contains_key("escapement")
+        || add::not_being_recorded(take).is_err()
+    {
+        return Ok(());
     }
+    writable?;
+    doc["escapement"] = toml_edit::value(gave.key());
+    write_atomic(&file, doc.to_string().as_bytes())
 }
 
 /// A take's session file, as written and to edit; none where it has none.
@@ -2637,40 +3324,24 @@ fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, 
 }
 
 /// [`file_take_under`]'s settings: the watch's calibre (with its own
-/// wheels, for one of the user's), lift angle and beat rate, where it has
-/// them, put into `doc`. Whether any differed from the take's.
+/// wheels and escapement, for one of the user's), lift angle and beat rate,
+/// where it has them, put into `doc`. Whether any differed from the take's.
 pub fn settings_of(
     doc: &mut toml_edit::DocumentMut,
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> bool {
-    use crate::calibre_store::{Catalog, Entry};
-    let number = |doc: &toml_edit::DocumentMut, key: &str| {
-        doc.get(key)
-            .and_then(|i| i.as_float().or(i.as_integer().map(|n| n as f64)))
-    };
     let mut changed = false;
     if let Some(c) = w.calibre.as_deref().filter(|c| !c.is_empty()) {
         if doc.get("calibre").and_then(|i| i.as_str()) != Some(c) {
-            doc["calibre"] = toml_edit::value(c);
-            doc.remove("wheels");
-            if let Some(Entry::Custom(custom)) = Catalog::new(user).find(c) {
-                if !custom.wheels.is_empty() {
-                    let mut t = toml_edit::Table::new();
-                    for wheel in &custom.wheels {
-                        t.insert(&wheel.name, toml_edit::value(wheel.period_s));
-                    }
-                    doc["wheels"] = toml_edit::Item::Table(t);
-                }
-            }
+            set_calibre(doc, c, user);
             changed = true;
         }
     }
     if let Some(l) = w.take_lift(user) {
         let known = doc.get("lift_known").and_then(|i| i.as_bool());
-        if number(doc, "lift") != Some(l) || known == Some(false) {
-            doc["lift"] = toml_edit::value(l);
-            doc["lift_known"] = toml_edit::value(true);
+        if number(doc, lift_key(doc)) != Some(l) || known == Some(false) {
+            set_lift(doc, l, true);
             changed = true;
         }
     }
@@ -2683,6 +3354,24 @@ pub fn settings_of(
     changed
 }
 
+/// The key the session file `doc` gives its lift angle under: `lift`, or
+/// `lift_angle` where it is written so, which readers take as the same.
+fn lift_key(doc: &toml_edit::DocumentMut) -> &'static str {
+    match doc.contains_key("lift_angle") {
+        true => "lift_angle",
+        false => "lift",
+    }
+}
+
+/// Put the lift angle `lift` into the session file `doc`, and whether it is
+/// `known` rather than assumed: under the key it already has, since a file
+/// with both `lift` and `lift_angle` can't be read (#3935).
+pub fn set_lift(doc: &mut toml_edit::DocumentMut, lift: f64, known: bool) {
+    let key = lift_key(doc);
+    doc[key] = toml_edit::value(lift);
+    doc["lift_known"] = toml_edit::value(known);
+}
+
 #[path = "library_add.rs"]
 mod add;
 pub use add::{copy_add, free_bytes, no_room, AddPlan, ADD_SPARE_BYTES, STALE_ADD_S};
@@ -2693,7 +3382,7 @@ pub use reading::*;
 
 #[cfg(test)]
 #[path = "library_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "library_take_over_tests.rs"]

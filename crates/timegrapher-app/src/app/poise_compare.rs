@@ -99,6 +99,8 @@ pub(crate) struct CompareState {
     listed: Option<(ListKey, Vec<PathBuf>)>,
     /// Each take read, by folder: its readings, or why they can't be.
     read: HashMap<PathBuf, Result<Other, String>>,
+    /// What each take read, or being read, is read on.
+    read_on: HashMap<PathBuf, compare_take::Basis>,
     /// The takes being read, and the channel their answers come back on
     /// as each is read.
     reading: Vec<PathBuf>,
@@ -349,6 +351,7 @@ impl TimegrapherApp {
             let take = self.take_on_show()?;
             Mark::read(&take).ok().flatten()?.compare_dir(&take)
         }?;
+        self.poise_read_again(&dir);
         let st = &mut self.bench.test.poise_compare;
         match st.read.get(&dir) {
             Some(Ok(o)) => Some(o.clone()),
@@ -366,34 +369,44 @@ impl TimegrapherApp {
         }
     }
 
+    /// Let go of what was read of the take in `dir` on anything but what it
+    /// would be read on now: a mask saved in it since, say (#4028). One
+    /// moved or deleted since keeps what was read.
+    fn poise_read_again(&mut self, dir: &Path) {
+        let now = self.read_basis(dir);
+        let st = &mut self.bench.test.poise_compare;
+        let stale = st.read_on.get(dir).is_some_and(|was| *was != now) && now.0.is_some();
+        if stale && st.read.remove(dir).is_some() {
+            st.told.remove(dir);
+        }
+    }
+
     /// Read the take in `dir` in the background, unless it is read or
     /// being read: its manifest here, its table on a thread of its own,
     /// with its own beat rate, never the Bench's, and the lift on show
     /// where it is of the same watch (core `library::beside_settings`,
     /// #2879).
     fn poise_read(&mut self, ctx: &egui::Context, dir: PathBuf) {
+        self.poise_read_again(&dir);
         let st = &self.bench.test.poise_compare;
         if st.read.contains_key(&dir) || st.reading.contains(&dir) {
             return;
         }
-        let file = dir.join(timegrapher_core::take::MANIFEST);
-        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
-        let m = match m {
+        // As it is now: a change saved while it is read is read after.
+        let on = self.read_basis(&dir);
+        let wind_h = on.2;
+        self.bench
+            .test
+            .poise_compare
+            .read_on
+            .insert(dir.clone(), on);
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
             Err(e) => {
-                let e = format!("{}: {e}", file.display());
                 self.bench.test.poise_compare.read.insert(dir, Err(e));
                 return;
             }
         };
-        let wind_h = self.open_watch().and_then(|e| {
-            e.takes
-                .iter()
-                .find(|t| e.take_dir(t) == dir)
-                .and_then(|t| t.wind_h)
-        });
         let watch_dir = self.open_watch().map(|e| e.dir.as_path());
         let settings = match library::beside_settings(&dir, &m, &self.on_show(watch_dir)) {
             Ok(s) => s,

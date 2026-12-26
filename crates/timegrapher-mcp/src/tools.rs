@@ -106,7 +106,9 @@ const LIBRARY: Param = p(
     Kind::Path,
     Arg::Flag("--library"),
     false,
-    "Full path of the watch library the app keeps (the app's own if left out).",
+    "Full path of the watch library's folder: Timegrapher Data in the home folder if left \
+     out. A library the person moved elsewhere in the app's Settings is not found by \
+     itself: ask them where it is and give that folder.",
 );
 const BPH: Param = p(
     "bph",
@@ -146,7 +148,8 @@ const CALIBRE: Param = p(
     false,
     "The movement, e.g. \"ETA 2824-2\" or \"Rolex 3235\", to name periodic changes after \
      its wheels; its lift angle is used where lift_deg is not given. An unknown name is \
-     an error that suggests a wider search; list_calibres has the known ones.",
+     an error that suggests a wider search, and one several calibres share is an error \
+     that lists them; list_calibres has the known ones.",
 );
 
 /// For tools that read a watch: the calibre fills in what is not given.
@@ -158,7 +161,8 @@ const CALIBRE_READING: Param = p(
     "The movement, e.g. \"ETA 2824-2\" or \"Rolex 3235\": its beat rate and lift angle \
      are used where bph and lift_deg are not given; a calibre's beat rate outside 12000 to \
      72000 bph is set aside and the take is read on Auto, with a note. An unknown name is an error that \
-     suggests a wider search; list_calibres has the known ones.",
+     suggests a wider search, and one several calibres share is an error that lists them; \
+     list_calibres has the known ones.",
 );
 const DEVICE: Param = p(
     "device",
@@ -376,8 +380,10 @@ pub const TOOLS: &[ToolSpec] = &[
         name: "check_recording",
         title: "Check a Recording",
         description: "A recording's sound: level, clipping, automatic gain, noise and \
-            whether ticks are heard. Its rate and beat error are analyze_recording's \
-            (the beat error from the unlock or the drop, as `beat_error_source` says), \
+            whether ticks are heard. Its rate and beat error are analyze_recording's, \
+            read with the take's own beat rate and escapement \
+            (the beat error from the unlock or the drop, as `beat_error_source` says; a \
+            co-axial's from the unlock only), \
             and none where no regular beat is found. Reads the file \
             only: it never opens the microphone and changes nothing.",
         command: &["doctor"],
@@ -401,7 +407,8 @@ pub const TOOLS: &[ToolSpec] = &[
         title: "Look Up a Calibre",
         description: "The calibre table: each movement's beat rate, lift angle, escape \
             wheel and train, how sure the figures are and their sources. Give a name for \
-            one calibre's whole entry (an unknown name is an error), or `search` for the \
+            one calibre's whole entry (an unknown name is an error, and so is one \
+            several calibres share, which lists them), or `search` for the \
             calibres that answer it, best first; with neither, the common calibres and the \
             user's own are listed. A list of several gives each calibre's name, maker, other \
             names, beat rate, lift angle, escape wheel teeth and how sure the figures are, \
@@ -509,10 +516,12 @@ pub const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "list_watches",
         title: "List My Watches",
-        description: "The watches in the library the app keeps: each one's name, calibre, \
-            beat rate and lift angle as the person entered them, how many takes it has and \
+        description: "The watches in the library the app keeps: each one's name and \
+            calibre, the beat rate and lift angle a take of it would start with (the calibre's \
+            as they are now, else the watch's own), how many takes it has and \
             when the newest started, and how many Quick Listen takes wait in Unsorted. \
-            Every watch is listed. It only reads, so the app can be open.",
+            Every watch is listed; `library` is the folder they were read from. It only \
+            reads, so the app can be open.",
         command: &["watches", "list"],
         params: &[
             LIBRARY,
@@ -541,8 +550,8 @@ pub const TOOLS: &[ToolSpec] = &[
             run_session reads it: rate, whether the rate is `calibrated` on the take's \
             clock, amplitude, signed beat error; the first show of a take reads its sound, which \
             takes a while, about a minute per 9 h of sound, and later shows are immediate; null \
-            for a take a stand turned through positions, where run_session gives each one's \
-            reading), and the readings the app showed when it saved the \
+            for a take a stand turned through positions or a Complication Test's (off, on, off), \
+            where run_session gives each reading), and the readings the app showed when it saved the \
             take (`at_end`, to be retired), and its hours from full wind to its start \
             (`wind_h`, null where the wind was not given: never take that as full wind), and \
             `notes`, the person's own note on the take, or null. \

@@ -287,6 +287,7 @@ fn a_finding_names_its_position_as_chosen() {
         bph_set: None,
         bph_set_from: None,
         run: None,
+        complication: None,
         measurement: crate::session::measure(&log, None, 0.0, log.duration_s),
         cycles: Vec::new(),
         shape: None,
@@ -433,7 +434,7 @@ fn the_fits_words_name_hours_as_hour_down_does() {
     let f = clear_fit(180.0);
     assert_eq!(
         HourDown.poise_text(&f.text),
-        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way from the average, \
+        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way, \
          fastest at 181 ± 1° (nearest 12 Down). Twice-round terms: cos 2α +25.9 ± \
          1.0 s/d. Amplitude 180°. Heavy spot hangs lowest in 12 Down (181 ± 1°). The \
          heavy spot is from the fit at each position's own amplitude, so it rests on the lift \

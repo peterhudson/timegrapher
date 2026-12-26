@@ -46,7 +46,7 @@ fn stocked(base: &Path) -> TimegrapherApp {
 }
 
 /// A take of one second of silence, dial up, in `dir`.
-fn a_take(dir: &Path) {
+pub(super) fn a_take(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     let audio = timegrapher_core::audio::Audio {
         samples: vec![0.0; 48_000],

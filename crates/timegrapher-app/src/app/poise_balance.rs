@@ -83,12 +83,12 @@ struct TrialKey {
 
 /// A file as it was when read: when it was written and its length; none
 /// where it can't be looked at.
-type Stamp = Option<(std::time::SystemTime, u64)>;
+pub(in crate::app) type Stamp = Option<(std::time::SystemTime, u64)>;
 
 /// Files, each as it was when looked at.
 type Files = Vec<(PathBuf, Stamp)>;
 
-fn stamp(file: &Path) -> Stamp {
+pub(in crate::app) fn stamp(file: &Path) -> Stamp {
     let m = std::fs::metadata(file).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
@@ -1042,11 +1042,7 @@ impl TimegrapherApp {
     ) -> Result<(), String> {
         let mut jobs = Vec::new();
         for (dir, test) in kept_tests(tests) {
-            let file = dir.join(timegrapher_core::take::MANIFEST);
-            let m: timegrapher_core::session::Manifest = std::fs::read_to_string(&file)
-                .map_err(|e| e.to_string())
-                .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
-                .map_err(|err| format!("{}: {err}", file.display()))?;
+            let m = library::manifest_of(dir)?;
             // An error here is the user's calibres file's, which it names:
             // said as a read of the take is (Vernon 185).
             let settings = library::beside_settings(dir, &m, &self.on_show(Some(&e.dir)))

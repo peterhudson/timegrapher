@@ -4,12 +4,6 @@
 
 use super::*;
 
-/// How far off a whole number of beats a beat may lie and still run on
-/// the count: a quarter of a beat. Further off, the watch's phase moved
-/// across a hole, so [`LiveAnalyzer::take_heard`] makes a jump there and
-/// [`LiveAnalyzer::window_fill`] does not fill.
-pub(super) const ON_COUNT_BEATS: f64 = 0.25;
-
 impl LiveAnalyzer {
     /// Where a pass takes its beats from, before its own span `from` to
     /// `to`, to fill the passes refused since the last beat settled: only
@@ -56,7 +50,7 @@ impl LiveAnalyzer {
             let t = local[i].time + off;
             let (_, count_off) = beats::count_on(t, last, beat);
             last.is_none_or(|l| t - l.time <= FILLED_GAP_BEATS * beat)
-                && count_off.abs() <= ON_COUNT_BEATS
+                && count_off.abs() <= beats::ON_COUNT_BEATS
         });
         if runs_on {
             fill
@@ -82,7 +76,9 @@ impl LiveAnalyzer {
         let x = &buf[(first - self.buf0) as usize..];
         let off = first as f64 / fs;
         let env = envelope(x, fs, &self.cfg.analysis.envelope);
-        let found = t.detect_after_at(&env, fs, bph, None, off).0;
+        let found = t
+            .read_for(self.cfg.analysis.amplitude.escapement)
+            .detect_after_at(&env, fs, bph, off);
         let taken = self.take_heard(x, &env, &found, (off, None), (from, to), (bph, true));
         if taken {
             self.taken_late.push((from, to));

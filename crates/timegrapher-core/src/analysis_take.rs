@@ -8,10 +8,11 @@
 //!
 //! The layout is documented in `docs/reference/sessions.md`.
 
-use crate::amplitude::AmplitudeWindow;
+use crate::amplitude::{AmplitudeWindow, Extra};
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
+use crate::escapement::Escapement;
 use crate::profile::{Side, TickProfile};
 use crate::session::{self, Manifest, ShapeSummary};
 use crate::shape;
@@ -42,6 +43,12 @@ pub const CULLED: &str = "culled.csv.gz";
 /// screened on the same edges. Optional: a take kept before it has none,
 /// and an older version ignores it.
 pub const NOT_APART: &str = "not_apart.csv.gz";
+/// Why a window's sides have no unlock, where the sound isn't too faint for
+/// one (#2822): its chunk puts the swing under the search's reach, or a
+/// side read the wrong sound. Optional: an older version ignores it, and a
+/// take kept before it has none, so what its sides with no unlock were
+/// isn't known ([`crate::amplitude::Extra::no_unlock_unkept`]).
+pub const NO_UNLOCK: &str = "no_unlock.csv.gz";
 /// The beats' sound the watch verdict reads under
 /// [`crate::measure::SHORT_SPAN_S`] (the beat log's `snippets`, a
 /// [`crate::sound_sample`] of at most
@@ -50,6 +57,11 @@ pub const NOT_APART: &str = "not_apart.csv.gz";
 /// Optional: a take kept before it has none, and one that can't be read is
 /// read as none, so its short stretches wait for a verdict as before.
 pub const SOUND: &str = "sound.bin.gz";
+/// Whether the beats' sound was a watch's at each half second of the take
+/// ([`crate::sound_answers`], #3528): a letter each from the start, `y`,
+/// `n` or `?`. Optional: a take kept before it has none, and one that
+/// can't be read is read as none, so its verdicts ask [`SOUND`] alone.
+pub const SOUND_ANSWERS: &str = "sound_answers.txt.gz";
 /// The layout's name and version, in the header's `format`.
 pub const FORMAT: &str = "timegrapher.analysis/2";
 /// The layout before #657: the same, but `usb_clock.ppm` is ppm slow. It
@@ -93,6 +105,16 @@ const CULLED_COLUMNS: &str = "window,even_unlock_ms,even_drop_ms,odd_unlock_ms,o
 /// The columns of [`NOT_APART`]: a row per side, a window's (`window`,
 /// with its edges) or a stretch's profile (`profile`, none); side 0 even.
 const NOT_APART_COLUMNS: &str = "kind,index,side,unlock_ms,drop_ms";
+const NO_UNLOCK_COLUMNS: &str = "window,why";
+/// Where a window keeps one of [`NO_UNLOCK_WHY`].
+type NoUnlockFlag = fn(&mut Extra) -> &mut bool;
+/// The reasons of [`NO_UNLOCK`], and where each is kept in a window. A take
+/// kept before the file, kept again, still says it isn't known.
+const NO_UNLOCK_WHY: [(&str, NoUnlockFlag); 3] = [
+    ("under_reach", |x| &mut x.under_reach),
+    ("misread", |x| &mut x.side_misread),
+    ("not_kept", |x| &mut x.no_unlock_unkept),
+];
 
 /// What `analysis/analysis.json` holds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +263,9 @@ pub fn sound_kept_by_name(m: &Manifest) -> Option<String> {
 /// sound ([`plan_keep`]).
 #[derive(Debug)]
 pub struct KeepPlan {
+    /// The take as it was before any of it was read
+    /// ([`crate::library::take_stamp`]).
+    pub stamp: String,
     /// The sound files, in the order they are read.
     pub files: Vec<PathBuf>,
     /// Their length together, seconds.
@@ -258,14 +283,16 @@ pub struct KeepPlan {
 
 /// Plan keeping the saved take in `take` as its analysis alone, its
 /// calibre found in the catalogue and `user`'s; or why it can't be: its
-/// sound already removed, its session file listing files by name, sound in
-/// a subfolder, or a file that can't be read. Reads no sound but its
+/// sound already removed, its session file listing files by name or holding
+/// a value no reader accepts (#3934), sound in a subfolder, or a file that
+/// can't be read. Reads no sound but its
 /// headers. The app's Keep Analysis Only and the CLI's both start here.
 pub fn plan_keep(
     take: &Path,
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<KeepPlan, String> {
     use crate::take::{self, MANIFEST};
+    let stamp = crate::library::take_stamp(take);
     let file = take.join(MANIFEST);
     let text =
         crate::recorder::read_settled(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -276,6 +303,16 @@ pub fn plan_keep(
     if let Some(why) = sound_kept_by_name(&m) {
         return Err(why);
     }
+    // Kept so, its positions would be read on the wrong beats (#4254).
+    let run_lost = || {
+        crate::recorder::middle_gone_at_s(take).is_some()
+            && crate::power_reserve::read_in(take).is_err()
+    };
+    if crate::recorder::placed_to_s(take, &text, &m).is_some() || run_lost() {
+        return Err(crate::recorder::MIDDLE_GONE.into());
+    }
+    m.validate_analysis_inputs()
+        .map_err(|e| format!("its {MANIFEST} can't be read: {e}"))?;
     let files = take::sound_files(&[take.to_path_buf()])?;
     let mut total_s = 0.0;
     for f in &files {
@@ -297,6 +334,7 @@ pub fn plan_keep(
     crate::set_rate::read_as_recorded(take, &mut cfg.analysis);
     let shapes = shape_stretches(&m, total_s);
     Ok(KeepPlan {
+        stamp,
         files,
         total_s,
         companions,
@@ -321,7 +359,10 @@ pub fn kept_beside(take: &Path) -> PathBuf {
 /// a new folder beside it ([`kept_beside`], any left from an earlier try
 /// cleared first, [`save`] writing it whole). Nothing of the take itself
 /// is touched: [`crate::library::Library::put_kept`] then puts the
-/// returned folder in its place, and only that deletes the sound.
+/// returned folder in its place, and only that deletes the sound. The new
+/// folder is opened first as every surface opens a take
+/// ([`crate::plan::run_down::whole_take`]); where it can't be, it is
+/// removed and the sound stays (#3934).
 pub fn write_kept(
     take: &Path,
     plan: &KeepPlan,
@@ -333,7 +374,12 @@ pub fn write_kept(
     let paths: Vec<&Path> = plan.files.iter().map(PathBuf::as_path).collect();
     let stored =
         measure(&paths, &plan.cfg, &plan.shapes, software, progress).map_err(|e| e.to_string())?;
-    save(&dest, &plan.companions, &stored).map_err(|e| e.to_string())
+    save(&dest, &plan.companions, &stored).map_err(|e| e.to_string())?;
+    if let Err(e) = crate::plan::run_down::whole_take(&dest) {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(format!("its analysis alone couldn't be opened: {e}"));
+    }
+    Ok(dest)
 }
 
 /// How a take kept as its analysis is read: its session file's own
@@ -501,6 +547,7 @@ pub fn measure_shape(
     beats: &[Beat],
     bph: u32,
     from_s: f64,
+    escapement: Escapement,
 ) -> Option<ShapeSummary> {
     if x.is_empty() {
         return None;
@@ -517,7 +564,7 @@ pub fn measure_shape(
     // `session` measures the shape on the default envelope, whatever the
     // beats were found with.
     let env = envelope(x, fs, &crate::dsp::EnvelopeConfig::default());
-    let r = shape::of_beats(&env, fs, &local, bph);
+    let r = shape::of_beats(&env, fs, &local, bph, escapement);
     Some(session::shape_summary(&r, from_s, x.len() as f64 / fs))
 }
 
@@ -572,7 +619,15 @@ pub fn files(s: &Stored) -> io::Result<Vec<(&'static str, Vec<u8>)>> {
             NOT_APART,
             gzip(not_apart_csv(&s.log.amplitude_windows, &s.profiles).as_bytes())?,
         ),
+        (
+            NO_UNLOCK,
+            gzip(no_unlock_csv(&s.log.amplitude_windows).as_bytes())?,
+        ),
         (SOUND, gzip(&sound_bin(&s.log))?),
+        (
+            SOUND_ANSWERS,
+            gzip(&crate::sound_answers::letters(&s.log.sound_answers))?,
+        ),
     ])
 }
 
@@ -881,6 +936,12 @@ fn read_with_limit(take: &Path, limit: u64) -> io::Result<Stored> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(invalid(format!("{DIR}/{NOT_APART}: {e}"))),
     }
+    match std::fs::metadata(dir.join(NO_UNLOCK)) {
+        Ok(_) => parse_no_unlock(&text(NO_UNLOCK)?, &mut windows)
+            .map_err(|e| invalid(format!("{DIR}/{NO_UNLOCK}: {e}")))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => no_unlock_unkept(&mut windows),
+        Err(e) => return Err(invalid(format!("{DIR}/{NO_UNLOCK}: {e}"))),
+    }
     // Optional, and never a guessed verdict: a file that is missing or
     // can't be read is no beat sound at all.
     let snippets = gunzip(SOUND)
@@ -900,6 +961,11 @@ fn read_with_limit(take: &Path, limit: u64) -> io::Result<Stored> {
     }
     let mut stored = stored_from(header, (beats, clipped), windows, profiles);
     stored.log.snippets = snippets;
+    // Optional too, the same way.
+    stored.log.sound_answers = gunzip(SOUND_ANSWERS)
+        .ok()
+        .and_then(|raw| crate::sound_answers::from_letters(&raw))
+        .unwrap_or_default();
     Ok(stored)
 }
 
@@ -928,6 +994,7 @@ pub(crate) fn stored_from(
         jumps: header.jumps.clone(),
         sided: header.sided.clone(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     Stored {
         header,
@@ -1303,6 +1370,51 @@ pub(crate) fn parse_not_apart(
     Ok(())
 }
 
+/// One row per window and reason its sides have no unlock ([`NO_UNLOCK`]).
+pub(crate) fn no_unlock_csv(windows: &[AmplitudeWindow]) -> String {
+    let mut out = format!("{NO_UNLOCK_COLUMNS}\n");
+    for (i, w) in windows.iter().enumerate() {
+        let mut x = w.extra();
+        for (why, _) in NO_UNLOCK_WHY.iter().filter(|(_, at)| *at(&mut x)) {
+            out.push_str(&format!("{i},{why}\n"));
+        }
+    }
+    out
+}
+
+/// Reads [`no_unlock_csv`] onto `windows`.
+pub(crate) fn parse_no_unlock(text: &str, windows: &mut [AmplitudeWindow]) -> Result<(), String> {
+    let mut lines = text.lines();
+    if lines.next() != Some(NO_UNLOCK_COLUMNS) {
+        return Err(format!("the first line isn't {NO_UNLOCK_COLUMNS}"));
+    }
+    for (n, line) in lines.enumerate() {
+        let mut row = || {
+            let (i, why) = line.split_once(',')?;
+            let w = windows.get_mut(i.parse::<usize>().ok()?)?;
+            let (_, at) = NO_UNLOCK_WHY.iter().find(|(name, _)| *name == why)?;
+            let mut new = false;
+            w.edit_extra(|x| new = !std::mem::replace(at(x), true));
+            new.then_some(())
+        };
+        row().ok_or_else(|| {
+            format!(
+                "row {} isn't why a window has no unlock, once: {line}",
+                n + 1
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Marks each of `windows` with a side with no unlock, from a take kept
+/// before [`NO_UNLOCK`], as one whose reason isn't known.
+pub(crate) fn no_unlock_unkept(windows: &mut [AmplitudeWindow]) {
+    for w in windows.iter_mut().filter(|w| w.no_unlock().contains(&true)) {
+        w.edit_extra(|x| x.no_unlock_unkept = true);
+    }
+}
+
 /// Reads [`culled_csv`] onto `windows`.
 pub(crate) fn parse_culled(text: &str, windows: &mut [AmplitudeWindow]) -> Result<(), String> {
     let mut lines = text.lines();
@@ -1635,6 +1747,24 @@ pub fn save(dest: &Path, companions: &[(String, Vec<u8>)], stored: &Stored) -> i
     save_with(dest, companions, stored, &disk)
 }
 
+/// Put `files`, the session files of the take `take` kept with [`save`],
+/// in place of those there, each whole and only where it differs; its
+/// `analysis/` stays as it is (#4047). A note written on the take since
+/// stays, as at every save ([`crate::take_note::carried`]).
+pub fn save_changes(take: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    for (name, bytes) in files {
+        let file = take.join(name);
+        let bytes = match name == crate::take::MANIFEST {
+            true => crate::take_note::carried(take, bytes).map_err(|e| e.to_string())?,
+            false => bytes.clone(),
+        };
+        if !fs::read(&file).is_ok_and(|b| b == bytes) {
+            crate::library::write_atomic(&file, &bytes)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`save`], writing to the disk with `sync`.
 fn save_with(
     dest: &Path,
@@ -1651,7 +1781,7 @@ fn save_with(
     let parent = dest
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder to save in"))?;
-    fs::create_dir_all(parent)?;
+    crate::library::make_dir_in_place(parent)?;
     let name = dest
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no name to save under"))?;
@@ -1746,10 +1876,31 @@ mod tests {
                     let env = envelope(x, fs, &crate::dsp::EnvelopeConfig::default());
                     beats::detect(&env, fs, 28_800).0
                 };
-                let quiet = measure_shape(&silence, fs, &found(&silence), 28_800, 0.0);
+                let quiet = measure_shape(
+                    &silence,
+                    fs,
+                    &found(&silence),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
                 assert!(quiet.as_ref().is_some_and(no_figure), "{fs} Hz, {s} s");
-                let _ = measure_shape(&hiss, fs, &found(&hiss), 28_800, 0.0);
-                let one = measure_shape(&click, fs, &found(&click), 28_800, 0.0);
+                let _ = measure_shape(
+                    &hiss,
+                    fs,
+                    &found(&hiss),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
+                let one = measure_shape(
+                    &click,
+                    fs,
+                    &found(&click),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
                 if n == 1 {
                     assert!(one.as_ref().is_some_and(no_figure), "{fs} Hz, one sample");
                 }
@@ -1786,7 +1937,7 @@ mod tests {
         let whole = crate::analysis::shape_report(&audio, &cfg, &a);
         let shape_from = |from_s: f64| {
             let x = &audio.samples[(from_s * fs) as usize..((from_s + 30.0) * fs) as usize];
-            measure_shape(x, fs, &a.beats, 28_800, from_s).expect("a shape")
+            measure_shape(x, fs, &a.beats, 28_800, from_s, Escapement::SwissLever).expect("a shape")
         };
         let first = |even: bool| {
             a.beats
@@ -2309,6 +2460,10 @@ mod tests {
                 },
             ),
         ];
+        // A watch that went is not made again (#3989).
+        let gone = dir.join("a watch");
+        assert!(save(&gone.join("takes").join("kept"), &companions, &s).is_err());
+        assert!(!gone.exists());
         for (what, sync) in cases {
             let dest = dir.join(format!("kept-{}", what.replace(' ', "-")));
             let err = save_with(&dest, &companions, &s, &sync).unwrap_err();
@@ -2603,6 +2758,89 @@ mod tests {
             .unwrap();
             let e = read(&dir).map(|_| ()).unwrap_err().to_string();
             assert!(e.contains(NOT_APART), "{row}: {e}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Why a window's sides have no unlock is kept and read back (#2822), so
+    /// a take gives the same reason for no amplitude with its sound and
+    /// without; a bad or doubled row is refused by the file's name. A take
+    /// kept before the file doesn't know, however often it is kept again:
+    /// it says Out of Range for any side read so, as before, and never that
+    /// the unlock was too faint.
+    #[test]
+    fn why_a_window_has_no_unlock_is_kept_and_read_back() {
+        use crate::measure::Caveat;
+        let dir = scratch("no_unlock");
+        let wav = dir.join("take-001.wav");
+        fs::create_dir_all(&dir).unwrap();
+        let why = |s: &Stored| {
+            let m = crate::session::measure(&s.log, None, 0.0, s.log.duration_s);
+            assert_eq!(m.amplitude_deg, None);
+            m.caveats.into_iter().find(|c| {
+                matches!(
+                    c,
+                    Caveat::AmplitudeOutOfRange(_) | Caveat::UnlockTooFaint(_)
+                )
+            })
+        };
+        let extras = |s: &Stored| -> Vec<Extra> {
+            (s.log.amplitude_windows.iter())
+                .map(|w| w.extra())
+                .collect()
+        };
+        for (amp, out) in [(65.0, true), (280.0, false)] {
+            let cfg = crate::synth::SynthConfig {
+                duration_s: 40.0,
+                snr_db: 16.0,
+                ..Default::default()
+            };
+            let sound = crate::synth::generate(&cfg, |_| amp, |_| 0.0);
+            crate::audio::write_wav(&wav, &sound).unwrap();
+            let mut s = measure(
+                &[wav.as_path()],
+                &StreamConfig::default(),
+                &[],
+                software(),
+                |_| {},
+            )
+            .unwrap();
+            let said = why(&s);
+            assert_eq!(matches!(said, Some(Caveat::AmplitudeOutOfRange(_))), out);
+            assert_eq!(matches!(said, Some(Caveat::UnlockTooFaint(_))), !out);
+            write(&dir, &s).unwrap();
+            assert_eq!(why(&read(&dir).unwrap()), said, "{amp}°");
+            // Kept before the file, and that kept again.
+            fs::remove_file(dir.join(DIR).join(NO_UNLOCK)).unwrap();
+            let old = read(&dir).unwrap();
+            let read_out = (s.log.amplitude_windows.iter()).any(AmplitudeWindow::has_culled);
+            let said = why(&old);
+            assert_eq!(
+                matches!(said, Some(Caveat::AmplitudeOutOfRange(_))),
+                read_out
+            );
+            assert!(!matches!(said, Some(Caveat::UnlockTooFaint(_))), "{said:?}");
+            write(&dir, &old).unwrap();
+            let again = read(&dir).unwrap();
+            assert_eq!(why(&again), said, "{amp}°, kept again");
+            s.log.amplitude_windows[1].edit_extra(|x| *x = Extra::default());
+            s.log.amplitude_windows[1].edit_extra(|x| x.side_misread = true);
+            write(&dir, &s).unwrap();
+            assert!(extras(&read(&dir).unwrap())[1].side_misread);
+        }
+        for row in [
+            "1",
+            "1,",
+            "1,faint",
+            "999,misread",
+            "x,misread",
+            "1,misread\n1,misread",
+        ] {
+            let text = format!("{NO_UNLOCK_COLUMNS}\n{row}\n");
+            let at = dir.join(DIR).join(NO_UNLOCK);
+            fs::write(at, gzip(text.as_bytes()).unwrap()).unwrap();
+            let e = read(&dir).map(|_| ()).unwrap_err().to_string();
+            assert!(e.contains(NO_UNLOCK), "{row}: {e}");
         }
         let _ = fs::remove_dir_all(&dir);
     }

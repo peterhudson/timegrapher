@@ -43,6 +43,7 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
         bph_set: Some(cfg.bph),
         bph_set_from: None,
         run: None,
+        complication: None,
         label: format!("{}.wav", position.code()),
         position,
         wind_h: Some(wind_h),
@@ -577,6 +578,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_mask() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure_masked(&log, None, &[], &[mask], 80.0, 232.0);
     // The 10 s windows that remain lie wholly on one side of the mask.
@@ -636,6 +638,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_break() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure_masked(&log, None, &[brk], &[], 80.0, 129.0);
     let (p05, p95) = (
@@ -725,6 +728,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_pause_in_a_clock_log() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure_masked(&log, Some(&clock), &breaks, &[], 80.0, 129.0);
         let (p05, p95) = (
@@ -781,6 +785,7 @@ fn a_break_with_no_gap_keeps_its_single_cut() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let inside: Vec<_> = beats
         .iter()
@@ -841,6 +846,7 @@ fn a_pause_at_either_end_of_a_reading_is_no_missing_beat() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     // No clock, a steady correction, and a clock log that holds the pause
     // with its break moved to the listed one, as `session` reads it.
@@ -899,6 +905,7 @@ fn a_reversed_stretch_reads_as_empty_rather_than_panicking() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     for (from, to) in [(0.0, -20.0), (-20.0, -19.0), (30.0, 10.0)] {
         let m = session::measure_masked(&log, None, &[], &[], from, to);
@@ -978,6 +985,7 @@ fn a_clock_step_no_listed_pause_explains_is_cut() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure_masked(&log, Some(&clock), &listed, &[], 80.0, 150.0);
         let rate = m.rate_s_per_day.expect("rate");
@@ -1016,6 +1024,7 @@ fn a_stretch_of_exactly_ten_seconds_is_heard() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure(&log, None, 0.0, duration);
         assert!(m.watch_heard, "{duration} s: {:?}", m.caveats);
@@ -1056,10 +1065,8 @@ fn a_takes_positions_table_reads_each_position_marked() {
     // Five seconds of dial up masked: its duration leaves them out.
     let masked = [(20.0, 25.0)];
     let t = session::positions_table(
-        &log,
-        None,
+        (&log, None, &[], &masked),
         &[],
-        &masked,
         &stretches,
         session::POSITION_MIN_S,
     );
@@ -1102,7 +1109,7 @@ fn a_takes_positions_table_reads_each_position_marked() {
 
     // A position marked twice is read as one, the time between left out.
     let twice = [(Position::CH, 2.0, 20.0), (Position::CH, 26.0, 42.0)];
-    let t = session::positions_table(&log, None, &[], &[], &twice, session::POSITION_MIN_S);
+    let t = session::positions_table((&log, None, &[], &[]), &[], &twice, session::POSITION_MIN_S);
     let du = &t.rows[0];
     assert!((du.duration_s - 34.0).abs() < 1e-9, "{}", du.duration_s);
     assert!(close(
@@ -1493,6 +1500,7 @@ fn a_listed_pause_the_clock_log_did_not_see_is_said() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let lines: Vec<(f64, f64)> = (0..=24)
         .map(|i| (i as f64 * 10.0, i as f64 * 10.0))
@@ -1586,6 +1594,7 @@ fn a_hole_is_left_out_and_cut_like_a_mask() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut breaks = vec![Break {
         audio_s: 90.0,
@@ -2008,9 +2017,7 @@ fn a_position_marked_past_the_end_is_read_to_it() {
     };
     let log = log_of(&cfg, 280.0, "past-end");
     let t = session::positions_table(
-        &log,
-        None,
-        &[],
+        (&log, None, &[], &[]),
         &[],
         &[(Position::CH, 2.0, 200.0)],
         session::POSITION_MIN_S,
@@ -2140,36 +2147,23 @@ fn a_report_is_set_only_against_full_wind() {
 /// [`Position::UPRIGHT`], then [`poise::shown_fit`]); with the rate
 /// windows the stops hold in all.
 fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, usize) {
-    let gap = 10.0;
-    // Each stop the same way off the grid: they are 5 s steps apart.
-    let first = gap + off;
-    let cfg = SynthConfig {
-        duration_s: first + 8.0 * (stop_s + gap),
-        rate_s_per_day: 10.0,
-        snr_db: 26.0,
-        ..Default::default()
-    };
-    let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, 7.0) as usize;
-    let angle = |i: usize| Position::UPRIGHT[i].top_deg().unwrap();
-    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
-    let path = temp_wav("poise-stops");
-    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
-    let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
-    std::fs::remove_file(&path).ok();
-    let stops: Vec<(Position, f64, f64)> = (0..8)
-        .map(|i| {
-            let from = first + i as f64 * (stop_s + gap);
-            (Position::UPRIGHT[i], from, from + stop_s)
-        })
+    poise_of_takes(stop_s, off, 8)
+}
+
+/// [`poise_of_stops`], a recording for every `in_take` of the stops.
+fn poise_of_takes(
+    stop_s: f64,
+    off: f64,
+    in_take: usize,
+) -> (timegrapher_core::poise::PoiseFit, usize) {
+    let rows: Vec<_> = Position::UPRIGHT
+        .chunks(in_take)
+        .flat_map(|held| rows_of_take(stop_s, off, held))
         .collect();
-    let rows = session::position_rows(
-        &Position::UPRIGHT,
-        (&log, None, &[], &[]),
-        &stops,
-        session::POSITION_MIN_S,
-    );
+    // Last held first: the table's order needn't be the take's.
     let read = || {
         rows.iter()
+            .rev()
             .filter_map(|r| Some((r.position, r.measurement.as_ref()?)))
     };
     let windows = read().map(|(_, m)| m.coverage.rate.windows_used).sum();
@@ -2177,12 +2171,54 @@ fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, 
     (fit, windows)
 }
 
+/// One recording of [`poise_of_stops`]' watch, held at `held` in turn.
+fn rows_of_take(
+    stop_s: f64,
+    off: f64,
+    held: &'static [Position],
+) -> Vec<timegrapher_core::session::PositionRow> {
+    let gap = 10.0;
+    // Each stop the same way off the grid: they are 5 s steps apart.
+    let first = gap + off;
+    let cfg = SynthConfig {
+        duration_s: first + held.len() as f64 * (stop_s + gap),
+        rate_s_per_day: 10.0,
+        snr_db: 26.0,
+        ..Default::default()
+    };
+    let last = held.len() as f64 - 1.0;
+    let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, last) as usize;
+    let angle = |i: usize| held[i].top_deg().unwrap();
+    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
+    let path = temp_wav("poise-stops");
+    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
+    let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
+    std::fs::remove_file(&path).ok();
+    let stops: Vec<(Position, f64, f64)> = (0..held.len())
+        .map(|i| {
+            let from = first + i as f64 * (stop_s + gap);
+            (held[i], from, from + stop_s)
+        })
+        .collect();
+    // The take's own, as `session` marks a take it reads by itself.
+    let recording = session::Recording {
+        file: path,
+        start_s: 0.0,
+        end_s: log.duration_s,
+    };
+    session::position_rows(
+        held,
+        (&log, None, &[], &[]),
+        &[recording],
+        &stops,
+        session::POSITION_MIN_S,
+    )
+}
+
 /// The words after a wave's size, which core gives.
 fn after_size(text: &str) -> &str {
     let at = text.find("Once-round wave").expect("the sentence");
-    let (head, tail) = text[at..]
-        .split_once(" s/d each way from the average")
-        .expect("its size");
+    let (head, tail) = text[at..].split_once(" s/d each way").expect("its size");
     let size = head
         .strip_prefix("Once-round wave over 8 upright positions: ")
         .expect("its head");
@@ -2224,6 +2260,75 @@ fn poise_stops_too_short_for_a_rate_pm_say_why() {
         long.wave_clear && long.text.contains("fastest at"),
         "{}",
         long.text
+    );
+}
+
+/// Stops in more than one recording hold their rate readings apart, so
+/// the length named is what a stop alone in its recording needs, 305 s,
+/// and beside it the length in one take, which
+/// [`poise_stops_too_short_for_a_rate_pm_say_why`] names. At 305 s each has
+/// its ±. All in one take, however short, keep their own words (#2963,
+/// Norm).
+#[test]
+fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
+    let reads = [(200.0, 1), (30.0, 1), (60.0, 4), (305.0, 1), (10.0, 8)];
+    let fits = timegrapher_core::cores::on_every_core(&reads, |&(stop_s, in_take)| {
+        poise_of_takes(stop_s, 2.5, in_take).0
+    });
+    for fit in &fits[..3] {
+        let pool = fit.rate_pool.expect("the reason");
+        assert_eq!((pool.one_take, pool.stop_s), (false, 305.0), "{}", fit.text);
+        let why = format!(
+            ", with no ±, so no fastest hour. The shortest recording holds {} of the 30 rate \
+             readings a ± needs, which 5:05 measured at each position would give, or 50 s at \
+             each in one take.",
+            pool.values
+        );
+        assert!(after_size(&fit.text).starts_with(&why), "{}", fit.text);
+    }
+    assert_eq!(fits[0].rate_pool.map(|p| p.values), Some(22));
+    assert!(fits[3].wave.size.se.is_some(), "{}", fits[3].text);
+    assert_eq!(fits[3].rate_pool, None);
+    let pool = fits[4].rate_pool.expect("the reason");
+    assert_eq!((pool.one_take, pool.stop_s), (true, 50.0));
+    assert!(
+        fits[4].text.contains("The 8 positions hold"),
+        "{}",
+        fits[4].text
+    );
+}
+
+/// Seven stops in one take and the eighth alone are not one take, though
+/// none overlap in time: their counts differ, and the fewer is the one
+/// named (#2963; Felix 88, Vernon 416).
+#[test]
+fn seven_stops_in_one_take_and_one_alone_are_not_one_take() {
+    let (seven, alone) = Position::UPRIGHT.split_at(7);
+    let mut rows = rows_of_take(45.0, 0.0, seven);
+    let from = 7.0 * 60.0;
+    rows.extend(rows_of_take(200.0, 0.0, alone));
+    let mut read: Vec<_> = rows
+        .iter()
+        .filter_map(|r| Some((r.position, r.measurement.clone()?)))
+        .collect();
+    let counts: Vec<usize> = read
+        .iter()
+        .map(|(_, m)| m.confidence.expect("heard").rate_pool_values)
+        .collect();
+    assert!(counts[7] < counts[0], "{counts:?}");
+    let eighth = &mut read[7].1;
+    (eighth.start_s, eighth.end_s) = (eighth.start_s + from, eighth.end_s + from);
+    let fit = timegrapher_core::poise::shown_fit(read.iter().map(|(p, m)| (*p, m)))
+        .expect("eight stops fit");
+    // Whichever is read first.
+    let back = timegrapher_core::poise::shown_fit(read.iter().rev().map(|(p, m)| (*p, m)));
+    assert_eq!(back.expect("eight stops fit").rate_pool, fit.rate_pool);
+    let pool = fit.rate_pool.expect("the reason");
+    assert_eq!(
+        (pool.values, pool.one_take, pool.stop_s),
+        (counts[7], false, 305.0),
+        "{}",
+        fit.text
     );
 }
 
@@ -2318,6 +2423,7 @@ fn a_saved_stretch_looks_back_past_a_mask() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure_masked(&log, None, &[], &[(30.0, 32.0)], 22.0, 35.0);
         assert_eq!(m.watch_heard, !noise, "noise {noise}: {:?}", m.caveats);

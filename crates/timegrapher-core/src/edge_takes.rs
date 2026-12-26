@@ -170,7 +170,7 @@ fn card_and_quiet_takes() -> Vec<EdgeTake> {
             id: "edge_quiet_step",
             summary: "240 s of the watch, heard 16 dB more quietly from 100 s on over the \
                       same stand noise, as when it is turned or the mic is touched",
-            caveats: &[&["reading_windows", "reading_windows"]],
+            caveats: &[&["reading_windows", "reading_windows", "faint_sides_withheld"]],
             truth: Some(MADE),
             known: None,
         },
@@ -192,12 +192,7 @@ fn card_and_quiet_takes() -> Vec<EdgeTake> {
             summary: "240 s of the watch, heard 20 dB more quietly from 100 s on over the \
                       same stand noise: beats lost in the noise are left out, and the rate \
                       is the watch's",
-            caveats: &[&[
-                "beats_missing",
-                "reading_windows",
-                "reading_windows",
-                "reading_windows",
-            ]],
+            caveats: &[&["beats_missing", "reading_windows", "reading_windows"]],
             truth: Some(MADE),
             known: None,
         },
@@ -912,7 +907,7 @@ mod tests {
         let first = log.snippets.first().map(|s| s.0).unwrap();
         let last = log.snippets.last().map(|s| s.0).unwrap();
         assert!(first < 60.0 && last > 240.0, "{first} {last}");
-        assert_eq!(log.beat_sound(&log.beats, &cfg), Some(false));
+        assert_eq!(log.sample_sound(&log.beats, &cfg), Some(false));
         let audio = Audio {
             samples,
             sample_rate: FS,

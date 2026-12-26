@@ -87,6 +87,12 @@ pub struct Config {
     /// as full wind (#1665): hours are then from the take's start
     /// ([`hours_since_wind`]).
     pub wind_h: Option<f64>,
+    /// From each of these seconds of the time read on, what to add to be
+    /// seconds from the take's first sound
+    /// ([`crate::heard_read::HeardRead::time_out`]): its hours count from
+    /// there. None where the time read is that already.
+    #[serde(skip)]
+    pub time_out: Vec<(f64, f64)>,
     /// Length of the stretches the distributions are also counted over,
     /// seconds; 0 counts the whole take only.
     pub stretch_s: f64,
@@ -110,6 +116,7 @@ impl Default for Config {
             outlier_sigma: 6.0,
             max_points: 600,
             wind_h: None,
+            time_out: Vec::new(),
             stretch_s: 3600.0,
         }
     }
@@ -266,6 +273,12 @@ pub struct Autocorrelation {
     /// Lags, seconds, and the correlation at each.
     pub lag_s: Vec<f64>,
     pub r: Vec<f64>,
+    /// The correlation of each reading with the next, which the thinned
+    /// `r` of over 600 lags leaves out (#4382). None where it can't be read:
+    /// no pair of neighbours, or every reading the same. For the words;
+    /// the JSON gives the lags in `lag_s`.
+    #[serde(skip)]
+    pub lag_one_r: Option<f64>,
     /// Half-width of the 95% band for independent readings, 1.96/√n.
     pub band: f64,
     /// The same band at each of `lag_s`, from the pairs that lag was read
@@ -318,15 +331,16 @@ pub struct Changes {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Trend {
-    /// Slope, units per hour, and the share of the variance a straight
-    /// line explains.
+    /// Slope, units per hour of the take ([`Config::time_out`]), and the
+    /// share of the variance a straight line over the time read explains.
     pub per_hour: f64,
     pub explained: f64,
     /// The share a smooth curve (a quadratic) explains, which also covers
     /// a rise and fall.
     pub curve_explained: f64,
     /// The curve at the start and the end, and its turning point when
-    /// that falls inside the take (time, value).
+    /// that falls inside the take (time along the sound read, as a
+    /// chart of the readings draws it, value).
     pub start: f64,
     pub end: f64,
     pub turn: Option<(f64, f64)>,
@@ -1094,6 +1108,7 @@ fn autocorrelation_less(
             .map(|k| k as f64 * step)
             .collect(),
         r: r.iter().step_by(stride).copied().collect(),
+        lag_one_r: r.get(1).copied().filter(|v| v.is_finite()),
         band,
         band_by_lag: pairs
             .iter()
@@ -1240,19 +1255,22 @@ pub fn check_series(
     }
 
     // Straight-line trend.
-    let (mut sx, mut sy, mut sxx, mut sxy, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for (i, &v) in y.iter().enumerate() {
-        if v.is_finite() {
-            let t = g.time(i);
-            sx += t;
-            sy += v;
-            sxx += t * t;
-            sxy += t * v;
-            c += 1.0;
+    let straight = |time: &dyn Fn(usize) -> f64| {
+        let (mut sx, mut sy, mut sxx, mut sxy, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (i, &v) in y.iter().enumerate() {
+            if v.is_finite() {
+                let t = time(i);
+                sx += t;
+                sy += v;
+                sxx += t * t;
+                sxy += t * v;
+                c += 1.0;
+            }
         }
-    }
-    let slope = (c * sxy - sx * sy) / (c * sxx - sx * sx).max(1e-300);
-    let icpt = (sy - slope * sx) / c;
+        let slope = (c * sxy - sx * sy) / (c * sxx - sx * sx).max(1e-300);
+        (slope, (sy - slope * sx) / c)
+    };
+    let (slope, icpt) = straight(&|i| g.time(i));
     let line: Vec<f64> = (0..y.len()).map(|i| icpt + slope * g.time(i)).collect();
     let (ft, fy): (Vec<f64>, Vec<f64>) = (0..y.len())
         .filter(|&i| y[i].is_finite())
@@ -1264,7 +1282,7 @@ pub fn check_series(
     let (t_a, t_b) = (ft[0], ft[ft.len() - 1]);
     let vertex = -qc[1] / (2.0 * qc[2]);
     let trend = Trend {
-        per_hour: slope * 3600.0,
+        per_hour: straight(&|i| cfg.take_s(g.time(i))).0 * 3600.0,
         explained: explained(y, &line),
         curve_explained: explained(y, &curve),
         start: curve_at(t_a),
@@ -1446,6 +1464,20 @@ fn also(s: &SeriesCheck, cfg: &Config) -> Option<String> {
             k.fmt(lo),
             k.fmt(hi)
         ));
+    }
+    if let Some(t) = s
+        .trend
+        .as_ref()
+        .filter(|_| family::slide_under_cycle(s, cfg))
+    {
+        out.push(match curve_text(k, t) {
+            Some(curve) => format!("{the} also {curve}."),
+            None => format!(
+                "{the} also slides from {} to {} over the take.",
+                k.fmt(t.start),
+                k.fmt(t.end)
+            ),
+        });
     }
     if let Some(t) = runner_up(s, cfg) {
         out.push(t);
@@ -2629,7 +2661,7 @@ pub(crate) fn rate_windows(
         .amplitude_windows
         .first()
         .map_or(2.0, |w| w.end_s - w.start_s);
-    holes.windows(
+    let windows = holes.windows(
         &beats,
         log.bph,
         0.0,
@@ -2637,7 +2669,8 @@ pub(crate) fn rate_windows(
         r,
         r,
         astep,
-    )
+    );
+    crate::clean::counted(windows, &beats)
 }
 
 /// The median of the windows of `fine` in each of `n` readings of `step`
@@ -2750,7 +2783,7 @@ fn isochronism_curve(rate: &Grid, amp: &Grid, noise: &[f64], cfg: &Config) -> Is
         .collect();
     let pairs: Vec<(f64, f64, f64)> = kept
         .iter()
-        .map(|&i| (x.y[i], y.y[i], y.time(i) / 3600.0))
+        .map(|&i| (x.y[i], y.y[i], cfg.take_s(y.time(i)) / 3600.0))
         .collect();
     // The slope from every reading, none smoothed, so a short swing of
     // amplitude counts, read off the amplitude's noise (#651).
@@ -2830,7 +2863,7 @@ mod rule_tests;
 
 #[path = "steadiness_words.rs"]
 mod words;
-use words::{every_text, lead_text, runner_up, shifts_text};
+use words::{curve_text, every_text, lead_text, runner_up, shifts_text};
 
 #[path = "steadiness_family.rs"]
 mod family;
@@ -2902,6 +2935,7 @@ mod window_grid_tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 

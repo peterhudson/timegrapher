@@ -4,14 +4,8 @@
 use super::*;
 use std::time::Duration;
 
-/// A folder being recorded into reads as in use, to this process and
-/// any other; once finished, or its recorder gone without finishing,
-/// it doesn't.
-#[test]
-fn a_recording_folder_is_in_use_only_while_recorded() {
-    let parent = std::env::temp_dir().join(format!("tg-rec-lock-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&parent);
-    let info = || SessionInfo {
+fn lock_info() -> SessionInfo {
+    SessionInfo {
         watch: "Lock".into(),
         position: "DU".into(),
         lift_deg: 52.0,
@@ -22,8 +16,17 @@ fn a_recording_folder_is_in_use_only_while_recorded() {
         software: "test".into(),
         calibre: String::new(),
         escapement: None,
-    };
-    let r = Recorder::start(&parent, info()).unwrap();
+    }
+}
+
+/// A folder being recorded into reads as in use, to this process and
+/// any other; once finished, or its recorder gone without finishing,
+/// it doesn't.
+#[test]
+fn a_recording_folder_is_in_use_only_while_recorded() {
+    let parent = std::env::temp_dir().join(format!("tg-rec-lock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let r = Recorder::start(&parent, lock_info()).unwrap();
     let dir = r.dir().to_path_buf();
     assert!(in_use(&dir));
     let done = r.finish(None).unwrap();
@@ -37,12 +40,33 @@ fn a_recording_folder_is_in_use_only_while_recorded() {
         .ends_with(".lock")));
     let _ = fs::remove_dir_all(&done);
     // Dropped without finishing (a crash, a recording fault): let go.
-    let r = Recorder::start(&parent.join("again"), info()).unwrap();
+    let r = Recorder::start(&parent.join("again"), lock_info()).unwrap();
     let dir = r.dir().to_path_buf();
     drop(r);
     assert!(!in_use(&dir));
     remove_stale_lock(&dir);
     assert!(!lock_path(&dir).exists());
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// A recorder unlocks its folder itself, finished or dropped, rather than
+/// leave it to the file's close, after which Windows can hold the lock a
+/// moment longer: a second handle on the lock's file stands in for that.
+#[test]
+fn a_recording_folder_is_unlocked_before_its_lock_is_closed() {
+    let parent = std::env::temp_dir().join(format!("tg-rec-unlock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    for finished in [true, false] {
+        let r = Recorder::start(&parent.join(finished.to_string()), lock_info()).unwrap();
+        let _lingers = r.lock.as_ref().unwrap().try_clone().unwrap();
+        let other = File::open(lock_path(r.dir())).unwrap();
+        assert!(other.try_lock().is_err(), "held while recorded");
+        match finished {
+            true => drop(r.finish(None).unwrap()),
+            false => drop(r),
+        }
+        assert!(other.try_lock().is_ok(), "finished: {finished}");
+    }
     let _ = fs::remove_dir_all(&parent);
 }
 
@@ -171,6 +195,12 @@ pub(super) fn save_fixture(name: &str) -> (Recorder, PathBuf) {
     let mut r = Recorder::start(&base.join("live"), info).unwrap();
     append_second(&mut r, 1);
     (r, base)
+}
+
+/// The takes folder of the watch in the folder `watch`, which is made.
+pub(super) fn takes_of(watch: &Path) -> PathBuf {
+    fs::create_dir_all(watch).unwrap();
+    watch.join("takes")
 }
 
 /// Wait for the closed hours to be kept as FLAC, and `session.json` to
@@ -453,6 +483,61 @@ fn failed_staging_and_installation_preserve_the_previous_copy_and_retry() {
     }
 }
 
+/// A kill at any step of a save leaves the take a `session.json` it can be
+/// read by: as each file goes in, and as a failed save is undone (#3849).
+#[test]
+fn a_take_saved_again_is_never_without_its_session_file() {
+    let manifest = |b: &'static [u8]| [("session.toml", b)];
+    for failed_file in [None, Some("session.json"), Some("session.toml")] {
+        let failed_name = failed_file.unwrap_or("none");
+        let (mut r, base) = save_fixture(&format!("never-without-{failed_name}"));
+        let parent = base.join("saved");
+        let dest = r
+            .save_copy_with_files(&parent, "", None, &manifest(b"old"))
+            .unwrap();
+        let old = saved_bytes(&dest);
+        append_second(&mut r, 2);
+        let mut steps = Vec::new();
+        let saved = r.save_copy_using(&parent, "", None, &manifest(b"new"), |step, path| {
+            let there = fs::read(dest.join("session.json"));
+            let readable =
+                there.is_ok_and(|b| serde_json::from_slice::<serde_json::Value>(&b).is_ok());
+            assert!(readable, "{step:?} of {}", path.display());
+            steps.push(step);
+            let name = path.file_name().and_then(|n| n.to_str());
+            match step == SaveStep::Install && name == failed_file {
+                true => Err(io::Error::other("injected save failure")),
+                false => Ok(()),
+            }
+        });
+        assert!(steps.contains(&SaveStep::Install));
+        assert_eq!(saved.is_err(), failed_file.is_some());
+        assert_eq!(steps.contains(&SaveStep::Restore), failed_file.is_some());
+        assert_eq!(saved_bytes(&dest) == old, failed_file.is_some());
+        drop(r);
+        fs::remove_dir_all(base).unwrap();
+    }
+}
+
+/// The old file is kept without being taken from its place, and one that
+/// isn't there is said so.
+#[test]
+fn an_old_file_is_kept_in_both_places() {
+    let (r, base) = save_fixture("keep-old");
+    let (to, backup) = (base.join("to"), base.join("backup"));
+    assert!(!keep_old(&to, &backup).unwrap());
+    fs::write(&to, "old").unwrap();
+    assert!(keep_old(&to, &backup).unwrap());
+    // No link can be made over a file: a copy, as where a disk has none.
+    fs::remove_file(&backup).unwrap();
+    fs::write(&backup, "in the way").unwrap();
+    assert!(keep_old(&to, &backup).unwrap());
+    assert_eq!(fs::read(&backup).unwrap(), b"old");
+    assert_eq!(fs::read(&to).unwrap(), b"old");
+    drop(r);
+    fs::remove_dir_all(base).unwrap();
+}
+
 #[test]
 fn a_missing_recorded_segment_prevents_an_incomplete_copy() {
     let (mut r, base) = save_fixture("missing-segment");
@@ -509,6 +594,7 @@ fn failed_first_save_does_not_claim_a_copy_name_or_leave_a_partial_take() {
 #[test]
 fn failed_rollback_keeps_recovery_files_and_reports_their_location() {
     let (mut r, base) = save_fixture("rollback");
+    fs::create_dir(base.join("saved")).unwrap();
     let parent = base.join("saved").join("..").join("saved");
     let dest = r.save_copy(&parent, "", None).unwrap();
     let old_audio = fs::read(dest.join("audio-001.wav")).unwrap();
@@ -579,6 +665,7 @@ fn saved_copy_retains_the_callers_relative_path() {
     // No process-wide current-directory change: exercise a relative caller
     // path even when the platform's temp directory already is canonical.
     let relative = PathBuf::from(format!("tg-save-relative-{}", std::process::id()));
+    fs::create_dir_all(relative.join("saved")).unwrap();
     let parent = relative.join("saved").join("..").join("saved");
     let dest = r.save_copy(&parent, "", None).unwrap();
     assert_eq!(
@@ -803,6 +890,220 @@ fn a_take_of_a_few_seconds_has_a_clock_log_to_fit() {
     }
 }
 
+/// A computer busy for the first 5 of 11 minutes hands over blocks up to
+/// 15 ms late, from a card that is right: the clock log takes the least
+/// late block of each 10 s, so the card reads right (#3923). A pause still
+/// has the last block before it and the first after it on the log, however
+/// late they are, so its gap is measured as it was.
+#[test]
+fn a_busy_computer_does_not_tilt_the_clock_log() {
+    let base = std::env::temp_dir().join(format!("tg-busy-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    r.without_sound().unwrap();
+    let t0 = SystemTime::now();
+    // Blocks of 0.1 s; after the pause, one minute later.
+    let write = |r: &mut Recorder, k: u64, late_us: u64, paused_s: u64| {
+        r.write(&Block {
+            samples: vec![0.1; 800],
+            at: t0 + Duration::from_micros(100_000 * (k + 1) + late_us + paused_s * 1_000_000),
+        })
+        .unwrap();
+    };
+    for k in 0..6600 {
+        // 0 to 15 ms, in no order.
+        let late_us = if k < 3000 { (k * 7919) % 15_001 } else { 0 };
+        write(&mut r, k, late_us, 0);
+    }
+    let read = |r: &Recorder| {
+        let clock = fs::read_to_string(r.dir().join("clock.csv")).unwrap();
+        crate::clock::parse_log(&clock, 8000, 2).unwrap()
+    };
+    let pairs = read(&r);
+    let fit = crate::clock::ClockFit::for_rates(&pairs).unwrap();
+    assert!(fit.ppm.abs() < 1.0, "{} ppm", fit.ppm);
+
+    write(&mut r, 6600, 9_000, 0);
+    r.pause().unwrap();
+    write(&mut r, 6601, 12_000, 60);
+    let after = read(&r);
+    let ends: Vec<f64> = after[pairs.len()..].iter().map(|q| q.0).collect();
+    assert_eq!(ends, [660.1, 660.2], "the lines either side of the pause");
+    let gap = after[pairs.len() + 1].1 - after[pairs.len()].1;
+    assert!((gap - 60.103).abs() < 1e-4, "{gap} s");
+    std::fs::remove_dir_all(&base).ok();
+}
+
+/// The least late block of one 10 s can be its last and that of the next
+/// its first, so two regular lines lie as close as the pair at a pause
+/// (`clock::PAUSE_PAIR_S`). The computer's clock set 2 s on between two
+/// such lines, no pause listed, is read as one break of 2 s, where it
+/// fell (#3923).
+#[test]
+fn a_step_between_two_lines_a_block_apart_is_one_break() {
+    let base = std::env::temp_dir().join(format!("tg-close-lines-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    r.without_sound().unwrap();
+    let t0 = SystemTime::now();
+    // Blocks of 20 ms, all 5 ms late but those the lines before the step
+    // are due at and the first after it.
+    let step = 5100;
+    for k in 0..10_000u64 {
+        let due = k <= step && (k <= 100 && k % 50 == 0 || k % 500 == 100);
+        let late_ms = if due || k == step + 1 { 0 } else { 5 };
+        let set_on_ms = if k > step { 2000 } else { 0 };
+        r.write(&Block {
+            samples: vec![0.1; 160],
+            at: t0 + Duration::from_millis(20 * (k + 1) + late_ms + set_on_ms),
+        })
+        .unwrap();
+    }
+    let clock = fs::read_to_string(r.dir().join("clock.csv")).unwrap();
+    let pairs = crate::clock::parse_log(&clock, 8000, 2).unwrap();
+    let step_s = 0.02 * (step + 1) as f64;
+    let close = pairs
+        .windows(2)
+        .any(|w| (w[0].0 - step_s).abs() < 1e-6 && (w[1].0 - w[0].0 - 0.02).abs() < 1e-6);
+    assert!(close, "two lines either side of the step: {clock}");
+    let fit = crate::clock::ClockFit::for_rates(&pairs).unwrap();
+    assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
+    let b = fit.breaks[0];
+    assert!((b.audio_s - step_s).abs() < 1.0, "{b:?}");
+    assert!((b.gap_s - 2.0).abs() < 0.01, "{b:?}");
+    assert!(fit.ppm.abs() < 20.0, "{} ppm", fit.ppm);
+    std::fs::remove_dir_all(&base).ok();
+}
+
+/// Sound that came late gives the clock log no line until the break after
+/// it (#3899), or a pause ends it; a crash's cut logs on as before.
+#[test]
+fn sound_that_came_late_writes_no_clock_line() {
+    use crate::breaks::Live;
+    let base = std::env::temp_dir().join(format!("tg-late-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    let t0 = SystemTime::now();
+    let mut blocks = 0;
+    // `n` blocks of 0.1 s, and how many lines the log holds after them.
+    let mut hear = |r: &mut Recorder, n: u64| {
+        for _ in 0..n {
+            blocks += 1;
+            let at = t0 + Duration::from_millis(100 * blocks);
+            let samples = vec![0.1; 800];
+            r.write(&Block { samples, at }).unwrap();
+        }
+        fs::read_to_string(r.dir().join("clock.csv"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let start = hear(&mut r, 1);
+    r.lost_at(&Live::Cut);
+    assert_eq!(hear(&mut r, 1), start + 1, "after a crash");
+    r.lost_at(&Live::Late);
+    assert_eq!(hear(&mut r, 150), start + 1, "late sound");
+    for told in [Live::Dropped(0.5), Live::Glitch, Live::Cut] {
+        r.lost_at(&told);
+        assert_eq!(hear(&mut r, 1), start + 1, "late sound after {told:?}");
+    }
+    r.lost_at(&Live::Break(34.0));
+    assert_eq!(hear(&mut r, 1), start + 2, "after its break");
+    r.lost_at(&Live::Late);
+    hear(&mut r, 20);
+    r.pause().unwrap();
+    assert_eq!(hear(&mut r, 1), start + 3, "after a pause");
+    let gaps: Vec<f64> = r.breaks.iter().map(|b| b.gap_s).collect();
+    assert_eq!(gaps[..6], [0.0, 0.0, 0.5, 0.0, 0.0, 34.0]);
+    drop(r);
+    fs::remove_dir_all(base).unwrap();
+}
+
+/// Sound lost right at a pause, with no block between and in either order,
+/// is one break of both, and a take paused before any sound begins at its
+/// first frame: the time of day after them is never early (#3831).
+#[test]
+fn a_loss_beside_a_pause_keeps_the_pause() {
+    let base = std::env::temp_dir().join(format!("tg-loss-pause-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    let block = |k: u64| Block {
+        samples: vec![0.1; 8000],
+        at: t0 + Duration::from_secs(k),
+    };
+    let start = |name: &str| {
+        let info = SessionInfo {
+            watch: String::new(),
+            position: "DU".into(),
+            lift_deg: 52.0,
+            bph: Some(28800),
+            device: "test".into(),
+            sample_rate: 8000,
+            bits: 16,
+            software: "test".into(),
+            calibre: String::new(),
+            escapement: None,
+        };
+        Recorder::start(&base.join(name), info).unwrap()
+    };
+    // 60 s paused, and 5 s lost by the first block after.
+    for (name, loss_first) in [("pause-loss", false), ("loss-pause", true)] {
+        let mut r = start(name);
+        r.write(&block(1)).unwrap();
+        if loss_first {
+            r.sound_lost(5.0);
+        }
+        r.pause().unwrap();
+        r.resume("USB mic");
+        if !loss_first {
+            r.sound_lost(5.0);
+        }
+        r.write(&block(67)).unwrap();
+        let gaps: Vec<_> = r.breaks().iter().map(|b| b.gap_s).collect();
+        assert_eq!(gaps, [65.0], "{name}");
+    }
+    let mut r = start("before");
+    r.pause().unwrap();
+    r.resume("USB mic");
+    r.write(&block(61)).unwrap();
+    assert_eq!(r.breaks().len(), 0);
+    assert_eq!(r.started_utc(), utc(t0 + Duration::from_secs(60)));
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn pauses_and_saves_a_copy_while_recording() {
     let base = std::env::temp_dir().join(format!("tg-copy-{}", std::process::id()));
@@ -907,14 +1208,15 @@ fn pauses_and_saves_a_copy_while_recording() {
 }
 
 /// A copy kept as its analysis alone holds every file of the recording
-/// but its sound, session.json as a copy has it, and the required files,
-/// which take the place of a file of the same name; it is named as the
+/// but its sound and the note of where it streams to (#4132), session.json
+/// as a copy has it, and the required files, which take the place of a file of the same name; it is named as the
 /// copy is, ending `_analysis`.
 #[test]
 fn an_analysis_copy_holds_all_but_the_sound() {
     let (mut r, base) = save_fixture("analysis-copy");
     fs::write(r.dir().join("notes.txt"), b"kept").unwrap();
     fs::write(r.dir().join("Report.txt"), b"old").unwrap();
+    fs::write(r.dir().join(STREAMED_TO), b"/home/me/takes/one").unwrap();
     let (name, files) = r
         .analysis_copy_files("ETA 2824-2", None, &[("report.txt", b"new")])
         .unwrap();
@@ -1381,6 +1683,26 @@ fn a_take_being_recorded_is_never_converted_from_under_its_recorder() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+/// The USB port a take's input is in is in its `session.json`, from the
+/// start to the end, and is read back with the input (#4164).
+#[test]
+fn a_take_names_its_inputs_usb_port() {
+    let (mut r, base) = save_fixture("usb-port");
+    let session = |dir: &Path| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join(take::RECORD)).unwrap()).unwrap()
+    };
+    assert!(session(r.dir()).get("device_port").is_none());
+    let port = "alsa:usb:1-2.3,DEV=0";
+    r.on_usb_port(Some(port.into())).unwrap();
+    assert_eq!(session(r.dir())["device_port"], port);
+    r.pause().unwrap();
+    let done = r.finish(None).unwrap();
+    assert_eq!(session(&done)["device_port"], port);
+    let (read, _) = crate::clockstore::recorded_device(&done.join("audio-001.wav")).unwrap();
+    assert_eq!(read.port.as_deref(), Some(port));
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// A take names its input's endpoint id beside its name, so it is told
 /// from another input of the same name when its clock correction is
 /// looked up; a take with none (a file) leaves the key out (#2406).
@@ -1447,6 +1769,15 @@ fn save_again_keeps_a_note_written_on_the_take() {
         "{text}"
     );
     assert_eq!(m.watch.as_deref(), Some("Save test"));
+    // One that can't be read, and may hold a note, is left as it is: the
+    // save is refused, naming it (#4004).
+    let damaged = "notes = \"Balance complete replaced\"\nbph = [\n";
+    fs::write(dest.join("session.toml"), damaged).unwrap();
+    append_second(&mut r, 3);
+    let e = r.save_copy_with_files(&parent, "", None, manifest);
+    assert!(e.unwrap_err().to_string().contains("session.toml"));
+    let kept = fs::read_to_string(dest.join("session.toml")).unwrap();
+    assert_eq!(kept, damaged);
     drop(r);
     let _ = fs::remove_dir_all(&base);
 }

@@ -1,10 +1,21 @@
 //! The Power Reserve pane: its settings, and the test's start, tick, end and save.
 
+use super::take_io::NO_SOUND;
 use super::*;
 
 /// The Power Reserve pane's Info button (#1528).
 const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, the beats' \
      pauses and what the grey cells mean.";
+
+/// A run's hours to be read, here or in the background.
+pub(super) type ReadHours = Box<dyn FnOnce() -> Option<power_reserve::Results> + Send>;
+
+/// The beats, clock and breaks a run is read on.
+type ReserveInputs = (
+    BeatLog,
+    Option<timegrapher_core::clock::ClockFit>,
+    Vec<timegrapher_core::breaks::Break>,
+);
 
 impl TimegrapherApp {
     /// The Power Reserve pane's toolbar: its settings, its "?" naming the
@@ -44,7 +55,7 @@ impl TimegrapherApp {
 
     /// Where a Power Reserve Test keeps its take: the picked watch's
     /// takes, or the library's Unsorted with none picked.
-    fn reserve_takes_dir(&mut self) -> Result<PathBuf, String> {
+    pub(super) fn reserve_takes_dir(&mut self) -> Result<PathBuf, String> {
         self.ensure_library();
         match &self.library {
             Ok(Some(l)) => {
@@ -196,6 +207,15 @@ impl TimegrapherApp {
         self.reserve_results_buttons(ui);
     }
 
+    /// Why there is no run to save as CSV or copy: a run-down on show is
+    /// read from several takes, each with its own table (#3871).
+    pub(super) fn no_run_table(&self) -> &'static str {
+        match self.bench.test.run_down {
+            Some(_) => "It works on one take at a time: open one of the run-down's takes",
+            None => "No run ended yet",
+        }
+    }
+
     /// The Power Reserve settings' Save as CSV… and Copy, for the run that
     /// ended last.
     fn reserve_results_buttons(&mut self, ui: &mut egui::Ui) {
@@ -205,7 +225,7 @@ impl TimegrapherApp {
             .reserve
             .as_ref()
             .and_then(|t| t.results.clone());
-        let nothing = done.is_none().then_some("No run ended yet");
+        let nothing = done.is_none().then(|| self.no_run_table());
         theme::bar_gap(ui);
         let watch = self.bench.take.watch.trim().to_string();
         if theme::tool_button(
@@ -262,8 +282,7 @@ impl TimegrapherApp {
         if self.running() {
             self.pause();
         }
-        // Whatever the status line said before is past.
-        self.message = None;
+        self.message_past();
         self.reserve_session();
         self.start_microphone();
         // Once the input has opened, off the frame (#2698).
@@ -389,7 +408,7 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_read_s = now;
-        let beat_s = power_reserve::beat_s(self.reserve_bph());
+        let beat_s = self.reserve_beat_s();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -416,12 +435,13 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_hours_s = now;
+        let at = self.reserve_reads_on().read_at();
         let Some((run, kept)) = self
             .bench
             .test
             .reserve
             .as_ref()
-            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_hours())))
+            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_at(&at))))
         else {
             return;
         };
@@ -437,6 +457,7 @@ impl TimegrapherApp {
             t.so_far.truncate(kept as usize);
             t.so_far.extend(fresh);
             t.settled = settled;
+            t.so_far_at = Some(at);
             // The first whole hour brings the charts: room for them, once.
             first_chart = !had && whole(t);
         }
@@ -452,31 +473,36 @@ impl TimegrapherApp {
         }
     }
 
-    /// The beat rate the running test reads its beats at, held in the
-    /// test from the session's locks ([`reserve::Test::hold_bph`], #2496).
-    fn reserve_bph(&mut self) -> Option<u32> {
-        let t = self.bench.test.reserve.as_mut()?;
-        match self.bench.recording.live.as_ref() {
-            Some(live) => t.hold_bph(live.beats(), live.bph()),
-            None => t.bph,
+    /// One beat, seconds, as the running test's runs are read
+    /// ([`reserve::Test::run_beat_s`]), its rates held from the session's
+    /// locks first ([`reserve::Test::hold_bph`], #2496).
+    fn reserve_beat_s(&mut self) -> f64 {
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return power_reserve::beat_s(None);
+        };
+        if let Some(live) = self.bench.recording.live.as_ref() {
+            t.hold_bph(live.beats(), live.bph());
         }
+        t.run_beat_s()
     }
 
     /// What a running Power Reserve Test is read on: its beats at the
     /// test's rate (else the input's), the clock measured while listening
     /// (else the input's stored correction) and the take's breaks. The
     /// chart's hours and a plan Cycle's visits read the same (Norm 246).
-    pub(super) fn reserve_inputs(
-        &self,
-    ) -> Option<(
-        BeatLog,
-        Option<timegrapher_core::clock::ClockFit>,
-        Vec<timegrapher_core::breaks::Break>,
-    )> {
+    /// An opened take, or one just stopped once read whole, is on the clock
+    /// its cards are, never one left from listening (Norm 263 on #4069).
+    pub(super) fn reserve_inputs(&self) -> Option<ReserveInputs> {
+        self.reserve_inputs_of(self.bench.recording.live.as_ref()?)
+    }
+
+    /// [`Self::reserve_inputs`] from `live`'s beats.
+    pub(super) fn reserve_inputs_of(&self, live: &LiveAnalyzer) -> Option<ReserveInputs> {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
-        let log = (self.bench.recording.live.as_ref())
-            .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+        let log = steady::hours_log(live, bph.or(live.bph()))?;
+        let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
         let fit = (self.bench.recording.clock_track.as_ref())
+            .filter(|_| !whole)
             .and_then(|c| c.fit.clone())
             .or_else(|| self.reading_clock(log.duration_s));
         let breaks = self.reading_breaks(&log);
@@ -621,19 +647,46 @@ impl TimegrapherApp {
 
     /// The hours of a run kept before they were read over whole rounds
     /// ([`power_reserve::Results::hours_left_out`], #3430), read again
-    /// from the opened take's beats, ready for the background: none when
-    /// the pane's run has its hours.
-    pub(super) fn old_hours_reader(
-        &self,
-    ) -> Option<impl FnOnce() -> Option<power_reserve::Results> + Send + 'static> {
-        let mut r = (self.bench.test.reserve.as_ref()?.results.clone())
-            .filter(power_reserve::Results::hours_left_out)?;
+    /// from the opened take's beats, ready for the background, or those of
+    /// an ended run whose lift angle, say, has changed since
+    /// ([`Self::reserve_outdated`]), read as at its end: none when the
+    /// pane's run has its hours. With sound gone from its take they can't
+    /// be (#4254): those kept show at what they were read on, else none.
+    pub(super) fn old_hours_reader(&self) -> Option<ReadHours> {
+        let t = self.bench.test.reserve.as_ref()?;
+        if self.reserve_outdated() {
+            let mut r = t.results.clone()?;
+            if let (true, Some(dir), Some(on)) = (t.off_sound, &t.saved, &t.kept_on) {
+                let now = self.reserve_reads_on();
+                r = power_reserve::read_in(dir).ok().flatten().unwrap_or(r);
+                let at = r.read_at.clone().unwrap_or_else(|| on.read_at());
+                if on.bph != now.bph || !r.reads_same(&at, &now.read_at()) {
+                    r.leave_out(at);
+                }
+                return Some(Box::new(move || Some(r)));
+            }
+            let (log, fit, breaks) = self.reserve_inputs()?;
+            let masked = self.bench.take.masked.clone();
+            return Some(Box::new(move || {
+                r.read_hours(&power_reserve::Sound {
+                    log: &log,
+                    clock: fit.as_ref(),
+                    breaks: &breaks,
+                    masked: &masked,
+                });
+                Some(r)
+            }));
+        }
+        if t.off_sound {
+            return None;
+        }
+        let mut r = (t.results.clone()).filter(power_reserve::Results::hours_left_out)?;
         let live = self.bench.recording.live.clone()?;
         let take = &self.bench.take;
         let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
         let masked = take.masked.clone();
-        Some(move || {
+        Some(Box::new(move || {
             let log = steady::log_masked(&live, &masked)?;
             let opened = take_breaks.is_some();
             let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
@@ -645,7 +698,7 @@ impl TimegrapherApp {
                 masked: &masked,
             });
             Some(r)
-        })
+        }))
     }
 
     /// The test has ended: stop listening, keep the take in the watch's
@@ -655,6 +708,15 @@ impl TimegrapherApp {
         // The results go into the take with its sound, through
         // `results_files`.
         self.finish_reserve();
+        // Ended before any sound came: no take (#3861).
+        if self.nothing_heard() {
+            self.bench.recording.kept_live = Default::default();
+            // The test no longer carries on.
+            if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
+                self.message = None;
+            }
+            return;
+        }
         // With no watch picked, asked where it goes before it is saved.
         if self.open_watch().is_none() {
             self.bench.test.test_keep = Some(TestKeep::PowerReserve);
@@ -681,18 +743,31 @@ impl TimegrapherApp {
 
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
-    fn finish_reserve(&mut self) {
+    pub(super) fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
-        let to_true = self.to_true();
+        if let Some(e) = self.bench.test.reserve.as_ref().and_then(|t| t.ending) {
+            applog::info(&format!("power reserve test ended: {}", e.text()));
+        }
+        self.read_reserve();
+        self.keep_cycle_results();
+        // The watch ran down: its wind no longer holds (#2001).
+        let t = self.bench.test.reserve.as_ref();
+        let endings = t.map(|t| [t.results.as_ref().map(|r| r.ending), t.ending]);
+        if endings.is_some_and(|e| e.contains(&Some(power_reserve::Ending::Stopped))) {
+            self.wind_let_down();
+        }
+    }
+
+    /// The ended test's results read from the beats heard, on the settings
+    /// and masks on show.
+    pub(super) fn read_reserve(&mut self) {
+        let (to_true, read_on) = (self.to_true(), self.reserve_reads_on());
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
         // The wind each read set once a beat was heard: Stop Plan lets the
         // step go before the run ends (Walter 251 on #3291).
         let wind_s = t.wind_s;
-        if let Some(e) = t.ending {
-            applog::info(&format!("power reserve test ended: {}", e.text()));
-        }
         let mut results = t.finish(to_true).cloned();
         if let Some(r) = results.as_mut() {
             if let Some((log, fit, breaks)) = self.reserve_inputs() {
@@ -708,23 +783,16 @@ impl TimegrapherApp {
         let h = results
             .as_ref()
             .map(|r| reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series));
-        let mut stopped = false;
         if let Some(t) = self.bench.test.reserve.as_mut() {
-            stopped = [results.as_ref().map(|r| r.ending), t.ending]
-                .contains(&Some(power_reserve::Ending::Stopped));
             t.results = results;
+            t.read_on = Some(read_on);
         }
-        self.keep_cycle_results();
         if let Some(h) = h {
             grow_row(
                 &mut self.bench.panes_view.panes.tiles,
                 Pane::PowerReserve,
                 h,
             );
-        }
-        // The watch ran down: its wind no longer holds (#2001).
-        if stopped {
-            self.wind_let_down();
         }
     }
 
@@ -734,7 +802,7 @@ impl TimegrapherApp {
     /// of the watch. The one rule for a failed recording, a failed input
     /// (#1380, #1882) and a stand that can't turn the watch back (#3738).
     fn reserve_ended_by(&mut self, ending: power_reserve::Ending) {
-        let beat_s = power_reserve::beat_s(self.reserve_bph());
+        let beat_s = self.reserve_beat_s();
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
@@ -747,31 +815,36 @@ impl TimegrapherApp {
         }
     }
 
+    /// How long the input has sent nothing, seconds.
+    fn input_quiet_s(&self) -> f64 {
+        let r = &self.bench.recording;
+        (r.audio_at.unwrap_or(r.opened_at).elapsed()).as_secs_f64()
+    }
+
+    /// Whether the input has sent nothing for over 3 s.
+    pub(super) fn input_quiet(&self) -> bool {
+        self.input_quiet_s() > 3.0
+    }
+
     /// Whether the live microphone has sent nothing for over 3 s and so has
     /// failed: a Power Reserve Test waits a stall out first
     /// ([`Self::reserve_waits_out`], #2004). Once sound arrives again, the
     /// stall's message goes, as core gives no break for a late backlog
     /// with nothing lost (Felix on #2018).
     pub(super) fn mic_stalled(&mut self) -> bool {
-        let quiet = self
-            .bench
-            .recording
-            .audio_at
-            .unwrap_or(self.bench.recording.opened_at)
-            .elapsed();
         let mic = self
             .bench
             .recording
             .capture
             .as_ref()
             .is_some_and(|c| !c.is_file);
-        if quiet.as_secs_f64() <= 3.0 {
+        if !self.input_quiet() {
             if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
                 self.message = None;
             }
             return false;
         }
-        mic && !self.reserve_waits_out(quiet.as_secs_f64())
+        mic && !self.reserve_waits_out(self.input_quiet_s())
     }
 
     /// Whether a Power Reserve Test waits out an input that has sent
@@ -788,7 +861,7 @@ impl TimegrapherApp {
         let words = stall_words();
         if self.message.as_ref().map(|m| &m.0) != Some(&words) {
             applog::warn(&words);
-            self.message = Some((words, false));
+            self.say(words, false);
         }
         true
     }
@@ -842,10 +915,19 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
-        t.unwritten = None;
         let Some(r) = t.results.clone() else {
+            (t.unwritten, t.owed) = (None, false);
             return;
         };
+        self.write_run_into(take, r);
+    }
+
+    /// [`Self::write_reserve_into`] of `r`, the run as `take` has it.
+    pub(super) fn write_run_into(&mut self, take: PathBuf, r: power_reserve::Results) {
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return;
+        };
+        (t.unwritten, t.owed, t.new_run) = (None, false, false);
         let r = r.on_sound(|s| self.bench.session.sound_of(s));
         match power_reserve::write(&take, &r) {
             Ok(()) => {
@@ -914,6 +996,7 @@ impl TimegrapherApp {
         // this minute is given it (#1862).
         if let Some(r) = self.bench.session.recorder.as_mut() {
             if let Err(e) = r.claim_first_copy(&takes, &name) {
+                self.look_at_saved_copy();
                 return self.error(format!("The test's take couldn't be kept: {e}"));
             }
         }
@@ -932,6 +1015,7 @@ impl TimegrapherApp {
         let takes = match self.reserve_takes_dir() {
             Ok(d) => d,
             Err(e) => {
+                self.look_at_saved_copy();
                 self.error(format!("The test's take couldn't be kept: {e}"));
                 return None;
             }
@@ -1016,8 +1100,7 @@ impl TimegrapherApp {
 /// ([`TimegrapherApp::reserve_waits_out`]).
 fn stall_words() -> String {
     format!(
-        "No sound is arriving from this input. The test carries on, and ends if \
-         none comes for {}.",
+        "{NO_SOUND} The test carries on, and ends if none comes for {}.",
         fields::duration(power_reserve::STOP_AFTER_S)
     )
 }

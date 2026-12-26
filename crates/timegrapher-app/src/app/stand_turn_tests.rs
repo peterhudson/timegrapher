@@ -253,11 +253,18 @@ impl Drive for Fake {
     }
     fn reading_starts(&mut self) -> Result<(), String> {
         self.log.lock().unwrap().push("start".into());
+        self.faulted(&format!("starts {}", self.at))?;
         self.refuse_start.clone().map_or(Ok(()), Err)
     }
     fn reading_ends(&mut self) -> Option<note::Fault> {
         self.log.lock().unwrap().push("end".into());
         (self.noted == Some(self.at.as_str())).then_some(NOTED)
+    }
+    fn reading_held(&mut self, whole: bool) -> Result<Option<note::Fault>, String> {
+        let fault = self.reading_ends();
+        self.faulted(&format!("ends {}", self.at))?;
+        self.slips *= u32::from(!whole);
+        Ok(fault)
     }
     fn visit_starts(&mut self) -> Result<(), String> {
         let what = format!("starts {}", self.at);
@@ -503,6 +510,48 @@ fn a_reading_the_stand_moved_during_is_noted() {
     let log = log.lock().unwrap().clone();
     assert_eq!(&log[log.len() - 2..], ["start", "end"], "given up");
     assert_eq!(test_of(&app).stand_notes().count(), 1);
+}
+
+/// A plan's position measured in one go, its measuring never seen under
+/// way, is read as it ends all the same: only then does the stand turn on
+/// (#3855).
+#[test]
+fn a_plans_position_heard_in_one_go_is_still_read_back() {
+    let log = Log::default();
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&log), "one-go");
+    app.bench.test.guided.as_mut().unwrap().unattended = true;
+    let stand = app.bench.test.stand.as_ref().unwrap();
+    stand.flags.unattended.store(true, Ordering::SeqCst);
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    app.follow_stand_at(Some(100.0));
+    follow_until(&mut app, 102.6, |a| test_of(a).step == 1);
+    let turns = guided::ORDER.map(|p| format!("turn {}", p.core().code()));
+    let asked = log.lock().unwrap().clone();
+    assert_eq!(asked, [&*turns[0], "start", "end", &*turns[1]]);
+}
+
+/// A plan's position is read back once, however long the stand takes to
+/// answer (#3855).
+#[test]
+fn a_plans_position_is_read_back_once() {
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&Log::default()), "once");
+    let mut stand = app.bench.test.stand.take().unwrap();
+    let (ask, asks) = mpsc::channel();
+    stand.asks = Some(ask);
+    let mut t = guided::Test::new().timed(0.5, 2.0);
+    t.unattended = true;
+    t.tick(0.0);
+    for _ in 0..3 {
+        let phase = t.tick(2.6);
+        follow_reading(&mut stand, &t, phase);
+    }
+    let asked: Vec<_> = asks.try_iter().collect();
+    assert!(
+        matches!(asked[..], [Ask::Start, Ask::End(Some(0))]),
+        "{asked:?}"
+    );
 }
 
 /// A step's note goes with its reading: measured again, it is gone, and
@@ -1362,6 +1411,30 @@ fn a_turn_let_go_before_it_starts_leaves_nothing_turning() {
     assert!(!motion.moving(), "still turning after it was let go");
     assert_eq!(motion.to(), None);
     assert!(motion.lost());
+}
+
+/// The next turn asked just after a visit's read failed and ended the
+/// stand's thread, as a Cycle asks one straight after the other: nothing
+/// is there to turn it, so it isn't left turning, nor known (#3991).
+#[test]
+fn a_turn_asked_of_a_stand_that_has_failed_leaves_nothing_turning() {
+    let mut stand = fake(&Log::default());
+    stand.faults = vec![Fault::Unread("ends ")].into();
+    let motion = Arc::new(Motion::default());
+    let mut stand = TestStand::with(Arc::default(), Arc::clone(&motion), move || {
+        Ok(Box::new(stand))
+    });
+    stand.visit_ends();
+    let began = Instant::now();
+    while !stand.ended() {
+        assert!(began.elapsed() < Duration::from_secs(5), "it goes on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    stand.turn(StandPosition::H9.into());
+    assert!(!motion.moving(), "turning with nothing to turn it");
+    assert_eq!(motion.to(), None);
+    assert!(motion.lost());
+    assert!(!stand.ask_details(), "nothing would read them");
 }
 
 /// A reading core refuses to start (a servo more than 2° off, Norm 200):

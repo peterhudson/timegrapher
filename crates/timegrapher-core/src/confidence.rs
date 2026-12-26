@@ -561,9 +561,15 @@ fn take_out_step(x: &mut [f64]) {
 }
 
 /// How many standard errors clear of zero a figure must stand before a
-/// direction is named in words: the guide's 2 SE. The poise wave and the
-/// complication test's On less Off both read it.
+/// direction is named in words: the guide's 2 SE. For a figure that can fall
+/// either side of zero, as the complication test's On less Off can; a wave's
+/// size takes [`CLEAR_SIZE_SE`].
 pub const CLEAR_SE: f64 = 2.0;
+
+/// [`CLEAR_SE`] for a size made of a cosine and a sine part, √(a² + b²): it
+/// is never negative, so noise alone takes it past 2 SE in e⁻² = 13.5% of
+/// tests, not 4.55%. √(−2·ln 0.0455) brings that back to 4.55% (#4302).
+pub const CLEAR_SIZE_SE: f64 = 2.49;
 
 /// Whether `value` stands clear of zero by [`CLEAR_SE`] of its ± `se`,
 /// either way. A value with no ±, or a ± that isn't finite, never does.
@@ -629,6 +635,9 @@ pub const MIN_NOISE_VALUES: usize = 30;
 pub struct Noise {
     pub s: f64,
     pub rho: f64,
+    /// The values' own scatter about each level's mean, as a standard
+    /// deviation: what one of them is known to.
+    pub sd: f64,
 }
 
 impl Noise {
@@ -653,6 +662,7 @@ impl Noise {
         Some(Noise {
             s: crate::dsp::robust_sd_from_steps(&d),
             rho: corrected_lag_one_levels(levels),
+            sd: scatter_in(levels),
         })
     }
 
@@ -668,6 +678,24 @@ impl Noise {
         let n_eff = effective_readings(n, self.rho);
         1.2533 * self.s / (1.0 - self.rho).sqrt() / n_eff.sqrt()
     }
+}
+
+/// The standard deviation of the values of `levels` about their level's
+/// mean. Some level has two or more: [`Noise::of_levels`] gives no noise
+/// without a difference inside one.
+fn scatter_in(levels: &[Level]) -> f64 {
+    let (mut squares, mut free) = (0.0, 0usize);
+    for level in levels {
+        let n = level.iter().map(Vec::len).sum::<usize>();
+        let mean = level.iter().flatten().sum::<f64>() / n.max(1) as f64;
+        squares += level
+            .iter()
+            .flatten()
+            .map(|v| (v - mean).powi(2))
+            .sum::<f64>();
+        free += n.saturating_sub(1);
+    }
+    (squares / free as f64).sqrt()
 }
 
 fn count(stretches: &[&[f64]]) -> usize {
@@ -812,7 +840,10 @@ fn walk_levels<T>(
 /// fewer than [`MIN_NOISE_VALUES`]) and, where two or more levels of
 /// [`MIN_VALUES`] or more sit at different heights, the spread between
 /// them ([`between_levels`], the reading's own levels), added in
-/// quadrature (#639, #1470, #1637).
+/// quadrature (#639, #1470, #1637). The noise within the levels is held
+/// to 1.2533 × the values' own standard deviation about their level's
+/// mean (#4238); a rate's is not, as a rate that wanders over a stop is
+/// known less well than its scatter in it.
 pub fn amplitude_windows_se<'a>(
     windows: impl IntoIterator<Item = &'a AmplitudeWindow>,
     take: &[&AmplitudeWindow],
@@ -830,7 +861,11 @@ pub fn amplitude_windows_se_or_why<'a>(
     let own: Vec<&AmplitudeWindow> = windows.into_iter().collect();
     let span = |w: &&AmplitudeWindow| (w.start_s, w.end_s);
     let (levels, pool) = own_and_pool(&own, take, span, |w| value(w)).ok_or(NoPm::TooFew)?;
-    let within = standard_error_borrowing(&levels, &pool)?;
+    let (noise, n) = noise_borrowing(&levels, &pool)?;
+    // A median of many is not known less well than about one of them: a
+    // minute's 30 values can read a lag-one correlation at [`MAX_RHO`],
+    // and a ± many times their own scatter (#4238).
+    let within = noise.standard_error(n).min(1.2533 * noise.sd);
     shown(within.hypot(between_levels(&levels)))
 }
 
@@ -1476,6 +1511,53 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(split(&cut, MAX_RHO), 2);
+    }
+
+    /// A minute's amplitude with a break in it, 15 windows either side, is
+    /// known to about the scatter of its values, never to many times that
+    /// (#4238): values 5° about 300° that follow one another at 0.7 can
+    /// read a lag-one correlation at [`MAX_RHO`], and one ± here read
+    /// 46° before. Narrower, it still holds the true 300° as often as one
+    /// standard error should. Where a break follows every value there is
+    /// no scatter to read, and no ±.
+    #[test]
+    fn a_minutes_amplitude_pm_is_not_many_times_its_scatter() {
+        let mut rng = Rng::new(4238);
+        let (mut widest, mut held) = (0.0f64, 0);
+        for _ in 0..400 {
+            let mut x = 5.0 * rng.normal();
+            let values: Vec<Option<f64>> = (0..33)
+                .map(|i| {
+                    x = 0.7 * x + (1.0f64 - 0.7 * 0.7).sqrt() * 5.0 * rng.normal();
+                    (!(15..18).contains(&i)).then_some(300.0 + x)
+                })
+                .collect();
+            let mut w = amplitude_windows(&values);
+            w.retain(|w| w.even_deg.is_some());
+            let se = amplitude_windows_se(&w, &every(&w), |w| w.even_deg).unwrap();
+            let median = crate::dsp::median(&mut values.into_iter().flatten().collect::<Vec<_>>());
+            widest = widest.max(se);
+            held += usize::from((median - 300.0).abs() < se);
+        }
+        assert!(widest < 15.0, "± {widest}° on values 5° apart");
+        assert!((220..=340).contains(&held), "{held} of 400 hold 300°");
+
+        let mut lone = amplitude_windows(&[Some(300.0); 60]);
+        let mut i = 0;
+        lone.retain(|_| {
+            i += 1;
+            i % 2 == 0
+        });
+        let se = amplitude_windows_se_or_why(&lone, &every(&lone), |w| w.even_deg);
+        assert_eq!(se, Err(NoPm::PoolShort));
+    }
+
+    /// The scatter is about each level's own mean, one value of each
+    /// spent on it: a step between two levels isn't in it (#4238).
+    #[test]
+    fn the_scatter_leaves_out_the_step_between_levels() {
+        let sd = scatter_in(&[vec![vec![1.0, 3.0]], vec![vec![101.0, 103.0]]]);
+        assert!((sd - 2f64.sqrt()).abs() < 1e-12, "{sd}");
     }
 
     /// No lag-one product is taken across a hole (#1637): runs of three

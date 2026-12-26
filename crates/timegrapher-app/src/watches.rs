@@ -11,9 +11,12 @@ use crate::theme::{self, DialogButton, Role};
 use eframe::egui::{self, RichText, Sense, Vec2};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use timegrapher_core::complication::Saved;
 use timegrapher_core::figure_text::true_minus;
 use timegrapher_core::library::{length_text, size_text, Reading, TakeTest};
-use timegrapher_core::library::{Field, FieldKind, FromCalibre, Library, Take, Watch, WatchEntry};
+use timegrapher_core::library::{
+    Field, FieldKind, FromCalibre, Library, Take, Unread, Watch, WatchEntry,
+};
 use timegrapher_core::plan::takes::TakesRow;
 use timegrapher_core::plan::words;
 use timegrapher_core::session::Position;
@@ -101,14 +104,6 @@ pub fn local_minute(utc: &str) -> Option<String> {
     )
 }
 
-/// When a watch's newest take started, in UTC as `session.json` has it.
-fn last_take(e: &WatchEntry) -> Option<&str> {
-    e.takes
-        .iter()
-        .filter_map(|t| t.started_utc.as_deref())
-        .max()
-}
-
 /// The watches to list: those matching `search` (in the name, the calibre,
 /// the notes or a field's value, ignoring case), in `sort`'s order. A
 /// watch an older version marked Archived is listed like any other.
@@ -130,7 +125,7 @@ pub fn shown<'a>(lib: &'a Library, search: &str, sort: Sort) -> Vec<&'a WatchEnt
     match sort {
         // The library keeps them by name.
         Sort::Name => {}
-        Sort::LastTake => v.sort_by(|a, b| last_take(b).cmp(&last_take(a))),
+        Sort::LastTake => v.sort_by_cached_key(|e| std::cmp::Reverse(e.last_start())),
         Sort::Size => v.sort_by_key(|e| std::cmp::Reverse(e.bytes())),
     }
     v
@@ -399,7 +394,8 @@ pub fn list(
             below.push(c);
         }
         below.push(count(e.takes.len(), "take", "takes"));
-        if let Some(t) = last_take(e).and_then(timegrapher_core::library::date_text) {
+        let last = e.last_start().map(|t| t.to_rfc3339());
+        if let Some(t) = last.and_then(|t| timegrapher_core::library::date_text(&t)) {
             below.push(format!("last {t}"));
         }
         let (size, hover) = crate::size_wait::size_or_wait(
@@ -421,6 +417,28 @@ pub fn list(
         .clicked()
         {
             picked = Some(w.id.clone());
+        }
+    }
+    picked
+}
+
+/// A line for each folder that can't be read, under the watches, as its
+/// watch or take is not listed (#4038): its folder, when one was clicked.
+pub fn unread_lines(ui: &mut egui::Ui, unread: &[Unread]) -> Option<PathBuf> {
+    let mut picked = None;
+    for u in unread {
+        let words = format!("{} can't be read", u.name);
+        let line = theme::alert_label(ui, theme::Alert::Warning, &words, false);
+        // Over the words too, which would take the pointer to be selected.
+        let line = ui
+            .interact(line.rect, line.id.with("folder"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!(
+                "It is left as it is. Click to show its folder.\n\n{}",
+                u.why.trim_end()
+            ));
+        if line.clicked() {
+            picked = Some(u.dir.clone());
         }
     }
     picked
@@ -680,9 +698,15 @@ pub use crate::take_readings::poise_rows::PoiseRow;
 pub use crate::take_readings::{TakeReading, TakeReadings};
 
 /// What a take measured and is, in a line: core's facts for it with its
-/// own reading ([`Take::facts_read`]), as `timegrapher watches` lists them.
-pub fn take_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> String {
-    t.facts_read(test, reading).join(" · ")
+/// own reading ([`Take::facts_read_in`]), as `timegrapher watches` lists
+/// them, its positions named in `names` (#3858).
+pub fn take_line(
+    t: &Take,
+    test: Option<TakeTest>,
+    reading: Option<&Reading>,
+    names: Names,
+) -> String {
+    t.facts_read_in(test, reading, names).join(" · ")
 }
 
 /// The words under a watch's name in its header: its calibre, beat rate
@@ -989,16 +1013,13 @@ pub fn positions_means(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3]
 }
 
 /// Whether a take's row shows a dim dash for its figures: a Power
-/// Reserve Test's, as they are hour by hour in the take; and a Positions
+/// Reserve Test's, as they are hour by hour in the take; a Complication
+/// Test's, as they are off and on in it (#3652); and a Positions
 /// Test or a Dynamic Poise Test with none, stopped before any position
 /// was measured, not blanks (#2007, #2010). One rule for its cells and
 /// their dimming (Vernon on #2021).
 fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
-    t.is_power_reserve()
-        || matches!(
-            test,
-            Some((TakeTest::Poise | TakeTest::Positions, [None, None, None]))
-        )
+    t.is_power_reserve() || matches!(test, Some((_, [None, None, None])))
 }
 
 /// The guided test a take's row names, with the figures its saved
@@ -1008,8 +1029,14 @@ fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
 pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
     match timegrapher_core::library::take_test(dir)? {
         TakeTest::Positions => positions_means(dir).map(|m| (TakeTest::Positions, m.1)),
-        TakeTest::Poise => Some((TakeTest::Poise, [None; 3])),
+        test => Some((test, [None; 3])),
     }
+}
+
+/// [`row_test`] for the take `t` in the folder `dir`, a Complication
+/// Test's too, which its session file tells.
+fn take_row_test(t: &Take, dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
+    row_test(dir).or_else(|| t.test(dir).map(|k| (k, [None; 3])))
 }
 
 /// A Positions Test take's count of positions, its Mean row, and its
@@ -1062,7 +1089,8 @@ fn positions_summary(dir: &std::path::Path) -> Option<TestSummary> {
 /// figures read in, [`poise_figures`]): a Positions Test's figures are its
 /// Mean row, a Dynamic Poise Test's its pane's Average row (#2010), and
 /// a dash when either has none; a Power Reserve Test's are hour by hour
-/// in the take, so its row shows a dash. Never a test's last window as if
+/// in the take and a Complication Test's off and on, so their rows show
+/// a dash. Never a test's last window as if
 /// it stood for the test.
 ///
 /// Its positions are named in `names`, as the strip and the tests name
@@ -1161,8 +1189,14 @@ fn means_hover(n: usize, over: [(usize, bool); 2]) -> String {
     format!("\n\nRate: {rate}.\nAmplitude: {amplitude}.")
 }
 
+/// The hover's words for a Complication Test stopped before its last Off
+/// (#3652).
+const COMPLICATION_PART: &str =
+    "The test was stopped before all three of its stretches, off, on and off, were measured, so \
+     it has no On less Off.";
+
 /// The hover's words for a test whose figures are part by part in its
-/// take, `by` ("hour by hour", "stop by stop"): one format for each
+/// take, `by` ("hour by hour", "with the complication off and on"): one format for each
 /// (Hugh on #2021).
 fn in_the_take(by: &str) -> String {
     format!("\n\nRate, Amplitude and Beat Error are given {by} in the take: open it to see them.")
@@ -1235,17 +1269,29 @@ pub const OPEN_IN_TAB: (&str, &str) = (
 /// A take as "+" › Open a Take lists it: its start, then its position,
 /// as the takes table words them ("2026-12-17 09:02 · DU").
 pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
-    let cells = take_cells(t, row_test(dir), None, names);
+    let cells = take_cells(t, take_row_test(t, dir), None, names);
     match cells[1].is_empty() {
         true => cells[0].clone(),
         false => format!("{} · {}", cells[0], cells[1]),
     }
 }
 
+/// Why Move To and Delete… are greyed on a take a running plan still needs
+/// ([`timegrapher_core::plan::Run::needs`]).
+pub(crate) const PLAN_NEEDS: &str = "A running test plan needs this take for a step to come: \
+     Stop Plan… on the Listen card ends it.";
+
+/// Whether a plan a bench runs now still needs the take `t` of `e`'s.
+fn plan_needs(e: &WatchEntry, t: &Take, cx: &TakesContext) -> bool {
+    let running = |id: &str| cx.plans_running.iter().any(|r| r == id);
+    (e.plan_runs.iter().filter(|r| running(r.id())))
+        .any(|r| t.plan_run.as_ref().is_some_and(|made| r.needs(made)))
+}
+
 /// A take's menu's Move To: the other watches, then Unsorted Takes
 /// (#3506); in Unsorted Takes, File Under a Watch. Greyed while the take
 /// can't be changed, with why in `fixed`.
-fn move_menu(
+pub(crate) fn move_menu(
     ui: &mut egui::Ui,
     dir: &Path,
     cx: &TakesContext,
@@ -1259,22 +1305,24 @@ fn move_menu(
     };
     ui.add_enabled_ui(fixed.is_none() && !no_watch, |ui| {
         ui.menu_button(words, |ui| {
-            for (id, name) in cx.others {
-                if ui.button(name).clicked() {
-                    to = Some(id.clone());
-                    ui.close();
+            crate::theme::long_menu(ui, |ui| {
+                for (id, name) in cx.others {
+                    if ui.button(name).clicked() {
+                        to = Some(id.clone());
+                        ui.close();
+                    }
                 }
-            }
-            if !cx.unsorted {
-                if !cx.others.is_empty() {
-                    ui.separator();
+                if !cx.unsorted {
+                    if !cx.others.is_empty() {
+                        ui.separator();
+                    }
+                    // Its entry's id (core `Library::unsorted`).
+                    if ui.button("Unsorted Takes").clicked() {
+                        to = Some(String::new());
+                        ui.close();
+                    }
                 }
-                // Its entry's id (core `Library::unsorted`).
-                if ui.button("Unsorted Takes").clicked() {
-                    to = Some(String::new());
-                    ui.close();
-                }
-            }
+            });
         })
         .response
         .on_disabled_hover_text(match no_watch {
@@ -1347,7 +1395,8 @@ fn take_menu(
     {
         act = Some(TakeAction::KeepAnalysis(dir.clone()));
     }
-    let fixed = crate::take_note::note_refused((changes, recording), why);
+    let fixed = crate::take_note::note_refused((changes, recording), why)
+        .or_else(|| plan_needs(e, t, cx).then_some(PLAN_NEEDS));
     act = move_menu(ui, &dir, cx, fixed).or(act);
     let wind = crate::take_wind::set_wind_menu(ui, t, &dir, (changes, cx.held));
     let note = crate::take_note::note_menu_item(ui, &dir, (changes, recording), why);
@@ -1649,7 +1698,7 @@ pub(crate) const AT_STOP_LINE: &str = "The cards at Stop read only the last Aver
 /// differ from the Bench's at Stop, which the line after says for a take
 /// listened to (#1979, #2073). Empty for a test's take, whose figures [`figures_hover`] says,
 /// or with nothing read.
-fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> String {
+fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>, names: Names) -> String {
     let Some(r) = reading.filter(|_| test.is_none() && !t.is_power_reserve()) else {
         return String::new();
     };
@@ -1664,6 +1713,7 @@ fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> Str
     let of = whole_named(
         r.position.as_deref().and_then(Position::parse),
         t.positions.len(),
+        names,
     );
     let mut of = of.chars();
     let of: String = of
@@ -1683,24 +1733,25 @@ fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> Str
 
 /// What a take's whole reading is of, in words: "the whole take", or
 /// "all of Crown Up" for `position` where the take has more
-/// than one of its `positions`. The one naming for a take's row and its
-/// cards' hover (#1979, #2075).
-pub(crate) fn whole_named(position: Option<Position>, positions: usize) -> String {
+/// than one of its `positions`, named in `names`. The one naming for a
+/// take's row and its cards' hover (#1979, #2075).
+pub(crate) fn whole_named(position: Option<Position>, positions: usize, names: Names) -> String {
     match position {
-        Some(p) if positions > 1 => format!("all of {}", p.name()),
+        Some(p) if positions > 1 => format!("all of {}", p.words_in(names)),
         _ => "the whole take".to_string(),
     }
 }
 
 /// A take's row as its hover says it: the take, its figures, where its
 /// reading is, and what a click does. `count` is the positions test's
-/// count of positions, where it is one.
+/// count of positions, where it is one; positions are named in `names`.
 fn take_hover(
     t: &Take,
     cx: &TakesContext,
     dir: &Path,
     count: Option<usize>,
     reading: Option<&Reading>,
+    names: Names,
 ) -> String {
     if let Some(r) = cx.recording(dir) {
         return being_written_hover(r.station.as_deref());
@@ -1708,15 +1759,17 @@ fn take_hover(
     let reserve = t.is_power_reserve();
     let on_show = cx.on_bench(dir);
     // `count` comes only with a Positions Test's results, read already.
-    let test = count
-        .map(|_| TakeTest::Positions)
-        .or_else(|| timegrapher_core::library::take_test(dir));
+    let test = count.map(|_| TakeTest::Positions).or_else(|| t.test(dir));
     let row = cx.readings.poise().of(dir);
     let unread = (reserve && t.power_reserve.is_none()).then_some(dir);
     let why = unread.and_then(|d| timegrapher_core::power_reserve::read_in(d).err());
     let mut figures = match row {
         _ if why.is_some() => format!("\n\n{}", why.unwrap_or_default()),
         _ if t.by_position => in_the_take("hour by hour, and by position,"),
+        _ if t.complication_test == Some(Saved::Part) => format!("\n\n{COMPLICATION_PART}"),
+        _ if test == Some(TakeTest::Complication) => {
+            in_the_take("with the complication off and on")
+        }
         Some(PoiseRow::Positions(s)) => s.2.clone(),
         // A Positions Test's results being read again (#3691).
         Some(_) if test == Some(TakeTest::Positions) => String::new(),
@@ -1765,8 +1818,8 @@ fn take_hover(
     };
     format!(
         "{started}{}{}\n{}{start}{figures}\n\n{}",
-        take_line(t, test, None),
-        read_line(t, test, reading),
+        take_line(t, test, None, names),
+        read_line(t, test, reading, names),
         timegrapher_core::reading_text::wind_before_take_words(t.wind_h),
         if on_show {
             "This take is on show on the Bench. Right-click for more."
@@ -1793,7 +1846,7 @@ fn being_written_hover(station: Option<&str>) -> String {
 /// take still being recorded shows a dim dash after Started, never the
 /// positions or figures of its first write (#2027; Gus on #2032).
 fn row_cells(t: &Take, dir: &Path, cx: &TakesContext, names: Names) -> ([String; 7], bool) {
-    let row = row_test(dir);
+    let row = take_row_test(t, dir);
     let poise = cx.readings.poise().of(dir);
     if poise_unread(row, poise) && !cx.being_written(dir) {
         // Its figures blank, as any take's until they are worked out; the
@@ -1860,7 +1913,7 @@ fn poise_unread(test: Option<(TakeTest, [Option<f64>; 3])>, poise: Option<&Poise
         Some((TakeTest::Positions, _)) => {
             poise.is_some_and(|p| !matches!(p, PoiseRow::Positions(_)))
         }
-        None => false,
+        Some((TakeTest::Complication, _)) | None => false,
     }
 }
 
@@ -2522,6 +2575,7 @@ mod tests {
             duration_s: None,
             positions: Vec::new(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -2729,6 +2783,7 @@ mod tests {
             duration_s: Some(1800.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: Some(timegrapher_core::library::AtEnd {
                 rate_s_per_day: Some(1.0),
                 amplitude_deg: Some(250.0),
@@ -2841,6 +2896,7 @@ mod tests {
             duration_s: Some(116.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 113.6,
@@ -2854,7 +2910,7 @@ mod tests {
             stand_notes: Vec::new(),
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[2], "1:53");
-        assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
+        assert!(take_line(&t, None, None, Names::Crown).starts_with("Power Reserve 1 min 53 s"));
     }
 
     /// A watch's take can go to the other watches, then a line, then
@@ -2955,6 +3011,7 @@ mod tests {
             duration_s: Some(60.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3106,6 +3163,7 @@ mod tests {
             duration_s: Some(153.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3123,7 +3181,7 @@ mod tests {
             )[1],
             "Positions Test"
         );
-        let line = take_line(&t, Some(TakeTest::Positions), None);
+        let line = take_line(&t, Some(TakeTest::Positions), None, Names::Crown);
         assert!(line.starts_with("Positions Test · Dial Up · "), "{line}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3149,6 +3207,7 @@ mod tests {
                 .map(String::from)
                 .to_vec(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3175,7 +3234,7 @@ mod tests {
         let cells = take_cells(&t, test, Some(&r), Names::Crown);
         assert_eq!(cells[1], "Dynamic Poise Test");
         assert_eq!(cells[3..6], ["—", "—", "—"]);
-        let line = take_line(&t, test.map(|x| x.0), Some(&r));
+        let line = take_line(&t, test.map(|x| x.0), Some(&r), Names::Crown);
         assert_eq!(
             line,
             "Dynamic Poise Test · 9H, 7H30, 6H, 4H30, 3H, 1H30, 12H, 10H30 · 6:40"
@@ -3199,6 +3258,7 @@ mod tests {
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         };
         let full = crate::guided::FullWind {
             wind_h: None,
@@ -3258,6 +3318,7 @@ mod tests {
             duration_s: None,
             positions: Vec::new(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3271,7 +3332,7 @@ mod tests {
                 .position(|e| e.watch.name == name)
                 .unwrap()
         };
-        let (ia, ib) = (at("Alpha"), at("Bravo"));
+        let (ia, ib, ic) = (at("Alpha"), at("Bravo"), at("Charlie"));
         lib.watches[ia].takes = vec![take(Some("2026-11-01T09:00:00Z"), 900)];
         lib.watches[ib].takes = vec![
             take(Some("2026-10-01T09:00:00Z"), 100),
@@ -3291,6 +3352,16 @@ mod tests {
         assert!(names("Omega", Sort::Name).is_empty());
         assert_eq!(names("", Sort::LastTake), ["Bravo", "Alpha", "Charlie"]);
         assert_eq!(names("", Sort::Size), ["Alpha", "Bravo", "Charlie"]);
+        // A take with no session.json counts by its folder's name (#4266).
+        lib.watches[ic].takes = vec![Take {
+            named_start: timegrapher_core::library::named_start("2026-11-03 09.00 Dial Up"),
+            ..take(None, 100)
+        }];
+        let order: Vec<&str> = shown(&lib, "", Sort::LastTake)
+            .iter()
+            .map(|e| e.watch.name.as_str())
+            .collect();
+        assert_eq!(order, ["Bravo", "Charlie", "Alpha"]);
         drop(lib);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3315,7 +3386,7 @@ use buttons::{open_why, NO_TAKES};
 
 #[cfg(test)]
 #[path = "watches_hover_tests.rs"]
-mod hover_tests;
+pub(crate) mod hover_tests;
 
 /// The Takes list's Stand Fault tag and hover (#3053, Hugh 186).
 #[cfg(test)]

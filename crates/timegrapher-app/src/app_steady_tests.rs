@@ -3,6 +3,7 @@
 
 use super::tests::synthetic;
 use super::*;
+use timegrapher_core::heard_read::HeardRead;
 
 #[test]
 fn moving_steadiness_out_leaves_the_profile_showing() {
@@ -52,6 +53,7 @@ fn steadiness_stops_at_a_takes_breaks_with_their_gaps() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let cut = |audio_s, gap_s| Break { audio_s, gap_s };
@@ -689,7 +691,7 @@ fn silence_between_two_stretches_of_the_watch_is_a_cut() {
     let reach = app.bench.take.average_s;
     assert!((200.0..=200.0 + reach).contains(&gap_a), "{gap_a}");
     assert!((320.0 - reach..=320.0 + reach).contains(&gap_b), "{gap_b}");
-    let (log, breaks) = app.steady_read(&runs, None).unwrap();
+    let HeardRead { log, breaks, .. } = app.steady_read(&runs, None).unwrap();
     assert!(!log.beats.iter().any(|b| b.time > gap_a && b.time < gap_b));
     assert!(log
         .amplitude_windows
@@ -792,7 +794,7 @@ fn a_first_watch_at_another_beat_rate_is_left_out_of_what_reads_it_all() {
     let runs = app.heard_runs();
     assert!(!runs.read.is_empty(), "the second is heard");
     assert!(runs.read.iter().all(|r| r.0 > second), "{:?}", runs.read);
-    let (log, _) = app.steady_read(&runs, None).unwrap();
+    let log = app.steady_read(&runs, None).unwrap().log;
     assert!(log.beats.iter().all(|b| b.time > second));
     let live = app.bench.recording.live.as_ref().unwrap();
     let log = steady::log_of(live).unwrap();
@@ -1104,7 +1106,7 @@ fn a_position_joins_only_its_heard_stretches() {
     let runs = app.heard_runs();
     assert_eq!(runs.read.len(), 2, "{:?}", runs.read);
     let lens: Vec<f64> = runs.read.iter().map(|(a, b)| b - a).collect();
-    let (log, breaks) = app.steady_read(&runs, None).unwrap();
+    let HeardRead { log, breaks, .. } = app.steady_read(&runs, None).unwrap();
     assert!(
         (log.duration_s - (lens[0] + lens[1] + JOIN_S)).abs() < 1e-6,
         "{} {lens:?}",
@@ -1115,6 +1117,34 @@ fn a_position_joins_only_its_heard_stretches() {
         breaks.iter().any(|b| (b.audio_s - join).abs() < 1e-6),
         "no cut at the join {join}: {breaks:?}"
     );
+}
+
+/// A take of Dial Up, Crown Left and Dial Up again counts the hours of its
+/// last Dial Up from the take's start, not along the Dial Up read: in the
+/// Isochronism pane and in the Steadiness tests alike (#3926).
+#[test]
+fn hours_of_a_position_heard_twice_run_from_the_takes_start() {
+    let ctx = egui::Context::default();
+    let mut app = heard_in_pieces(&[(true, 960.0)]);
+    let marked = [
+        (0.0, Position::DialUp),
+        (330.0, Position::CrownLeft),
+        (600.0, Position::DialUp),
+    ];
+    app.bench.session.load(&marked, &[]);
+    app.bench.take.position = Position::DialUp;
+    isochronism_read(&mut app, &ctx);
+    tested(&mut app, &ctx);
+    let alone = app.bench.results.bg.isochronism.as_ref().unwrap();
+    let tests = app.bench.results.steady.as_ref().unwrap();
+    for walk in [&alone.1.walk, &tests.1.report.walk] {
+        let at: Vec<f64> = (walk.as_ref().unwrap().points.iter())
+            .map(|p| p.t_s)
+            .collect();
+        assert!(at.len() >= 2 && at[0] < 330.0, "{at:?}");
+        // Past the 690 s of Dial Up read.
+        assert!((700.0..960.0).contains(at.last().unwrap()), "{at:?}");
+    }
 }
 
 /// What the steadiness tests are doing shows in the pane's toolbar, in the

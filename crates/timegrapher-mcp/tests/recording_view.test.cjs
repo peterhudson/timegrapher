@@ -27,7 +27,7 @@ const context = vm.createContext({ MINUS,
   stripCards: () => "", limitsCard: (l) => (l && l.length ? "<limits>" : ""),
   profileCard: (p, title, dropBeatError) => `<profile drop="${dropBeatError}">`,
 });
-vm.runInContext(["chosenBeatError", "esc", "fixedDigits", "num", "signed", "abs", "tile", "rateBasis", "recordingView", "readingTiles", "recordingCards", "takeTiles"]
+vm.runInContext(["chosenBeatError", "esc", "fixedDigits", "num", "signed", "abs", "tile", "rateBasis", "recordingView", "readingTiles", "recordingCards", "takeTiles", "leftOutCard"]
   .map(n => definition(n)).concat(definition("analyzeRate", true)).join("\n"), context);
 
 function render(doc) { return context.recordingView(doc, null, null); }
@@ -171,4 +171,41 @@ test("clipping is said only in the server's limits", () => {
   assert.ok(!context.recordingCards(doc, null, null).includes("Clipping"));
   const said = context.recordingCards(doc, null, ["30% of the beats have a clipped sample."]);
   assert.ok(said.includes("<limits>"), said);
+});
+
+// What settling leaves nothing of is said in the view too, not only in the
+// text beside it, and the whole file's figures are never taken for the
+// take's (#3940).
+const WHOLE = "The whole file read alone";
+const settled = (position, why = "a settle_s of 100 s leaves nothing of its 80 s stretch to read") => ({ position, why });
+
+test("a take with every entry left out gives each reason, and labels the whole file's figures", () => {
+  const doc = listed([]);
+  doc.take.left_out = [settled("CH"), settled("6H", "holds <2 s")];
+  const markup = render(doc);
+  assert.ok(markup.includes("name of CH: a settle_s of 100 s leaves nothing of its 80 s stretch to read"), markup);
+  assert.ok(markup.includes("name of 6H: holds &lt;2 s"), markup);
+  assert.ok(markup.indexOf(WHOLE) > 0 && markup.indexOf(WHOLE) < markup.indexOf('class="tiles"'), markup);
+  assert.equal(rateValue(markup), 9);
+  const silent = render({ ...doc, watch_heard: false });
+  assert.ok(silent.includes("name of CH: a settle_s") && silent.includes(WHOLE) && silent.includes(NO_BEAT_TITLE), silent);
+});
+
+test("a take with some entries left out gives their reasons beside the readings", () => {
+  const doc = listed([reading("DU", 5)]);
+  doc.take.left_out = [settled("CH")];
+  const markup = render(doc);
+  assert.equal(rateValue(markup), 5);
+  assert.ok(markup.includes("name of CH: a settle_s of 100 s"), markup);
+  assert.ok(!markup.includes(WHOLE), markup);
+});
+
+test("a file with no session file, or none left out, says nothing of either", () => {
+  const alone = listed(undefined);
+  alone.take = null;
+  const all = listed([reading("DU", 5)]);
+  all.take.left_out = [];
+  for (const markup of [render(alone), render(all)]) {
+    assert.ok(!markup.includes(WHOLE) && !markup.includes("Left Out"), markup);
+  }
 });

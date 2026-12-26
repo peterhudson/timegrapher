@@ -344,7 +344,8 @@ fn near_the_floor(of: &'static [u64]) {
 /// Norm 72's acceptance 2, on Auto: at 8, 7 and 6 dB live locks on
 /// nowhere and gives no rate, as before. At a set rate the reading opened
 /// hears 8 dB on some noise, so a set rate there is held to the floor
-/// instead (Norm 88 on #2696).
+/// instead (Norm 88 on #2696), and so is Auto at 8 dB opened, which guesses
+/// the watch's rate there (Norm 262 on #3538).
 #[test]
 fn a_watch_the_reading_does_not_hear_is_not_heard_live() {
     for snr_db in [8.0, 7.0, 6.0] {
@@ -356,6 +357,17 @@ fn a_watch_the_reading_does_not_hear_is_not_heard_live() {
         for t in [12.0, 20.0, 30.0] {
             for (how, l) in [("stopped", &live), ("opened", &opened)] {
                 let r = l.reading_at(t, 10.0);
+                if (snr_db, how) == (8.0, "opened") && r.watch_heard {
+                    assert_eq!(r.bph, Some(28_800), "{snr_db} dB {how} at {t} s");
+                    let margin = if r.beats_used < SHORT_FIT_BEATS {
+                        FLOOR_SHORT_MARGIN
+                    } else {
+                        FLOOR_RATE_MARGIN
+                    };
+                    let off = r.rate_s_per_day.map(|v| (v - SYNTH_RATE).abs());
+                    assert!(off.is_some_and(|o| o <= margin), "at {t} s: {r:?}");
+                    continue;
+                }
                 assert!(!r.watch_heard, "{snr_db} dB {how} at {t} s: {r:?}");
                 assert_eq!(r.rate_s_per_day, None, "{snr_db} dB {how} at {t} s");
             }
@@ -919,19 +931,29 @@ fn a_timing_lock_run_on_into_makes_no_jump() {
 /// Refused passes filled from the sound held are taken late (Trevor 158
 /// on #2696): a reading ending inside the filled stretch, before the fill
 /// was taken, gives no figures, as live as it came gave none, and one
-/// ending after it reads.
+/// ending after it reads. The beats found again are the watch's own, each
+/// on the count from the last one taken.
 #[test]
 fn refused_passes_found_again_are_taken_late() {
-    let a = watch_drawn(24.0, 15.0, 1);
+    let a = watch_drawn(62.0, 15.0, 1);
     let fs = a.sample_rate;
     let mut live = LiveAnalyzer::new(fs, cfg_at(None));
-    fed(&mut live, &a.samples[..20 * fs as usize], fs);
+    fed(&mut live, &a.samples[..60 * fs as usize], fs);
+    assert!(live.buf0 > 0, "old sound went");
     assert!(live.template.is_some(), "15 dB is locked by the timing");
     let late = live.taken_late.len();
     let from = live.settled_to;
     let to = from + 0.5;
     let buf = live.buf.clone();
+    let (n, last) = (live.beats.len(), *live.beats.last().unwrap());
     assert!(live.take_found_again(&buf, 28_800, (from, to)));
+    let off: Vec<f64> = (live.beats[n..].iter().zip(1..))
+        .map(|(b, k)| b.time - last.time - k as f64 * 0.125)
+        .collect();
+    assert!(
+        off.len() >= 4 && off.iter().all(|o| o.abs() < 0.003),
+        "{off:?}"
+    );
     assert_eq!(live.taken_late.len(), late + 1);
     let r = |end: f64| heard_of(&live.reading_at(end, 10.0));
     assert!(!r(from + 0.25).0, "{:?}", r(from + 0.25));
@@ -1208,6 +1230,88 @@ fn half_the_rate_is_heard_only_where_its_window_is_whole() {
     assert_eq!(timing_heard_rate(&peaks(true), 43_200, to, &none), None);
 }
 
+/// A 21,600 watch with one side at 0.35 of the other, 30 dB over the
+/// noise, keeps its rate from the lock on, wherever listening starts: a
+/// read of half a second holds three beats, two of the quiet side in one
+/// and one in the next, and graded by the read's median alone the quiet
+/// side was good at the same place once a second, so places seemed
+/// skipped and the rate went (Norm 268 on #4031).
+#[test]
+fn a_watch_with_one_quiet_side_keeps_its_rate() {
+    let mut watch = SynthConfig {
+        duration_s: 90.0,
+        bph: 21_600,
+        snr_db: 30.0,
+        seed: 2,
+        ..Default::default()
+    };
+    watch.odd_gains = Some(watch.sounds.each_ref().map(|s| s.gain * 0.35));
+    let sound = generate(&watch, |_| 280.0, |_| 0.0);
+    let fs = sound.sample_rate;
+    for start_s in [0.0, 3.7, 11.3, 22.9] {
+        let from = (start_s * fs as f64) as usize;
+        let samples = &sound.samples[from..from + 60 * fs as usize];
+        listen_with(samples, fs, None, &mut |live, at| {
+            // At 10 s the beats read span 9 s, too few for any watch's rate.
+            if at >= 11.0 {
+                let rate = live.reading(10.0).rate_s_per_day;
+                let rate = rate.unwrap_or_else(|| panic!("no rate {at} s after {start_s}"));
+                assert!(
+                    (rate - SYNTH_RATE).abs() < RATE_MARGIN,
+                    "{rate} s/d at {at} s"
+                );
+            }
+        });
+    }
+}
+
+/// Tock falls silent after 10 s: Tick stays Tick to the end. The sound is
+/// 45 s of a made-up watch from 534 s on, where a pass counted on from a
+/// peak of noise in Tock's place and Tick turned to Tock (Walter 299,
+/// #4228).
+#[test]
+fn the_side_still_heard_keeps_its_name_when_the_other_falls_silent() {
+    const FROM_S: f64 = 534.0;
+    let heard = |gain: f64| {
+        let mut watch = SynthConfig {
+            duration_s: 700.0,
+            bph: 21_600,
+            snr_db: 25.0,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        watch.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&watch, |_| 280.0, |_| 0.0).samples
+    };
+    // The first beat falls at 0.05 s.
+    let beat_at = |t: f64| (t - 0.05) * 6.0 * (1.0 + 5.0 / 86_400.0);
+    let at = |t: f64| (t * 48_000.0) as usize;
+    let mut samples = heard(1.0);
+    let hush = heard(0.0);
+    for i in at(FROM_S + 10.0)..samples.len() {
+        if beat_at(i as f64 / 48_000.0).round() % 2.0 != 0.0 {
+            samples[i] = hush[i];
+        }
+    }
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(21_600);
+    let mut live = LiveAnalyzer::new(48_000, cfg);
+    for chunk in samples[at(FROM_S)..at(FROM_S + 45.0)].chunks(4_800) {
+        live.push(chunk);
+    }
+    // Each Tick's time and number.
+    let ticks: Vec<(f64, i64)> = (live.beats().iter())
+        .map(|b| (b.time + FROM_S, b.index))
+        .filter(|&(t, _)| {
+            let k = beat_at(t);
+            k.round() % 2.0 == 0.0 && (k - k.round()).abs() < 0.02
+        })
+        .collect();
+    assert!(ticks.len() > 110, "{}", ticks.len());
+    let turned = ticks.iter().find(|t| (t.1 - ticks[0].1) % 2 != 0);
+    assert!(turned.is_none(), "Tick is Tock at {turned:?}");
+}
+
 /// Vernon 399's mutant M8 on #3369: Norm 88's watch near the floor, at
 /// 9 dB on noise seed 1, read over 2 s from 55 to 58 s, as it comes and
 /// stopped, on Auto and set. The verdict there finds no watch, though a
@@ -1231,4 +1335,52 @@ fn a_no_watch_verdict_near_the_floor_is_not_a_beat_being_found() {
             assert!(!s.finding_beat, "{bph:?} stopped at {t} s: {s:?}");
         }
     }
+}
+
+/// A 21,600 watch put on 8 s after a 28,800 one, both at 14 dB, keeps its
+/// rate through its second read (#3994). There it is locked on to at 43,200
+/// and then by its timing at 21,600, from sound the first lock had settled:
+/// with those beats' numbers it read over 10,000 s/d out, its lock was off
+/// every standard rate, and it had no rate from then on.
+#[test]
+fn a_watch_relocked_at_its_own_rate_keeps_its_rate() {
+    let watch = |bph, seed, duration_s, amplitude: f64| {
+        let cfg = SynthConfig {
+            bph,
+            seed,
+            duration_s,
+            snr_db: 14.0,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        generate(&cfg, |_| amplitude, |_| 5.0).samples
+    };
+    let first = watch(28_800, 1, 46.0, 280.0);
+    let second = watch(21_600, 41, 180.0, 230.0);
+    let mut level: Vec<f32> = first[..48_000 * 4].iter().map(|x| x.abs()).collect();
+    level.sort_by(f32::total_cmp);
+    let noise = f64::from(level[level.len() / 2]) / 0.6745;
+    crate::cores::on_every_core(&[5u64, 10], |&seed| {
+        let mut r = crate::synth::Rng::new(seed * 7919 + 13);
+        let quiet = (0..48_000 * 8).map(|_| (r.normal() * noise) as f32);
+        let mut sound = first.clone();
+        sound.extend(quiet);
+        sound.extend(&second[..48_000 * 96]);
+        let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+        let mut rated = 0;
+        for (k, c) in sound.chunks(48_000).enumerate() {
+            l.push(c);
+            if k < 80 || k % 2 == 1 {
+                continue;
+            }
+            let case = format!("quiet {seed}, {} s", k + 1);
+            assert!(!l.lock_off_standard(l.settled_to), "{case}");
+            if let Some(rate) = l.reading(10.0).rate_s_per_day {
+                assert!((rate - 10.0).abs() < 0.5, "{case}: {rate}");
+                rated += 1;
+            }
+        }
+        assert!(l.template_switch_s().is_some(), "quiet {seed}: read again");
+        assert!(rated >= 28, "quiet {seed}: a rate at {rated} of 35");
+    });
 }

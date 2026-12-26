@@ -87,7 +87,8 @@ since 17 Nov 22:42", the last beat's time in this computer's time
 zone. A beat counts when it matches the watch's
 sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
-watch. Beats that come back sooner join the run, and each silence of 30 s
+watch. With only the Tick or only the Tock heard, eight of those in a row,
+evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
 or more inside it is counted as a stop on the way. Time the app lost the
 sound for is no silence. A run still going at
 80 hours ends there.
@@ -98,13 +99,16 @@ and "Power Reserve". The Watches view lists it as "Power Reserve 46 h
 hand while the watch still ran", or "Reached the 80 h limit while the
 watch still ran". If the recording itself fails, for example on a full
 disk, the run ends there and reads "at least": "Power Reserve at least
-2 h 01 min · The recording failed while the watch still ran". Its hours
+2 h 01 min · The recording was cut off while the watch still ran". Its hours
 so far are kept in the take, and the take keeps its sound even with
 Analysis Only picked.
 
-With Analysis Only, the analysis is kept on the disk every 10 minutes as
-the test runs. If the app stops before the test ends (a crash or a power
-cut), the next start offers the run back: "An unsaved Power Reserve Test
+With Analysis Only, Quit asks about the test first, whichever tab is on
+show: **Save** ends it and keeps its take.
+
+The analysis is kept on the disk every 10 minutes as the test runs. If
+the app stops before the test ends (a crash or a power cut), the next
+start offers the run back: "An unsaved Power Reserve Test
 was found (Analysis Only)". **Open** reads it up to the last 10 minutes
 kept, and the run reads "at least", since the watch may have run on
 after that, unless the watch's stop was already heard by then. The
@@ -113,11 +117,16 @@ to the last, is no longer. **Move To…** puts it in a folder of your
 own. Once kept in a watch it is a take like any other, its Info panel
 saying that its beats and readings are kept without sound.
 
+The beat rate can't be changed while an Analysis Only test runs, nor in
+its take afterwards: with no sound to read again, the take is read at the
+beat rate the test started with. If that is wrong, stop the test, press
+**New Test**, set the beat rate and start it.
+
 ## The Results
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 8 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". The position is in the toolbar, and the run in full in the Info panel (mark 7). |
+| 8 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". In a later step of a test plan the time counts from the plan's full wind, and says so: "Ran 41 h 12 min from the wind · No beat heard". The position is in the toolbar, and the run in full in the Info panel (mark 7). |
 | 9 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step for its figure. |
 | 10 | The amplitude | The amplitude against the same hours. |
 | 11 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
@@ -128,7 +137,7 @@ swing: amplitude × π × beat rate / 7200 × beat error. The beat error in
 ms grows as the amplitude falls, even when nothing in the escapement has
 moved, because the balance passes its centre more slowly; the angle
 stays the same. In the picture the beat error grows from 0.40 ms in the
-first hour to 0.74 ms in the 56–57 h hour while the BE Angle falls only
+first hour to 0.57 ms in the 53–54 h hour while the BE Angle falls only
 from 1.3° to 1.1°: the angle moves far less than the ms, so most of the
 growth is the amplitude, not the escapement. The angle rests on the
 lift angle through the amplitude, so a lift angle 7% off makes it 7%
@@ -170,15 +179,14 @@ the take's start". Nothing is written into the take.
 **In the picture** is a Dandong 3235, fully wound, left dial up on the
 stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard". The
 Paper Strip above it shows the whole
-take, the amplitude line falling to the right and the beats ending
-before the take does. Hour by hour, the amplitude falls from 253° in
-the first hour to about 210° at 42 hours, then faster, to 120° in the
+take, the amplitude line falling to the right. Hour by hour, the amplitude falls from 253° in
+the first hour to about 210° at 42 hours, then faster, to 118° in the
 56–57 h hour: the steady fall and the late drop of a mainspring letting
-down. The amplitude chart ends with a grey step, 102° in the 57–58 h
-hour, and stops there; the table's last hours, below, say why. The rate is −49 s/d in the first hour, near −65 s/d from
-then to 12 hours, about −100 s/d at 42 hours, then climbs to about
-−40 s/d from 52 to 57 hours, and falls to −144 s/d in the last part
-hour. So this watch's rate moves by about 70 s/d over its reserve: what it
+down. The last two steps of the amplitude chart are grey; the table's
+last hours, below, say why. The rate is −50 s/d in the first hour,
+between −65 and −73 s/d from then to 15 hours, about −103 s/d at
+42 hours, then climbs to about −35 s/d from 51 to 54 hours, and falls to
+−144 s/d in the last part hour. So this watch's rate moves by about 70 s/d over its reserve: what it
 keeps on the wrist depends on how far down it is allowed to run.
 
 ![The hour table scrolled to the run's last hours, marks 1 to 3](images/power-reserve-end.png)
@@ -186,20 +194,16 @@ keeps on the wrist depends on how far down it is allowed to run.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 1 | **i** (Info) | The Info panel says what grey means in each column. |
-| 2 | A grey amplitude and beat error | Read from under 60% of the hour's windows, or a beat error from the drop; the hover gives the count or the reason. The BE Angle beside them is grey too. |
-| 3 | A dash | An amplitude withheld: under a tenth of the hour's windows gave one. The beat error beside it is grey, and the BE Angle is a dash. |
+| 2 | A grey beat error | Timed from the drop, or read from under 60% of the hour's windows; the hover says which. The BE Angle beside it is grey too. |
+| 3 | A grey amplitude | Read from under 60% of the hour's windows; the hover gives the count. |
 
 **Scrolled to its end,** the same table shows the watch's last hours.
-The amplitude falls from 179° in the 50–51 h hour to 120° in the 56–57 h
-hour, and the beat error rises from 0.53 to 0.74 ms, while the BE Angle
-moves only from 1.2° to 1.1°. From 57 hours the beats grow faint, and the unlock that
-the amplitude is timed from is found in fewer of the hour's windows: in
-the 57–58 h hour the amplitude, 102°, and the beat error, 0.82 ms, are
-grey, and their hovers say why. In the last two hours the unlock is
-found in too few windows to give an amplitude, and the cells show a
-dash; the beat errors there, 0.66 and 1.93 ms, are grey. The rate,
-timed from the whole beat, is still read: −54.4 s/d, then −144.0 s/d in
-the last part hour as the watch stops.
+The amplitude falls from 179° in the 50–51 h hour to 85° in the last. As
+the beats grow faint, the unlock that the amplitude and the beat error
+are timed from is found in fewer of the hour's windows: the beat error
+is grey from 54 hours, and the amplitude from 58. The rate, timed from
+the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
+−144.1 s/d in the last part hour as the watch stops.
 
 ## What to Look For
 
@@ -222,9 +226,8 @@ movements built for it.
   it ran down, not why.
 - **The calibre's rated reserve.** Compare with the maker's figure; the
   app gives what this watch did.
-- **Other positions**, from a run with Current Position Only. A Cycle on
-  a motorised stand visits several, and a Positions Test (chapter 20)
-  compares them.
+- **Other positions**, from a run with Current Position Only. A Positions
+  Test (chapter 20) compares them.
 - **A wind it didn't see.** A run from a long take starts wherever the
   take started, not at full wind.
 

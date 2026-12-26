@@ -10,10 +10,13 @@
 //! rebuilt from its own beats.
 
 use crate::dsp::{argmax, correlate, median_f32, moving_average, parabolic};
+use crate::templates::{SIDE_ALONE_DIP, SIDE_DROP_SHARE, SIDE_REACH_S};
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
 
+#[path = "beats/averaged.rs"]
+mod averaged;
 #[path = "beats/slide.rs"]
 mod slide;
 pub(crate) use slide::Carried;
@@ -114,13 +117,41 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// mean, so a watch fading in as it is set down guesses its own rate
 /// (#2937).
 ///
+/// That is one oscillation's evidence, and noise often outscores a quiet
+/// watch in it. So the evidence averaged over many is asked first
+/// ([`averaged::guess`]), and this only where that tells no rate.
+///
 /// The 10 s looked at start where sound does ([`sound_onset`]), and hold
 /// no digital silence ([`guess_stretch`]): silence before a watch is
 /// placed holds no beat, and a rate with no beat energy behind it (a
 /// score of 0 or below) is never picked (#476). With none scoring above
 /// 0, as in digital silence, the guess is 28,800 bph.
+///
+/// The guess is then asked at twice it ([`beats_at_both_sides`]): a watch
+/// whose one side is much quieter sounds most like half its rate (#3538).
 pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
     let env = guess_stretch(env, fs);
+    let bph = sounds_like(env, fs);
+    if beats_at_both_sides(env, fs, 2 * bph) {
+        2 * bph
+    } else {
+        bph
+    }
+}
+
+/// Whether `env`, read at `bph`, a standard rate, holds a watch's beats at
+/// Tick and at Tock, each judged alone ([`crate::timing::both_sides_beat`]).
+/// Read at twice its rate, a watch leaves only noise at one of them.
+fn beats_at_both_sides(env: &[f32], fs: f64, bph: u32) -> bool {
+    if !STANDARD_BPH.contains(&bph) {
+        return false;
+    }
+    let read = crate::templates::detect_for_first_seconds(env, fs, bph, Default::default());
+    crate::timing::both_sides_beat(&read.beats, bph, env.len() as f64 / fs)
+}
+
+/// The standard rate the autocorrelation of `env` tells ([`guess_bph`]).
+fn sounds_like(env: &[f32], fs: f64) -> u32 {
     let n = env.len();
     if n == 0 {
         return 28800;
@@ -140,6 +171,9 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
         *c = realfft::num_complex::Complex::new(c.norm_sqr(), 0.0);
     }
     inv.process(&mut spec, &mut buf).expect("ifft");
+    if let Some(bph) = averaged::guess(&buf, n, fs) {
+        return bph;
+    }
     let ac = |lag: f64| -> f64 {
         // Allow a little slack around the nominal lag for a fast or slow
         // watch, and for beat error, which moves the tick-to-toc lag by
@@ -361,9 +395,21 @@ fn track_slides(
 ) -> (Vec<Found>, Option<f32>, Option<Line>) {
     let n = x.len();
     let start_span = (beat * fs * 1.5) as usize;
-    let Some((first, _)) = argmax(x, 0, start_span) else {
+    let Some((mut first, v)) = argmax(x, 0, start_span) else {
         return (Vec::new(), level, None);
     };
+    // With one side silent that span can hold noise alone, and a track
+    // started on it follows the noise for seconds (#4228): where the beat
+    // after it stands twice as high, and so does the same side's next one,
+    // as no knock would, the track starts where that beat has the first.
+    let per = beat * fs;
+    let high = |a: f64, b: f64| argmax(x, a as usize, b as usize).filter(|&(_, w)| w > 2.0 * v);
+    if let Some((at, _)) = high(1.5 * per, 2.5 * per) {
+        let again = at as f64 + 2.0 * per;
+        if high(again - 0.05 * per, again + 0.05 * per).is_some() {
+            first = (at as f64 % per) as usize;
+        }
+    }
     // Found peaks with the number of the beat each one is, and whether
     // later beats may be predicted from it (not from one found by the beat
     // window, which may be a knock's tail where the track was already off).
@@ -634,6 +680,16 @@ pub const NO_WATCH_JITTER_FRACTION: f64 = 0.02;
 /// ([`crate::measure::no_watch_reason`]).
 pub const NOISE_DOUBT_FRACTION: f64 = 0.006;
 
+/// Timing scatter, as a fraction of the beat period, under which a watch
+/// is heard at a rate that was only guessed: on Auto, where listening
+/// never locked on at it ([`crate::stream::lock_heard_in`]). The guess is
+/// the best of many rates, so a short clip of noise can scatter less at
+/// it than at a rate asked for. Of 15,200 clips of 11 to 60 s of noise and
+/// empty stands, 326 were read as a watch, every one at a guessed rate,
+/// and 2 of those scatter under this (Norm 262 on #3894). A watch both
+/// quiet and unsteady is lost to it, until its rate is set.
+pub const GUESSED_RATE_JITTER_FRACTION: f64 = 0.0035;
+
 /// False when a regular beat was looked for and not found: the median
 /// timing scatter in the rate windows (see [`crate::timing::WindowFit`])
 /// is at or above [`NO_WATCH_JITTER_FRACTION`] of a beat, or too few beats
@@ -806,17 +862,58 @@ pub(crate) const PASS1_GATE_S: f64 = 0.001;
 
 /// How high a later sound must stand against a beat's highest to be its
 /// drop, the last sound of the beat ([`drop_offset`], [`onto_the_drop`]).
-const DROP_SHARE: f32 = 0.6;
+pub(crate) const DROP_SHARE: f32 = 0.6;
 /// How far the sound between two must fall, as a share of the lower of
 /// them, for them to be two sounds and not one lumpy one.
 const DROP_DIP: f32 = 0.5;
 
 /// Where the drop sits on a template, seconds from `origin`: the last
-/// sound that reaches [`DROP_SHARE`] of the template's highest peak above
-/// the floor and is separated from the sound before it by a dip below
-/// [`DROP_DIP`] of the lower of the two. A drop's lumpy tail does not count, since it neither stands
-/// that high nor dips that far.
+/// sound that reaches [`DROP_SHARE`] of the template's highest peak
+/// above the floor and is separated from the sound before it by a dip below
+/// [`DROP_DIP`] of the lower of the two. A drop's lumpy tail does not count,
+/// since it neither stands that high nor dips that far.
 pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f64> {
+    drop_picked(template, fs, origin, |t, floor, top| {
+        last_loud(t, floor, top, t.len(), DROP_SHARE, DROP_DIP)
+    })
+}
+
+/// [`drop_offset`] of one side of a co-axial, whose last sound may stand
+/// lower ([`SIDE_DROP_SHARE`]). A co-axial's side ends in two sounds, so
+/// where the highest is found alone, with no such sound after it or in the
+/// [`SIDE_REACH_S`] before it, the sound after it is looked for again with a
+/// dip of only [`SIDE_ALONE_DIP`]. A side whose two are found keeps to
+/// [`DROP_DIP`]: the 3861's has a third as loud 2.2 ms after them (Norm on
+/// #4148).
+pub(crate) fn side_drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f64> {
+    drop_picked(template, fs, origin, |t, floor, top| {
+        let last = |dip| last_loud(t, floor, top, t.len(), SIDE_DROP_SHARE, dip);
+        let from = top.saturating_sub((SIDE_REACH_S * fs) as usize).max(1);
+        let mut low = f32::INFINITY;
+        let one_before = (from..top).rev().any(|j| {
+            low = low.min(t[j]);
+            let h = t[j] - floor;
+            h >= SIDE_DROP_SHARE * (t[top] - floor)
+                && t[j] >= t[j - 1]
+                && t[j] > t[j + 1]
+                && low - floor <= DROP_DIP * h
+        });
+        match last(DROP_DIP) {
+            drop if drop == top && !one_before => last(SIDE_ALONE_DIP),
+            drop => drop,
+        }
+    })
+}
+
+/// Where the sound `pick` takes for the drop sits on a template, seconds
+/// from `origin`: it is given the template smoothed, its floor and its
+/// highest sample.
+fn drop_picked(
+    template: &[f32],
+    fs: f64,
+    origin: usize,
+    pick: impl Fn(&[f32], f32, usize) -> usize,
+) -> Option<f64> {
     let t = moving_average(template, ((0.0002 * fs) as usize).max(1));
     let quiet = ((0.003 * fs) as usize).min(t.len());
     let mut floor_v = t[..quiet].to_vec();
@@ -825,24 +922,24 @@ pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f6
     if top_v - floor <= 0.0 {
         return None;
     }
-    let drop = last_loud(&t, floor, top, t.len());
+    let drop = pick(&t, floor, top);
     Some((parabolic(&t, drop) - origin as f64) / fs)
 }
 
 /// The last sound of `t` from `top`, before `end`, that reaches
-/// [`DROP_SHARE`] of `top`'s height above `floor` and is separated from the
-/// sound before it by a dip below [`DROP_DIP`] of the lower of the two:
+/// `share` of `top`'s height above `floor` and is separated from the
+/// sound before it by a dip to `dip` of the lower of the two or less:
 /// the drop, where `top` is the beat's highest sound ([`drop_offset`]).
-fn last_loud(t: &[f32], floor: f32, top: usize, end: usize) -> usize {
+fn last_loud(t: &[f32], floor: f32, top: usize, end: usize, share: f32, dip: f32) -> usize {
     let h_top = t[top] - floor;
     let mut drop = top;
     for j in top + 1..end.min(t.len().saturating_sub(1)) {
         let h = t[j] - floor;
-        if h < DROP_SHARE * h_top || t[j] < t[j - 1] || t[j] <= t[j + 1] {
+        if h < share * h_top || t[j] < t[j - 1] || t[j] <= t[j + 1] {
             continue;
         }
-        let dip = t[drop..j].iter().copied().fold(f32::INFINITY, f32::min) - floor;
-        if dip <= DROP_DIP * h.min(t[drop] - floor) {
+        let low = t[drop..j].iter().copied().fold(f32::INFINITY, f32::min) - floor;
+        if low <= dip * h.min(t[drop] - floor) {
             drop = j;
         }
     }
@@ -907,7 +1004,7 @@ pub(crate) fn earlier_drops(
         .filter_map(|(a, b)| crate::dsp::argmax(t, a, b).map(|top| (a, top, b)))
         .map(|(a, (top, v), b)| {
             (
-                last_loud(t, floor, top, b),
+                last_loud(t, floor, top, b, DROP_SHARE, DROP_DIP),
                 a,
                 v - floor >= EARLIER_GROUP_MIN * h,
             )
@@ -962,6 +1059,89 @@ pub(crate) fn drop_looking_back(
         .collect()
 }
 
+/// The typical peak of a read's `beats` at `beat` seconds each, whose
+/// qualities are still their peaks: the median, at least the least positive
+/// number. A read on after a lock (`locked`) holds a few beats, so with a
+/// quiet side the median is a loud beat's in one read and a quiet one's in
+/// the next, and the quiet beats would be good by turns. There it is the
+/// lower of the median and the mean of the medians of the two sides (Norm
+/// 268 on #4031), where both keep time: the steps between a side's own
+/// beats scatter under [`NOISE_DOUBT_FRACTION`] of the beat, and there are
+/// enough of them to tell. At twice the watch's rate one side is noise, and
+/// it must not lower the mark it is graded by: that lock was held on noise
+/// passed as good.
+fn typical_peak(beats: &[Beat], beat: f64, locked: bool) -> f32 {
+    let median = |mut peaks: Vec<f32>| median_f32(&mut peaks);
+    let all = median(beats.iter().map(|b| b.quality).collect());
+    let sides = [0, 1].map(|s| {
+        let of_side = beats.iter().filter(|b| side(b.index) == s);
+        of_side.copied().collect::<Vec<Beat>>()
+    });
+    let keeps_time = |of_side: &Vec<Beat>| {
+        let off = |w: &[Beat]| w[1].time - w[0].time - (w[1].index - w[0].index) as f64 * beat;
+        let steps: Vec<f64> = of_side.windows(2).map(off).collect();
+        steps.len() >= crate::confidence::MIN_VALUES
+            && crate::dsp::robust_sd_from_steps(&steps) < NOISE_DOUBT_FRACTION * beat
+    };
+    let typical = if locked && sides.iter().all(keeps_time) {
+        let [a, b] = sides.map(|s| median(s.iter().map(|b| b.quality).collect()));
+        all.min((a + b) / 2.0)
+    } else {
+        all
+    };
+    typical.max(f32::MIN_POSITIVE)
+}
+
+/// A read's `peaks` (each its time and its height first) as beats, `beat`
+/// seconds apart, their quality still their height: each numbered on
+/// ([`beats_on`]) from the last good one, over [`JUMP_QUALITY`] of the
+/// median height, where that is within [`COUNT_LOOK`] peaks and the peak
+/// runs on its count ([`ON_COUNT_BEATS`]), else from the peak before.
+/// Counted from peak to peak, a few of noise in the place of a side not
+/// heard, each a little late, put the side still heard one beat on
+/// (#4228). A peak of noise left with no number of its own is let go.
+fn numbered_peaks(peaks: &mut Vec<Found>, beat: f64) -> Vec<Beat> {
+    let median = median_f32(&mut peaks.iter().map(|p| p.1).collect::<Vec<f32>>());
+    let is_good = |b: &Beat| b.quality > JUMP_QUALITY * median;
+    let mut beats: Vec<Beat> = Vec::with_capacity(peaks.len());
+    let mut kept = Vec::with_capacity(peaks.len());
+    for &p in peaks.iter() {
+        let mut new = Beat {
+            index: 0,
+            time: p.0,
+            quality: p.1,
+        };
+        let good = beats.iter().rev().take(COUNT_LOOK).find(|b| is_good(b));
+        let on_count = |from: &&Beat| count_on(p.0, Some(from), beat).1.abs() <= ON_COUNT_BEATS;
+        let from = good.filter(on_count).or(beats.last());
+        new.index = count_on(p.0, from, beat).0;
+        while (beats.last()).is_some_and(|b| is_good(&new) && !is_good(b) && b.index >= new.index) {
+            beats.pop();
+            kept.pop();
+        }
+        if beats.last().is_none_or(|b| b.index < new.index) {
+            beats.push(new);
+            kept.push(p);
+        }
+    }
+    *peaks = kept;
+    beats
+}
+
+/// Where a read goes on from in its take, for [`detect_carried`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ReadOn {
+    /// Where the sound starts in the take, seconds.
+    pub off: f64,
+    /// How well the typical beat before it matched the template.
+    pub level: Option<f32>,
+    /// The watch's line from an earlier read ([`Carried`]).
+    pub carried: Option<Carried>,
+    /// Whether listening reads on, a few beats at a time, with the beat it
+    /// has locked on to ([`typical_peak`]).
+    pub locked: bool,
+}
+
 /// Find every beat by correlating with a given template, on sound that
 /// follows sound already tracked, whose typical beat matched the template
 /// at `level`: returns the beats and the level to carry on to the sound
@@ -981,9 +1161,12 @@ pub(crate) fn detect_carried(
     fs: f64,
     bph: u32,
     templates: &crate::templates::Template,
-    level: Option<f32>,
-    off: f64,
-    carried: Option<Carried>,
+    ReadOn {
+        off,
+        level,
+        carried,
+        locked,
+    }: ReadOn,
 ) -> (Vec<Beat>, Option<f32>, Option<Carried>) {
     let beat = 3600.0 / bph as f64;
     let template = &templates.shared[..];
@@ -1037,20 +1220,13 @@ pub(crate) fn detect_carried(
         period: p / fs,
         scatter: sd / fs,
     });
-    let mut q: Vec<f32> = peaks.iter().map(|p| p.1).collect();
-    let typical = median_f32(&mut q).max(f32::MIN_POSITIVE);
-
-    let mut beats = Vec::with_capacity(peaks.len());
-    let mut index = 0i64;
-    for (k, &(t, v, ..)) in peaks.iter().enumerate() {
-        if k > 0 {
-            index += beats_on(t - peaks[k - 1].0, beat);
-        }
-        beats.push(Beat {
-            index,
-            time: t + pre / fs,
-            quality: v / typical,
-        });
+    let mut beats = numbered_peaks(&mut peaks, beat);
+    for b in &mut beats {
+        b.time += pre / fs;
+    }
+    let typical = typical_peak(&beats, beat, locked);
+    for b in &mut beats {
+        b.quality /= typical;
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
     // A slid beat is never good ([`Slide`]), unless keeping its side on
@@ -1536,7 +1712,7 @@ pub fn count_on(t: f64, last: Option<&Beat>, beat: f64) -> (i64, f64) {
 /// number of beats since (at least one), and the rest follow it. The first
 /// beat of a take is numbered 0. Also how far the count is off a whole
 /// number of beats (0 for a take's first beat), which says whether it is a
-/// guess. The one numbering for a whole file and for live listening.
+/// guess.
 pub fn number_on(
     local: &[Beat],
     anchor: usize,
@@ -1554,6 +1730,50 @@ pub fn number_on(
         })
         .collect();
     (numbered, off)
+}
+
+/// How many beats [`number_after`] and [`numbered_peaks`] look through for
+/// a good one to count from: over more, a watch far off its beat rate runs
+/// off the count.
+const COUNT_LOOK: usize = 10;
+
+/// How far off a whole number of beats a beat may lie and still run on
+/// the count: a quarter of a beat. Further off, the watch's phase moved
+/// across a hole, or it isn't read at its own rate: live makes a jump
+/// there, and the count isn't made from further back.
+pub(crate) const ON_COUNT_BEATS: f64 = 0.25;
+
+/// `local`, a pass's or chunk's beats `off` seconds in, numbered on from
+/// those `kept` ([`number_on`]), the count made between good beats
+/// ([`Beat::is_good`]): the last one kept and the first from
+/// `local[anchor]` on, where both are within [`COUNT_LOOK`]. A peak of
+/// noise kept in the place of a side not heard can sit near the middle
+/// between two beats, and a count made on it is one off, so the side still
+/// heard changed its name (#4228). A good beat from before `jump`, the last
+/// jump found, seconds, is not counted from: the count across it is a
+/// guess, already made. With no good beat near, or off the count
+/// ([`ON_COUNT_BEATS`]), it is made between the last beat kept and the
+/// anchor. The one numbering for a whole file and for
+/// live listening.
+pub fn number_after(
+    local: &[Beat],
+    off: f64,
+    anchor: usize,
+    kept: &[Beat],
+    jump: Option<f64>,
+    beat: f64,
+) -> (Vec<Beat>, f64) {
+    let near = kept.iter().rev().take(COUNT_LOOK);
+    let last = (near.take_while(|b| jump.is_none_or(|j| b.time >= j))).find(|b| b.is_good());
+    let mut good = local[anchor..].iter().take(COUNT_LOOK);
+    if let (Some(last), Some(p)) = (last, good.position(Beat::is_good)) {
+        let at = anchor + p;
+        let (numbered, count_off) = number_on(local, at, local[at].time + off, Some(last), beat);
+        if count_off.abs() <= ON_COUNT_BEATS {
+            return (numbered, count_off);
+        }
+    }
+    number_on(local, anchor, local[anchor].time + off, kept.last(), beat)
 }
 
 /// Positions `p` in `beats` where the timing of both sides steps by more
@@ -1835,6 +2055,72 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A read's typical peak: the median, and on after a lock the lower of
+    /// it and the mean of the two sides' medians, so no beat is graded
+    /// lower there; a read of one side only takes its median in both
+    /// (Norm 268 on #4031).
+    #[test]
+    fn a_reads_typical_peak_weighs_its_two_sides_after_a_lock() {
+        let typical = |peaks: &[(i64, f32)]| {
+            let beat = |&(index, quality): &(i64, f32)| Beat {
+                index,
+                time: index as f64 / 6.0,
+                quality,
+            };
+            let beats: Vec<Beat> = peaks.iter().map(beat).collect();
+            [true, false].map(|locked| typical_peak(&beats, 1.0 / 6.0, locked))
+        };
+        // Nine beats by turns, `a` first, then `b`.
+        let turns = |a: f32, b: f32| -> Vec<(i64, f32)> {
+            (0..9)
+                .map(|k| (k, if k % 2 == 0 { a } else { b }))
+                .collect()
+        };
+        assert_eq!(typical(&turns(4.0, 1.0)), [2.5, 4.0]);
+        assert_eq!(typical(&turns(1.0, 4.0)), [1.0, 1.0]);
+        assert_eq!(typical(&[(1, 1.0), (3, 2.0), (5, 4.0)]), [2.0, 2.0]);
+        assert_eq!(typical(&turns(0.0, 0.0)), [f32::MIN_POSITIVE; 2]);
+        // Too few of a side's beats to tell whether it keeps time.
+        assert_eq!(typical(&turns(4.0, 1.0)[..7]), [4.0, 4.0]);
+    }
+
+    /// A side that doesn't keep time is noise, as every other beat of a lock
+    /// at twice the watch's rate is, and lowers no typical peak: a watch's
+    /// quiet side does, at the same height, off the set rate too.
+    #[test]
+    fn noise_between_the_beats_is_no_quiet_side() {
+        // The quiet side up to `off` seconds off its time, at random, with
+        // every third of its beats missed, the watch 300 s/d fast.
+        let typical = |off: f64| {
+            let mut rng = crate::synth::Rng::new(7);
+            let beats: Vec<Beat> = (0..36)
+                .filter(|k| k % 6 != 5)
+                .map(|k| {
+                    let quiet = k % 2 == 1;
+                    let late = if quiet {
+                        off * (2.0 * rng.next_f64() - 1.0)
+                    } else {
+                        0.0
+                    };
+                    Beat {
+                        index: k as i64,
+                        time: k as f64 / 6.0 * (1.0 - 300.0 / 86_400.0) + late,
+                        quality: if quiet { 1.0 } else { 3.0 + (k % 4) as f32 },
+                    }
+                })
+                .chain([36, 38].map(|k| Beat {
+                    index: k,
+                    time: k as f64 / 6.0 * (1.0 - 300.0 / 86_400.0),
+                    quality: 4.0,
+                }))
+                .collect();
+            typical_peak(&beats, 1.0 / 6.0, true)
+        };
+        let heard = typical(0.001);
+        let noise = typical(0.03);
+        assert!(heard < noise, "{heard} heard, {noise} noise");
+    }
 
     /// The watch's last beat is the end of the latest run of good beats
     /// long enough to keep: stray beats after it, a short run, a gap and a
@@ -3051,6 +3337,109 @@ mod tests {
             anchor_of(&local[..2], 0.0, 9.95, 11.0, Some(&last), beat),
             None
         );
+    }
+
+    /// A read that opens on the silent side of a watch heard on one side
+    /// only, with noise a beat apart between its beats, is tracked on the
+    /// watch, not on the noise (#4228).
+    #[test]
+    fn a_track_opening_on_a_silent_side_starts_on_the_watch() {
+        let mut x = vec![0.0f32; 4_000];
+        let mut peak = |at: usize, height: f32| {
+            for (d, part) in [(-2, 0.3), (-1, 0.7), (0, 1.0), (1, 0.7), (2, 0.3)] {
+                x[at.checked_add_signed(d).unwrap()] = height * part;
+            }
+        };
+        // A beat is 100 samples: the side heard comes every 200.
+        let ticks: Vec<usize> = (170..3_900).step_by(200).collect();
+        ticks.iter().for_each(|&at| peak(at, 1.0));
+        (120..3_900).step_by(100).for_each(|at| peak(at, 0.3));
+        let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
+        for at in ticks {
+            assert!(
+                found
+                    .iter()
+                    .any(|f| (1_000.0 * f.0 - at as f64).abs() < 2.0),
+                "no beat found at {at}: {found:?}"
+            );
+        }
+    }
+
+    /// A knock in the beat after the first beat and a half doesn't move the
+    /// start of a healthy watch's track: it doesn't come again two beats on
+    /// (Vernon 418 on #4314).
+    #[test]
+    fn a_knock_near_a_reads_start_does_not_start_the_track() {
+        let mut x = vec![0.0f32; 4_000];
+        let mut peak = |at: usize, height: f32| {
+            for (d, part) in [(-2, 0.3), (-1, 0.7), (0, 1.0), (1, 0.7), (2, 0.3)] {
+                x[at.checked_add_signed(d).unwrap()] = height * part;
+            }
+        };
+        let beats: Vec<usize> = (70..3_900).step_by(100).collect();
+        beats.iter().for_each(|&at| peak(at, 1.0));
+        // Faint noise halfway between the beats, and the knock there too.
+        (20..3_900).step_by(100).for_each(|at| peak(at, 0.3));
+        peak(220, 20.0);
+        let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
+        for at in beats {
+            assert!(
+                found
+                    .iter()
+                    .any(|f| (1_000.0 * f.0 - at as f64).abs() < 2.0),
+                "no beat found at {at}: {found:?}"
+            );
+        }
+    }
+
+    /// With one side silent, noise found in its place never moves the count
+    /// of the side still heard, within a read or from one read to the next
+    /// (#4228).
+    #[test]
+    fn noise_in_a_silent_sides_place_moves_no_count() {
+        let numbered = |peaks: &[(f64, f32)]| {
+            let mut found: Vec<Found> = peaks.iter().map(|p| (p.0, p.1, None, None)).collect();
+            let beats = numbered_peaks(&mut found, 1.0);
+            let times: Vec<f64> = found.iter().map(|p| p.0).collect();
+            assert_eq!(beats.iter().map(|b| b.time).collect::<Vec<_>>(), times);
+            beats
+        };
+        let good = |beats: &[Beat]| -> Vec<(i64, f64)> {
+            let g = beats.iter().filter(|b| b.is_good());
+            g.map(|b| (b.index, b.time)).collect()
+        };
+        // Two peaks of noise between the beats, then one near the next beat.
+        let read = numbered(&[
+            (0.0, 1.0),
+            (0.55, 0.1),
+            (1.45, 0.1),
+            (2.0, 1.0),
+            (3.6, 0.1),
+            (4.0, 1.0),
+            (6.0, 1.0),
+        ]);
+        assert_eq!(good(&read), [(0, 0.0), (2, 2.0), (4, 4.0), (6, 6.0)]);
+        assert!(read.windows(2).all(|w| w[1].index > w[0].index));
+        // Noise ends one read and starts the next: from 7.4 to 8.6 is one
+        // beat, which would number the beat at 10 the ninth.
+        let mut kept = read;
+        kept.push(Beat {
+            index: 7,
+            time: 7.4,
+            quality: 0.1,
+        });
+        let next = numbered(&[(0.0, 0.1), (1.4, 1.0), (3.4, 1.0), (5.4, 1.0)]);
+        let (on, count_off) = number_after(&next, 8.6, 0, &kept, None, 1.0);
+        let at: Vec<i64> = good(&on).iter().map(|g| g.0).collect();
+        assert_eq!(at, [10, 12, 14]);
+        assert!(count_off.abs() < 1e-9, "{count_off}");
+        // With no good beat near, the count is from the last one kept.
+        let noise = numbered(&[(0.0, 0.1), (1.0, 0.1)]);
+        let weak: Vec<Beat> = noise.iter().map(|b| Beat { quality: 0.1, ..*b }).collect();
+        assert_eq!(number_after(&weak, 8.6, 0, &kept, None, 1.0).0[0].index, 8);
+        // Nor is it from a good beat before a jump.
+        let after = number_after(&next, 8.6, 0, &kept, Some(7.0), 1.0).0;
+        assert_eq!(good(&after)[0].0, 9);
     }
 
     /// A side's beats for [`onto_the_drop`]: each beat a drop with a

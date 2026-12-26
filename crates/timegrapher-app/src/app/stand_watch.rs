@@ -1,6 +1,7 @@
 //! Whether the station's stand is still what the Current Position card
 //! says, looked at now and then (#3656, #3658): one plugged in since the
-//! app started is found, and while its bench listens with nothing holding
+//! app started is found, one unplugged while a test plan waits for its next
+//! step is noticed (#3863), and while its bench listens with nothing holding
 //! the stand open, one read away from the card's position is lost from its
 //! last good read on ([`super::not_known`]). A test, run or plan step that
 //! turns the stand reads it by its own rules.
@@ -43,7 +44,7 @@ struct Read {
 
 /// `job` on a thread of its own, or in tests at once, as what stands in
 /// for a stand there is the test thread's own.
-fn aside<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+pub(super) fn aside<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = mpsc::channel();
     let run = move || {
         let _ = tx.send(job());
@@ -69,7 +70,7 @@ fn still_at(id: &StandId, p: Position) -> Result<bool, String> {
 use tests::still_at;
 
 /// Whether `every` has gone by since `last`, or it never was.
-fn due(last: Option<Instant>, every: Duration) -> bool {
+pub(super) fn due(last: Option<Instant>, every: Duration) -> bool {
     last.is_none_or(|t| t.elapsed() >= every)
 }
 
@@ -85,9 +86,15 @@ impl TimegrapherApp {
     }
 
     /// Stand `id`, not connected when last listed, is found once it is
-    /// plugged in: nobody knows then where it is (#3656).
+    /// plugged in: nobody knows then where it is (#3656). One connected is
+    /// listed only while a test plan waits for its next step, which it
+    /// turns the watch for, or once Details couldn't read it with no test
+    /// on (#3661), and is not connected once it is gone (#3863).
     fn look_for_stand(&mut self, id: &StandId) {
-        if !self.stands_known() || self.found_stand(id).is_some() {
+        let connected = self.found_stand(id).is_some();
+        let unread = self.position_editable() && self.stand_details_failed();
+        let wanted = !connected || self.plan_awaits_step() || unread;
+        if !self.stands_known() || !wanted {
             self.bench.test.stand_watch.look = None;
             return;
         }
@@ -104,10 +111,14 @@ impl TimegrapherApp {
         };
         match rx.try_recv() {
             Err(TryRecvError::Empty) => watch.look = Some((of, rx)),
-            Ok(listed) if of == *id && listed.iter().any(|s| s.id == of) => {
-                applog::info("a stand not connected before is plugged in");
+            Ok(listed) if of == *id && listed.iter().any(|s| s.id == of) != connected => {
                 self.stand_listed(id, &listed);
-                self.stand_motion(id).set_lost(true);
+                if connected {
+                    applog::warn("the stand was unplugged");
+                } else {
+                    applog::info("a stand not connected before is plugged in");
+                    self.stand_motion(id).set_lost(true);
+                }
             }
             _ => {}
         }

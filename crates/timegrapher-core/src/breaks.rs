@@ -59,9 +59,9 @@ pub fn kept_gap(step: f64, held: f64) -> Option<f64> {
 /// The backlog after a break: how far a step's first entry (or first late
 /// block) rose beyond the `gap` the entries after it keep, when that is at
 /// least [`BACKLOG_MIN_S`]. That much sound after it came late from before
-/// the gap, so the sound truly jumps there, and it is culled with a break
-/// at its end ([`Live::Cut`]). The one rule, live ([`GapWatch`]) and in a
-/// clock log ([`crate::clock::ClockFit::backlog_cuts`]).
+/// the gap, so the sound truly jumps at its end, and it is culled with a
+/// break at each end ([`Live::Late`]). The one rule, live ([`GapWatch`])
+/// and in a clock log ([`crate::clock::ClockFit::backlog_cuts`]).
 pub fn backlog_s(step: f64, gap: f64) -> Option<f64> {
     let excess = step - gap;
     (excess >= BACKLOG_MIN_S).then_some(excess)
@@ -92,22 +92,27 @@ pub enum Live {
     /// [`MIN_GAP_S`] or more still shows in the offset after it and is
     /// found as a [`Live::Break`] (#1046).
     Glitch,
-    /// The end of sound culled after a [`Live::Break`]: a break with no
-    /// time lost. The blocks between the two came late, all together,
-    /// after the gap (an input waking from a suspend brings the sound it
-    /// held from before), so the sound truly jumps at their end, not
-    /// where the break was found. A break at each end leaves them a piece
-    /// of their own, read across by nothing ([`GapWatch`]).
+    /// The start of sound that came late, all together, after a gap: a
+    /// break with no time lost. A frozen computer, or one waking from
+    /// sleep, brings the sound its input held from before the loss, so the
+    /// time was lost at the end of that sound, where its [`Live::Break`]
+    /// is (#3899). An input that kept its newest sound instead would have
+    /// lost it here, and nothing in the arrivals tells the two apart, so a
+    /// break at each end leaves the late sound a piece of its own, read
+    /// across by nothing ([`GapWatch`]).
+    Late,
+    /// A break with no time lost, where a part of the app crashed and
+    /// listening goes on.
     Cut,
 }
 
 impl Live {
     /// The seconds lost before the next block: a break's gap, and none at
-    /// a block or a [`Live::Cut`].
+    /// a block, a [`Live::Late`] or a [`Live::Cut`].
     pub fn lost_s(&self) -> f64 {
         match self {
             Live::Break(gap) | Live::Dropped(gap) => *gap,
-            Live::Block(_) | Live::Cut | Live::Glitch => 0.0,
+            Live::Block(_) | Live::Late | Live::Cut | Live::Glitch => 0.0,
         }
     }
 }
@@ -149,10 +154,10 @@ pub fn offset_s(at: SystemTime, end_s: f64) -> f64 {
 /// come and the offset is back down by then.
 pub const HOLD_S: f64 = 5.0;
 
-/// After a rise of more than [`HOLD_S`], the late sound is still coming
-/// while the offset fell by more than [`CATCH_UP_S`] over the last this
-/// many seconds of held sound: long enough that input coming in lumps
-/// doesn't look settled between two of them (#3839).
+/// After a rise, the late sound is still coming while the offset fell by
+/// more than [`CATCH_UP_S`] over the last this many seconds of held sound:
+/// long enough that input coming in lumps doesn't look settled between two
+/// of them (#3839).
 pub const CATCH_UP_SPAN_S: f64 = 1.0;
 
 /// See [`CATCH_UP_SPAN_S`], seconds: above a block's ordinary jitter.
@@ -175,18 +180,26 @@ pub const CATCH_UP_S: f64 = 0.1;
 /// slept) an input can have kept more sound than that, so the hold goes on
 /// while the late sound is still coming ([`CATCH_UP_SPAN_S`]). What the
 /// last blocks keep is then the time lost, a break from [`MIN_GAP_S`] up,
-/// however much sound came late before them (#3839).
+/// however much sound came late before them (#3839). A shorter rise is
+/// held on in the same way only while the blocks keep [`MIN_GAP_S`] or
+/// more of it: that much may be late or lost (#3841, #4039).
 ///
-/// When the first late block rose more than
-/// the gap, the blocks that cover the excess are a backlog of sound from
-/// before the gap that came late with it; they are let through and
-/// culled with a [`Live::Cut`] at their end, so no stretch holds the jump.
+/// When the first late block rose more than the gap, the blocks that cover
+/// the excess are a backlog of sound from before the gap that came late
+/// with it: a [`Live::Late`] is given, then
+/// that sound, then the [`Live::Break`] where the time was lost, so no
+/// stretch holds the jump (#3899). None of its blocks is a line of the
+/// clock log: each arrived after the time lost, which is listed after it.
 #[derive(Debug)]
 pub struct GapWatch {
     rate: f64,
     frames: u64,
-    /// The offset at the clock log's last line, and that block's arrival.
+    /// The offset at the clock log's last line, and the arrival of the
+    /// block it was taken at.
     line: Option<(f64, SystemTime)>,
+    /// The lowest offset let through since that line: the next line's, as
+    /// the recorder logs its least late block (#3923).
+    low: f64,
     /// What is held back after a rise, in stream order (#1048).
     held: Vec<Held>,
     /// A [`Live::Glitch`] given back, with no block since: another before
@@ -197,6 +210,8 @@ pub struct GapWatch {
     /// then the line before the drop stays, so a rise that comes with the
     /// drop (a suspend) is still judged (#1051).
     relog: bool,
+    /// When the last block let through came.
+    let_at: Option<SystemTime>,
 }
 
 /// What [`GapWatch`] holds back after a rise, in stream order: a block,
@@ -229,15 +244,34 @@ impl Held {
     }
 }
 
+/// Whether late sound is still coming at the last block held
+/// ([`CATCH_UP_SPAN_S`]).
+fn catching_up(held: &[Held]) -> bool {
+    let mut back = held.iter().rev().filter_map(Held::block);
+    back.next().is_some_and(|(off, end_s)| {
+        back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
+            .is_some_and(|(o, _)| o - off > CATCH_UP_S)
+    })
+}
+
+/// What the last [`HELD_ENTRIES`] blocks held keep over the offset `line`.
+fn held_kept(held: &[Held], line: f64) -> f64 {
+    let last = held.iter().rev().filter_map(Held::block);
+    let offs: Vec<f64> = last.take(HELD_ENTRIES).map(|b| b.0).collect();
+    held_step(line, &offs)
+}
+
 impl GapWatch {
     pub fn new(sample_rate: u32) -> Self {
         GapWatch {
             rate: sample_rate.max(1) as f64,
             frames: 0,
             line: None,
+            low: f64::INFINITY,
             held: Vec::new(),
             glitched: false,
             relog: false,
+            let_at: None,
         }
     }
 
@@ -288,6 +322,12 @@ impl GapWatch {
         !self.held.is_empty()
     }
 
+    /// While it holds blocks back, when the last one let through came: the
+    /// sound taken in goes no further, whatever was lost since (#4003).
+    pub fn held_since(&self) -> Option<SystemTime> {
+        self.let_at.filter(|_| self.holds())
+    }
+
     /// The blocks still held back, at the end of the input, judged on the
     /// blocks there are, as the clock log's last entries are.
     pub fn finish(&mut self) -> Vec<Live> {
@@ -319,10 +359,16 @@ impl GapWatch {
     }
 
     fn let_through(&mut self, b: Block, off: f64, end_s: f64, out: &mut Vec<Live>) {
+        if self.relog || self.line.is_none() {
+            self.low = f64::INFINITY; // The first block after a break.
+        }
+        self.low = self.low.min(off);
         if self.relog || crate::recorder::clock_line_due(end_s, self.line.map(|l| l.1), b.at) {
-            self.line = Some((off, b.at));
+            self.line = Some((self.low, b.at));
+            self.low = f64::INFINITY;
             self.relog = false;
         }
+        self.let_at = Some(b.at);
         out.push(Live::Block(b));
     }
 
@@ -341,12 +387,8 @@ impl GapWatch {
         let start_s = self.held[0].start_s(self.rate);
         let covered = blocks.any(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
             && blocks.nth(HELD_ENTRIES - 1).is_some();
-        let catching_up = || {
-            let mut back = self.held.iter().rev().filter_map(Held::block);
-            back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
-                .is_some_and(|(o, _)| o - off > CATCH_UP_S)
-        };
-        if covered && !(rise > HOLD_S && catching_up()) {
+        let still_late = || held_kept(&self.held, line.unwrap_or(off)) >= MIN_GAP_S;
+        if covered && !(catching_up(&self.held) && (rise > HOLD_S || still_late())) {
             self.settle(out);
         }
     }
@@ -357,55 +399,54 @@ impl GapWatch {
     /// is held.
     fn settle(&mut self, out: &mut Vec<Live>) {
         let held = std::mem::take(&mut self.held);
-        let offs: Vec<f64> = held.iter().filter_map(|h| h.block().map(|b| b.0)).collect();
-        let line = self.line.map_or(offs[0], |l| l.0);
-        let step = offs[0] - line;
-        let kept = held_step(line, &offs[offs.len().saturating_sub(HELD_ENTRIES)..]);
+        let first_off = held[0].block().expect("a held block").0;
+        let line = self.line.map_or(first_off, |l| l.0);
+        let step = first_off - line;
+        let kept = held_kept(&held, line);
         let long = step > HOLD_S;
-        let gap = if long {
-            (kept >= MIN_GAP_S).then(|| kept.min(step))
+        // An input that ends while a short rise's late sound still comes
+        // says nothing yet of what was lost: only the half rule judges it.
+        let gap = if long || !catching_up(&held) {
+            (kept >= MIN_GAP_S.min(0.5 * step)).then(|| kept.min(step))
         } else {
             kept_gap(step, kept)
         };
         let mut rest = held.into_iter().peekable();
         if let Some(gap) = gap {
-            out.push(Live::Break(gap));
-            // The recorder logs the first block after a break.
-            self.line = None;
             // What the first late block rose by beyond the gap is sound
             // from before the gap that came late after it: with it, the
-            // backlog, and any break told of within it.
+            // backlog, and any break told of within it. The time was lost
+            // at its end.
             let first_end = rest.peek().and_then(Held::block).expect("a held block").1;
             let backlog_end = backlog_s(step, gap).map(|b| first_end + b);
             let rate = self.rate;
-            let mut culled = false;
+            if backlog_end.is_some() {
+                out.push(Live::Late);
+            }
             while let Some(h) =
                 rest.next_if(|h| backlog_end.is_some_and(|e| h.start_s(rate) < e - 1e-6))
             {
-                culled |= h.block().is_some();
-                self.pass(h, out);
+                match h {
+                    Held::Block(b, ..) => out.push(Live::Block(b)),
+                    Held::Told(l, _) => self.give(l, out),
+                }
             }
-            if culled {
-                out.push(Live::Cut);
-                self.line = None;
-            }
+            out.push(Live::Break(gap));
+            // The recorder logs the first block after a break.
+            self.line = None;
         } else {
             let first = rest.next().expect("a held block");
             self.pass(first, out);
-            if long {
-                // Nothing was lost: the late blocks go through together, up
-                // to one that rises again, which is judged from the lowest
-                // offset they reached, not from a late block's.
-                let mut low = offs[0];
-                while let Some(h) =
-                    rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S))
-                {
-                    low = h.block().map_or(low, |b| b.0.min(low));
-                    self.pass(h, out);
-                }
-                if let Some(l) = &mut self.line {
-                    l.0 = l.0.min(low);
-                }
+            // Nothing was lost: the late blocks go through together, up
+            // to one that rises again, which is judged from the lowest
+            // offset they reached, not from a late block's.
+            let mut low = first_off;
+            while let Some(h) = rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S)) {
+                low = h.block().map_or(low, |b| b.0.min(low));
+                self.pass(h, out);
+            }
+            if let Some(l) = &mut self.line {
+                l.0 = l.0.min(low);
             }
         }
         for h in rest {
@@ -980,7 +1021,8 @@ mod tests {
                     }
                     Live::Break(g) => found.push((blocks, g)),
                     Live::Dropped(g) => panic!("nothing was dropped, but {g} s"),
-                    Live::Cut => found.push((blocks, -1.0)),
+                    Live::Late => found.push((blocks, -1.0)),
+                    Live::Cut => panic!("no crash, but a cut"),
                     Live::Glitch => panic!("no glitch, but one"),
                 }
             }
@@ -1030,7 +1072,8 @@ mod tests {
 
     /// Blocks of 0.1 s at 1 kHz, each arriving at `arrive(k)`, with `tell`
     /// called before block `at`: (blocks before, what) for each break, the
-    /// gap of a [`Live::Break`], -1 a cut, -2 a glitch, -3 a drop.
+    /// gap of a [`Live::Break`], -1 the
+    /// start of late sound, -2 a glitch, -3 a drop.
     fn told_run(
         arrive: &dyn Fn(usize) -> f64,
         at: usize,
@@ -1058,7 +1101,8 @@ mod tests {
                     blocks += 1;
                 }
                 Live::Break(g) => found.push((blocks, (g * 100.0).round() / 100.0)),
-                Live::Cut => found.push((blocks, -1.0)),
+                Live::Late => found.push((blocks, -1.0)),
+                Live::Cut => panic!("no crash, but a cut"),
                 Live::Glitch => found.push((blocks, -2.0)),
                 Live::Dropped(_) => found.push((blocks, -3.0)),
             }
@@ -1083,21 +1127,21 @@ mod tests {
         let glitch = |w: &mut GapWatch| w.glitch();
         assert_eq!(
             told_run(&arrive, usize::MAX, &glitch),
-            [(50, 10.0), (70, -1.0)]
+            [(50, -1.0), (70, 10.0)]
         );
         for (at, want) in [
-            (30, vec![(30, -2.0), (50, 10.0), (70, -1.0)]),
-            (52, vec![(50, 10.0), (52, -2.0), (70, -1.0)]),
-            (60, vec![(50, 10.0), (60, -2.0), (70, -1.0)]),
-            (72, vec![(50, 10.0), (70, -1.0), (72, -2.0)]),
+            (30, vec![(30, -2.0), (50, -1.0), (70, 10.0)]),
+            (52, vec![(50, -1.0), (52, -2.0), (70, 10.0)]),
+            (60, vec![(50, -1.0), (60, -2.0), (70, 10.0)]),
+            (72, vec![(50, -1.0), (70, 10.0), (72, -2.0)]),
         ] {
             assert_eq!(told_run(&arrive, at, &glitch), want, "a glitch at {at}");
         }
         // A drop the same: it counts as audio, so the gap after it is
         // what it is less the drop.
         for (at, want) in [
-            (52, vec![(50, 9.9), (52, -3.0), (70, -1.0)]),
-            (60, vec![(50, 9.9), (60, -3.0), (70, -1.0)]),
+            (52, vec![(50, -1.0), (52, -3.0), (70, 9.9)]),
+            (60, vec![(50, -1.0), (60, -3.0), (70, 9.9)]),
         ] {
             let lose = |w: &mut GapWatch| w.lost(100);
             assert_eq!(told_run(&arrive, at, &lose), want, "a drop at {at}");
@@ -1120,14 +1164,14 @@ mod tests {
         let lose = |w: &mut GapWatch| w.lost(100);
         assert_eq!(
             told_run(&arrive, 50, &lose),
-            [(50, -3.0), (50, 9.9), (70, -1.0)]
+            [(50, -3.0), (50, -1.0), (70, 9.9)]
         );
         // The issue's run: arrivals after the drop shift by its 0.1 s, so
         // the gap is the suspend's whole 10 s.
         let shifted = |k: usize| arrive(k) + if k >= 50 { 0.1 } else { 0.0 };
         assert_eq!(
             told_run(&shifted, 50, &lose),
-            [(50, -3.0), (50, 10.0), (70, -1.0)]
+            [(50, -3.0), (50, -1.0), (70, 10.0)]
         );
         // A drop with no suspend is a break and nothing more.
         let steady = |k: usize| 0.1 * (k + 1) as f64 + if k >= 50 { 0.1 } else { 0.0 };
@@ -1305,7 +1349,8 @@ mod tests {
                         Live::Block(b) => out_at.push((b.samples[0] as usize, k)),
                         Live::Break(g) => found.push((out_at.len(), g)),
                         Live::Dropped(g) => panic!("nothing was dropped, but {g} s"),
-                        Live::Cut => panic!("no backlog, but a cut"),
+                        Live::Late => panic!("no late sound, but its start"),
+                        Live::Cut => panic!("no crash, but a cut"),
                         Live::Glitch => panic!("no glitch, but one"),
                     }
                 }
@@ -1349,6 +1394,50 @@ mod tests {
         assert!((f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
     }
 
+    /// A rise is told from the least late block of the clock log's last
+    /// line, as the recorder logs it, not from the block that line fell
+    /// due at (#3923), and only from that line's: 0.1 s blocks, the lines
+    /// at about 3, 13 and 23 s.
+    #[test]
+    fn a_rise_is_told_from_the_least_late_block_of_the_last_line() {
+        let t0 = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let breaks = |late: &dyn Fn(usize) -> f64| -> Vec<(usize, f64)> {
+            let mut w = GapWatch::new(1_000);
+            let (mut n, mut found) = (0, Vec::new());
+            for k in 0..350 {
+                let at = 0.1 * (k + 1) as f64 + late(k);
+                for l in w.push(Block {
+                    samples: vec![0.0; 100],
+                    at: t0 + std::time::Duration::from_secs_f64(at),
+                }) {
+                    match l {
+                        Live::Block(_) => n += 1,
+                        Live::Break(g) => found.push((n, g)),
+                        l => panic!("{l:?}"),
+                    }
+                }
+            }
+            found
+        };
+        // Every block 0.3 s late from 10 to 15 s, the 13 s line's too, then
+        // 0.6 s lost: a break of all of it, though 0.3 s past that block.
+        let f = breaks(&|k| match k {
+            100..150 => 0.3,
+            150.. => 0.6,
+            _ => 0.0,
+        });
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].0 == 150 && (f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
+        // 0.3 s lost at 5 s and at 24 s, a whole line between: neither is
+        // a break, and they don't add up.
+        let f = breaks(&|k| match k {
+            50..240 => 0.3,
+            240.. => 0.6,
+            _ => 0.0,
+        });
+        assert!(f.is_empty(), "{f:?}");
+    }
+
     #[test]
     fn sound_the_input_dropped_is_a_break_however_short() {
         // Blocks of 0.1 s at 48 kHz arriving on time, and `lost` frames
@@ -1380,7 +1469,8 @@ mod tests {
                     }
                     Live::Break(g) => found.push((blocks, g)),
                     Live::Dropped(g) => dropped.push((blocks, g)),
-                    Live::Cut => panic!("no backlog, but a cut"),
+                    Live::Late => panic!("no late sound, but its start"),
+                    Live::Cut => panic!("no crash, but a cut"),
                     Live::Glitch => panic!("no glitch, but one"),
                 }
             }

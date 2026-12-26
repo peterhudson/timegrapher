@@ -122,6 +122,9 @@ fn a_crash_after_a_slip_leaves_the_visit_out() {
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
+    // A save copies that file, and writes none of its own over it.
+    let files = b.app.results_files().unwrap();
+    assert!(files.iter().all(|(n, _)| *n != core_reserve::FILE));
     let app = opened_after_a_crash(&kept, &b.base.join("crashed"));
     assert_eq!(app.reserve_visits(), Some(&visits[..]));
     let t = app.bench.test.reserve.as_ref().unwrap();
@@ -255,6 +258,43 @@ fn a_timed_cycle_whose_turn_fails_stops_the_plan() {
     let visits = run_down_results(&b, 0).cycle.unwrap().visits;
     assert_eq!(visits.len(), 1);
     assert!(visits[0].counts());
+}
+
+/// A Dynamic Poise step whose stand can't reach a stop stops the plan: the
+/// card's own 6 is back, though it shows ten positions while the watch is
+/// at the 45° stop the stand left it at, and six once another is picked
+/// (Walter 297 on #4107).
+#[test]
+fn a_poise_steps_failed_turn_puts_the_cards_6_back() {
+    let poise = super::super::plan_cards::kinds((5.0, 20.0))
+        .into_iter()
+        .find(|s| matches!(s, Step::DynamicPoise { .. }))
+        .unwrap();
+    let plan = Plan {
+        name: "Poise".into(),
+        steps: vec![poise],
+    };
+    let mut b = bench("poise-fails", &[plan]);
+    open_fakes_failing_at(&b.log, Position::CrownLeft.core());
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    assert!(b.app.bench.test.ten_positions, "at 10 for its stops");
+    for _ in 0..200 {
+        if !b.app.running() {
+            break;
+        }
+        hear_run(&mut b, 1, 0, T0);
+        b.app.guided_follow();
+        b.app.follow_stand();
+    }
+    stopped(&mut b);
+    assert!(message(&b).starts_with("The plan stopped\nThe stand couldn't turn the watch: "));
+    assert!(!b.app.bench.test.ten_positions, "its own 6 is back");
+    assert!(!b.app.settings().ten_positions);
+    assert_eq!(b.app.shown_position(), Position::Up7h30);
+    assert!(b.app.card_ten(), "a place for the 45° stop it shows");
+    b.app.pick_position(Position::DialUp);
+    assert!(!b.app.card_ten(), "six again");
 }
 
 /// Until the watch stops, two slips in a row end the turns but not the
@@ -442,8 +482,10 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
             t.so_far.iter().filter(|h| h.whole()).count()
         };
         if let Some(json) = read {
+            let at = b.app.reserve_reads_on().read_at();
             let t = b.app.bench.test.reserve.as_mut().unwrap();
             t.so_far = vec![serde_json::from_str(json).unwrap()];
+            t.so_far_at = Some(at);
         }
         hear(&mut b, 28);
         let whole = so_far(&mut b);
@@ -490,7 +532,7 @@ fn a_step_held_for_a_time_notices_a_slip() {
         .collect();
     assert_eq!(kept, [true, false, true]);
     // Its time is still up by the clock, its take kept.
-    b.until(T0 + 5.0 * H, "the step ended", |a| {
+    b.until_within(T0 + 5.0 * H, "the step ended", 120, |a| {
         let r = a.bench.test.plan_run.as_ref().unwrap();
         r.run.steps[0].take.is_some()
     });
@@ -1157,6 +1199,69 @@ fn a_crash_before_the_stand_first_arrives_leaves_no_position() {
     }
 }
 
+/// The Analysis Only run's take as a crash leaves it once its parts hold
+/// `to_s` seconds, opened.
+fn crashed_analysis(b: &mut Bench, tag: &str, to_s: f64) -> TimegrapherApp {
+    let rec = b.app.bench.session.recorder.as_ref().unwrap();
+    let (from, to) = (rec.dir().to_path_buf(), b.base.join(tag));
+    // Its parts are written on a thread of their own.
+    crate::app::e_stop::tests::wait("no part kept", || {
+        timegrapher_core::checkpoint::length_s(&from).is_ok_and(|s| s >= to_s)
+    });
+    crate::app::unsaved::copy_tree(&from, &to).unwrap();
+    opened_in_place(&to)
+}
+
+/// #3890, Felix 89 and Vernon 412: so does one of a run kept as its
+/// analysis alone, still turning or still asking when it is cut off, long
+/// after it began; and one after it arrives names it, the time before
+/// masked.
+#[test]
+fn an_analysis_only_run_cut_off_before_its_stand_arrives_leaves_no_position() {
+    for asks in [true, false] {
+        let mut b = bench(&format!("analysis-crash-{asks}"), &[cycle(HOURS)]);
+        known(&mut b);
+        let release = Arc::new(AtomicBool::new(false));
+        match asks {
+            true => open_fakes_unconfirmed(&b.log),
+            false => open_fakes_holding(&b.log, CorePosition::CH, &release),
+        }
+        b.timings(5.0, 20.0);
+        b.app.bench.test.reserve_keep_sound = false;
+        crate::app::kept_analysis::EVERY_S.with(|e| e.set(Some(20.0)));
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        crate::app::kept_analysis::EVERY_S.with(|e| e.set(None));
+        hear_run(&mut b, 130, 0, T0);
+        assert!(b.app.kept_running(), "no sound written");
+        // The mask on the disk runs ahead of what is heard.
+        let rec = b.app.bench.session.recorder.as_ref().unwrap();
+        let (m, _) = read_manifest(rec.dir()).unwrap().unwrap();
+        let (to, heard) = (m.recordings[0].masked[0][1], b.app.heard_now().unwrap());
+        assert!(to >= heard, "masked to {to} of {heard}");
+        nowhere(&crashed_analysis(&mut b, "before", 40.0), "before");
+        if asks {
+            continue;
+        }
+        release.store(true, Ordering::Relaxed);
+        hear_on(&mut b, "never in Dial Up", |a| a.reserve_visits().is_some());
+        let heard = b.app.heard_s().round() as usize;
+        hear_run_on(&mut b, heard, 130, 0, T0);
+        let began = b.app.bench.test.reserve.as_ref().unwrap().began_s;
+        let app = crashed_analysis(&mut b, "after", began + 20.0);
+        assert!(!app.names_no_position());
+        let dir = b.base.join("after");
+        let m = read_manifest(&dir).unwrap().unwrap().0;
+        assert_eq!(m.recordings[0].position.as_deref(), Some("DU"));
+        assert_eq!(app.reserve_visits().unwrap()[0].position, "DU");
+        let first = app.bench.take.masked.first().copied().unwrap();
+        assert!(
+            first.0 <= 0.0 && (first.1 - began).abs() < 1.5,
+            "{first:?} of {began}"
+        );
+    }
+}
+
 /// #3876, Felix 89: a run that ended as it should is read a position at a
 /// time by core, so by the CLI and MCP, wherever the card had the watch.
 #[test]
@@ -1383,4 +1488,311 @@ fn a_finished_plan_stays_finished_as_its_station_goes() {
     assert_eq!((b.app.confirm.clone(), b.app.stations.len()), (None, 1));
     let run = store::load_run(&run).unwrap();
     assert!(run.stopped.is_none() && run.steps[0].ended.is_some());
+}
+
+/// A Cycle keeping its analysis alone, 12 windows heard: its bench going,
+/// by Remove Station or a quit, first waits for its take to be written, so
+/// the run is noted as stopped with that take (Felix 89 on #3875).
+#[test]
+fn an_analysis_only_step_is_written_before_its_bench_goes() {
+    for quit in [false, true] {
+        let mut b = bench(&format!("analysis-goes-{quit}"), &[cycle(HOURS)]);
+        b.timings(5.0, 20.0);
+        b.app.bench.test.reserve_keep_sound = false;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        hear_run(&mut b, 12, 0, T0);
+        assert!(b.app.kept_running(), "no sound written");
+        let run = run_file(&b);
+        if quit {
+            b.app.stop_plan_at(T0 + 60.0);
+            b.app.bench_exit(true);
+        } else {
+            remove_pressed(&mut b);
+            answered(&mut b, "Stop and Remove");
+            assert_eq!(b.app.stations.len(), 1);
+        }
+        let run = store::load_run(&run).unwrap();
+        assert!(run.stopped.is_some(), "noted, quit {quit}");
+        let take = run.steps[0].take.as_ref().expect("its take");
+        let dir = b.watch_dir.join(library::TAKES).join(take);
+        assert!(timegrapher_core::analysis_take::is_analysis_only(&dir));
+    }
+}
+
+/// A 24-hour test of two halves, waiting for the second, its first half's
+/// lift changed and not saved. With it, that take's folder and the lift.
+fn lift_changed(tag: &str) -> (Bench, PathBuf, f64) {
+    let steps = [Wind::FullWind, Wind::DayAfter].map(Step::positions_test);
+    let plan = Plan {
+        name: "Day".into(),
+        steps: steps.to_vec(),
+    };
+    let mut b = bench(tag, &[plan]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_test_end(&mut b);
+    b.until_within(T0 + 600.0, "the first half is kept", 60, |a| {
+        a.plan_step_under_way().is_none()
+    });
+    let take = b.run().steps[0].take.clone().unwrap();
+    let take = b.watch_dir.join(library::TAKES).join(take);
+    let lift = b.app.bench.take.lift_deg + 1.0;
+    // As the Calibre card's field does.
+    b.app.set_lift(lift);
+    b.app.save_card_to_watch();
+    assert!(b.app.metadata_unsaved(), "a change to save");
+    (b, take, lift)
+}
+
+/// #3915, Shane 13: a lift changed while the plan waits is saved with the
+/// step's take as the next step starts, so both halves of a 24-hour test
+/// are read with the same one.
+#[test]
+fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
+    let (mut b, take, lift) = lift_changed("kept-before");
+    b.until(T0 + 24.5 * H, "the second half began", |a| {
+        a.guided_running()
+    });
+    let kept = read_manifest(&take).unwrap().expect("its session file").0;
+    assert_eq!(kept.lift, Some(lift), "{}", message(&b));
+    assert_eq!(b.app.bench.take.lift_deg, lift);
+    let halves = b.app.bench.test.guided.as_ref().unwrap().lifts();
+    assert_eq!(halves[0], Some(lift), "what the second half is set against");
+}
+
+/// #3915: where the change can't be saved, the plan stops and says so, and
+/// the change stays on the bench to save by hand.
+#[test]
+fn a_change_to_the_last_take_that_cant_be_saved_stops_the_plan() {
+    let (mut b, take, lift) = lift_changed("not-kept");
+    // Its session file can't be written: a folder is in its place. (Windows
+    // moves no folder with a file open in it, as the take's read again.)
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    std::fs::create_dir(take.join(MANIFEST)).unwrap();
+    b.until(T0 + 24.5 * H, "the plan stopped", |a| !a.plan_running());
+    assert!(message(&b).contains("couldn't be saved"), "{}", message(&b));
+    let run = b.run();
+    assert!(run.stopped.is_some() && run.steps[1].began.is_none());
+    assert_eq!(b.app.bench.take.lift_deg, lift);
+    assert!(b.app.metadata_unsaved(), "still there to save");
+    // A save that works then puts that right.
+    b.app.done_msg("Saved it".into());
+    assert_eq!(b.app.message, Some(("Saved it".into(), false)));
+}
+
+/// #3915: a save still being written as the plan looks again is no save that
+/// failed: the step waits for it, then starts (Vernon 407 on #3966).
+#[test]
+fn a_step_waits_for_a_slow_save_of_the_last_take() {
+    let (mut b, take, lift) = lift_changed("slow-save");
+    // The read the change began is over, so only the save is waited for.
+    b.until_within(T0 + H, "read at the new lift", 60, |a| {
+        a.bench.results.bg.test_read.is_none()
+    });
+    let due = T0 + 24.5 * H;
+    CLOCK.with(|c| c.set(Some(due)));
+    b.app.plan_tick_at(due);
+    let saving = &mut b.app.bench.keeping.saving;
+    let mut s = saving.take().expect("the change being saved");
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let write = s.thread;
+    s.thread = std::thread::spawn(move || {
+        let _ = held.recv();
+        write.join().unwrap()
+    });
+    *saving = Some(s);
+    for _ in 0..3 {
+        b.app.poll();
+        b.app.plan_tick_at(due);
+        let r = b.app.bench.test.plan_run.as_ref().unwrap();
+        assert!(r.stopping.is_none(), "stops: {:?}", r.stop_why);
+        assert_eq!(r.run.steps[1].began, None, "still being saved");
+    }
+    drop(go);
+    b.until(due, "the second half began", |a| a.guided_running());
+    let kept = read_manifest(&take).unwrap().expect("its session file").0;
+    assert_eq!(kept.lift, Some(lift));
+}
+
+/// A change saved so, the step waits too while the test is read again from
+/// its sound as saved, so the next half is set against those figures
+/// (#3915).
+#[test]
+fn a_step_waits_for_a_test_read_again_as_it_was_saved() {
+    let mut b = waiting_a_day("change-read-again");
+    let first = b.run().steps[0].take.clone().unwrap();
+    let saved = b.app.save_metadata();
+    b.app.bench.test.plan_run.as_mut().unwrap().keeping = Some(saved);
+    b.app
+        .test_read_of(&b.watch_dir.join(library::TAKES).join(first));
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert_eq!(b.run().steps[1].began, None, "still being read");
+    b.app.bench.results.bg.test_read = None;
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert!(b.run().steps[1].began.is_some());
+}
+
+/// The recording at `path`, opened while the plan waits and masked.
+fn masked_in_the_wait(b: &mut Bench, path: &Path) {
+    b.app
+        .take_action(Some(watches::TakeAction::Open(path.to_path_buf())));
+    b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
+    b.app.put_masked(vec![(2.0, 4.0)]);
+    assert!(b.app.marks_unsaved());
+}
+
+/// The second half falls due, and is run.
+fn second_half_runs(b: &mut Bench) {
+    let due = T0 + 24.0 * H;
+    CLOCK.with(|c| c.set(Some(due)));
+    end_day_after(b, 0, due);
+}
+
+const SOUND: &str = "take_part01-001.wav";
+const LISTED: &str = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"dial-up\"\n";
+
+/// A take made in `dir`, not the plan's.
+fn another_take(b: &mut Bench, dir: &Path) {
+    drop(crate::app::tests::opened_recording(dir, SOUND, 10.0));
+    std::fs::write(dir.join(MANIFEST), LISTED).unwrap();
+    b.app.scan_library();
+}
+
+/// Masks changed on another take opened while the plan waits are saved to
+/// it before the next step begins (#3915).
+#[test]
+fn masks_not_saved_are_kept_before_the_next_step() {
+    let mut b = waiting_a_day("masks-kept");
+    let old = b.watch_dir.join(library::TAKES).join("old one");
+    another_take(&mut b, &old);
+    masked_in_the_wait(&mut b, &old);
+    second_half_runs(&mut b);
+    let (m, _) = read_manifest(&old).unwrap().expect("a take");
+    assert_eq!(m.recordings[0].masked, [[2.0, 4.0]]);
+}
+
+/// Where they can't be saved the next step runs all the same, as the take
+/// isn't the plan's (Felix 91 on #3966): nor is another watch's of the same
+/// name, both started in one minute (Vernon 407).
+#[test]
+fn masks_that_cant_be_saved_to_another_take_stop_no_plan() {
+    for same_name in [false, true] {
+        let mut b = waiting_a_day(&format!("masks-other-take-{same_name}"));
+        let old = if same_name {
+            let name = b.run().steps[0].take.clone().unwrap();
+            let other = b.watch_dir.with_file_name("another-watch");
+            other.join(library::TAKES).join(name)
+        } else {
+            b.watch_dir.join(library::TAKES).join("old one")
+        };
+        another_take(&mut b, &old);
+        masked_in_the_wait(&mut b, &old);
+        std::fs::write(old.join(MANIFEST), "not = [a session file").unwrap();
+        b.until(T0 + 24.0 * H, "the second half began", |a| {
+            a.guided_running()
+        });
+        let said = message(&b);
+        assert!(said.contains("masked stretches"), "{said} (#4133)");
+        second_half_runs(&mut b);
+        assert!(b.run().stopped.is_none(), "same name {same_name}");
+    }
+}
+
+/// Nor does a change to its settings that can't be saved, as when the take
+/// was moved to another watch: tried once, then the next step starts
+/// (Vernon 407 on #3966).
+#[test]
+fn a_change_that_cant_be_saved_to_another_take_stops_no_plan() {
+    let (mut b, take, _) = lift_changed("other-not-kept");
+    let other = b.watch_dir.with_file_name("another-watch");
+    let moved = other.join(library::TAKES).join(take.file_name().unwrap());
+    std::fs::create_dir_all(&moved).unwrap();
+    for f in std::fs::read_dir(&take).unwrap().flatten() {
+        std::fs::copy(f.path(), moved.join(f.file_name())).unwrap();
+    }
+    b.app.take_moved(&take, &moved);
+    assert!(b.app.metadata_unsaved());
+    // Its session file can't be written: a folder is in its place.
+    std::fs::remove_file(moved.join(MANIFEST)).unwrap();
+    std::fs::create_dir(moved.join(MANIFEST)).unwrap();
+    // Seen before the plan looks again, as the next step's start clears it.
+    let due = T0 + 24.5 * H;
+    CLOCK.with(|c| c.set(Some(due)));
+    b.app.plan_tick_at(due);
+    assert!(
+        b.app.bench.keeping.saving.is_some(),
+        "the change being saved"
+    );
+    b.app.wait_for_save();
+    let said = message(&b).to_string();
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
+    b.until(due, "the second half began", |a| a.guided_running());
+    assert_eq!(message(&b), said, "still to be read (#4133)");
+    assert!(b.run().stopped.is_none());
+}
+
+/// What couldn't be saved is still said once the next step's first sound
+/// is saved, which is another take's (#4133).
+#[test]
+fn what_couldnt_be_saved_outlives_the_next_takes_save() {
+    let (mut b, take, _) = lift_changed("other-save-after");
+    let other = b.watch_dir.with_file_name("another-watch");
+    let moved = other.join(library::TAKES).join(take.file_name().unwrap());
+    std::fs::create_dir_all(&moved).unwrap();
+    for f in std::fs::read_dir(&take).unwrap().flatten() {
+        std::fs::copy(f.path(), moved.join(f.file_name())).unwrap();
+    }
+    b.app.take_moved(&take, &moved);
+    std::fs::remove_file(moved.join(MANIFEST)).unwrap();
+    std::fs::create_dir(moved.join(MANIFEST)).unwrap();
+    b.until(T0 + 24.5 * H, "the second half began", |a| {
+        a.guided_running()
+    });
+    assert!(
+        message(&b).starts_with("Saving the recording failed"),
+        "{}",
+        message(&b)
+    );
+    hear_on(&mut b, "its take is saved into", |a| {
+        a.heard_s() > 8.0
+            && a.bench.session.saved_to().is_some()
+            && a.bench.keeping.saving.is_none()
+    });
+    b.app.wait_for_save();
+    assert!(
+        message(&b).starts_with("Saving the recording failed"),
+        "{}",
+        message(&b)
+    );
+}
+
+/// Masks on a recording that is no take in the Watches folder: nothing is
+/// written beside it, and the next step runs, whatever its folder holds
+/// (Felix 91 on #3966).
+#[test]
+fn masks_on_no_take_in_watches_write_nothing_and_stop_no_plan() {
+    for (place, inside, others, take) in [
+        ("alone", false, false, false),
+        ("with another recording", false, true, false),
+        ("a take outside Watches", false, false, true),
+        ("no take in Watches", true, false, false),
+    ] {
+        let mut b = waiting_a_day(&format!("masks-{}", place.replace(' ', "-")));
+        let base = if inside { &b.watch_dir } else { &b.base };
+        let own = base.join("my own");
+        drop(crate::app::tests::opened_recording(&own, SOUND, 10.0));
+        if others {
+            std::fs::copy(own.join(SOUND), own.join("other.wav")).unwrap();
+        }
+        if take {
+            std::fs::write(own.join(MANIFEST), LISTED).unwrap();
+        }
+        masked_in_the_wait(&mut b, &own.join(SOUND));
+        second_half_runs(&mut b);
+        let file = std::fs::read_to_string(own.join(MANIFEST)).ok();
+        assert_eq!(file.as_deref(), take.then_some(LISTED), "{place}");
+        assert!(b.run().stopped.is_none(), "{place}");
+    }
 }

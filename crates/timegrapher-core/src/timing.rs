@@ -206,6 +206,39 @@ pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i
     (half == Some(true) && noise).then_some(side)
 }
 
+/// Whether the beats `beats` (numbered at `bph`) over `span_s` seconds are
+/// a watch's at each side alone, the mirror of [`one_side_filled`] (Norm
+/// 262 on #3538). Each side's beats, those over
+/// [`crate::beats::JUMP_QUALITY`] of their own side's median quality,
+/// - fill at least half of its slots, and are as many as a fit is solved
+///   over; and
+/// - scatter about their own median at the fitted period (their robust SD)
+///   by less than [`crate::beats::NOISE_DOUBT_FRACTION`] of a beat, so the
+///   beat error is no scatter.
+///
+/// Between the beats of a watch at half of `bph` there is only noise, which
+/// lands anywhere, while a quieter side is still on time. So a side is held
+/// to its own strength, not to both sides': 12 dB down, every one of its
+/// beats fell just short of a good one ([`Beat::is_good`]), and the watch
+/// was read at half its rate (Norm 269 on #4051).
+pub(crate) fn both_sides_beat(beats: &[Beat], bph: u32, span_s: f64) -> bool {
+    let Some((coef, _)) = fit_coef(beats) else {
+        return false;
+    };
+    let half_filled = crate::beats::expected_beats(span_s, bph) / 4.0;
+    let most = crate::beats::NOISE_DOUBT_FRACTION * 3600.0 / bph as f64;
+    [0, 1].into_iter().all(|side| {
+        let own = || beats.iter().filter(move |b| b.index.rem_euclid(2) == side);
+        let typical = crate::dsp::median_of(own().map(|b| f64::from(b.quality))).unwrap_or(0.0);
+        let least = f64::from(crate::beats::JUMP_QUALITY) * typical;
+        let off: Vec<f64> = own()
+            .filter(|b| f64::from(b.quality) > least)
+            .map(|b| residual(b, &coef))
+            .collect();
+        off.len() >= FIT_MIN_BEATS && off.len() as f64 >= half_filled && robust_sd(&off) < most
+    })
+}
+
 /// The beat period to measure shape and profiles with: the fitted one, or
 /// the nominal 3600/bph when there is no fit (#807).
 pub fn beat_period_s(fit: Option<&TimingFit>, bph: u32) -> f64 {
@@ -225,6 +258,11 @@ pub fn beat_period_s(fit: Option<&TimingFit>, bph: u32) -> f64 {
 pub fn own_beat_period_s(beats: &[Beat], bph: u32) -> f64 {
     let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
     let cuts: Vec<f64> = crate::clean::beat_pauses(&good).collect();
+    if cuts.is_empty() {
+        // [`fit`]'s period without its scatter, which nothing here asks for:
+        // a quarter of the time on a take of two days (#4308).
+        return fit_coef(beats).map_or(3600.0 / bph as f64, |(c, _)| c[1]);
+    }
     let longest = || {
         let runs = pieces(beats, &cuts);
         let run = runs
@@ -372,19 +410,53 @@ fn pieces<'a>(beats: &'a [Beat], cuts: &[f64]) -> Vec<&'a [Beat]> {
 /// give a rate several s/d out.
 pub const MIN_PIECE_S: f64 = 10.0;
 
-/// Whether a stretch spans [`MIN_PIECE_S`] from its first beat to its last,
-/// so a stretch exactly 10 s long between cuts, whose beats span a beat
-/// less, is left out too.
+/// Whether a stretch between cuts can be [`MIN_PIECE_S`] long: its first
+/// to last beat spans that less two of its own beat periods, as a stretch
+/// exactly 10 s long starts and ends up to a beat outside its beats
+/// (Norm on #3930).
 fn whole(p: &[Beat]) -> bool {
-    match (p.first(), p.last()) {
-        (Some(a), Some(b)) => spans_piece(a, b),
-        _ => false,
-    }
+    let (Some(a), Some(b)) = (p.first(), p.last()) else {
+        return false;
+    };
+    let periods = (b.index - a.index) as f64;
+    periods > 0.0 && span(p) * (1.0 + 2.0 / periods) >= MIN_PIECE_S - 1e-9
 }
 
-/// Whether the beats from `a` to `b` span [`MIN_PIECE_S`]: the one length
-/// rule for [`whole`] and the watch's last beat
-/// (`beats::last_watch_beat_s`).
+/// The share of a stretch's beats, from its first to its last, that must
+/// have been found for a rate to count it beside one with as many
+/// (Norm 268 on #3824). Where a nearly stopped watch follows the take's own,
+/// a few of its beats fall near the first one's places, and a stretch of them
+/// reads hundreds of s/d. In the corpus's takes no stretch of one watch has
+/// under 0.80 of its beats, its dying watch's last minute; such wrong ones
+/// had 0.32 to 0.46.
+const MIN_PIECE_FOUND: f64 = 0.5;
+
+/// The stretches between `cuts` a rate is read from: each long enough
+/// ([`whole`]), but for those with under [`MIN_PIECE_FOUND`] of their beats
+/// found where another has that share.
+fn read_pieces<'a>(beats: &'a [Beat], cuts: &[f64]) -> Vec<&'a [Beat]> {
+    let found = |p: &&[Beat]| {
+        let held = p
+            .last()
+            .zip(p.first())
+            .map_or(0, |(b, a)| b.index - a.index)
+            + 1;
+        p.len() as f64 >= MIN_PIECE_FOUND * held as f64
+    };
+    let mut read = pieces(beats, cuts);
+    read.retain(|p| whole(p));
+    // A fit of a long take takes a while, so only where one may be left out.
+    let short = !read.iter().all(found);
+    if short && read.iter().any(|p| found(p) && fit_coef(p).is_some()) {
+        read.retain(found);
+    }
+    read
+}
+
+/// Whether the beats from `a` to `b` themselves span [`MIN_PIECE_S`], for
+/// the watch's last beat (`beats::last_watch_beat_s`). Not [`whole`]'s
+/// rule: that asks how long a stretch between two cuts is, this how long
+/// the watch was heard beating, which has no cuts to allow for.
 pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
     b.time - a.time >= MIN_PIECE_S - 1e-9
 }
@@ -395,15 +467,14 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// used: a beat-weighted mean of the stretches' fits, not the time gained
 /// over the time heard (that is [`rate_over_run`]).
 /// The beat error is combined as [`signed_across`] says. Stretches
-/// shorter than [`MIN_PIECE_S`] are left out. With no cuts this is
-/// [`fit`].
+/// shorter than [`MIN_PIECE_S`], or with too few of their beats found
+/// ([`MIN_PIECE_FOUND`]), are left out. With no cuts this is [`fit`].
 pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     if cuts.is_empty() {
         return fit(beats, bph);
     }
-    let fits: Vec<TimingFit> = pieces(beats, cuts)
+    let fits: Vec<TimingFit> = read_pieces(beats, cuts)
         .into_iter()
-        .filter(|p| whole(p))
         .filter_map(|p| fit(p, bph))
         .collect();
     let n: usize = fits.iter().map(|f| f.beats_used).sum();
@@ -428,6 +499,30 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     })
 }
 
+/// The seconds of beats that [`fit_pieces`] over `beats` rests on: from the
+/// first to the last that each stretch's fit keeps, over the stretches it
+/// reads (Norm 119 on #2833). None where there is no fit.
+fn fitted_span_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
+    let read = match cuts {
+        [] => vec![beats],
+        _ => read_pieces(beats, cuts),
+    };
+    (read.into_iter())
+        .filter_map(crate::measure::fit_span::fitted_ends)
+        .map(|(a, b)| b - a)
+        .reduce(|a, b| a + b)
+}
+
+/// Whether [`fit_pieces`] over `beats`, a reading over `over_s` seconds,
+/// rests on enough of them to give its figures
+/// ([`crate::measure::fit_span::enough_s`]): the one rule every reader of a
+/// saved stretch asks, as live asks it of its own fit (#2833).
+pub(crate) fn rests_on_enough(beats: &[Beat], cuts: &[f64], over_s: f64) -> bool {
+    // Fitted again only where the rule can apply.
+    over_s < crate::measure::SHORT_SPAN_S
+        || crate::measure::fit_span::enough_s(over_s, fitted_span_s(beats, cuts))
+}
+
 /// The rate over a run, s/d: the time the watch gained over the time it
 /// was heard, read from the phase at the ends of each whole stretch
 /// between `cuts` (Norm on #2093). In a stretch at least two `end_s`
@@ -443,7 +538,7 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
 pub fn rate_over_run(beats: &[Beat], bph: u32, cuts: &[f64], end_s: f64) -> Option<f64> {
     let nominal = 3600.0 / bph as f64;
     let (mut gained, mut heard) = (0.0, 0.0);
-    for p in pieces(beats, cuts).into_iter().filter(|p| whole(p)) {
+    for p in read_pieces(beats, cuts) {
         let (first, last) = (p.first()?, p.last()?);
         let at = |run: &[Beat], b: &Beat| -> Option<f64> {
             let (c, _) = fit_coef(run)?;
@@ -490,7 +585,7 @@ pub fn slice_s(duration_s: f64) -> f64 {
 /// (#2093, #3490).
 pub fn fit_run(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     let mut f = fit_pieces(beats, bph, cuts)?;
-    let heard = pieces(beats, cuts).into_iter().filter(|p| whole(p));
+    let heard = read_pieces(beats, cuts).into_iter();
     if heard.map(span).sum::<f64>() >= GAINED_FROM_S {
         if let Some(rate) = rate_over_run(beats, bph, cuts, slice_s(span(beats))) {
             f.rate_s_per_day = rate;
@@ -519,9 +614,8 @@ pub fn signed_across(parts: &[(f64, f64)]) -> Option<f64> {
 /// combines them as sizes. Other beat-error figures over the same beats
 /// follow this one decision ([`median_signed`]), so they keep one sign.
 pub fn sign_turns(beats: &[Beat], bph: u32, cuts: &[f64]) -> bool {
-    let be: Vec<f64> = pieces(beats, cuts)
+    let be: Vec<f64> = read_pieces(beats, cuts)
         .into_iter()
-        .filter(|p| whole(p))
         .filter_map(|p| fit(p, bph))
         .map(|f| f.beat_error_ms)
         .collect();
@@ -1052,6 +1146,61 @@ mod tests {
             .all(|(_, r)| r.is_finite()));
     }
 
+    /// As a Reverso and then the corpus's dying 28,800 watch read, joined at
+    /// one level (Norm 268 on #3824): of the second watch's 40 s, one beat in
+    /// three falls near the first one's places, 180 s/d slow of them.
+    #[test]
+    fn a_stretch_with_under_half_its_beats_counts_only_beside_no_better_one() {
+        for own_s in [150.0, 2400.0] {
+            let to = own_s + 40.0;
+            let mut beats = take(2.86, &[(0.0, own_s), (own_s, to)]);
+            beats.retain(|b| b.time < own_s || b.index % 3 == 0);
+            for b in beats.iter_mut().filter(|b| b.time >= own_s) {
+                b.time += (b.time - own_s) * 180.0 / 86400.0;
+            }
+            let cuts = [own_s];
+            let own = beats.partition_point(|b| b.time < own_s);
+            let rate = |beats: &[Beat], cuts: &[f64]| {
+                let f = fit_run(beats, 28800, cuts).unwrap();
+                f.rate_s_per_day
+            };
+            let got = rate(&beats, &cuts);
+            assert!((got - 2.86).abs() < 0.01, "{own_s} s: {got}");
+            assert!(!sign_turns(&beats, 28800, &cuts));
+            let span = fitted_span_s(&beats, &cuts).unwrap();
+            assert!((span - own_s).abs() < 2.0, "{span}");
+            let mut turned = beats.clone();
+            for b in &mut turned {
+                let late = (b.index % 2 == 0) == (b.time < own_s);
+                b.time += if late { 0.0004 } else { 0.0 };
+            }
+            assert!(!sign_turns(&turned, 28800, &cuts));
+            // Alone, such stretches are all there is to read.
+            let second = [own_s + 20.0];
+            let alone = rate(&beats[own..], &second);
+            assert!(alone < -150.0, "{own_s} s: {alone}");
+        }
+    }
+
+    /// The time a run's rate changes its rule at is counted on the stretches
+    /// it is read from: 40 s of a second watch take no take past it.
+    #[test]
+    fn a_stretch_left_out_is_no_part_of_the_time_heard() {
+        let own_s = GAINED_FROM_S - 20.0;
+        let mut beats = take(0.0, &[(0.0, own_s + 40.0)]);
+        beats.retain(|b| b.time < own_s || b.index % 3 == 0);
+        // Its rate changes, so the two rules read it differently.
+        for b in &mut beats {
+            b.time += 0.05 * (b.time / own_s).powi(3);
+        }
+        let own = &beats[..beats.partition_point(|b| b.time < own_s)];
+        let line = fit(own, 28800).unwrap().rate_s_per_day;
+        let gained = rate_over_run(own, 28800, &[], slice_s(own_s)).unwrap();
+        assert!((line - gained).abs() > 0.1, "{line} {gained}");
+        let got = fit_run(&beats, 28800, &[own_s]).unwrap().rate_s_per_day;
+        assert!((got - line).abs() < 1e-9, "{got}, not {line}");
+    }
+
     #[test]
     fn a_short_whole_piece_counts_by_its_beats() {
         // A 12 s piece, its time shortened by 2 s/d so it reads faster than
@@ -1250,6 +1399,53 @@ mod tests {
         }
         beats.sort_by(|a, b| a.time.total_cmp(&b.time));
         assert_eq!(one_side_filled(&beats, 43_200, 10.0), None);
+    }
+
+    /// Each side is judged alone, on its own median (#3538): a watch at
+    /// 43,200 whose Tocks come 2 ms late has its beats at both sides; a
+    /// 21,600 one has noise at one of them, and a side with beats in under
+    /// half its slots, or too few for a fit, is not told from noise.
+    #[test]
+    fn a_watch_has_its_beats_at_both_sides() {
+        let late: Vec<Beat> = every(1, 120, 43_200)
+            .into_iter()
+            .map(|b| Beat {
+                time: b.time + 2e-3 * (b.index % 2) as f64,
+                ..b
+            })
+            .collect();
+        assert!(both_sides_beat(&late, 43_200, 10.0));
+        assert!(!both_sides_beat(&twice_the_rate(0), 43_200, 10.0));
+        assert!(!both_sides_beat(&twice_the_rate(1), 43_200, 10.0));
+        // Beats in `part` of 60 of one side's slots, on time.
+        let quieter = |part: i64| -> Vec<Beat> {
+            let keep = |b: &Beat| b.index % 2 == 0 || b.index < 2 * part;
+            late.iter().copied().filter(keep).collect()
+        };
+        assert!(both_sides_beat(&quieter(30), 43_200, 10.0));
+        assert!(!both_sides_beat(&quieter(29), 43_200, 10.0));
+        assert!(!both_sides_beat(&quieter(5), 43_200, 1.0));
+        // One side's beats too weak to be good ones but for a few, though on
+        // time and alike: a side is held to its own strength (#4051).
+        let mut weak = late.clone();
+        for b in weak.iter_mut().filter(|b| b.index % 2 == 1) {
+            b.quality = if b.index % 20 == 1 { 0.42 } else { 0.35 };
+        }
+        assert!(both_sides_beat(&weak, 43_200, 10.0));
+    }
+
+    /// Noise that fills every slot between a 21,600 watch's beats is still
+    /// no side of a watch at 43,200: it scatters (#3538).
+    #[test]
+    fn noise_in_every_slot_between_is_no_side() {
+        let noisy: Vec<Beat> = every(1, 120, 43_200)
+            .into_iter()
+            .map(|b| Beat {
+                time: b.time + (b.index % 2) as f64 * ((b.index * 7919 % 17) as f64 - 8.0) * 0.5e-3,
+                ..b
+            })
+            .collect();
+        assert!(!both_sides_beat(&noisy, 43_200, 10.0));
     }
 
     /// A whole window's beats, one more than its span's slots as the ends

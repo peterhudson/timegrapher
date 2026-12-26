@@ -16,6 +16,7 @@ fn halves() -> FullWind {
         beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -318,6 +319,24 @@ fn a_narrow_pane_puts_the_charts_over_the_table() {
     let rate = **find(&texts, "Rate").first().expect("rate chart");
     let row = **find(&texts, "Crown Up (CU, 3H)").first().expect("row");
     assert!(rate.bottom() < row.top(), "{rate:?} over {row:?}");
+}
+
+/// Too narrow for the table too, the bar along the pane's foot is under
+/// the rows, never over one (#3908).
+#[test]
+fn the_bar_at_the_foot_is_never_over_a_row() {
+    let size = egui::vec2(400.0, 700.0);
+    let over = Some(egui::pos2(200.0, 600.0));
+    let (_, out, _) = drawn(&halves(), size, over, true);
+    let rows = (out.shapes.iter())
+        .find(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "Average"))
+        .expect("a table")
+        .clip_rect;
+    let bar = out.shapes.iter().any(|c| match &c.shape {
+        egui::Shape::Rect(r) => r.rect.top() >= rows.bottom() && r.rect.width() > 40.0,
+        _ => false,
+    });
+    assert!(bar, "no bar under the rows, which end at {}", rows.bottom());
 }
 
 /// The averages' names on every chart, at the narrowest pane that still

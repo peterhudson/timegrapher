@@ -49,7 +49,7 @@ class DraftRule(unittest.TestCase):
                 continue
             rule = job_if(text)
             if name == "test-macos-result":
-                # As below, and also when the macOS halves skipped as already
+                # As below, and also when the macOS jobs skipped as already
                 # tested; the mode job gives no such answer on a draft
                 # (tested_at.py), so a draft still skips it.
                 self.assertEqual(rule, "${{ !cancelled() && (needs.test-macos.result != 'skipped'"
@@ -58,7 +58,8 @@ class DraftRule(unittest.TestCase):
             if name in summaries:
                 # It reads the build's result and the parts', which are
                 # "skipped" on a draft: run there, it would fail on them.
-                self.assertEqual(rule, "${{ !cancelled() && needs.mode.outputs.full == 'true' }}")
+                full = "windows" if name == "test-windows-result" else "full"
+                self.assertEqual(rule, "${{ !cancelled() && needs.mode.outputs.%s == 'true' }}" % full)
                 self.assertRegex(text, r"(?m)^    needs: \[mode, ")
                 continue
             if name in parts:
@@ -74,10 +75,24 @@ class DraftRule(unittest.TestCase):
                                        " && needs.mode.outputs.macos_tested_at == '' }}")
                 self.assertRegex(text, r"(?m)^    needs: mode$", name)
                 continue
+            if name == "test-windows-build":
+                # The full-suite rule, and when started for Windows alone.
+                self.assertEqual(rule, FULL.replace("outputs.full", "outputs.windows"))
+                self.assertRegex(text, r"(?m)^    needs: mode$", name)
+                continue
             # A job with no `if`, or one that reads the event's draft
             # state, would run on a draft.
             self.assertIn(rule, ("*full-suite", f"&full-suite {FULL}"), name)
             self.assertRegex(text, r"(?m)^    needs: mode$", name)
+
+    def test_only_a_run_by_hand_can_ask_for_windows_alone(self):
+        # Off by default; a pull request and a push have no inputs, so
+        # there both outputs are the script's `full`.
+        self.assertIn("      windows_only:\n        description: Only Windows's tests\n"
+                      "        type: boolean\n        default: false\n", WORKFLOW)
+        mode = jobs()["mode"]
+        self.assertIn("      full: ${{ !inputs.windows_only && steps.mode.outputs.full }}\n", mode)
+        self.assertIn("      windows: ${{ steps.mode.outputs.full }}\n", mode)
 
     def test_mode_reads_the_pull_request_live(self):
         # The event's draft state and head can be a few seconds old (#2368):
@@ -90,7 +105,7 @@ class DraftRule(unittest.TestCase):
             text = jobs(workflow)["mode"]
             self.assertIsNone(job_if(text))
             self.assertNotRegex(text, r"(?m)^    needs: ")
-            # ci.yml's also takes linux_runner.sh (agents#48); only scripts.
+            # ci.yml's also takes tested_at.py's files; only scripts.
             self.assertRegex(text, r"sparse-checkout: (\|\n            )?\.github/ci/pr_mode\.sh\n")
             self.assertIn("        run: bash .github/ci/pr_mode.sh\n", text)
             self.assertNotIn("github.event.pull_request.draft", workflow.replace(
@@ -100,10 +115,9 @@ class DraftRule(unittest.TestCase):
         # A job with `needs:` is made only when what it needs ends. If it
         # were skipped under its own name on the draft run, that "skipped"
         # would stand for it, and read as passing, until then. A skipped
-        # matrix job takes its unexpanded name instead. Only quick, which
-        # is no required check, may skip under its own name.
+        # matrix job takes its unexpanded name instead.
         for name, text in jobs().items():
-            if name != "quick" and re.search(r"(?m)^    needs: ", text):
+            if re.search(r"(?m)^    needs: ", text):
                 job_name = re.search(r"(?m)^    name: (.*)$", text).group(1)
                 self.assertIn("${{ matrix.", job_name, name)
                 self.assertRegex(text, r"(?m)^    strategy:\n(      .*\n)*?      matrix:\n", name)
@@ -285,9 +299,10 @@ class TestTimes(unittest.TestCase):
     def test_each_test_job_names_its_report_apart(self):
         # Two jobs uploading one name would fail the second upload.
         found = jobs()
-        self.assertIn("name: test-times-${{ matrix.os }}-${{ matrix.part == '2/2' && '2' || '1' }}\n",
+        self.assertIn("name: test-times-${{ matrix.os }}-${{ strategy.job-index }}\n",
                       found["test-windows-build"])
-        self.assertIn("        os: [macos-latest]\n        part: [1/2, 2/2]\n", found["test-macos"])
+        self.assertIn("        os: [macos-latest]\n        part: ${{ fromJSON(github.event_name == 'pull_request' && "
+                      "'[\"1/1\"]' || '[\"1/3\", \"2/3\", \"3/3\"]') }}\n", found["test-macos"])
         self.assertIn("name: test-times-${{ matrix.os }}-${{ strategy.job-index }}\n", found["test-windows"])
         for name, os_name in (("test-windows", "windows-latest"), ("test-linux", "ubuntu-24.04")):
             self.assertIn(f"        os: [{os_name}]\n        part: [1/3, 2/3, 3/3]\n", found[name])
@@ -313,6 +328,20 @@ class BuiltOnce(unittest.TestCase):
                         got = subprocess.run(["bash", "-e", "-c", script], capture_output=True,
                                              env=dict(os.environ, BUILD=build, FULL=full, RESULT=parts))
                         self.assertEqual(got.returncode == 0, want, (job, build, full, parts))
+
+    def test_a_summary_keeps_its_name_and_runs_after_a_failed_part(self):
+        found = jobs()
+        for system, needs in (("windows", "test-windows-build, test-windows"),
+                              ("linux", "test-linux-build, test-linux"), ("macos", "test-macos")):
+            text = found[f"test-{system}-result"]
+            # The required check's name (branch protection, release gate).
+            half = " ${{ matrix.half }}" if system == "windows" else ""
+            self.assertIn("    name: test (${{ matrix.os }}%s)\n" % half, text)
+            self.assertIn(f"    needs: [mode, {needs}]\n", text)
+            # Not run when cancelled; run after a failed part, to fail.
+            self.assertTrue(job_if(text).startswith("${{ !cancelled() && "), system)
+            self.assertIn(f"          RESULT: ${{{{ needs.test-{system}.result }}}}\n", text)
+            self.assertIn('          test "$RESULT" = success\n', text)
 
     def test_a_summary_reads_its_own_system(self):
         for name in ("windows", "linux"):

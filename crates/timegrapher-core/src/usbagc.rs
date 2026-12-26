@@ -203,6 +203,12 @@ pub struct UsbAgc {
     pub name: String,
     pub vendor_id: u16,
     pub product_id: u16,
+    /// Where it is plugged in, and its serial number when it has one: what
+    /// tells two of one make apart ([`UsbAgc::is_input`]).
+    #[serde(skip)]
+    pub location: Option<u32>,
+    #[serde(skip)]
+    pub serial: Option<String>,
     pub control: AgcControl,
     /// The switch before any change, when it could be read.
     pub before: Option<bool>,
@@ -215,17 +221,34 @@ pub struct UsbAgc {
     pub error: Option<String>,
 }
 
-/// Read every USB microphone's automatic gain switch, and with `set`
+impl UsbAgc {
+    /// Whether this is the microphone behind the Core Audio input `id`.
+    /// macOS writes a USB input's id as `AppleUSBAudioEngine:<maker>:
+    /// <product>:<serial number, or else the USB location in hex>:
+    /// <interfaces>` (Apple Developer Forums, thread 801522).
+    pub fn is_input(&self, id: &str) -> bool {
+        let Some((head, _interfaces)) = id.rsplit_once(':') else {
+            return false;
+        };
+        let serial = self.serial.as_deref().map(str::trim).unwrap_or_default();
+        let place = head.rsplit(':').next().unwrap_or_default();
+        (!serial.is_empty() && head.trim_end().ends_with(&format!(":{serial}")))
+            || (self.location.is_some() && u32::from_str_radix(place, 16).ok() == self.location)
+    }
+}
+
+/// Read every USB microphone's automatic gain switch, or only that of the
+/// one plugged in `at` a USB location, and with `set`
 /// turn it on or off and read it back. macOS only: elsewhere the switch
 /// is the ALSA mixer's (Linux) or the driver's.
-pub fn usb_agc(set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
+pub fn usb_agc(at: Option<u32>, set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
     #[cfg(target_os = "macos")]
     {
-        mac::usb_agc(set)
+        mac::usb_agc(at, set)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = set;
+        let _ = (at, set);
         Err(
             "setting a USB microphone's automatic gain over USB is for macOS; on Linux \
              it is the mixer's \"Auto Gain Control\" switch (timegrapher doctor)"
@@ -250,26 +273,27 @@ pub struct EndpointAgc {
 }
 
 /// Read the automatic gain switch of every active input with one, or of
-/// those whose name contains `name`, and with `set` turn it on or off and
-/// read it back. An input with no such switch is left out. Windows only:
-/// elsewhere it is [`usb_agc`] (macOS) or the ALSA mixer (Linux).
-pub fn endpoint_agc(name: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
+/// the one whose id is `id` (`wasapi:…`, as `capture::list` gives it),
+/// and with `set` turn it on or off and read it back. An input with no
+/// such switch is left out. Windows only: elsewhere it is [`usb_agc`]
+/// (macOS) or the ALSA mixer (Linux).
+pub fn endpoint_agc(id: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
     #[cfg(windows)]
     {
-        win::endpoint_agc(name, set)
+        win::endpoint_agc(id, set)
     }
     #[cfg(not(windows))]
     {
-        let _ = (name, set);
+        let _ = (id, set);
         Err("an input's automatic gain control through the system is for Windows".into())
     }
 }
 
 #[cfg(windows)]
 mod win {
-    //! Through the endpoint's device topology: from the endpoint's
-    //! connector back along the capture path, the first part that offers
-    //! IAudioAutoGainControl.
+    //! Through the endpoint's device topology: from the adapter's connector
+    //! the sound comes in by, along the capture path towards the computer,
+    //! the first part that offers IAudioAutoGainControl.
 
     use super::EndpointAgc;
     use windows::core::Interface;
@@ -287,7 +311,7 @@ mod win {
         COINIT_MULTITHREADED, STGM_READ,
     };
 
-    pub fn endpoint_agc(name: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
+    pub fn endpoint_agc(id: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
         unsafe {
             // COM may already be set up on this thread (the app, cpal),
             // in either model; only what this call set up is undone.
@@ -296,7 +320,7 @@ mod win {
             if hr.is_err() && hr != RPC_E_CHANGED_MODE {
                 return Err(format!("COM did not start ({hr})"));
             }
-            let out = all(name, set);
+            let out = all(id, set);
             if ours {
                 CoUninitialize();
             }
@@ -304,7 +328,7 @@ mod win {
         }
     }
 
-    unsafe fn all(name: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
+    unsafe fn all(id: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
         let e = |x: windows::core::Error| x.to_string();
         let devices: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(e)?;
@@ -314,10 +338,11 @@ mod win {
         let mut out = Vec::new();
         for i in 0..list.GetCount().map_err(e)? {
             let Ok(device) = list.Item(i) else { continue };
-            let label = friendly_name(&device).unwrap_or_else(|| "Unnamed input".into());
-            if name.is_some_and(|n| !label.to_lowercase().contains(&n.to_lowercase())) {
+            let own = endpoint_id(&device).map(|e| format!("wasapi:{e}"));
+            if id.is_some() && own.as_deref() != id {
                 continue;
             }
+            let label = friendly_name(&device).unwrap_or_else(|| "Unnamed input".into());
             let Some(agc) = agc_of(&device) else { continue };
             let mut r = EndpointAgc {
                 name: label,
@@ -336,6 +361,14 @@ mod win {
         Ok(out)
     }
 
+    /// The endpoint's id, which cpal's is made of.
+    unsafe fn endpoint_id(device: &IMMDevice) -> Option<String> {
+        let s = device.GetId().ok()?;
+        let text = s.to_string().ok();
+        CoTaskMemFree(Some(s.0 as *const _));
+        text
+    }
+
     unsafe fn friendly_name(device: &IMMDevice) -> Option<String> {
         let store = device.OpenPropertyStore(STGM_READ).ok()?;
         let mut v = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
@@ -352,9 +385,15 @@ mod win {
     unsafe fn agc_of(device: &IMMDevice) -> Option<IAudioAutoGainControl> {
         let topology: IDeviceTopology = device.Activate(CLSCTX_ALL, None).ok()?;
         let connector = topology.GetConnector(0).ok()?;
-        let start: IPart = connector.GetConnectedTo().ok()?.cast().ok()?;
-        // Upstream from the adapter's side of the endpoint, breadth first;
-        // a topology is small, and the count bounds a looped one.
+        agc_from(connector.GetConnectedTo().ok()?.cast().ok()?)
+    }
+
+    /// The first automatic gain control from `start`, the connector the
+    /// sound enters the adapter by. Nothing is incoming to it: the capture
+    /// path is its outgoing side.
+    unsafe fn agc_from(start: IPart) -> Option<IAudioAutoGainControl> {
+        // Breadth first; a topology is small, and the count bounds a
+        // looped one.
         let mut queue = vec![start];
         let mut seen = 0;
         while !queue.is_empty() && seen < 64 {
@@ -368,15 +407,134 @@ mod win {
             {
                 return Some(IAudioAutoGainControl::from_raw(p));
             }
-            if let Ok(incoming) = part.EnumPartsIncoming() {
-                for k in 0..incoming.GetCount().unwrap_or(0) {
-                    if let Ok(q) = incoming.GetPart(k) {
+            if let Ok(outgoing) = part.EnumPartsOutgoing() {
+                for k in 0..outgoing.GetCount().unwrap_or(0) {
+                    if let Ok(q) = outgoing.GetPart(k) {
                         queue.push(q);
                     }
                 }
             }
         }
         None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::ffi::c_void;
+        use windows::core::{implement, Ref, Result, BOOL, GUID, PWSTR};
+        use windows::Win32::Foundation::{ERROR_NOT_FOUND, E_NOINTERFACE, E_NOTIMPL};
+        use windows::Win32::Media::Audio::{
+            IAudioAutoGainControl_Impl, IControlChangeNotify, IControlInterface, IPart_Impl,
+            IPartsList, IPartsList_Impl, PartType,
+        };
+
+        /// A part with the parts after it, and its automatic gain switch.
+        /// Nothing is incoming, as Windows answers for a capture input's
+        /// connector.
+        #[implement(IPart)]
+        struct Part(Vec<IPart>, Option<bool>);
+        #[implement(IPartsList)]
+        struct Parts(Vec<IPart>);
+        #[implement(IAudioAutoGainControl)]
+        struct Agc(bool);
+
+        #[allow(non_snake_case)]
+        impl IPart_Impl for Part_Impl {
+            fn GetName(&self) -> Result<PWSTR> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetLocalId(&self) -> Result<u32> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetGlobalId(&self) -> Result<PWSTR> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetPartType(&self) -> Result<PartType> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetSubType(&self) -> Result<GUID> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetControlInterfaceCount(&self) -> Result<u32> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetControlInterface(&self, _: u32) -> Result<IControlInterface> {
+                Err(E_NOTIMPL.into())
+            }
+            fn EnumPartsIncoming(&self) -> Result<IPartsList> {
+                Err(ERROR_NOT_FOUND.to_hresult().into())
+            }
+            fn EnumPartsOutgoing(&self) -> Result<IPartsList> {
+                Ok(Parts(self.0.clone()).into())
+            }
+            fn GetTopologyObject(&self) -> Result<IDeviceTopology> {
+                Err(E_NOTIMPL.into())
+            }
+            fn Activate(&self, _: u32, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
+                match self.1 {
+                    Some(on) if unsafe { *iid } == IAudioAutoGainControl::IID => {
+                        let agc: IAudioAutoGainControl = Agc(on).into();
+                        unsafe { *out = agc.into_raw() };
+                        Ok(())
+                    }
+                    _ => Err(E_NOINTERFACE.into()),
+                }
+            }
+            fn RegisterControlChangeCallback(
+                &self,
+                _: *const GUID,
+                _: Ref<IControlChangeNotify>,
+            ) -> Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+            fn UnregisterControlChangeCallback(&self, _: Ref<IControlChangeNotify>) -> Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+        }
+
+        #[allow(non_snake_case)]
+        impl IPartsList_Impl for Parts_Impl {
+            fn GetCount(&self) -> Result<u32> {
+                Ok(self.0.len() as u32)
+            }
+            fn GetPart(&self, k: u32) -> Result<IPart> {
+                let part = self.0.get(k as usize).cloned();
+                part.ok_or_else(|| ERROR_NOT_FOUND.to_hresult().into())
+            }
+        }
+
+        #[allow(non_snake_case)]
+        impl IAudioAutoGainControl_Impl for Agc_Impl {
+            fn GetEnabled(&self) -> Result<BOOL> {
+                Ok(self.0.into())
+            }
+            fn SetEnabled(&self, _: BOOL, _: *const GUID) -> Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+        }
+
+        /// The parts of the USB microphone in #4002: the connector, the ADC,
+        /// then two ways on, one with the switch after its volume. That way
+        /// is put second here, so a walk down the first alone misses it.
+        #[test]
+        fn the_switch_is_found_along_the_capture_path() {
+            let part = |next: Vec<IPart>, agc| -> IPart { Part(next, agc).into() };
+            let mic = |agc| {
+                let mix = part(vec![], None);
+                let volume = part(vec![part(vec![mix.clone()], agc)], None);
+                let ways = vec![
+                    part(vec![part(vec![mix], None)], None),
+                    part(vec![volume], None),
+                ];
+                part(vec![part(ways, None)], None)
+            };
+            unsafe {
+                let agc = agc_from(mic(Some(true))).expect("the switch");
+                assert!(agc.GetEnabled().unwrap().as_bool());
+                assert!(agc_from(mic(None)).is_none());
+            }
+        }
     }
 }
 
@@ -683,7 +841,7 @@ mod mac {
         }
     }
 
-    pub fn usb_agc(set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
+    pub fn usb_agc(at: Option<u32>, set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
         let mut out = Vec::new();
         let mut seen: Vec<i64> = Vec::new();
         // IOUSBHostDevice on current macOS, IOUSBDevice before it.
@@ -706,7 +864,9 @@ mod mac {
                         continue;
                     }
                     seen.push(location);
-                    out.extend(one(s, set));
+                    if at.is_none_or(|at| at == location as u32) {
+                        out.extend(one(s, set));
+                    }
                     IOObjectRelease(s);
                 }
                 IOObjectRelease(iter);
@@ -720,6 +880,9 @@ mod mac {
     unsafe fn one(s: IoObject, set: Option<bool>) -> Vec<UsbAgc> {
         let vendor_id = number(s, c"idVendor").unwrap_or(0) as u16;
         let product_id = number(s, c"idProduct").unwrap_or(0) as u16;
+        let location = number(s, c"locationID").map(|n| n as u32);
+        let serial =
+            string(s, c"USB Serial Number").or_else(|| string(s, c"kUSBSerialNumberString"));
         let name = string(s, c"USB Product Name")
             .or_else(|| string(s, c"kUSBProductString"))
             .unwrap_or_else(|| format!("USB device {vendor_id:04x}:{product_id:04x}"));
@@ -736,6 +899,8 @@ mod mac {
                 name: name.clone(),
                 vendor_id,
                 product_id,
+                location,
+                serial: serial.clone(),
                 control,
                 before: None,
                 after: None,
@@ -866,6 +1031,44 @@ mod tests {
             feature_request(&ch1, GET_MAX, VOLUME_CONTROL, 2).value,
             0x0201
         );
+    }
+
+    /// Two microphones of one make are told apart by the place in the
+    /// input's id, or by the serial number where macOS writes that instead
+    /// (#4168). The ids are of the shapes macOS gives.
+    #[test]
+    fn an_input_is_the_microphone_plugged_in_where_its_id_says() {
+        let mic = |location: u32, serial: Option<&str>| UsbAgc {
+            name: "USB PnP Sound Device".into(),
+            vendor_id: 0x0d8c,
+            product_id: 0x013c,
+            location: Some(location),
+            serial: serial.map(String::from),
+            control: AgcControl {
+                interface: 0,
+                unit: 10,
+                channel: 0,
+                volume: true,
+            },
+            before: Some(true),
+            after: None,
+            volume_db: None,
+            error: None,
+        };
+        let id = |place: &str| {
+            format!("coreaudio:AppleUSBAudioEngine:C-Media: Inc.:USB PnP Sound Device:{place}:1,2")
+        };
+        assert!(mic(0x1420_0000, None).is_input(&id("14200000")));
+        assert!(!mic(0x1430_0000, None).is_input(&id("14200000")));
+        // A place under 0x10000000 is written without its leading zero.
+        assert!(mic(0x0210_0000, None).is_input(&id("2100000")));
+        assert!(mic(0x1420_0000, Some("A1:7")).is_input(&id("A1:7")));
+        assert!(!mic(0x1420_0000, Some("A1:7")).is_input(&id("A1:8")));
+        assert!(!mic(0x1420_0000, Some(" ")).is_input("coreaudio:BuiltInMicrophoneDevice"));
+        // No serial number is no match on an empty one, and one written
+        // with spaces around it is still its own.
+        assert!(!mic(0x1430_0000, Some(" ")).is_input(&id("")));
+        assert!(mic(0x1430_0000, Some(" A1:7 ")).is_input(&id("A1:7")));
     }
 
     #[test]

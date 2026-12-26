@@ -76,9 +76,8 @@ the drop, usually the loudest sound in a tick, ringing down.
   when you mean the command.
 - The website is **opentimegrapher.org**, in lower case.
 - New internal prefixes are `otg`, never `tg`: folders, files, scripts,
-  services, accounts, runner labels and variables (`otg-runner`,
-  `OTG_CACHE`). `tg` reads as the older program Tg, so use it only to name
-  that program. `otg` is a prefix in code type, never the name people read.
+  services, accounts, labels and variables. `tg` reads as the older
+  program Tg, so use it only to name that program. `otg` is a prefix in code type, never the name people read.
 - In running text, the name is plain text, not the logo.
 
 ## 4. Colour

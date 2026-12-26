@@ -145,6 +145,7 @@ impl Run {
         let heard = Heard {
             first_s: Some(0.0),
             last_s: Some(self.end_s),
+            one_side: false,
             pauses: self.pauses.clone(),
             lost: Vec::new(),
         };

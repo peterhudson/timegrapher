@@ -531,6 +531,7 @@ fn a_card_listening_on_its_own_shows_no_other_benchs_clock_timing() {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "coreaudio:a".into(),
         id: Some("coreaudio:a".into()),
+        port: None,
         shown: "coreaudio:a".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,

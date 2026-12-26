@@ -292,7 +292,7 @@ fn seed_parts(stored: &analysis_take::Stored) {
         GzDecoder::new(&zipped[..]).read_to_end(&mut out).unwrap();
         out
     };
-    let five = [
+    let six = [
         rows(analysis_take::BEATS, ""),
         rows(analysis_take::WINDOWS, ""),
         rows(analysis_take::PROFILES, ""),
@@ -304,6 +304,7 @@ fn seed_parts(stored: &analysis_take::Stored) {
             analysis_take::NOT_APART,
             "kind,index,side,unlock_ms,drop_ms\n",
         ),
+        rows(analysis_take::NO_UNLOCK, "window,why\n"),
     ];
     let header = &files
         .iter()
@@ -322,8 +323,9 @@ fn seed_parts(stored: &analysis_take::Stored) {
         "beats": of("beats"),
         "windows": of("windows"),
         "profiles": of("profiles"),
-        "culled": lines(&five[3]),
-        "not_apart": lines(&five[4]),
+        "culled": lines(&six[3]),
+        "not_apart": lines(&six[4]),
+        "no_unlock": lines(&six[5]),
     });
     let list = serde_json::json!({
         "format": timegrapher_core::checkpoint::FORMAT,
@@ -331,7 +333,7 @@ fn seed_parts(stored: &analysis_take::Stored) {
         "parts": [part],
     });
     let mut all = vec![serde_json::to_vec(&list).unwrap()];
-    all.extend(five);
+    all.extend(six);
     seed("parts", "seed-0", &all.join(common::SPLIT));
 }
 

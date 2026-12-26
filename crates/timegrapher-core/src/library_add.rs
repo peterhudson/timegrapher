@@ -181,12 +181,13 @@ impl Library {
                 _ => {}
             }
         } else {
-            fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+            super::make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         }
         // A visible name, whatever the original's (#2402).
         let base = take_folder_name(&file_name(from));
         let to = unused_dir(&takes, &base);
-        let moved = (!keep_original && fs::rename(from, &to).is_ok()).then(|| to.clone());
+        let moved = (!keep_original && crate::recorder::rename_settled(from, &to).is_ok())
+            .then(|| to.clone());
         let bytes = if moved.is_some() {
             0
         } else {

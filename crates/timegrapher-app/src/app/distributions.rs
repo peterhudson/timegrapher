@@ -216,10 +216,14 @@ impl TimegrapherApp {
     /// The Distributions pane: a plot for each reading shown, one above
     /// the other, sharing the pane's height.
     pub(super) fn distributions_pane(&mut self, ui: &mut egui::Ui) {
-        if self.bench.panes_view.hist_readings {
-            self.update_dist_readings(Some(ui.ctx()));
-        }
         let shown = self.bench.panes_view.dist_series;
+        // The 2 s beat errors need them too, for whether the sign turns
+        // over ([`Self::hist_values`]).
+        if self.bench.panes_view.hist_readings || shown[SeriesKind::BeatError as usize] {
+            self.update_dist_readings(Some(ui.ctx()));
+        } else {
+            self.settle_chance(Some(ui.ctx()));
+        }
         self.note_need(ui, Pane::Distributions, DIST_MIN_H);
         let mut boxes = Vec::new();
         stacked(ui, shown, (DIST_MIN_H, true), |ui, k, no_room| {
@@ -498,6 +502,7 @@ impl TimegrapherApp {
     /// come. What is heard rests on the readings at the Average Over, so
     /// none is read on readings not yet read again (#2480).
     pub(super) fn update_dist_readings(&mut self, ctx: Option<&egui::Context>) {
+        self.settle_chance(ctx);
         let key = self.dist_key();
         if self
             .bench
@@ -557,12 +562,14 @@ impl TimegrapherApp {
         // the whole take on its own time with what the run leaves out cut
         // as masks are (#3163), so live, stopped and opened alike.
         let visits = self.reserve_visits().map(<[_]>::to_vec);
-        let Some((log, breaks, clock, _)) = self.steady_input(visits, clock, joined) else {
+        let Some(input) = self.steady_input(visits, clock, joined) else {
             return;
         };
         let r = self.bench.take.average_s;
-        let read =
-            move || timegrapher_core::steadiness::reading_grids(&log, clock.as_ref(), &breaks, r);
+        let read = move || {
+            let (clock, breaks) = (input.clock.as_ref(), &input.breaks);
+            timegrapher_core::steadiness::reading_grids(&input.log, clock, breaks, r)
+        };
         match ctx {
             Some(ctx) => {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -659,8 +666,13 @@ impl TimegrapherApp {
             SeriesKind::Amplitude => (readings(1), AMPLITUDE, color, "readings", None),
             SeriesKind::BeatError => {
                 let selected = self.hist_beat_errors(short);
+                // As sizes where core found that the sign turns over across
+                // a cut in the take, as `timegrapher series` counts them.
+                let dist = self.bench.results.dist_readings.as_ref();
+                let turned = dist.is_some_and(|d| d.got.1.turned);
                 let values = if short {
-                    selected.values.iter().map(|(_, v)| *v).collect()
+                    let size = |v: f64| if turned { v.abs() } else { v };
+                    selected.values.iter().map(|(_, v)| size(*v)).collect()
                 } else {
                     readings(2)
                 };
@@ -1405,6 +1417,50 @@ mod source_tests {
         );
     }
 
+    /// A beat error whose sign turns over across a cut: the pane counts
+    /// its 2 s values as sizes, as `timegrapher series` does, once core has
+    /// read the take, and so draws one hump and not one each side of zero.
+    #[test]
+    fn a_beat_error_that_turns_over_is_counted_as_sizes() {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "syn".into());
+        let side = |beat_error_ms| {
+            let cfg = SynthConfig {
+                duration_s: 60.0,
+                beat_error_ms,
+                ..Default::default()
+            };
+            generate(&cfg, |_| 280.0, |_| 0.0).samples
+        };
+        let audio = [side(0.8), side(-0.8)].concat();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for b in audio.chunks(960) {
+            live.push(b);
+        }
+        app.refresh_trend();
+        app.bench.panes_view.dist_series = [false, false, true];
+        app.bench.panes_view.hist_readings = false;
+        let values =
+            |app: &TimegrapherApp| app.hist_values(SeriesKind::BeatError, true, &theme::DARK).0;
+        let signed = values(&app);
+        assert!(
+            signed.iter().any(|v| *v > 0.5) && signed.iter().any(|v| *v < -0.5),
+            "{signed:?}"
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let t = std::time::Instant::now();
+        while app.bench.results.dist_readings.is_none() && t.elapsed().as_secs() < 60 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let sizes = values(&app);
+        assert_eq!(sizes, signed.iter().map(|v| v.abs()).collect::<Vec<_>>());
+    }
+
     /// The readings the pane counts are core's (#1144): one per Average
     /// Over, read again when Average Over changes, with the beat error's
     /// source as core chose it over the windows they are made of.
@@ -1704,6 +1760,157 @@ mod plot_cache_tests {
                 "a 2 s rate over {from}..{to} reaches into {u}..{v}"
             );
         }
+    }
+
+    /// A 400 s take of a watch at an Average Over of 10 s, of which only
+    /// the readings about 200 s are said to hear it.
+    fn heard_once() -> TimegrapherApp {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        for p in &mut app.bench.results.trend {
+            p.heard = (199.0..=201.0).contains(&p.t);
+        }
+        app
+    }
+
+    /// What the whole take was last read as, as if asked now, but for
+    /// `unheard` fewer readings that hear no watch.
+    fn read_as(app: &mut TimegrapherApp, watch: bool, unheard: usize) {
+        let results = &mut app.bench.results;
+        let heard = results.trend.iter().filter(|p| p.heard).count();
+        let asked = super::results::WholeAsked {
+            opens: app.bench.take.rev.opens,
+            run: results.trend_run,
+            heard,
+            unheard: results.trend.len() - heard - unheard,
+        };
+        *results.watch_in_whole.borrow_mut() = Some((asked, watch));
+    }
+
+    /// Seconds a watch counts as heard, settled here.
+    fn heard_now(app: &mut TimegrapherApp) -> f64 {
+        app.settle_chance(None);
+        app.heard_in_position()
+    }
+
+    /// One reading that hears a watch counts where the take as a whole
+    /// reads as one: too few readings end to end are chance only in a take
+    /// that reads as no watch (#4294).
+    #[test]
+    fn one_reading_heard_counts_in_a_take_that_reads_as_a_watch() {
+        let mut app = heard_once();
+        assert!(heard_now(&mut app) > 0.0);
+        app.refresh_rate_2s();
+        let rates = &app.bench.panes_view.dist.rate_2s.values;
+        assert!((1..=10).contains(&rates.len()), "{rates:?}");
+        assert!(!app.position_windows().is_empty());
+    }
+
+    /// A take that read as no watch is kept as one while more of none is
+    /// heard, so a long empty stand isn't read whole at each reading, and
+    /// is read again once another reading hears a watch, or the readings
+    /// are read again, though no more of them (#4294).
+    #[test]
+    fn no_watch_is_asked_again_only_when_one_is_heard_or_all_is_read_again() {
+        let mut app = heard_once();
+        read_as(&mut app, false, 0);
+        assert_eq!(heard_now(&mut app), 0.0);
+        let last = *app.bench.results.trend.last().unwrap();
+        let hears = |app: &mut TimegrapherApp, heard: bool| {
+            app.bench.results.trend.push(TrendPoint { heard, ..last });
+            heard_now(app)
+        };
+        assert_eq!(hears(&mut app, false), 0.0);
+        assert!(hears(&mut app, true) > 0.0);
+        read_as(&mut app, false, 0);
+        assert_eq!(heard_now(&mut app), 0.0);
+        let again = app.bench.results.trend.clone();
+        app.put_trend(again);
+        assert!(heard_now(&mut app) > 0.0);
+    }
+
+    /// A take that read as a watch is read again once another reading hears
+    /// none, as when the watch is lifted off after 20 s (#4294).
+    #[test]
+    fn a_watch_is_asked_again_when_none_is_heard() {
+        let mut app = heard_once();
+        let asked = |app: &TimegrapherApp| {
+            let kept = app.bench.results.watch_in_whole.borrow();
+            kept.as_ref().unwrap().0.unheard
+        };
+        read_as(&mut app, true, 1);
+        let was = asked(&app);
+        assert!(heard_now(&mut app) > 0.0);
+        assert_eq!(asked(&app), was + 1, "asked again");
+    }
+
+    /// The readings counted are let go once what is heard turns to chance:
+    /// the time heard drops to none, which alone reads nothing again
+    /// (Vernon on #4319).
+    #[test]
+    fn the_readings_go_once_what_is_heard_is_chance() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        for p in &mut app.bench.results.trend {
+            p.heard = p.t % 80.0 < 10.0;
+        }
+        let readings = |app: &mut TimegrapherApp| {
+            app.update_dist_readings(None);
+            app.hist_values(SeriesKind::Rate, false, &theme::DARK)
+                .0
+                .len()
+        };
+        assert!(readings(&mut app) > 0);
+        read_as(&mut app, false, 0);
+        assert_eq!(readings(&mut app), 0);
+    }
+
+    /// The window reads the whole take in the background: until it has a
+    /// take's first answer nothing counts as heard, also where nothing was
+    /// heard before, and while one is read again the last stands (Vernon on
+    /// #4319).
+    #[test]
+    fn the_window_waits_for_no_whole_reading() {
+        let mut app = heard_once();
+        let ctx = super::super::tests::themed();
+        let once = app.bench.results.trend.clone();
+        for p in &mut app.bench.results.trend {
+            p.heard = false;
+        }
+        app.settle_chance(Some(&ctx));
+        app.bench.results.trend = once;
+        app.settle_chance(Some(&ctx));
+        assert_eq!(app.heard_in_position(), 0.0);
+        let started = std::time::Instant::now();
+        while app.heard_in_position() == 0.0 {
+            assert!(started.elapsed().as_secs() < 60, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.settle_chance(Some(&ctx));
+        }
+        let again = app.bench.results.trend.clone();
+        app.put_trend(again);
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.watch_job.borrow().is_some(), "read again");
+        assert!(app.heard_in_position() > 0.0, "the last answer stands");
+        app.bench.take.rev.new_take();
+        app.put_trend(app.bench.results.trend.clone());
+        app.settle_chance(Some(&ctx));
+        assert_eq!(app.heard_in_position(), 0.0, "but not for another take");
+    }
+
+    /// A watch heard for long keeps its figures where few readings then
+    /// count, as after a move, while the whole take is read for the first
+    /// time (Vernon on #4319).
+    #[test]
+    fn a_watch_heard_for_long_waits_for_no_answer() {
+        let ctx = super::super::tests::themed();
+        let once = heard_once().bench.results.trend;
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.settle_chance(Some(&ctx));
+        app.bench.results.trend = once;
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.watch_job.borrow().is_some(), "not asked");
+        assert!(app.heard_in_position() > 0.0);
     }
 
     /// The Amplitude plot is worked out again when listening brings a

@@ -174,9 +174,16 @@ pub fn rest_top_deg_heard(
 
 /// The table's Average over the upright positions of `readings`, s/d (core
 /// `sourced_indices_over`, repeat readings of a position averaged first).
-pub fn mean(readings: &[Reading]) -> Option<f64> {
+fn average(readings: &[Reading]) -> Option<f64> {
     let figures = crate::text_report::figures(readings);
     crate::session::sourced_indices_over(None, &figures, &Position::UPRIGHT).x
+}
+
+/// The table's Average as a line on the picture, s/d: only where the
+/// stops go evenly round the dial ([`poise::even`]), for elsewhere it is
+/// not the middle of the wave drawn with it (#2126).
+pub fn mean(readings: &[Reading]) -> Option<f64> {
+    average(readings).filter(|_| poise::even(&poise::reading_points(readings)))
 }
 
 /// The rates a picture must hold: each point's ± ends, and the wave.
@@ -311,8 +318,11 @@ pub struct Picture {
     pub fastest: Option<Named>,
     /// Where the labels sit clear of the wave: the slowest hour, degrees.
     pub slowest_deg: Option<f64>,
-    /// The table's Average over the upright positions, drawn with the wave.
+    /// The table's Average over the upright positions, drawn with the wave
+    /// where it is the wave's middle ([`mean`]).
     pub mean: Option<Named>,
+    /// The table's Average row's rate, bare: "−1.9".
+    pub average: Option<String>,
     /// The rate scale: [lo, hi, step], in `unit`.
     pub axis: [f64; 3],
     pub unit: &'static str,
@@ -353,14 +363,12 @@ pub fn picture(readings: &[Reading], fit: Option<&PoiseFit>) -> Picture {
             figure: dot_figure(rate, se),
         })
         .collect();
-    let mean = fit.and_then(|_| {
-        let x = mean(readings)?;
-        Some(Named {
-            at: x,
-            rate_s_per_day: x,
-            name: mean_name(x),
-            figure: true_minus(&signed_text(x, base_digits::RATE)),
-        })
+    let figure = |x: f64| true_minus(&signed_text(x, base_digits::RATE));
+    let mean = fit.and_then(|_| mean(readings)).map(|x| Named {
+        at: x,
+        rate_s_per_day: x,
+        name: mean_name(x),
+        figure: figure(x),
     });
     let mut key = Vec::new();
     if !raw.is_empty() {
@@ -388,6 +396,7 @@ pub fn picture(readings: &[Reading], fit: Option<&PoiseFit>) -> Picture {
         }),
         slowest_deg: fit.map(|f| f.slowest().0),
         mean,
+        average: fit.and_then(|_| average(readings)).map(figure),
         axis: [lo, hi, step],
         unit: crate::position_line::unit_of(crate::steadiness::SeriesKind::Rate),
         key,
@@ -556,6 +565,7 @@ mod tests {
             bph_set: None,
             bph_set_from: None,
             run: None,
+            complication: None,
             measurement: m,
             cycles: Vec::new(),
             shape: None,
@@ -591,6 +601,37 @@ mod tests {
         );
         assert_eq!(amplitude_heading(&bare), NO_AMPLITUDE);
         assert_eq!(test_labels(name, None)[0], name);
+    }
+
+    /// Five stops on one side draw their wave with no average line, which
+    /// is not its middle; the table's Average stays. All eight draw both
+    /// (#2126, on its own watch).
+    #[test]
+    fn the_average_is_drawn_only_where_the_stops_go_evenly_round() {
+        use Position::*;
+        let read = |stops: &[(Position, f64)]| -> Vec<Reading> {
+            stops.iter().map(|&(p, r)| upright(p, r, None)).collect()
+        };
+        let five = [
+            (H9, 40.3),
+            (H7h30, 42.6),
+            (H6, 63.3),
+            (H4h30, 52.3),
+            (H3, -13.1),
+        ];
+        let all = Position::UPRIGHT.map(|p| {
+            let known = five.iter().find(|s| s.0 == p);
+            (p, known.map_or(0.0, |s| s.1))
+        });
+        for (stops, line, average) in [(&five[..], false, "+37.1"), (&all[..], true, "+23.2")] {
+            let readings = read(stops);
+            let fit = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement)));
+            let p = picture(&readings, fit.as_ref());
+            assert!(!p.wave.is_empty());
+            assert_eq!(p.mean.is_some(), line, "{average}");
+            assert_eq!(p.average.as_deref(), Some(average));
+            assert_eq!(picture(&readings, None).average, None);
+        }
     }
 
     /// Two tests drawn together share one scale that holds both.

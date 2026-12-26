@@ -269,6 +269,7 @@ fn a_tests_facts_leave_out_its_last_window() {
         duration_s: Some(120.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: Some(AtEnd {
             rate_s_per_day: Some(3.5),
             amplitude_deg: Some(281.0),
@@ -474,6 +475,109 @@ fn a_takes_folder_name_gives_its_start() {
     ] {
         assert_eq!(named_start(name), None, "{name}");
     }
+}
+
+/// A take with no `session.json` takes its place, newest first, by the
+/// start its folder's name gives, in this computer's time, and counts as
+/// the watch's last take (#4266). Those with no start at all are last, by
+/// name.
+#[test]
+fn a_take_with_only_a_named_start_is_in_order() {
+    let root = scratch("named-order");
+    let mut lib = Library::create(&root).unwrap();
+    let dir = lib.add(&Watch::new("Pepsi")).unwrap().join(TAKES);
+    let utc = |minute: u32| {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 30).unwrap();
+        let t = day.and_hms_opt(16, minute, 0).unwrap();
+        let t = t.and_local_timezone(chrono::Local).unwrap().to_utc();
+        t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    // Names that would sort otherwise.
+    for (name, started) in [
+        ("a after", Some(utc(8))),
+        ("2026-07-30 16.07 Dial Up", None),
+        ("z before", Some(utc(6))),
+        ("yy copied", None),
+        ("zz copied", None),
+    ] {
+        let d = dir.join(name);
+        take(
+            &d,
+            &[("take.flac", "DU")],
+            1,
+            started.as_deref().unwrap_or(""),
+        );
+        if started.is_none() {
+            fs::remove_file(d.join("session.json")).unwrap();
+        }
+    }
+    lib.scan();
+    let names = |lib: &Library| -> Vec<String> {
+        lib.watches[0]
+            .takes
+            .iter()
+            .map(|t| t.name.clone())
+            .collect()
+    };
+    let order = [
+        "a after",
+        "2026-07-30 16.07 Dial Up",
+        "z before",
+        "zz copied",
+        "yy copied",
+    ];
+    assert_eq!(names(&lib), order);
+    fs::remove_dir_all(dir.join("a after")).unwrap();
+    lib.scan();
+    let last = lib.watches[0].last_start().unwrap();
+    let last = last.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(last, utc(7), "the named one is the last");
+    // The name's time is the zone's own, 7 hours west here, not UTC.
+    let west = chrono::FixedOffset::west_opt(7 * 3600).unwrap();
+    let start = lib.watches[0].takes[0].start_in(&west).unwrap();
+    assert_eq!(start.to_rfc3339(), "2026-07-30T23:07:00+00:00");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// The last part of a take whose first hours are gone is as long as the
+/// sound left, not as the whole take its `session.json` still tells of
+/// (#4227). With every hour there, or no sound kept, that file says.
+#[test]
+fn the_last_part_of_a_take_is_as_long_as_its_sound() {
+    let dir = scratch("last-part");
+    fs::create_dir_all(dir.join("analysis")).unwrap();
+    let hour = |i: usize| dir.join(format!("audio-00{i}.wav"));
+    for (i, s) in [(1, 30.0), (2, 15.25), (3, 4.0)] {
+        let samples = vec![0.0; (8000.0 * s) as usize];
+        let sample_rate = 8000;
+        crate::audio::write_wav(
+            &hour(i),
+            &crate::audio::Audio {
+                samples,
+                sample_rate,
+            },
+        )
+        .unwrap();
+    }
+    let entries = "[[recording]]\nfile = '.'\nposition = 'DU'\nend_s = 9.0\n\
+                   [[recording]]\nfile = '.'\nposition = 'DD'\nstart_s = 9.0\n";
+    fs::write(dir.join("session.toml"), entries).unwrap();
+    let listed = r#"["audio-001.wav", "audio-002.wav", "audio-003.wav"]"#;
+    let record = format!(r#"{{"duration_s": 49.5, "segments": {listed}}}"#);
+    fs::write(dir.join("session.json"), record).unwrap();
+    let long = || read_take(&dir, 0).unwrap().duration_s;
+    assert_eq!(long(), Some(49.5));
+    fs::remove_file(hour(1)).unwrap();
+    assert_eq!(long(), Some(19.25));
+    fs::remove_file(hour(2)).unwrap();
+    assert_eq!(long(), Some(4.0));
+    fs::write(
+        dir.join("session.toml"),
+        format!("audio = false\n{entries}"),
+    )
+    .unwrap();
+    assert_eq!(long(), Some(49.5));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A take copied in by hand, with no `session.json`, still has a
@@ -920,6 +1024,7 @@ fn a_take_kept_as_analysis_only_reads_as_such() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let stored = crate::analysis_take::from_log(
         log,
@@ -1243,6 +1348,16 @@ fn photos_are_copied_in_under_free_names_and_deleted_one_at_a_time() {
     fs::write(&txt, b"x").unwrap();
     assert!(lib.add_photos(&id, &[b.clone(), txt]).is_err());
     assert!(lib.add_photos("gone", std::slice::from_ref(&b)).is_err());
+    // One that can't be copied: the one before it is taken out again
+    // (#4269).
+    let gone = from.join("gone.jpg");
+    let err = lib.add_photos(&id, &[b.clone(), gone.clone()]).unwrap_err();
+    assert!(
+        err.starts_with(&format!("Copying {}: ", gone.display())),
+        "{err}"
+    );
+    assert!(!err.contains("still in"), "{err}");
+    assert_eq!(lib.watches[0].photos.len(), 3);
     assert_eq!(fs::read_dir(&photos).unwrap().count(), 3);
     // Deleting: only the library's own photos.
     assert!(lib.delete_photo(&b).is_err());
@@ -1378,7 +1493,10 @@ fn takes_are_moved_deleted_added_and_replaced() {
     )
     .unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    assert!(lib.put_kept(&second, &kept).unwrap().is_none());
+    assert!(lib
+        .put_kept(&second, &kept, &take_stamp(&second))
+        .unwrap()
+        .is_none());
     assert!(crate::analysis_take::is_analysis_only(&second));
     assert!(!kept.exists());
     assert_eq!(fs::read_dir(b.join(TAKES)).unwrap().count(), 2);
@@ -1521,6 +1639,7 @@ fn a_takes_facts_read_show_its_own_reading() {
         duration_s: Some(3725.0),
         positions: vec!["DU".into(), "Crown Left at 45°".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1572,6 +1691,148 @@ fn a_takes_facts_read_show_its_own_reading() {
     );
 }
 
+/// A watch's folder copied by hand is a watch of its own (#4260): each
+/// change goes to the folder it was made on, the id stays the first
+/// watch's whatever the copy is called, and reading them writes nothing
+/// into either's file.
+#[test]
+fn a_copied_watch_folder_is_a_watch_of_its_own() {
+    let root = scratch("copied-watch");
+    let mut lib = Library::create(&root).unwrap();
+    let first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    let text = fs::read_to_string(dir.join(WATCH_FILE)).unwrap();
+    // One copy's name is shorter and before the first's, one's after it.
+    let copies = ["A", "Submariner copy"].map(|n| root.join(n));
+    for (d, name) in copies.iter().zip(["Submariner", "No Date"]) {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join(WATCH_FILE), text.replace("Submariner", name)).unwrap();
+    }
+    let files =
+        || [&dir, &copies[0], &copies[1]].map(|d| fs::read_to_string(d.join(WATCH_FILE)).unwrap());
+    let before = files();
+    let watch_in = |lib: &Library, d: &Path| {
+        let e = lib.watches.iter().find(|e| e.dir == d).unwrap();
+        e.watch.clone()
+    };
+    lib.scan();
+    let ids = |lib: &Library| [&dir, &copies[0], &copies[1]].map(|d| watch_in(lib, d).id);
+    let had = ids(&lib);
+    assert_eq!(had[0], first.id);
+    assert!(had[1] != had[0] && had[2] != had[0] && had[1] != had[2]);
+    lib.scan();
+    assert_eq!(ids(&lib), had);
+    assert_eq!(ids(&Library::read(&root).unwrap()), had);
+    assert_eq!(files(), before);
+    // Two of one name: neither is picked by it.
+    let why = lib.named("submariner").unwrap_err();
+    assert!(
+        why.contains("\"A\"") && why.contains("\"Submariner\""),
+        "{why}"
+    );
+    // Changed under the name it shares, and under its own.
+    for (d, notes) in [(&copies[0], "the backup"), (&copies[1], "polished")] {
+        let mut w = watch_in(&lib, d);
+        w.notes = Some(notes.into());
+        lib.update(&w).unwrap();
+        assert_eq!(watch_in(&lib, d).notes.as_deref(), Some(notes));
+        assert_eq!(Watch::read(d).unwrap().id, w.id);
+    }
+    assert_eq!(files()[0], before[0]);
+    assert_eq!(ids(&lib), had);
+    let mut w = watch_in(&lib, &copies[1]);
+    w.name = "submariner".into();
+    assert!(lib.update(&w).unwrap_err().contains("already a watch"));
+}
+
+/// A watch renamed in the app keeps its id when its folder, which keeps
+/// the first name, is then copied to one of the new name (#4260).
+#[test]
+fn a_renamed_watch_keeps_its_id_from_a_copy_of_the_new_name() {
+    let root = scratch("copied-renamed");
+    let mut lib = Library::create(&root).unwrap();
+    let mut first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    first.name = "Diver".into();
+    lib.update(&first).unwrap();
+    let copy = root.join("Diver");
+    fs::create_dir_all(&copy).unwrap();
+    fs::copy(dir.join(WATCH_FILE), copy.join(WATCH_FILE)).unwrap();
+    lib.scan();
+    let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
+    assert_eq!(with_id.unwrap().dir, dir);
+}
+
+/// The id a copy shares never moves to it, so a change made on the first
+/// watch is never written over the copy's file: not while the first's file
+/// can't be read, not once its folder is gone (#4260). A folder renamed by
+/// hand is still its watch.
+#[test]
+fn a_copy_never_takes_the_id_of_the_watch_it_was_copied_from() {
+    let root = scratch("copied-unread");
+    let mut lib = Library::create(&root).unwrap();
+    let first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    let copy = root.join("Submariner copy");
+    fs::create_dir_all(&copy).unwrap();
+    let text = fs::read_to_string(dir.join(WATCH_FILE)).unwrap();
+    fs::write(copy.join(WATCH_FILE), &text).unwrap();
+    lib.scan();
+    let id_in = |lib: &Library, d: &Path| {
+        let e = lib.watches.iter().find(|e| e.dir == d).unwrap();
+        e.watch.id.clone()
+    };
+    let copy_id = id_in(&lib, &copy);
+    fs::write(dir.join(WATCH_FILE), "name = [").unwrap();
+    // A copy first seen meanwhile is one too.
+    let late = root.join("Sub");
+    fs::create_dir_all(&late).unwrap();
+    fs::write(late.join(WATCH_FILE), &text).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &copy), copy_id);
+    assert_ne!(id_in(&lib, &late), first.id);
+    assert!(lib.update(&first).is_err());
+    fs::write(dir.join(WATCH_FILE), &text).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &dir), first.id);
+    let mut noted = first.clone();
+    noted.notes = Some("polished".into());
+    lib.update(&noted).unwrap();
+    assert_eq!(Watch::read(&dir).unwrap(), noted);
+    let renamed = root.join("Diver");
+    fs::rename(&dir, &renamed).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &renamed), first.id);
+    fs::remove_dir_all(&renamed).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &copy), copy_id);
+    assert!(lib.update(&first).is_err());
+    assert_eq!(fs::read_to_string(copy.join(WATCH_FILE)).unwrap(), text);
+}
+
+/// With no scan from before the copy to go by, the id is the watch's
+/// whose folder is named from its name, else has the shortest name, as a
+/// copy's adds to it (#4260).
+#[test]
+fn a_copy_first_seen_with_its_original_leaves_it_the_id() {
+    let cases = [("A", "Submariner"), ("Copy of Submariner", "Diver")];
+    for (i, (copied, name)) in cases.into_iter().enumerate() {
+        let root = scratch(&format!("copied-unseen-{i}"));
+        let mut lib = Library::create(&root).unwrap();
+        let mut first = Watch::new("Submariner");
+        let dir = lib.add(&first).unwrap();
+        first.name = name.into();
+        lib.update(&first).unwrap();
+        let copy = root.join(copied);
+        fs::create_dir_all(&copy).unwrap();
+        fs::copy(dir.join(WATCH_FILE), copy.join(WATCH_FILE)).unwrap();
+        fs::remove_file(root.join(CACHE_FILE)).unwrap();
+        lib.scan();
+        let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
+        assert_eq!(with_id.unwrap().dir, dir, "{copied}");
+    }
+}
+
 /// A watch or take the library can't read is listed as unreadable, with
 /// the file and what is wrong with it, not left out without a word; the
 /// rest are listed as before.
@@ -1597,9 +1858,15 @@ fn what_cant_be_read_is_listed_as_unreadable() {
     let names: Vec<_> = lib.watches.iter().map(|e| e.watch.name.as_str()).collect();
     assert_eq!(names, ["Pepsi"]);
     assert_eq!(lib.watches[0].takes.len(), 1);
-    let mut said = lib.unreadable.clone();
-    said.sort();
-    assert_eq!(said.len(), 3, "{said:?}");
+    let mut found: Vec<_> = lib.unreadable.iter().map(|u| (&*u.name, &u.dir)).collect();
+    found.sort();
+    let want = [
+        ("Daytona", &nameless),
+        ("Explorer II", &broken),
+        ("Pepsi, 2026-10-21 10.00 Dial Down", &bad),
+    ];
+    assert_eq!(found, want);
+    let said: Vec<_> = lib.unreadable.iter().map(|u| u.why.clone()).collect();
     assert!(said.iter().any(|e| e.contains("the watch has no name")
         && e.contains(&nameless.join(WATCH_FILE).display().to_string())));
     assert!(said
@@ -1649,10 +1916,33 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     let not_kept = t.with_file_name(".not-kept");
     fs::create_dir_all(&not_kept).unwrap();
     for kept in [&elsewhere, &not_kept] {
-        let e = lib.put_kept(&t, kept).unwrap_err();
+        let e = lib.put_kept(&t, kept, &take_stamp(&t)).unwrap_err();
         assert!(e.contains("is not a kept take beside it"), "{e}");
         assert!(t.join("take_part01-001.flac").is_file() && kept.exists());
     }
+    // So is a take changed since it was read, its session file or its
+    // sound, and one put in its place: nothing of it is deleted (#4094).
+    let session = fs::read_to_string(t.join("session.toml")).unwrap();
+    let whole = crate::analysis_take::kept_beside(&t);
+    let changes: [&dyn Fn(); 3] = [
+        &|| fs::write(t.join("session.toml"), format!("{session}# Noted.\n")).unwrap(),
+        &|| fs::write(t.join("take_part01-001.flac"), "other sound").unwrap(),
+        &|| {
+            fs::rename(&t, elsewhere.join("moved")).unwrap();
+            take(&t, &[("other.flac", "DD")], 1, "2026-10-21T17:00:00Z");
+        },
+    ];
+    for change in changes {
+        let read = take_stamp(&t);
+        kept_at(&whole);
+        change();
+        let now = reading_stamp(&t);
+        let e = lib.put_kept(&t, &whole, &read).unwrap_err();
+        assert!(e.contains("while its sound was read"), "{e}");
+        assert!(reading_stamp(&t) == now && !whole.exists());
+    }
+    fs::remove_dir_all(&t).unwrap();
+    fs::rename(elsewhere.join("moved"), &t).unwrap();
     // A take outside the library is refused though its kept take is
     // beside it, and neither is touched.
     let outside = elsewhere.join("2026-10-20 10.00 Dial Up");
@@ -1664,7 +1954,9 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     );
     let beside = elsewhere.join(".kept");
     kept_at(&beside);
-    let e = lib.put_kept(&outside, &beside).unwrap_err();
+    let e = lib
+        .put_kept(&outside, &beside, &take_stamp(&outside))
+        .unwrap_err();
     assert!(e.contains("is not a take of these watches"), "{e}");
     assert!(outside.join("take_part01-001.flac").is_file() && beside.exists());
     assert!(!is_positions_test(&t));
@@ -1990,7 +2282,7 @@ fn a_failed_swap_never_loses_the_sound_or_hides_where_it_is() {
     let sound = |p: &Path| p.join("take_part01-001.flac").is_file();
     let run = |lib: &mut Library, fail: &[usize]| {
         FAIL.with(|f| *f.borrow_mut() = (fail.to_vec(), 0));
-        lib.put_kept_with(&t, &kept, &failing())
+        lib.put_kept_with(&t, &kept, &take_stamp(&t), &failing())
     };
 
     // Steps: 1 the take aside, 2 the kept take in, 3 the old sound deleted.
@@ -2018,7 +2310,7 @@ fn a_failed_swap_never_loses_the_sound_or_hides_where_it_is() {
     assert!(e.ends_with(&step), "{e}");
     assert!(!t.exists() && sound(&aside) && kept.exists());
     // A retry deletes nothing and names the folder again.
-    let e = lib.put_kept(&t, &kept).unwrap_err();
+    let e = lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap_err();
     assert!(e.contains(&aside.display().to_string()), "{e}");
     assert!(
         e.ends_with(&format!("Move that folder back to {} first.", t.display())),
@@ -2028,7 +2320,7 @@ fn a_failed_swap_never_loses_the_sound_or_hides_where_it_is() {
     // Moved back by hand, the swap goes through.
     fs::rename(&aside, &t).unwrap();
     lib.scan();
-    assert_eq!(lib.put_kept(&t, &kept).unwrap(), None);
+    assert_eq!(lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap(), None);
     assert!(crate::analysis_take::is_analysis_only(&t) && !aside.exists() && !kept.exists());
 
     // Deleting the old sound fails: the kept take is in place, and what's
@@ -2629,7 +2921,7 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     )
     .unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    refused(lib.put_kept(&t, &kept).unwrap_err());
+    refused(lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap_err());
     assert!(!crate::analysis_take::is_analysis_only(&t));
     assert_eq!(files(&t), before);
     assert!(lib.find("Daytona").unwrap().takes.is_empty());
@@ -2695,7 +2987,7 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     fs::create_dir_all(&analysis).unwrap();
     fs::write(analysis.join(crate::analysis_take::HEADER), "{}").unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    assert_eq!(lib.put_kept(&t, &kept).unwrap(), None);
+    assert_eq!(lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap(), None);
     assert_eq!(locks(&a), 0, "replaced");
     lib.delete_take(&t).unwrap();
 
@@ -2931,4 +3223,183 @@ fn a_run_that_cant_be_read_is_listed_with_no_position_or_figures() {
         assert!(!facts.join(" ").contains("s/d"), "{facts:?}");
     }
     let _ = fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// A Complication Test's take is known by its session file's stretches,
+/// Off, On and Off again, or those done when it was stopped: its facts
+/// name the test and give no figures (#3652). One that lists none of them
+/// is an ordinary take.
+#[test]
+fn a_complication_tests_take_names_its_test() {
+    let dir = std::env::temp_dir().join(format!("tg-complication-take-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    take(&dir, &[("a.wav", "DU")], 1, "2026-12-23T11:00:00Z");
+    let listed = |stretches: &[&str]| {
+        let mut toml = String::from("bph = 28800\n");
+        for (i, c) in stretches.iter().enumerate() {
+            let (a, b) = (i * 60 + 10, i * 60 + 60);
+            toml += &format!(
+                "\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n\
+                 start_s = {a}\nend_s = {b}\ncomplication = \"{c}\"\n"
+            );
+        }
+        fs::write(dir.join("session.toml"), toml).unwrap();
+        read_take(&dir, 0).unwrap()
+    };
+    use crate::complication::Saved;
+    for (stretches, saved) in [
+        (&["off", "on", "off"][..], Saved::Whole),
+        (&["off", "on"], Saved::Part),
+        (&["off"], Saved::Part),
+    ] {
+        let t = listed(stretches);
+        assert_eq!(t.complication_test, Some(saved), "{stretches:?}");
+        assert_eq!(t.test(&dir), Some(TakeTest::Complication));
+        let facts = t.facts(t.test(&dir));
+        assert_eq!(facts, ["Complication Test", "Dial Up", "2:00"]);
+    }
+    let plain = "bph = 28800\n\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n";
+    fs::write(dir.join("session.toml"), plain).unwrap();
+    let t = read_take(&dir, 0).unwrap();
+    assert_eq!((t.complication_test, t.test(&dir)), (None, None));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A watch whose file is damaged is said to be there and why it can't be
+/// read, by the name its folder has; a name no folder has is said to be
+/// missing with the folders it might be in. A take that can't be read is no
+/// such folder (#4076).
+#[test]
+fn a_damaged_watch_asked_for_by_name_is_not_said_to_be_missing() {
+    let root = scratch("named-unread");
+    let mut lib = Library::create(&root).unwrap();
+    let good = lib.add(&Watch::new("Pepsi")).unwrap();
+    let bad = good.join(TAKES).join("2026-10-21 10.00 Dial Down");
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(bad.join(take::MANIFEST), "[[recording]\n").unwrap();
+    lib.scan();
+    assert_eq!(lib.named(" pepsi ").unwrap().dir, good);
+    let none = format!("there is no watch called \"Diver\" in {}", root.display());
+    assert_eq!(lib.named("Diver").unwrap_err(), none);
+
+    let broken = lib.add(&Watch::new("Diver 1/2")).unwrap();
+    fs::write(broken.join(WATCH_FILE), "name = [").unwrap();
+    lib.scan();
+    let why = lib.named("diver 1/2 ").unwrap_err();
+    assert!(
+        why.starts_with("\"diver 1/2\" is there but can't be read: ")
+            && why.contains(&broken.join(WATCH_FILE).display().to_string()),
+        "{why}"
+    );
+    let folder = broken.file_name().unwrap().to_string_lossy();
+    assert_eq!(
+        lib.named("Diver").unwrap_err(),
+        format!("{none}, unless it is one that can't be read: {folder}")
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The file `p` held open as a virus scan holds one just written, so
+/// Windows moves neither it nor its folder, and let go of after 0.3 s.
+#[cfg(windows)]
+pub(crate) fn held_for_a_moment(p: &Path) -> std::thread::JoinHandle<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_SHARE_READ and FILE_SHARE_WRITE, not FILE_SHARE_DELETE.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(p)
+        .unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    })
+}
+
+/// A library with one watch, and beside it a take from outside with one
+/// file of sound: what the tests of a file held open move (#4258). Gives
+/// the scratch folder, the library, the watch's id and the take.
+#[cfg(windows)]
+fn to_be_held(name: &str) -> (PathBuf, Library, String, PathBuf) {
+    let base = scratch(name);
+    let mut lib = Library::create(&base.join("Watches")).unwrap();
+    lib.add(&Watch::new("DayDate")).unwrap();
+    let id = lib.watches[0].watch.id.clone();
+    let t = base.join("2026-11-13 22.45 Dial Up");
+    take(&t, &[(HELD, "DU")], 1, "2026-11-14T05:45:12Z");
+    (base, lib, id, t)
+}
+
+/// The sound file of [`to_be_held`]'s take.
+#[cfg(windows)]
+const HELD: &str = "take_part01-001.flac";
+
+/// When the file `p` was made: a move keeps it, a copy is made anew.
+#[cfg(windows)]
+fn made(p: &Path) -> std::time::SystemTime {
+    fs::metadata(p).unwrap().created().unwrap()
+}
+
+/// A take added by moving it in while a virus scan holds its sound is
+/// moved, with no copy to make (#4258).
+#[cfg(windows)]
+#[test]
+fn a_take_held_for_a_moment_is_moved_in_not_copied() {
+    let (base, mut lib, id, t) = to_be_held("held-add");
+    let held = held_for_a_moment(&t.join(HELD));
+    let plan = lib.plan_add(&t, &id, false).unwrap();
+    held.join().unwrap();
+    assert!(plan.moved().is_some_and(|to| to.join(HELD).is_file()));
+    drop(lib);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// A take moved to a watch, or back to Unsorted Takes, while a virus scan
+/// holds its sound is moved (#4258).
+#[cfg(windows)]
+#[test]
+fn a_take_held_for_a_moment_moves_to_another_watch() {
+    let (base, mut lib, id, t) = to_be_held("held-move");
+    let (t, _) = lib.add_take(&t, &id, true).unwrap();
+    let held = held_for_a_moment(&t.join(HELD));
+    let to = lib.unfile_take(&t).unwrap();
+    held.join().unwrap();
+    assert!(to.join(HELD).is_file() && !t.exists());
+    drop(lib);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// The Watches folder moved while a virus scan holds a file in it is
+/// moved, not copied (#4258).
+#[cfg(windows)]
+#[test]
+fn a_watches_folder_held_for_a_moment_is_moved_not_copied() {
+    let (base, mut lib, id, t) = to_be_held("held-library");
+    let (t, _) = lib.add_take(&t, &id, true).unwrap();
+    let (root, to) = (lib.root.clone(), base.join("Moved"));
+    let at = to.join(t.strip_prefix(&root).unwrap());
+    drop(lib);
+    let first = made(&t.join(HELD));
+    let held = held_for_a_moment(&t.join(HELD));
+    assert_eq!(move_library(&root, &to), Ok(None));
+    held.join().unwrap();
+    assert_eq!(made(&at.join(HELD)), first);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// Keep Analysis Only while a virus scan holds the take's sound goes
+/// through (#4258).
+#[cfg(windows)]
+#[test]
+fn a_take_held_for_a_moment_is_kept_as_its_analysis() {
+    let (base, mut lib, id, t) = to_be_held("held-kept");
+    let (t, _) = lib.add_take(&t, &id, true).unwrap();
+    let kept = crate::analysis_take::kept_beside(&t);
+    kept_at(&kept);
+    let held = held_for_a_moment(&t.join(HELD));
+    assert_eq!(lib.put_kept(&t, &kept, &take_stamp(&t)), Ok(None));
+    held.join().unwrap();
+    assert!(crate::analysis_take::is_analysis_only(&t) && !kept.exists());
+    drop(lib);
+    fs::remove_dir_all(&base).unwrap();
 }

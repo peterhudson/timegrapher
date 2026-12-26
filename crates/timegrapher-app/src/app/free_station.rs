@@ -7,7 +7,7 @@
 //! station to use, then opens that station's tab.
 //!
 //! A station is free when its bench neither listens nor reads a take and
-//! it has a microphone picked (the bench on show's may listen to the
+//! it has a microphone picked (the only station may listen to the
 //! System Default). One app-wide order: the
 //! bench on show's station, then the stations with a tab in tab order,
 //! then the rest in station order.
@@ -54,8 +54,7 @@ impl TimegrapherApp {
     /// Why station `s` can't take a new take now, if it can't: its bench
     /// listens or reads a take, or, not on show, has a test set up; or it
     /// has no microphone picked (its menu asks for one), tab or not. The
-    /// bench on show's station listens to the System Default with none
-    /// picked, as it always has.
+    /// only station listens to the System Default with none picked.
     pub(super) fn station_busy(&self, s: usize) -> Option<String> {
         let title = self.station_title(s);
         let tab = self.tab_of_station(s);
@@ -71,7 +70,9 @@ impl TimegrapherApp {
                 let test = set_up.map_or("", test_name);
                 Some(format!("{title} has a {test} set up."))
             }
-            _ if self.shown_station() != Some(s) && self.mic_label(s) == stations::CHOOSE_MIC => {
+            _ if (self.shown_station() != Some(s) || self.stations.len() > 1)
+                && self.mic_label(s) == stations::CHOOSE_MIC =>
+            {
                 Some(format!(
                     "{title} has no microphone. Pick one in Settings › Stations."
                 ))
@@ -157,10 +158,12 @@ impl TimegrapherApp {
     }
 
     /// The Unsorted Takes row clicked in the Watches list: picked, or,
-    /// while the bench on show listens, its page only shown, as a watch's
-    /// is in [`Self::list_pick`].
+    /// while the bench on show listens or is a take's own tab, its page
+    /// only shown, as a watch's is in [`Self::list_pick`]. A take from
+    /// outside the Watches folder only looks here too: with a watch picked
+    /// for it, [`Self::pick_unsorted`] would put it away (#3454).
     pub(super) fn unsorted_clicked(&mut self) {
-        if self.running() || self.holds_watchs() {
+        if self.running() || self.bench.take_only || self.holds_watchs() {
             return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
         self.pick_unsorted();
@@ -290,6 +293,19 @@ impl TimegrapherApp {
         self.bench.session.mic()
             && self.bench.session.recorder.is_some()
             && self.bench.session.saved_to().is_none()
+    }
+
+    /// Whether the sound heard here is a Quick Listen's, which only Save
+    /// keeps: begun as one, or, once Unsorted Takes is clicked (#3917),
+    /// no watch's, picked now or when it was heard, and no test's.
+    pub(super) fn holds_quick_listen(&self) -> bool {
+        let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
+        self.bench.recording.quick_listen
+            || self.bench.session.mic()
+                && self.bench.session.recorder.is_some()
+                && self.open_watch().is_none()
+                && self.bench.take.watch.is_empty()
+                && !test
     }
 
     /// Pick `p`, the page the Watches view shows, on the bench on show,

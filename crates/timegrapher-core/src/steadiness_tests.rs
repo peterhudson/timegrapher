@@ -905,7 +905,54 @@ fn a_slide_is_drifting() {
         &Config::default(),
     );
     assert_eq!(s.lead, Lead::Drifting, "{}", s.headline);
+    assert!(!s.headline.contains("also"), "{}", s.headline);
     assert!((s.trend.unwrap().per_hour + 10.0).abs() < 1.0);
+}
+
+/// `n` rate readings 10 s apart with a 40 s cycle of 0.4 s/d on them
+/// and `base` s/d under it, told how far through the take each is.
+fn cycle_over(n: usize, base: fn(f64) -> f64) -> SeriesCheck {
+    let mut z = Noise(5);
+    let y: Vec<f64> = (0..n)
+        .map(|i| {
+            let turn = std::f64::consts::TAU * i as f64 * 10.0 / 40.0;
+            base(i as f64 / n as f64) + 0.2 * (turn + 0.6).sin() + 0.05 * z.next()
+        })
+        .collect();
+    let d = grid(y, 10.0);
+    let cfg = Config::default();
+    let s = check_series(SeriesKind::Rate, d, None, None, None, &[], &cfg);
+    assert!(
+        s.headline.starts_with("Rate repeats every 40 s, "),
+        "{}",
+        s.headline
+    );
+    s
+}
+
+/// A slide under a cycle is named after it, ten times the cycle's size
+/// here, as are a curve and a level change; under a cycle on a flat rate
+/// none is (Norm, #4239).
+#[test]
+fn a_slide_under_a_cycle_is_named() {
+    let slide = cycle_over(120, |x| 6.4 + 4.0 * x);
+    let also = " peak to peak. The rate also slides from +6.4 s/d to +10.3 s/d over the take.";
+    assert!(slide.headline.ends_with(also), "{}", slide.headline);
+    let t = slide.trend.unwrap();
+    assert!(t.named && t.note.is_none(), "{:?}", t.note);
+
+    let curve = cycle_over(120, |x| 6.0 + 1.6 * x * (1.0 - x)).headline;
+    let also = "The rate also changes slowly along a curve: from +";
+    assert!(curve.contains(also), "{curve}");
+
+    let step = cycle_over(720, |x| if x < 0.5 { 6.0 } else { 6.6 });
+    let level = "The rate's level also moves over the take, between +6.0 s/d and +6.6 s/d.";
+    assert!(step.headline.ends_with(level), "{}", step.headline);
+    assert!(!step.trend.unwrap().named);
+
+    let flat = cycle_over(120, |_| 6.4);
+    assert!(!flat.headline.contains("also"), "{}", flat.headline);
+    assert!(!flat.trend.unwrap().named);
 }
 
 #[test]
@@ -1095,6 +1142,125 @@ fn a_run_down_with_no_wind_given_is_never_read_as_full_wind() {
         w.headline
     );
     assert!(!w.headline.contains("full wind"), "{}", w.headline);
+}
+
+/// 24 h after full wind counts the time left out before it (#3823). Where
+/// it falls in time left out, the next stretch stands for it when its half
+/// hour ends by 25 h; otherwise the last half hour is read.
+#[test]
+fn the_wind_down_finds_24_h_past_the_time_left_out() {
+    let n = 26 * 360;
+    let amp: Vec<f64> = (0..n).map(|i| 300.0 - i as f64 / 180.0).collect();
+    let read = |time_out: Vec<(f64, f64)>| {
+        let cfg = Config {
+            wind_h: Some(0.0),
+            time_out,
+            ..Default::default()
+        };
+        let (rate, be) = (grid(amp.clone(), 10.0), grid(vec![0.1; n], 10.0));
+        wind_down(&rate, &grid(amp.clone(), 10.0), &be, &cfg).unwrap()
+    };
+    let end = |time_out: Vec<(f64, f64)>| {
+        let w = read(time_out);
+        (w.at_24h, w.end.from_h, w.end.amplitude_deg.unwrap())
+    };
+    // 24 h itself is read: 4 h of it left out, it is 20 h into the read.
+    let (at_24h, from_h, amplitude) = end(vec![(0.0, 0.0), (36_000.0, 14_400.0)]);
+    assert!(at_24h && (from_h - 24.0).abs() < 0.01, "{from_h}");
+    assert!(
+        (amplitude - (300.0 - 2.0 * 20.25)).abs() < 0.1,
+        "{amplitude}"
+    );
+    // Half an hour of sound from 24 h on that spreads past 25 h, ten
+    // minutes of it an hour later, is not the state at 24 h.
+    let spread = vec![(0.0, 0.0), (86_400.0 + 1200.0, 3600.0)];
+    assert!(!end(spread).0);
+    // A watch first heard an hour in: 24 h is 23 h into the read.
+    let (at_24h, from_h, amplitude) = end(vec![(0.0, 3600.0)]);
+    assert!(at_24h && (from_h - 24.0).abs() < 0.01, "{from_h}");
+    assert!(
+        (amplitude - (300.0 - 2.0 * 23.25)).abs() < 0.1,
+        "{amplitude}"
+    );
+    // The hours apart are between the stretches' middles, in the take: 20
+    // min left out 10 min into the last one is before its middle.
+    let w = read(vec![(87_000.0, 1200.0)]);
+    let apart = w.hours_apart;
+    assert!(
+        w.at_24h && (apart - 24.0 - 1.0 / 3.0).abs() < 0.01,
+        "{apart}"
+    );
+    // It falls in 20 min left out from 23 h 50 min: the read goes on at 24 h 10 min.
+    let (at_24h, from_h, _) = end(vec![(0.0, 0.0), (85_800.0, 1200.0)]);
+    assert!(
+        at_24h && (from_h - 24.0 - 1.0 / 6.0).abs() < 0.01,
+        "{from_h}"
+    );
+    // In 2 h left out from 23 h: 25 h is not 24 h.
+    let (at_24h, from_h, _) = end(vec![(0.0, 0.0), (82_800.0, 7200.0)]);
+    assert!(!at_24h && (from_h - 27.5).abs() < 0.01, "{from_h}");
+}
+
+/// A trend's size per hour is per hour of the take, the time left out of
+/// it counted (Norm on #3823): 2 h down 20°, with 2 h left out half way, is
+/// a slope of the four. The tests, the ends and the turn of a curve read as
+/// with nothing left out.
+#[test]
+fn a_trend_is_per_hour_of_the_take() {
+    let y: Vec<f64> = (0..720).map(|i| 300.0 - i as f64 / 36.0).collect();
+    let trend = |y: &[f64], time_out: Vec<(f64, f64)>| {
+        let cfg = Config {
+            time_out,
+            ..Default::default()
+        };
+        let g = grid(y.to_vec(), 10.0);
+        let kind = SeriesKind::Amplitude;
+        check_series(kind, g, None, None, None, &[], &cfg)
+            .trend
+            .unwrap()
+    };
+    let (read, take) = (trend(&y, vec![]), trend(&y, vec![(3600.0, 7200.0)]));
+    assert!((read.per_hour + 10.0).abs() < 1e-6, "{}", read.per_hour);
+    // Least squares over an hour either side of two: 5/6 over 7/3 of it.
+    let want = -25.0 / 7.0;
+    assert!(
+        (take.per_hour - want).abs() < 0.05,
+        "{} {want}",
+        take.per_hour
+    );
+    assert_eq!((read.start, read.end), (take.start, take.end));
+    assert_eq!(read.explained, take.explained);
+    // A rise and fall turns where a chart of the readings shows it, along
+    // the sound read (Norm 263 on #3926).
+    let hill = |i: i32| 300.0 - (f64::from(i) / 480.0 - 1.0).powi(2) * 40.0;
+    let y: Vec<f64> = (0..720).map(hill).collect();
+    let turn = |time_out| trend(&y, time_out).turn.expect("a turn").0;
+    let (read, take) = (turn(vec![]), turn(vec![(3600.0, 7200.0)]));
+    assert!((read - 4800.0).abs() < 10.0, "{read}");
+    assert_eq!(take, read);
+}
+
+/// The isochronism bins' hours count the time left out before a reading
+/// (#3823).
+#[test]
+fn the_isochronism_bins_count_the_time_left_out() {
+    let amp: Vec<f64> = (0..720).map(|i| 300.0 - f64::from(i) / 36.0).collect();
+    let bins = |time_out: Vec<(f64, f64)>| {
+        let cfg = Config {
+            wind_h: Some(2.0),
+            time_out,
+            ..Default::default()
+        };
+        let g = grid(amp.clone(), 10.0);
+        isochronism_curve(&g, &g, &[1.0; 720], &cfg).unwrap().bins
+    };
+    // The lowest amplitude is read last.
+    let (read, take) = (bins(vec![]), bins(vec![(3600.0, 7200.0)]));
+    assert!((take[0].to_h - read[0].to_h - 2.0).abs() < 1e-9);
+    assert!((take[0].from_h - read[0].from_h - 2.0).abs() < 1e-9);
+    assert_eq!(take[0].to_wind_h, Some(take[0].to_h + 2.0));
+    let first = |b: &[AmplitudeBin]| b[b.len() - 1].from_h;
+    assert_eq!(first(&take), first(&read));
 }
 
 /// Hours in a series' words: since full wind only when it was given
@@ -2016,6 +2182,7 @@ fn a_window_goes_in_the_cell_its_middle_lies_in() {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let g = windows_grid(&log, None, &[], &|w| w.mean());
     assert_eq!((g.t0, g.step), (0.0, 2.0));
@@ -2598,6 +2765,7 @@ fn a_weak_autocorrelation_peak_is_no_candidate() {
         Autocorrelation {
             lag_s: (0..=lags).map(|k| k as f64 * 10.0).collect(),
             r,
+            lag_one_r: Some(0.0),
             band: 1.96 / n.sqrt(),
             band_by_lag,
             ljung_box_q: 0.0,
@@ -2960,5 +3128,50 @@ fn a_cycles_wheel_is_named_at_its_grids_resolution() {
     assert_eq!(
         wheel_for(60.5, &grid(36_000.0), &wheels).as_deref(),
         Some("fourth wheel")
+    );
+}
+
+/// The lag-1 correlation said is from one reading to the next however far
+/// a list of over 600 lags is thinned (every second one here), and a
+/// series whose readings are all the same is given none (#4382).
+#[test]
+fn lag_one_is_the_next_reading_on_a_long_take_and_left_out_with_no_spread() {
+    let check = |y: Vec<f64>| {
+        check_series(
+            SeriesKind::Rate,
+            grid(y, 1.0),
+            None,
+            None,
+            None,
+            &[],
+            &Config::default(),
+        )
+    };
+    // Each reading tends to the other side of the last: lag 1 about -0.7,
+    // lag 2 about +0.5.
+    let mut last = 0.0;
+    let sides = noise(5, 2400, 0.0, 1.0)
+        .iter()
+        .map(|z| {
+            last = z - 0.7 * last;
+            last
+        })
+        .collect();
+    let s = check(sides);
+    let a = s.autocorrelation.as_ref().unwrap();
+    assert_eq!(a.lag_s[1], 2.0, "the list is thinned");
+    let line = s.stats_line();
+    assert!(a.r[1] > 0.0 && line.contains("lag-1 r -0."), "{line}");
+    assert!(
+        s.headline.contains("(lag-1 correlation -0."),
+        "{}",
+        s.headline
+    );
+    let same = check(vec![249.0; 1200]);
+    assert!(same.autocorrelation.is_some(), "long enough to be tested");
+    let same = same.stats_line();
+    assert!(
+        !same.contains("NaN") && !same.contains("lag-1") && !same.contains("Ljung"),
+        "{same}"
     );
 }

@@ -1,12 +1,11 @@
 # Chapter 21, Power Reserve Test: the same take as power-reserve, the
 # pane alone, its hour table scrolled to the last hours, where the
-# amplitude is greyed or withheld.
+# amplitude and beat error turn grey.
 output = "power-reserve-end.png"
 
 actions = [["sleep", 600], ["scroll", 251, 700, 60], ["sleep", 3]]
 
-# 1 Info, 2 the grey amplitude and beat error, 3 the dashes (withheld
-# amplitudes) beside grey beat errors.
+# 1 Info, 2 a grey beat error, 3 a grey amplitude.
 marks = [[1, 1166, 188], [2, 505, 710], [3, 505, 740]]
 
 layout = "PowerReserve"

@@ -13,7 +13,8 @@ timegrapher session recordings/dandong-3235/
 
 The command prints a summary and writes `session_report/` next to the
 session file: `report.html` (self-contained), `summary.json` (every number
-in the report) and `readings.csv` (one row per recording), and the
+in the report) and `readings.csv` (one row per recording, with a last column
+`complication` for a Complication Test's take), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
 read, no 45° stop was, or the take is a test of
@@ -22,13 +23,14 @@ read, no 45° stop was, or the take is a test of
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
 the Positions Test report sets them against the fullest, with Im and
-Ie. The JSON gives both whole in `text_reports`. Beside each, the same
+Ie. The JSON gives both whole in `text_reports`. A [Complication Test's
+take](#a-complication-tests-take) has none of these. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
 #2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
 `csv_reports`. In every CSV file, a name
 or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
-`@`), at its start or after a semicolon, has a `'` before it, so it opens
+`@`), at its start or after a semicolon or a line break, has a `'` before it, so it opens
 as text; numbers are written as they are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
@@ -107,7 +109,10 @@ shown by `calibres`, using one resolved catalogue snapshot per invocation.
 Session flags win over manifest values/context; catalogue values fill only
 missing fields, then existing defaults apply. A custom name without a lift
 value does not make the default lift known. An explicit unknown `--calibre`
-fails; an unknown manifest name remains a descriptive label. Named selections
+fails, and so does one several calibres share, with those it names; an
+unknown manifest name remains a descriptive label, and a shared one is read
+as the first in the table, with a note. So is the calibre in a library
+watch's file, for `record --watch`. Named selections
 report malformed catalogue errors before reading audio.
 
 A new `record` session stores effective numeric BPH/lift and lift context,
@@ -192,7 +197,7 @@ the app's picker, `calibres` and `long --calibre` use; "3235", "2824-2" and
 where the session file leaves them out, and the train's wheels in the cycle
 search. A name the table does not know is only a label. `--calibre NAME`
 picks a calibre from the table in its place (an unknown name lists the
-known ones). `--bph` and `--lift`, then the session file's `bph`, a lift
+known ones, and one several calibres share is an error that lists those). `--bph` and `--lift`, then the session file's `bph`, a lift
 it supplied, and `escape_teeth`, win over the calibre's (an assumed lift,
 `lift_known = false`, gives way to the calibre's); where they disagree with it,
 `session` says so (`note: the Dandong 4130's lift angle is 52°, the session
@@ -217,7 +222,10 @@ whose `bph` names a rate, reads as above. A take moved in the app into a
 watch that sets a beat rate (one with its sound, not one kept as its
 analysis alone) takes that rate into its session file, and
 `session.json` gets `"bph_from_watch": true`, so the watch's rate
-stands; older builds ignore the key.
+stands; older builds ignore the key. A take given its watch once it had
+begun, as with the app's Keep in a Watch, is saved the same way: the watch,
+calibre, lift angle and beat rate in its `session.json` are those it had
+before, and `session.toml` has the watch's (#4344).
 
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
@@ -247,8 +255,11 @@ differently unseen.
 is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
 when it began and ended, any stop, and in `left_out` the position of each
-Cycle visit left out and why (`moved` or `not_read`, #3415; absent when
-none, and an older build can't read a file with it). The app writes it as a plan's step
+reading left out and why (`moved` or `not_read`, #3415; absent when
+none, and an older build can't read a file with it). A Cycle's visit left
+out is missing from the run. A Positions Test's or Dynamic Poise's position
+was measured again (#3855) and has the figure of its second reading, or none
+if the plan stopped there. The app writes it as a plan's step
 begins its take, and keeps it when the take is saved again. Absent, no
 plan made the take. A run id is 16 hex digits; any other is never read as
 a path. Older builds refuse a session file with the key.
@@ -260,21 +271,34 @@ Co-axial reading is in beta (#2313): the beat error is the unlock's or
 none, never the drop's (on a co-axial the two sides' last sounds are
 different events), the unlock's is found whatever the lift angle, and the
 amplitude, read with the Swiss lever's formula, carries the
-`coaxial_estimate` caveat. Each reading carries `coaxial_beat_error`, with
+`coaxial_estimate` caveat, said once under the table. Each reading carries `coaxial_beat_error`, with
 `why` when it has no beat error. A reading where too few windows read
 both its sides inside 100° × lift / 70 (what the unlock search reaches
 at its lift angle) to 380° for an amplitude
-(none, or under the 10% share a window figure needs), and some sides read
-outside it, as a co-axial read at the default 52° may, gives no amplitude
+(none, or under the 10% share a window figure needs), and some sides were
+outside it, as on a co-axial read at the default 52°, gives no amplitude
 and carries `amplitude_out_of_range` (`sides`, `windows`, `two_sided`,
-`windows_in_span`) to say why, for either escapement (#2578). Where
+`windows_in_span`) to say why, for either escapement (#2578). A side is
+outside it where it read there, or where it has no unlock of its own and
+the averaged sound of its stretch (47 s) puts the swing under the range. Where at
+least as many sides had no unlock the sound could give, too faint to tell
+from noise, it carries `unlock_too_faint` instead (`windows`,
+`two_sided`, `windows_in_span`, #2822). A take kept as its analysis alone
+before #2822 doesn't say why its sides have no unlock, so it carries
+`amplitude_out_of_range` for any side read outside, and never
+`unlock_too_faint`. Where
 most of one side's windows have a drop that can't be told apart from a
 louder sound before it (the envelope stays above half the drop's height
 between them, the same test beat timing uses, and the sound past the dip
 stands higher than the drop), those sides give no amplitude
 and the reading carries `drop_not_apart` (`sides`, `windows`, #2641). The app
 reads a take, and listens live, for the escapement this key or the
-calibre gives, and saves the key back with a take that had it.
+calibre gives, and saves the key back with a take that had it. A take of a
+co-axial calibre of the user's own is saved with the key, by the app and by
+`record`, and filed under a watch of one gets it: the calibre can be renamed
+or deleted after (#4263). One saved without it gets it when the app renames
+or deletes that calibre, if it is in the Watches folder. Another calibre
+picked over an opened take takes the key's place.
 
 Paths are relative to the session file. Any recording-level `settle_s` or
 `measure_s` overrides the session's. `shape = false` or `cycles = false`
@@ -329,22 +353,32 @@ note. A take saved by a development build of 1.3 may keep the finished
 words as `stand_note` on its entry here instead; they are read too, but
 versions before 1.3 refuse that take.
 
+The take's `session.json` also keeps `settle_s`, the Settle it was taken
+with, or the one set since on the opened take, in seconds (#3889). This
+file lists only where each position is read from, which the next move can
+cut short. The app shows it as the opened
+take's Settle where every settling in the take was cut short; no reading
+rests on it. Versions before 1.3 pass over it.
+
 A Complication Test's take lists its three stretches as recordings in one
 position, each with `complication = "off"` or `complication = "on"`, in
 the order Off, On, Off (#1620). The app reads them again when the take is
 opened, so its Complication pane shows the table and On less Off as at the
-end of the run. `session` reads them as it reads any recording. Builds
-from before it refuse a session file that has it.
+end of the run. `session` names them too, and [gives the same
+figures](#a-complication-tests-take). Builds from before it refuse a
+session file that has it.
 
 Where the app's Position Brush painted over the positions recorded, the
 session file also lists what was recorded, so the app can bring it back:
 top-level `[[recorded]]` entries, one per stretch, each with `position`
 and, as a recording's `start_s` and `end_s`, the stretch's start once
-settled and its end, in the sound's own seconds. Readings take the
+settled and its end, in the sound's own seconds. Where the session file
+lists more than one recording, each has the `file` of the recording it is
+of, as that recording's entries name it (#3961). Readings take the
 positions from the `[[recording]]` entries alone; `timegrapher session`
 reads `[[recorded]]` and ignores it. Builds from before `recorded`
 refuse a session file that has it, as they refuse any field they don't
-know.
+know; so do builds from before its `file`, where it has one.
 
 One continuous take that moved through several positions is listed once
 per position, each entry naming the same file or folder with `start_s`
@@ -360,7 +394,8 @@ Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
 also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
 take of two or more, any that holds under 10 s after its Settle, less masked
-time (#3006), under
+time (#3006), and any after an hour's file that is gone from the take's
+middle, or in it (#4254), under
 "Left out" in its summary and report and in `left_out` in its JSON).
 `regress` counts an entry left out for its given `settle_s` or for under
 10 s as a failed reading. The Watches list reads
@@ -491,7 +526,8 @@ correction stored for the input `session.json` names included), the masks,
 the readings, the two states and the cycles. A lift angle other than the
 one kept (`--lift`, `--calibre`, or one edited into `session.toml`)
 rescales the kept amplitudes to it, as the sound would read at that
-lift. Each position's beat shape is the one measured on the sound when
+lift. The beat rate is always the one its beats were read at, and the one
+named: another in `session.toml`, or `--bph`, changes nothing. Each position's beat shape is the one measured on the sound when
 the take was kept (the first unmasked minute after the session file's
 settling, as above, whatever `--settle` says now, and whatever masks
 were changed since). `input.settings.analysis_only` gives the fact
@@ -507,7 +543,9 @@ adds a **Sound** row saying none was kept and what measured it.
 | `profiles.bin.gz` | The Tick Tock profiles of each 2 seconds, gzipped binary, below |
 | `culled.csv.gz` | The window sides the amplitude gate (100° × lift / 70 to 380°) left out at the kept lift, gzipped CSV with the header line `window,even_unlock_ms,even_drop_ms,odd_unlock_ms,odd_drop_ms`: the window's row in `windows.csv.gz` from 0, and each culled side's unlock and drop, ms from the beat time (empty for a side not culled). Only windows with a culled side have a row. When the take is read at another lift, these sides are read again and gated at it (#1333). Optional: a take kept before it has none, and is read without it |
 | `not_apart.csv.gz` | The window sides and Tick Tock profiles whose drop could not be told apart from the sound before it (#2641), gzipped CSV with the header line `kind,index,side,unlock_ms,drop_ms`: `window` rows give the window's row in `windows.csv.gz` from 0, the side (0 Tick, 1 Tock) and its unlock and drop, ms from the beat time; `profile` rows give the stretch's profile from 0 and the side, with no edges. Such a side gives no amplitude at any lift; its edges still count for the unlock beat error. Optional: a take kept before it has none, and is read without it |
+| `no_unlock.csv.gz` | Why the sides of a window have no unlock, where the sound wasn't too faint for one (#2822), gzipped CSV with the header line `window,why`: the window's row in `windows.csv.gz` from 0, and `under_reach` (its stretch's averaged sound puts the swing under what the unlock search reaches), `misread` (one side read the wrong sound) or `not_kept` (this take was first kept without the reason). Only windows with a reason have a row. Optional: a take kept before it has none, and its windows with a side with no unlock are read as `not_kept` |
 | `sound.bin.gz` | The beats' sound the watch verdict reads where the timing can't say (under 10 s of sound since the start or a break, or a scatter in doubt), gzipped binary, below (#2069). Optional: a take kept before it has none, and one that can't be read is read as none, so its stretches under 10 s give no figures |
+| `sound_answers.txt.gz` | Whether the beats' sound was a watch's at each half second of the take, from 0 s, over the 15 to 20 s before it: gzipped text, one letter each and nothing else, `y` a watch's, `n` not, `?` not known (#3528). The watch verdict reads these first, and `sound.bin.gz` where none can be used. Optional: a take kept before it has none, and one that can't be read is read as none |
 
 `analysis.json` holds `format` (`"timegrapher.analysis/2"`; a later
 version is refused by name, and `/1`, written before #657, is read with
@@ -586,7 +624,7 @@ watch is heard, and only up to the start of the chunk read last, to a
 jump whose sides are still to be told apart, and to where every
 amplitude window and profile is in. A part is never rewritten.
 
-Part `n` (from `0001`) is four files, each in the layout of the file
+Part `n` (from `0001`) is six files, each in the layout of the file
 of the same name in `analysis/`, for its 10 minutes alone:
 `n-beats.csv.gz` (its first row's step and residual counted from 0, so
 the row reads as the beat's number and time), `n-windows.csv.gz` (the
@@ -594,7 +632,9 @@ windows starting in it, as found: the outlier check runs when the parts
 are read, over them all), `n-culled.csv.gz` (those windows' sides the
 amplitude gate left out, by their row in the part), `n-not_apart.csv.gz`
 (its windows' and profiles' sides whose drop was not apart, by their row in
-the part; listed as `not_apart`, absent from parts written before #2641) and
+the part; listed as `not_apart`, absent from parts written before #2641),
+`n-no_unlock.csv.gz` (why its windows' sides have no unlock, by their row
+in the part; listed as `no_unlock`, absent from parts written before #2822) and
 `n-profiles.bin.gz` (the stretches ending in it). Each file is written beside its name, put on
 the disk and moved into place, and the folder put on the disk, before
 `partial.json` lists it.
@@ -656,7 +696,7 @@ Each reading is:
   lines and a known correction are more than 5 ppm apart, the caveat
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is
-  fitted on its own, a stretch whose beats span under 10 s is left out,
+  fitted on its own, a stretch under 10 s long is left out,
   and the rest are combined weighted by their beats. A reading that
   hears 35 min or more gives the time the watch gained over the time
   heard instead, from the beats at each stretch's two ends, as `long`
@@ -665,8 +705,9 @@ Each reading is:
   (median of the 2 s windows); this is the value the report shows first.
   The beat error from the drop (the same fit as the rate) is
   shown beside it, and used when no unlock is found. Both are shown as a
-  size. Which beat is longer is not shown: Tick is the first beat the
-  analysis locks on, so the sign can change from one run to the next.
+  size. Which beat is longer is not shown: Tick is the side that comes
+  late over the first few seconds, or the first beat heard where the beat
+  error is nearer zero than 0.1 ms, so a take starts positive.
   `summary.json` keeps the signed values;
 - amplitude, the median of the 2 s windows, with Tick and Tock beside it
   (the two kinds of beat, one per pallet stone, since the sound can't
@@ -674,9 +715,10 @@ Each reading is:
   and Tock `amplitude_odd_deg`);
 - jitter, and the median and the 5th to 95th percentile of rate in 10 s
   windows: how steady the rate is. A 10 s window is used only when each
-  2 s of it holds a good beat (one the fit times from) and it reaches
-  into no cut (#1432); it needs no beat at
-  or after its end, so a stretch of exactly 10 s has one. The headline rate covers
+  2 s of it holds a good beat (one the fit times from), no two good beats
+  in it are more than 1 s apart with none between (#3936; it still counts
+  as a window the stretch could hold), and it reaches
+  into no cut (#1432); it needs no beat at or after its end, so a stretch of exactly 10 s has one. The headline rate covers
   the whole reading (each stretch between cuts, as above), the average the
   hands keep; where the rate wanders with dips (the Yacht-Master crown
   left), the 10 s median sits a few s/d above it, as tg's median reading
@@ -705,8 +747,8 @@ whole.
 Repeat readings in the same position and state of wind are averaged.
 
 A recording whose beats are no steadier than noise, as on an empty stand
-(the median timing scatter is 2% of the beat period or more, the same
-rule as `analyze`), shows no rate, amplitude, beat error, cycles or
+(the median timing scatter is 2% of the beat period or more, or 0.35% at
+a beat rate Auto only guessed, the same rule as `analyze`), shows no rate, amplitude, beat error, cycles or
 shape: those numbers would describe noise. Its measurement has
 `watch_heard` false, and its row and its finding read "No regular beat
 found (timing scatter 8.6 ms, 6.9% of a beat)" for a 28,800 bph watch.
@@ -793,6 +835,28 @@ can't be read is said, and the take is read all the same. A position
 painted on the take in the app since is read as marked by hand, with no
 note. `watches show` gives such a take no figures (`reading` null).
 
+### A Complication Test's take
+
+`session` names each stretch's reading, "Dial Up (DU), Off" or "Dial Up
+(DU), On", and says before them what the complication changes, in the words
+of the app's plots (core `complication::change`): "Complication Test, On
+less Off: amplitude 21 ± 1° lower with the complication on; rate …". It
+gives no average, no characteristic values and no Positions Test report: a
+mean over Off and On is a rate the watch never ran at (#3945).
+
+On less Off needs all three stretches, one after another in one position
+of one recording. For a test stopped early, or with a stretch left out, the
+sentence says so in its place, and there is still no average. An entry added
+by hand beside the test's is read and named by its position alone.
+
+Its beat error is from the unlock in all three stretches, or where one
+lacks it from the drop in all three, and says so: "beat error from the
+drop …" (#4392). Each reading's own line still gives its own, from the
+unlock where it was heard.
+
+In the JSON each of the test's readings has `complication`, `"off"` or
+`"on"`, and `report.complication` gives the figures.
+
 ### A test of other positions
 
 Recordings you list yourself are averaged over the six positions. The
@@ -838,7 +902,7 @@ the watchmaker skill, each with its source.
 
 | Code | Title, e.g. | Listed when |
 | --- | --- | --- |
-| `no_regular_beat` | No regular beat found (timing scatter 8.6 ms, 6.9% of a beat) | the median timing scatter is 2% of the beat period or more |
+| `no_regular_beat` | No regular beat found (timing scatter 8.6 ms, 6.9% of a beat) | the median timing scatter is 2% of the beat period or more, or 0.35% at a beat rate Auto only guessed |
 | `unlock_unreliable` | Unlock found in 45% of windows | fewer than 60% of the 2 s amplitude windows find the unlock on both sides; amplitude and the beat error from the unlock rest on those windows |
 | `clipping` | Clipped on 3.2% of beats | over 1% of the measured beats have a clipped sample in their template window, as `analyze` counts them |
 | `measurement_short` | 25 s measured | under 40 s measured after settling (D40e's "≥40 s measurement time", about p. 34) |
@@ -873,7 +937,7 @@ state it; longer ones are in s/d. Each cycle in `summary.json` carries its
 ## For programs and agents
 
 `summary.json` (and `--json`, which prints the same) carries every value
-in the report, with `"schema": "timegrapher.session/5"`; the name changes
+in the report, with `"schema": "timegrapher.session/6"`; the name changes
 when a field changes meaning. `bph`, at the top and on each reading, is
 the beat rate set, or on Auto the rate heard; it is null where no watch
 is heard (as on hiss or voices), or where under 10 s the verdict still
@@ -884,7 +948,8 @@ and its `evidence` as text. `watch_heard` in a measurement is false when
 no regular beat was found, and its readings are then null and its
 `beats` and `clean_fraction` are 0, as no beats of a watch were found
 (version 5, #2738; so are the `beats` and `clean_fraction` columns of
-`readings.csv`);
+`readings.csv`). A [Complication Test's take](#a-complication-tests-take)
+has no averages: `report.states` is empty (version 6, #3945);
 `unlock_coverage` is the share of amplitude windows that found the unlock,
 `clipped_fraction` the share of clipped beats and `jitter_us` the median
 timing scatter. `calibrated` says whether the rate is corrected for the

@@ -9,9 +9,44 @@ use timegrapher_core::session::Manifest;
 use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take;
 
+/// What a take is read on: its session file as it was, the lift on show
+/// with whether it is known, its hours since full wind, and the watch on
+/// show, by name and folder: only a take of that watch is read at that
+/// lift. Any of them otherwise, it is read again (#4028, #2915).
+pub(super) type Basis = (
+    poise_pane::Stamp,
+    (f64, bool),
+    Option<f64>,
+    (String, Option<PathBuf>),
+);
+
+/// The take Compare With is set against.
+#[derive(Clone)]
+pub(super) struct Of {
+    dir: PathBuf,
+    /// What it is read on.
+    basis: Basis,
+    /// Set against the full-wind test's results kept with it, not the take
+    /// read as a test: where from.
+    results: Option<Results>,
+}
+
+/// Where a full-wind test's results came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Results {
+    /// Picked from the watch's own in Compare With.
+    Listed,
+    /// Loaded from a file.
+    File,
+    /// A plan's 24 Hours After step, which runs against them.
+    Plan,
+}
+
 /// A take being read to compare with, and its folder's name.
 pub(super) struct Reading {
     pub(super) name: String,
+    /// The take, and what it is read on: none for a test's own read.
+    of: Option<Of>,
     rx: Receiver<Result<guided::FullWind, String>>,
 }
 
@@ -30,6 +65,7 @@ impl Reading {
             tx,
             Self {
                 name: name.into(),
+                of: None,
                 rx,
             },
         )
@@ -145,6 +181,8 @@ pub(super) fn table_of_take(
         |_, _| {},
     )?;
     let (changes, settles) = o.positions(m);
+    let recordings =
+        timegrapher_core::take_context::recordings(base, &m.recordings, &o.files, &o.entries);
     let stretches: Vec<(f64, Position)> = changes
         .iter()
         .filter_map(|&(a, p)| Some((a, Position::of_core(p)?)))
@@ -208,10 +246,8 @@ pub(super) fn table_of_take(
     let clock = reading_clock(o.clock.as_ref(), true, None, log.duration_s);
     let breaks = steady::reading_breaks(o.breaks, &log);
     Ok(take_reads::read_table(
-        &log,
-        clock.as_ref(),
-        &breaks,
-        &masked,
+        (&log, clock.as_ref(), &breaks, &masked),
+        &recordings,
         &spans,
         live.config().analysis.bph,
     ))
@@ -235,9 +271,16 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
                 beat_error_source: m.beat_error_source,
                 ses: timegrapher_core::session::FigureSes::of(m),
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             })
         })
         .collect()
+}
+
+/// The name of the take folder `dir`.
+fn folder_name(dir: &Path) -> String {
+    dir.file_name()
+        .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into())
 }
 
 /// The words while the take `name` is read to compare with.
@@ -261,6 +304,7 @@ impl TimegrapherApp {
         }
         self.bench.test.guided_earlier = earlier;
         self.bench.test.guided_earlier_file = file;
+        self.bench.test.compare_read = None;
     }
 
     /// Compare With's work on every frame, whichever panes show: a take
@@ -269,6 +313,7 @@ impl TimegrapherApp {
     /// than the one picked now is searched for again.
     pub(super) fn compare_with_each_frame(&mut self, ctx: &egui::Context) {
         self.poll_compare_take();
+        self.compare_take_again();
         if self.bench.test.compare_take.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -278,21 +323,88 @@ impl TimegrapherApp {
         }
     }
 
+    /// What the take in `dir` is read on now.
+    pub(super) fn read_basis(&self, dir: &Path) -> Basis {
+        let wind_h = self.open_watch().and_then(|e| {
+            let t = e.takes.iter().find(|t| e.take_dir(t) == dir);
+            t.and_then(|t| t.wind_h)
+        });
+        let file = dir.join(take::MANIFEST);
+        let lift = (self.bench.take.lift_deg, self.lift_known());
+        let watch = self.bench.take.watch.clone();
+        let watch = (watch, self.open_watch().map(|e| e.dir.clone()));
+        (poise_pane::stamp(&file), lift, wind_h, watch)
+    }
+
+    /// Read the take set against again once it would be read on anything
+    /// else: another lift or watch on show, or a mask saved in it (#2915). Not one
+    /// moved or deleted since, nor while a test runs against it.
+    fn compare_take_again(&mut self) {
+        let changed = self.bench.test.compare_read.as_ref().filter(|of| {
+            let now = self.read_basis(&of.dir);
+            now.0.is_some() && now != of.basis
+        });
+        if let Some(of) = changed.cloned().filter(|_| !self.guided_running()) {
+            self.bench.test.compare_read = None;
+            match of.results {
+                Some(from) => self.compare_with_results(of.dir, from),
+                None => self.read_compare_take(of.dir),
+            }
+        }
+    }
+
+    /// Set against the full-wind test whose results are kept with the take
+    /// in `dir`, as that take is read now: read again in the background
+    /// where it is read otherwise than they were ([`results_again`],
+    /// #4224).
+    pub(super) fn compare_with_results(&mut self, dir: PathBuf, from: Results) {
+        let of = Of {
+            basis: self.read_basis(&dir),
+            dir,
+            results: Some(from),
+        };
+        if from != Results::Plan {
+            self.set_compare_with(None, false);
+        }
+        let name = folder_name(&of.dir);
+        if !results_again::outdated(&of.dir) {
+            return self.compare_take_read(results_again::kept(&of.dir), &name, Some(of));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = of.dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(results_again::read_own(&dir, None));
+        });
+        self.read_to_compare(Reading {
+            name,
+            of: Some(of),
+            rx,
+        });
+    }
+
+    /// Wait for `reading`: with no watch, there is no Compare With to say
+    /// so.
+    fn read_to_compare(&mut self, reading: Reading) {
+        if self.open_watch().is_none() {
+            self.info_msg(reading_words(&reading.name));
+        }
+        self.bench.test.compare_take = Some(reading);
+    }
+
     /// Read the take in `dir` to compare with, in the background, with
     /// its own beat rate, never the Bench's, and the lift on show where it
     /// is of the same watch (core `library::beside_settings`, #2879).
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
-        let file = dir.join(take::MANIFEST);
-        let m: Manifest = match std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
-        {
+        let of = Some(Of {
+            basis: self.read_basis(&dir),
+            dir: dir.clone(),
+            results: None,
+        });
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
-            Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
+            Err(e) => return self.error(format!("Couldn't load {e}")),
         };
-        let name = dir
-            .file_name()
-            .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into());
+        let name = folder_name(&dir);
         // What fails here is the user's calibres file, which `e` names, not
         // the session file (Vernon 185).
         let watch_dir = self.open_watch().map(|e| e.dir.as_path());
@@ -311,11 +423,7 @@ impl TimegrapherApp {
         // Nothing is set against while it is read: Start waits for it,
         // never taking the choice it replaces (#2411).
         self.set_compare_with(None, false);
-        // With a watch, Compare With says so.
-        if self.open_watch().is_none() {
-            self.info_msg(reading_words(&name));
-        }
-        self.bench.test.compare_take = Some(Reading { name, rx });
+        self.read_to_compare(Reading { name, of, rx });
     }
 
     /// The take being read to compare with, once read: set against, or
@@ -329,14 +437,45 @@ impl TimegrapherApp {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("its reading stopped".into()),
         };
-        let name = r.name.clone();
+        let (name, of) = (r.name.clone(), r.of.clone());
         self.bench.test.compare_take = None;
-        match read {
-            Ok(full) => self.full_wind_loaded(full, &name),
-            Err(e) => self.error(format!(
-                "Couldn't read the take {name} to compare with: {e}"
-            )),
+        self.compare_take_read(read, &name, of);
+    }
+
+    /// The take `name` as `read` to compare with: set against, or said why
+    /// not. A plan's step already runs against its old results, and goes on
+    /// against these.
+    fn compare_take_read(
+        &mut self,
+        read: Result<guided::FullWind, String>,
+        name: &str,
+        of: Option<Of>,
+    ) {
+        let full = match read {
+            Ok(full) => full,
+            Err(e) => {
+                return self.error(format!(
+                    "Couldn't read the take {name} to compare with: {e}"
+                ))
+            }
+        };
+        match of.as_ref().and_then(|of| of.results) {
+            Some(Results::Plan) => {
+                let half = self
+                    .bench
+                    .test
+                    .guided
+                    .as_mut()
+                    .and_then(|t| t.full.as_mut());
+                if let Some((against, _)) = half.filter(|(f, _)| f.same_test(&full)) {
+                    *against = full;
+                }
+                return;
+            }
+            Some(Results::Listed) => self.set_compare_with(Some(full), false),
+            Some(Results::File) | None => self.full_wind_loaded(full, name),
         }
+        self.bench.test.compare_read = of;
     }
 
     /// The full-wind test loaded from `name`, set against. With no watch
@@ -400,6 +539,7 @@ mod stand_tests {
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         };
         let mut rows = [row("DU"), row("DD"), row("CU")];
         note_rows(&mut rows, &m, &note::in_entries(&m.recordings));

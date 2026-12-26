@@ -13,7 +13,7 @@
 
 use crate::breaks::{self, Break};
 use crate::clock::ClockFit;
-use crate::session::{Manifest, Position, RecordingEntry};
+use crate::session::{Manifest, Position, Recording, RecordingEntry};
 use crate::stream::BeatLog;
 use crate::take::{self, ClockFrom, EntrySettings, NoReading, Window};
 use std::ops::Range;
@@ -280,6 +280,31 @@ fn entry_windows(m: &Manifest, given_settle_s: Option<f64>, places: &[Place]) ->
         .collect()
 }
 
+/// The recordings the session `entries` of a take in `base` name
+/// ([`take::recording_of`]), each once, at its place among the take's sound
+/// `files` as `windows` lays them ([`entry_layout`], [`TakeContext`]).
+pub fn recordings(
+    base: &Path,
+    entries: &[RecordingEntry],
+    files: &[FilePart],
+    windows: &[EntryWindow],
+) -> Vec<Recording> {
+    let mut out: Vec<Recording> = Vec::new();
+    for (e, w) in entries.iter().zip(windows) {
+        let file = take::recording_of(base, e);
+        if out.iter().all(|r| r.file != file) {
+            // One kept as its analysis alone has no sound files: one recording.
+            let last = files[w.parts.clone()].last();
+            out.push(Recording {
+                file,
+                start_s: w.offset_s,
+                end_s: last.map_or(f64::INFINITY, |f| f.offset_s + f.duration_s),
+            });
+        }
+    }
+    out
+}
+
 /// The stretches `entries` mask by hand, in take seconds: each entry's
 /// masks moved by its recording's offset (`offsets`, one per entry, in
 /// order), not yet merged. What [`TakeContext::open`] puts on the take and
@@ -293,6 +318,19 @@ pub fn masks_in_take(
         .zip(offsets)
         .flat_map(|(e, at)| e.masked.iter().map(move |[a, b]| [a + at, b + at]))
         .collect()
+}
+
+/// The stretches the take of session file `m` in the folder `base` masks by
+/// hand, as [`TakeContext::masked`] has them, without reading its beats.
+/// Where its sound can't be laid out, each entry's as from the take's start.
+pub fn masks_of(base: &Path, m: &Manifest) -> Vec<(f64, f64)> {
+    if m.recordings.iter().all(|e| e.masked.is_empty()) {
+        return Vec::new();
+    }
+    let placed = entry_layout(base, m, None).map_or_else(|_| Vec::new(), |(_, windows)| windows);
+    let offsets = placed.iter().map(|w| w.offset_s);
+    let masked = masks_in_take(&m.recordings, offsets.chain(std::iter::repeat(0.0)));
+    crate::session::masked_spans(&masked)
 }
 
 impl TakeContext {
@@ -391,18 +429,25 @@ impl TakeContext {
     /// the take's end.
     /// None, and the take read whole, when an entry names no position,
     /// when two entries' stretches overlap, or when the one stretch is the
-    /// whole take and holds no hole.
-    pub fn spans(&self, m: &Manifest) -> Option<Stretches> {
+    /// whole take and holds no hole. An error, the first entry's reason,
+    /// when not one entry has anything to read, as `session` gives it:
+    /// never the whole take, its settling with it (#4010).
+    pub fn spans(&self, m: &Manifest) -> Result<Option<Stretches>, NoReading> {
         if m.recordings.iter().any(|e| e.position.is_none()) {
-            return None;
+            return Ok(None);
         }
-        let out = stretches_of(self.windows_read(m))?;
+        let Some(out) = stretches_of(self.windows_read(m)) else {
+            return Ok(None);
+        };
         let total = self.length_s();
-        match out.read.as_slice() {
-            [] => None,
+        Ok(match out.read.as_slice() {
+            [] => {
+                let mut why = self.entries.iter().filter_map(|e| e.window.clone().err());
+                return Err(why.next().unwrap_or(NoReading::Nothing));
+            }
             [(a, b)] if *a <= 0.0 && *b >= total - EDGE_S && out.holes.is_empty() => None,
             _ => Some(out),
-        }
+        })
     }
 
     /// The settled stretches the take reads in position `p`, take seconds,
@@ -599,7 +644,7 @@ pub fn entry_layout(
 /// How far apart two times may be and still be one place on the take's
 /// timeline: a file's end and the next one's start, each summed from
 /// lengths in seconds, can differ in their last bits.
-const EDGE_S: f64 = 1e-9;
+pub(crate) const EDGE_S: f64 = 1e-9;
 
 /// An entry's recording on the take's timeline: the sound files it is,
 /// where it starts in the take and its length, seconds.

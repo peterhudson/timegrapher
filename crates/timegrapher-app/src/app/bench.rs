@@ -60,6 +60,11 @@ pub(super) struct Bench {
     /// called off. A take tab with no take goes whenever it is let go
     /// ([`TimegrapherApp::take_tab_settled`]).
     pub(super) back_to: Option<(usize, View)>,
+    /// Why what listened here stopped by itself, and whether that is an
+    /// error: on its own tab's status bar until something is said or done
+    /// here, whatever other tabs say (#4372,
+    /// [`TimegrapherApp::message_here`]).
+    pub(super) stopped_why: Option<(String, bool)>,
 }
 
 impl Bench {
@@ -84,10 +89,30 @@ impl Bench {
         .then(|| PathBuf::from(&self.keeping.opened_path))
     }
 
+    /// The recording opened on this bench whose read failed, so nothing of
+    /// it shows, until another beat rate reads it again (#4061).
+    pub(super) fn take_not_read(&self) -> Option<PathBuf> {
+        (self.recording.input == Input::File
+            && !self.keeping.opened_path.is_empty()
+            && self.session.state() == session::State::Idle)
+            .then(|| PathBuf::from(&self.keeping.opened_path))
+    }
+
     /// The take this bench's session saved into
     /// ([`TimegrapherApp::take_held`]).
     pub(super) fn take_held(&self) -> Option<PathBuf> {
         self.session.saved_to().map(Path::to_path_buf)
+    }
+
+    /// The take this bench shows, saves into or is writing now, where it is the take at
+    /// `path` ([`timegrapher_core::take_path::shares_marks`]), or the one
+    /// take in the folder there, as opening it finds it ([`take_folder`]).
+    pub(super) fn has_take(&self, path: &Path) -> Option<PathBuf> {
+        let path = &take_folder(path).unwrap_or_else(|_| path.to_path_buf());
+        let writing = self.keeping.saving.as_ref().map(|s| s.dest.clone());
+        let takes = [self.take_on_show(), self.take_held(), writing];
+        let mut takes = takes.into_iter().flatten();
+        takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
     }
 
     /// A bench listening to the first of `devices`, or reading `file`.
@@ -122,6 +147,7 @@ impl Bench {
             station: 0,
             take_only: false,
             back_to: None,
+            stopped_why: None,
         }
     }
 
@@ -228,8 +254,13 @@ impl TimegrapherApp {
     }
 
     /// A station removed from the list at `i`: every bench after it moves
-    /// down one.
+    /// down one, and so does a message's; one of the station gone names none.
     pub(super) fn station_removed(&mut self, i: usize) {
+        let of_station = |f: &mut tabs::TabOf| f.take.is_none() && f.station == i;
+        self.message_from.take_if(of_station);
+        if let Some(f) = self.message_from.as_mut().filter(|f| f.station > i) {
+            f.station -= 1;
+        }
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
             if b.station > i {
                 b.station -= 1;
@@ -272,7 +303,7 @@ impl TimegrapherApp {
         let (settle_s, each_s) = self.plan_timings();
         b.session.set_settle_s(settle_s);
         b.test.guided_measure_s = each_s;
-        b.test.ten_positions = self.bench.test.ten_positions;
+        b.test.ten_positions = self.own_ten();
         b.test.reserve_positions = self.bench.test.reserve_positions.clone();
         let average_s = self.bench.take.average_s;
         self.hidden.push(b);
@@ -313,14 +344,16 @@ impl TimegrapherApp {
 
     /// Why the bench on show can't listen now, if it can't: a take's own
     /// tab ([`Self::mic_refused`]), a watch another station listens to
-    /// ([`Self::watch_taken_why`], #3109), or Find listening on the
-    /// stations' microphones ([`Self::find_listens_why`]). Every way to listen asks this
-    /// first, through [`Self::refuse_mic`].
+    /// ([`Self::watch_taken_why`], #3109), Find listening on the
+    /// stations' microphones ([`Self::find_listens_why`]), or no
+    /// microphone picked beside other stations ([`Self::mic_unpicked`]).
+    /// Every way to listen asks this first, through [`Self::refuse_mic`].
     pub(super) fn listen_refused(&self) -> Option<String> {
         self.mic_refused()
             .map(str::to_string)
             .or_else(|| self.watch_taken_why())
             .or_else(|| self.find_listens_why())
+            .or_else(|| self.mic_unpicked())
     }
 
     /// Whether the bench on show refuses to listen
@@ -402,6 +435,7 @@ impl TimegrapherApp {
         self.follow_live_usb();
         self.poll_test_read();
         self.poll_results_again();
+        self.poll_compare_take();
         self.poll_stop_read();
         // Asks waiting on a save go ahead here, not while the sound is
         // taken in.
@@ -414,6 +448,7 @@ impl TimegrapherApp {
         self.follow_stand();
         self.follow_card_turn();
         self.follow_stand_watch();
+        self.follow_plan_mic();
         self.follow_not_known();
         self.plan_tick();
     }
@@ -444,24 +479,58 @@ impl TimegrapherApp {
         // A stand turning the watch stops where it is, torque off, before
         // the app goes (#3030).
         self.bench.test.stand = None;
+        // A run keeping its analysis alone has no sound to offer back at the
+        // next start, so it is kept as a take unless let go (#4091).
+        if !answered {
+            self.kept_run_ends();
+        }
+        let knew = self.saved_copy_gone();
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
+        // A Power Reserve Test under way ends here too, its run in what is
+        // saved or kept below (#4124).
+        let run = (self.bench.test.reserve.as_mut()).filter(|t| t.running());
+        let runs = run.map(|t| t.stop()).is_some();
         self.stop();
+        if runs {
+            self.finish_reserve();
+            if let Some(t) = self.bench.test.reserve.as_mut() {
+                (t.owed, t.new_run) = (true, true);
+            }
+        }
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
+        // So does a take kept as its analysis alone.
         self.wait_for_save();
+        self.wait_for_kept();
         // Asks waiting on it are let go, but a Stop's save is made below.
         let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if (streamed || asked) && self.kept_take() {
+        if (streamed || asked) && self.kept_take() && !self.nothing_heard() {
             self.save_again();
             self.wait_for_save();
+        } else if !answered || (runs && !self.needs_save_confirmation()) {
+            self.save_last_seconds();
+        }
+        // A take saved while its test ran, at the question, lacks its run.
+        if self.unsaved_s() == 0.0 {
+            self.reserve_write_owed();
+        }
+        if !answered {
+            self.wait_for_run();
         }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
+        self.write_stop_again();
+        self.look_at_saved_copy();
+        // An answer given while the take was there says nothing of the only
+        // copy left (#3897).
+        let answered = answered && (knew || !self.saved_copy_gone());
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
         if self.exit_keeps(answered) {
+            self.keep_run_results();
+            self.keep_test_so_far(true);
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();
@@ -471,10 +540,16 @@ impl TimegrapherApp {
 
     /// Whether [`Self::bench_exit`] keeps the bench on show's sound not
     /// saved for the next start to offer back, rather than throwing it
-    /// away: more than 5 s of it, not a Quick Listen's, and not answered.
+    /// away: more than 5 s of it, or any its take's last save couldn't add
+    /// (#3897), not a Quick Listen's, and not answered; or the rest of a
+    /// take whose hours are gone, which no answer could save (#4033).
     /// The question before a tab closes says the same ([`Self::close_bench_text`]).
     pub(super) fn exit_keeps(&self, answered: bool) -> bool {
-        !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved()
+        let more = match self.bench.session.saved_to() {
+            Some(_) => self.unsaved_s() > 0.0,
+            None => self.more_than_seconds_unsaved(),
+        };
+        self.rest_left().is_some() || !answered && more && !self.quick_unsaved()
     }
 
     /// Each bench's figures for a soak note, in tab order, taking the

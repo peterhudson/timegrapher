@@ -155,7 +155,9 @@ is room, so you can set up any station whichever tab is on show.
 
 ## Which Input to Choose
 
-- **macOS and Windows:** pick the microphone by its name.
+- **macOS and Windows:** pick the microphone by its name. Two alike on a
+  Mac have a number after the name, such as **(14200000)**: it tells them
+  apart. To see which is which, tap one and watch its level.
 - **Linux:**
   - **System default (via PipeWire)** (or **via PulseAudio**) uses
     whatever input the desktop's sound settings choose. It works alongside
@@ -348,7 +350,7 @@ busy computer delivers sound less evenly, so the offer can come later.
 - If the input can't be opened, stops, or sends no sound for 3 s, the
   app stops listening and says why.
 - A watch that is silent or too quiet is different: listening carries
-  on, and the cards say **No regular beat found**.
+  on, and the cards say **Waiting for Beats**.
 
 ## Checking from the Command Line
 

@@ -27,8 +27,8 @@ happened: after a turn, at a knock, as the mainspring runs down.
 | 1 | **Rate**, **Amplitude**, **Beat Error** (the hare, the swing and the seesaw) | Show or hide each chart. At least one stays on. The charts shown share the pane's height. | Fewer charts give each more height. |
 | 2 | **Fit** | On while the charts show the whole take. A pan or a zoom turns it off; turning it on shows the whole take again. | To get back to the whole take after zooming in. |
 | 3 | **Export…** | Saves the pane as a picture, PNG or SVG. The pane's name and the chart keys go at the top in place of the toolbar. | To share the charts, or put them in a report. |
-| 4 | The Amplitude key | **Average Amplitude**, solid, and the amplitude **From Tick** and **From Tock**, dashed. | To see whether the two sides read alike. |
-| 5 | The Beat Error key | Beat error **From the Unlock**, solid, and **From the Drop**, fainter and dashed. | To compare the two measurements of beat error (M5). |
+| 4 | The Amplitude key | **Average Amplitude**, solid, and the amplitude **From Tick** and **From Tock**, dashed; on a crowded chart, solid blue and orange. | To see whether the two sides read alike. |
+| 5 | The Beat Error key | Beat error **From the Unlock**, solid, and **From the Drop**, fainter and dashed; on a crowded chart, solid. | To compare the two measurements of beat error (M5). |
 
 **In the picture** is a Dandong 3235, fully wound and left dial up until
 it stopped, 59.8 hours later; the first 54 hours are shown, before the
@@ -51,8 +51,10 @@ hour by hour.
 
 **The lines.** Each reading keeps its colour across the app: rate
 magenta, amplitude violet, beat error amber. A second line of the same
-reading is told apart by its dashes. Beat error is charted as a size, as
-on its card.
+reading is told apart by its dashes. Where a chart shows more than eight
+readings to a pixel, as it does with hours of a live take, dashes would run
+together, so every line is solid and told apart by its colour. Beat error
+is charted as a size, as on its card.
 
 **The scale** fits the lines on its own and holds every value, so no point
 is drawn off the chart.
@@ -122,8 +124,8 @@ and a low amplitude, or a rate that jumps between two values.
 A pane too short for every plot names those it leaves out in a grey chip under the first plot's title, such as "Beat Error not shown: no room"; hover the chip for what to do.
 
 **In the picture** are the first 12 hours of the run in the Charts
-picture: 4317 rate readings, median −67.4 s/d, the middle 80% from
-−77.5 to −56.3 s/d. From the bottom to about the 90% line the points
+picture: 4317 rate readings, median −67.5 s/d, the middle 80% from
+−77.4 to −56.4 s/d. From the bottom to about the 90% line the points
 lie along the dashed line: one steady rate with random scatter. Above
 it they bend away to the right: a tail of fast readings that one steady
 state doesn't give. Readings Over Time (chapter 10) shows where much of

@@ -128,7 +128,7 @@ fn table_rates(app: &TimegrapherApp) -> Vec<f64> {
 /// How many beats Steadiness reads, and in how many windows.
 fn steady(app: &TimegrapherApp) -> (usize, usize) {
     let runs = app.heard_runs();
-    let (log, ..) = app.steady_read(&runs, None).expect("beats");
+    let log = app.steady_read(&runs, None).expect("beats").log;
     (log.beats.len(), app.position_windows().len())
 }
 
@@ -273,6 +273,11 @@ fn listening_on_after_stop_lets_the_stopped_takes_clock_go() {
 /// `test` run on a card 100 ppm fast, two stretches measured, then
 /// Stop, and the Stop read in.
 fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
+    guided_stopped_at(base, test, None)
+}
+
+/// [`guided_stopped`] with the beat rate set to `bph` as it is heard.
+fn guided_stopped_at(base: &Path, test: guided::Test, bph: Option<u32>) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -281,7 +286,10 @@ fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
     let info = app.info("after stop", 48000, 16);
     app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, base);
-    app.bench.test.guided = Some(test.timed(5.0, 40.0));
+    app.change_bph(bph);
+    let mut test = test.timed(5.0, 40.0);
+    test.bph_set = bph;
+    app.bench.test.guided = Some(test);
     app.bench.session.set_settle_s(5.0);
     let ctx = egui::Context::default();
     for (k, samples) in watch(28_800, 200.0).samples.chunks(960).enumerate() {
@@ -324,6 +332,339 @@ fn guided_rates(app: &TimegrapherApp) -> Vec<f64> {
     readings
         .filter_map(|r| r.measurement.rate_s_per_day)
         .collect()
+}
+
+/// A finished test kept by Save Analysis Only is read again from what that
+/// kept, as `timegrapher session` reads the folder: its table and the
+/// results in the folder are the folder's own, not the listening's
+/// (#2070). Saved in full after, it is read again from the sound.
+#[test]
+fn a_test_kept_as_its_analysis_is_read_again_from_it() {
+    let base = base("kept");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    let landed = |app: &mut TimegrapherApp| {
+        assert!(app.bench.results.bg.test_read.is_some(), "reading");
+        let t = std::time::Instant::now();
+        while app.bench.results.bg.test_read.is_some() {
+            app.poll();
+            assert!(t.elapsed().as_secs() < 120, "still reading");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let test = app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.saved_read, guided::SavedRead::Read);
+        assert_eq!(test.saved_read_note(), None);
+        test.readings.clone().expect("finished")
+    };
+    let as_session =
+        |app: &TimegrapherApp, dir: &Path, table: &[timegrapher_core::session::Reading]| {
+            let (m, _) = read_manifest(dir).unwrap().unwrap();
+            let read = test_read::read_saved(dir, &m, &app.entry_settings(&m)).unwrap();
+            assert_eq!((table.len(), read.len()), (2, 2));
+            for (r, (_, _, m)) in table.iter().zip(read) {
+                let value = |m| serde_json::to_value(m).unwrap();
+                assert_eq!(value(&r.measurement), value(&m), "{}", r.label);
+            }
+            let file = std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap();
+            assert!(!file.contains("listened"), "{file}");
+        };
+    let keep = |app: &mut TimegrapherApp, parent: &Path| {
+        app.start_analysis_save(parent);
+        while app.bench.keeping.analysis_save.is_some() {
+            app.poll_analysis_save();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let table = landed(app);
+        let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+        as_session(app, &kept, &table);
+    };
+    keep(&mut app, &base);
+    // As where the kept analysis couldn't be read: the sound still is.
+    let test = app.bench.test.guided.as_mut().unwrap();
+    test.saved_read = guided::SavedRead::Failed("gone".into());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    let table = landed(&mut app);
+    let full = app.bench.session.saved_to().expect("saved").to_path_buf();
+    as_session(&app, &full, &table);
+    // Masked since and kept again: the take saved keeps its own results.
+    let results = full.join(guided::RESULTS_FILE);
+    let was = std::fs::read_to_string(&results).unwrap();
+    app.set_masked(vec![(20.0, 24.0)]);
+    keep(&mut app, &base.join("masked"));
+    assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Wait until the stopped take and the finished test's are both read.
+fn landed(app: &mut TimegrapherApp) {
+    let t = std::time::Instant::now();
+    loop {
+        app.poll();
+        app.poll_stop_read();
+        let test = app.bench.test.guided.as_ref().unwrap();
+        if app.stop_read_waits().is_none() && !test.reads_saved() {
+            return;
+        }
+        assert!(t.elapsed().as_secs() < 120, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A test run at a wrong beat rate, put right as the app asks, before its
+/// take is saved or after: its empty rows are filled from the saved take,
+/// and a save writes them (#4188).
+#[test]
+fn a_test_run_at_a_wrong_beat_rate_is_filled_once_it_is_put_right() {
+    for (what, first) in [("wrong-saved", true), ("wrong-unsaved", false)] {
+        let base = base(what);
+        let mut app = guided_stopped_at(&base, guided::Test::new(), Some(21_600));
+        let save = |app: &mut TimegrapherApp| {
+            app.save_into(&base.join("full"));
+            app.wait_for_save();
+            landed(app);
+        };
+        if first {
+            save(&mut app);
+            assert_eq!(guided_rates(&app), [0.0; 0], "{what}: a wrong rate");
+        }
+        app.change_bph(Some(28_800));
+        landed(&mut app);
+        if !first {
+            save(&mut app);
+        }
+        assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        app.save_again();
+        app.wait_for_save();
+        landed(&mut app);
+        let dir = app.bench.session.saved_to().expect("saved");
+        let file = std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap();
+        assert_eq!(file.matches("rate_s_per_day").count(), 2, "{file}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A wrong beat rate set after a guided test is saved, then put right: its rows
+/// are read again at it, and Auto after a wrong rate reads them at the
+/// rate heard (#4188).
+#[test]
+fn a_beat_rate_put_right_after_a_test_fills_its_rows() {
+    for (what, test) in [
+        ("rate-positions", guided::Test::new()),
+        ("rate-poise", guided::Test::poise()),
+    ] {
+        let base = base(what);
+        let mut app = guided_stopped(&base, test);
+        app.save_into(&base.join("full"));
+        app.wait_for_save();
+        landed(&mut app);
+        let right = guided_rates(&app);
+        assert_eq!(right.len(), 2, "{what}");
+        for put_right in [Some(28_800), None] {
+            app.change_bph(Some(21_600));
+            landed(&mut app);
+            assert_eq!(guided_rates(&app), [0.0; 0], "{what}: a wrong rate");
+            app.change_bph(put_right);
+            landed(&mut app);
+            assert_near(&right, &guided_rates(&app), what);
+            let test = app.bench.test.guided.as_ref().unwrap();
+            assert_eq!(test.bph_set, put_right, "{what}");
+            let rows = test.readings_so_far();
+            assert!(rows.iter().all(|r| r.bph == 28_800), "{what}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A lift changed after a test kept by Save Analysis Only reads its rows
+/// again from that analysis, as its folder would be read on the new lift,
+/// and writes nothing into it (#4166).
+#[test]
+fn a_lift_changed_after_a_test_kept_as_its_analysis_reads_that_again() {
+    let base = base("kept-lift");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.start_analysis_save(&base);
+    while app.bench.keeping.analysis_save.is_some() {
+        app.poll_analysis_save();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    landed(&mut app);
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    let results = || std::fs::read_to_string(kept.join(guided::RESULTS_FILE)).unwrap();
+    let was = results();
+    app.set_lift(60.0);
+    landed(&mut app);
+    let test = app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.saved_read, guided::SavedRead::Read);
+    let (m, _) = read_manifest(&kept).unwrap().unwrap();
+    let read = test_read::read_saved(&kept, &m, &app.entry_settings(&m)).unwrap();
+    let rows = test.readings.as_ref().unwrap();
+    assert_eq!((rows.len(), read.len()), (2, 2));
+    for (r, (_, _, m)) in rows.iter().zip(read) {
+        let value = |m| serde_json::to_value(m).unwrap();
+        assert_eq!(value(&r.measurement), value(&m), "{}", r.label);
+    }
+    assert_eq!(results(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A co-axial calibre picked once a test's take is saved: its rows are
+/// read for the calibre's escapement, as the take saved with it reads,
+/// and a save writes those (#4166).
+#[test]
+fn a_calibre_picked_after_a_test_reads_its_rows_for_its_escapement() {
+    let base = base("test-escapement");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    landed(&mut app);
+    let rows = |app: &TimegrapherApp| {
+        let test = app.bench.test.guided.as_ref().unwrap();
+        let rows = test.readings.as_ref().unwrap().iter();
+        rows.map(|r| serde_json::to_value(&r.measurement).unwrap())
+            .collect::<Vec<_>>()
+    };
+    // Set beforehand, and no lift in the table: the calibre picked changes
+    // the escapement alone.
+    app.change_bph(Some(28_800));
+    landed(&mut app);
+    let lever = rows(&app);
+    assert_eq!(guided_rates(&app).len(), 2);
+    app.pick_calibre("Omega 9900".into());
+    app.keep_escapement();
+    landed(&mut app);
+    let picked = rows(&app);
+    assert_ne!(picked, lever);
+    assert_eq!(guided_rates(&app).len(), 2);
+    app.save_again();
+    app.wait_for_save();
+    landed(&mut app);
+    assert_eq!(rows(&app), picked);
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let (m, _) = read_manifest(&dir).unwrap().unwrap();
+    let read = test_read::read_saved(&dir, &m, &app.entry_settings(&m)).unwrap();
+    let read: Vec<_> = (read.iter())
+        .map(|(_, _, m)| serde_json::to_value(m).unwrap())
+        .collect();
+    assert_eq!(picked, read);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A finished test's saved take gone, its lift then changed: its table says
+/// that its figures are the listening's, and the next save, of the sound
+/// or of its analysis alone, reads it again (#4196).
+#[test]
+fn a_lift_changed_with_the_tests_saved_take_gone_says_so() {
+    for what in ["take-gone", "take-gone-kept"] {
+        let base = base(what);
+        let mut app = guided_stopped(&base, guided::Test::new());
+        app.save_into(&base.join("full"));
+        app.wait_for_save();
+        landed(&mut app);
+        let note = |app: &TimegrapherApp| {
+            let test = app.bench.test.guided.as_ref().unwrap();
+            test.saved_read_note()
+        };
+        assert_eq!(note(&app), None);
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        std::fs::rename(&dir, base.join("elsewhere")).unwrap();
+        app.set_lift(60.0);
+        landed(&mut app);
+        let said = note(&app).expect("it says so");
+        assert!(
+            said.contains("heard while listening") && said.contains("isn't where it was saved"),
+            "{said}"
+        );
+        assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        // Another beat rate leaves those figures, so it says they are from
+        // before it.
+        app.change_bph(Some(21_600));
+        landed(&mut app);
+        let said = note(&app).expect("it says so");
+        assert!(said.contains("before the beat rate"), "{said}");
+        app.change_bph(Some(28_800));
+        app.set_lift(52.0);
+        landed(&mut app);
+        let said = note(&app).expect("it says so");
+        assert!(said.contains("heard while listening"), "{said}");
+        if what == "take-gone" {
+            app.save_into(&base.join("again"));
+            app.wait_for_save();
+        } else {
+            analysis_kept(&mut app, &base);
+        }
+        landed(&mut app);
+        assert_eq!(note(&app), None, "{what}: read again");
+        let test = app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.saved_read, guided::SavedRead::Read, "{what}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Wait for the analysis asked for to be written, but not for the test to
+/// be read again from it: where it is.
+fn analysis_kept(app: &mut TimegrapherApp, parent: &Path) -> PathBuf {
+    app.start_analysis_save(parent);
+    while app.bench.keeping.analysis_save.is_some() {
+        app.poll_analysis_save();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    kept
+}
+
+/// Wait for the finished test to be read again.
+fn test_read_again(app: &mut TimegrapherApp) {
+    let t = std::time::Instant::now();
+    while app.bench.results.bg.test_read.is_some() {
+        app.poll();
+        assert!(t.elapsed().as_secs() < 120, "still reading");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A kept analysis moved while its test is read again from it: the take
+/// saved in full keeps its own results (#2070).
+#[test]
+fn a_kept_analysis_moved_while_read_leaves_the_takes_results() {
+    let base = base("kept-moved");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    test_read_again(&mut app);
+    let full = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let results = full.join(guided::RESULTS_FILE);
+    let was = std::fs::read_to_string(&results).unwrap();
+    app.set_masked(Vec::from([(20.0, 24.0)]));
+    let kept = analysis_kept(&mut app, &base.join("masked"));
+    assert!(app.bench.results.bg.test_read.is_some(), "reading");
+    timegrapher_core::recorder::rename_settled(&kept, &base.join("moved")).unwrap();
+    test_read_again(&mut app);
+    assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test read from its sound stays so: its analysis kept after, and the
+/// take saved again, start no reading (#2070).
+#[test]
+fn a_test_read_from_its_sound_is_not_read_again_for_a_kept_analysis() {
+    let base = base("kept-after");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    // Still being read from the sound: the analysis kept doesn't take over.
+    analysis_kept(&mut app, &base.join("early"));
+    test_read_again(&mut app);
+    let results = |app: &TimegrapherApp| {
+        let full = app.bench.session.saved_to().expect("saved");
+        std::fs::read_to_string(full.join(guided::RESULTS_FILE)).unwrap()
+    };
+    assert!(!results(&app).contains("listened"), "{}", results(&app));
+    analysis_kept(&mut app, &base.join("late"));
+    assert!(app.bench.results.bg.test_read.is_none(), "kept after");
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    assert!(app.bench.results.bg.test_read.is_none(), "saved again");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A guided test stopped part way on a card 100 ppm fast: from Stop on its
@@ -431,6 +772,81 @@ fn after_stop_a_paused_takes_panes_follow_each_change() {
         assert_eq!(now.0, steady(&opened), "{what}");
         assert_near(&now.1, &dist_amplitudes(&opened), what);
         was = now;
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// What the panes show once `app`'s stopped take is read whole: the beats
+/// Steadiness reads, and the amplitudes of Distributions and the chart.
+fn panes_once_read(app: &mut TimegrapherApp) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+    let t = std::time::Instant::now();
+    app.poll_stop_read();
+    while app.stop_read_waits().is_some() {
+        assert!(t.elapsed().as_secs() < 120, "the Stop read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_stop_read();
+    }
+    assert!(app.stopped_take().is_some(), "read whole");
+    app.refresh_trend();
+    panes(app)
+}
+
+/// See [`panes_once_read`].
+fn panes(app: &TimegrapherApp) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+    let chart = app.bench.results.trend.iter();
+    let chart = chart.filter_map(|p| p.amplitude_deg).collect();
+    (steady(app), dist_amplitudes(app), chart)
+}
+
+/// A lift angle and a mask changed while the take just stopped is still
+/// being read: every pane follows them once it is read, as the saved copy
+/// opened does, with a pause in the take and without (#4000).
+#[test]
+fn a_change_made_while_the_stopped_take_is_read_reaches_every_pane() {
+    for pause in [None, Some(60.0)] {
+        let base = base("while-read");
+        let mut app = stopped(&base, &watch(28_800, 200.0), &[], 0.0, pause);
+        app.start_stop_read();
+        app.set_lift(46.0);
+        app.set_masked(vec![(20.0, 40.0)]);
+        assert!(app.stop_read_waits().is_some(), "still being read");
+        let now = panes_once_read(&mut app);
+        let opened = panes(&saved_and_opened(&mut app, &base));
+        assert_eq!(now.0, opened.0, "{pause:?}");
+        assert_near(&now.1, &opened.1, "Distributions");
+        assert_near(&now.2, &opened.2, "the chart");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A co-axial calibre picked after Stop, once the take is read and then
+/// while it still is, and a Swiss lever between: the take is read for the
+/// calibre's escapement, as its saved copy opens (#4005).
+#[test]
+fn a_calibre_picked_after_stop_reads_the_take_for_its_escapement() {
+    let base = base("escapement");
+    let mut app = stopped(&base, &watch(21_600, 60.0), &[], 0.0, None);
+    let picks = [
+        ("Omega 3861", false),
+        ("Miyota 8215", false),
+        ("Omega 3861", true),
+    ];
+    for (calibre, while_read) in picks {
+        if while_read {
+            app.start_stop_read();
+        }
+        app.pick_calibre(calibre.into());
+        app.keep_escapement();
+        let now = panes_once_read(&mut app);
+        let opened = saved_and_opened(&mut app, &base);
+        let error = |a: &TimegrapherApp| a.card_reading().expect("a reading").beat_error_ms;
+        let lever = calibre == "Miyota 8215";
+        assert_eq!(error(&app).is_some(), lever, "{calibre}");
+        assert_eq!(error(&opened).is_some(), lever, "{calibre}");
+        let opened = panes(&opened);
+        assert_eq!(now.0, opened.0, "{calibre}");
+        assert_near(&now.1, &opened.1, calibre);
+        assert_near(&now.2, &opened.2, calibre);
     }
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -605,6 +1021,7 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
             app.put_input_clock(Some(clockstore::DeviceClock {
                 device: "after stop".into(),
                 id: None,
+                port: None,
                 ppm: 40.0,
                 ppm_sd: None,
                 span_s: 600.0,
@@ -619,9 +1036,11 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
                 spread_ppm: 0.2,
             };
             let u = app.bench.recording.live_usb.as_mut().unwrap();
+            // Over all 80 s, so the app's own read of the first 60 s, in
+            // already or not, doesn't stand in its place.
             u.measured(LiveClock::Measured {
                 clock,
-                over_s: 60.0,
+                over_s: 80.0,
             });
             assert_eq!(shown(&mut app), Some(60.0), "the lines");
             assert!(from_log(&app), "with the log for its breaks");
@@ -660,5 +1079,65 @@ fn a_guided_test_not_read_whole_has_its_table_on_the_cards_clock() {
     for (heard, stopped) in heard.iter().zip(&stopped) {
         assert!((heard - 5.0).abs() < 0.1, "live's: {heard}");
         assert!((stopped - 13.65).abs() < 0.1, "the card's: {stopped}");
+    }
+}
+
+/// A Settle cut short by the next move, and one by Stop: the take keeps the
+/// Settle it was taken with, and stopped or opened the cards count to its
+/// full time, from a stand's arrival where it turned the watch (#3889).
+#[test]
+fn a_settle_cut_short_counts_to_its_full_time_opened_too() {
+    use Position::*;
+    for (what, turned, ends) in [
+        ("by hand", None, [50.0, 60.0]),
+        ("by a stand", Some((30.0, 34.0)), [54.0, 60.0]),
+    ] {
+        let base = base("cut");
+        let moves = [(30.0, DialDown), (40.0, CrownUp)];
+        let mut app = stopped(&base, &watch(28_800, 44.0), &moves, 0.0, None);
+        app.bench.take.masked.extend(turned);
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        assert_eq!(timegrapher_core::recorder::settle_kept(&dir), Some(20.0));
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert!(!toml.contains("settle_s = 20"), "v1.2.1 opens it: {toml}");
+        let mut opened = opened_take(&dir);
+        assert_eq!(opened.bench.session.settle_read(), 20.0, "{what}");
+        assert!(!opened.marks_unsaved(), "{what}: opened, not changed");
+        let says = |a: &mut TimegrapherApp, t: f64| {
+            a.bench.panes_view.strip_end = Some(t);
+            a.waiting(a.card_reading().as_ref()).map(|w| w.0)
+        };
+        for (t, end) in [(35.0, ends[0]), (39.0, ends[0]), (43.0, ends[1])] {
+            let settling = Some(format!("Settling, {} s", end - t));
+            // The stand's turn isn't this take's own while it is heard.
+            if turned.is_none() {
+                assert_eq!(says(&mut app, t), settling, "{what}, stopped, {t} s");
+            }
+            assert_eq!(says(&mut opened, t), settling, "{what}, opened, {t} s");
+        }
+        opened.bench.session.set_settle_s(45.0);
+        let table = opened.free_table(&egui::Context::default()).unwrap();
+        let marks = opened.free_marks(&table);
+        assert_eq!(marks.settle_s, 20.0, "the take's, not the pane's: {what}");
+        // Set anew and saved with the positions, it is kept too.
+        opened.bench.session.resettle(3.0);
+        opened.save_marks();
+        assert_eq!(timegrapher_core::recorder::settle_kept(&dir), Some(3.0));
+        let mut again = opened_take(&dir);
+        assert_eq!(again.bench.session.settle_read(), 3.0, "{what}, saved");
+        // A session.json cut off half way holds no positions back.
+        let about = dir.join(timegrapher_core::take::RECORD);
+        let half = "{\"lift_deg\": 52.0, ";
+        std::fs::write(&about, half).unwrap();
+        again.bench.session.resettle(4.0);
+        assert!(again.marks_unsaved());
+        again.save_marks();
+        assert!(!again.marks_unsaved(), "{what}: {:?}", again.message);
+        assert_eq!(std::fs::read_to_string(&about).unwrap(), half, "as it was");
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(toml.contains(&format!("start_s = {:.1}", ends[1] - 16.0)));
     }
 }

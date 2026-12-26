@@ -20,7 +20,7 @@ mod poise_compare;
 mod poise_dial;
 #[path = "poise_turn.rs"]
 mod poise_turn;
-pub(super) use poise_balance::TrialState;
+pub(super) use poise_balance::{stamp, Stamp, TrialState};
 use poise_balance::{BalanceAction, BalanceIn};
 pub(super) use poise_compare::CompareState;
 use poise_compare::Compared;
@@ -327,11 +327,10 @@ impl TimegrapherApp {
         theme::bar_gap(ui);
         // The rows the table shows: the test's, else a reopened take's.
         let kept = self.poise_kept(ui.ctx());
-        let nothing = match self.poise_test() {
-            Some(t) => t.readings_so_far().is_empty(),
-            None => kept.is_none(),
-        }
-        .then_some("Nothing measured yet");
+        let nothing = self.no_export(match self.poise_test() {
+            Some(t) => !t.readings_so_far().is_empty(),
+            None => kept.is_some(),
+        });
         if theme::tool_button(
             ui,
             Icon::SaveTable,
@@ -1412,8 +1411,9 @@ fn ring_hovered(
     }
 }
 
-/// The plot's key, inside its top right: the points, and the wave once
-/// it is fitted; where it is.
+/// The plot's key, inside its top, where the wave is lowest once it is
+/// fitted, so it covers none of it (#3908), else at its right: the points,
+/// and the wave; where it is.
 fn plot_key(
     painter: &egui::Painter,
     area: egui::Rect,
@@ -1430,7 +1430,12 @@ fn plot_key(
         .fold(0.0_f32, f32::max)
         + KEY_LINE
         + 6.0;
-    let top_left = egui::pos2(area.right() - w - 8.0, area.top() + 6.0);
+    let (first, last) = (area.left() + 8.0, area.right() - w - 8.0);
+    let left = pic.fit.map_or(last, |f| {
+        let slowest = area.left() + (f.slowest().0 / 360.0) as f32 * area.width();
+        (slowest - w / 2.0).min(last).max(first)
+    });
+    let top_left = egui::pos2(left, area.top() + 6.0);
     let back =
         egui::Rect::from_min_size(top_left, Vec2::new(w, row * rows.len() as f32)).expand(4.0);
     painter.rect_filled(back, 4.0, pal.card);
@@ -2427,6 +2432,21 @@ mod tests {
             .collect()
     }
 
+    /// Five stops on one side draw their wave and the table's Average row,
+    /// and no average on the Plot or the Dial, which is not the wave's
+    /// middle there; all eight name it on both (#2126).
+    #[test]
+    fn five_stops_on_one_side_draw_no_average_on_the_picture() {
+        let all = heavy_at_4h30(170.0);
+        for (kept, named) in [(&all[..5], 0), (&all[..], 2)] {
+            let texts = case_texts(&Case::new([true, true, false], Some(kept)));
+            let count = |is: &dyn Fn(&str) -> bool| texts.iter().filter(|(t, _)| is(t)).count();
+            assert_eq!(count(&|t| t == "Average"), 1, "{texts:?}");
+            assert_eq!(count(&|t| t.starts_with("Average ")), named, "{texts:?}");
+            assert!(count(&|t| t.starts_with("Fastest ")) > 0, "{texts:?}");
+        }
+    }
+
     /// With a second test compared, in Hour Down the pane draws core's
     /// answer on both in Info and the heavy spot's place in the Heavy spot row
     /// by the stop's Hour Down name, with no H anywhere (Vernon 203 on
@@ -2580,6 +2600,7 @@ mod tests {
                 bph_set: None,
                 bph_set_from: None,
                 run: None,
+                complication: None,
                 measurement: m.clone(),
                 cycles: Vec::new(),
                 shape: None,

@@ -127,6 +127,7 @@ fn this_takes_current_position_is_washed() {
         .collect();
     let stop = session::Position::UPRIGHT[1];
     let t = FreeTable {
+        estimate_note: None,
         rows,
         mean: [Some(-12.3), Some(281.0), Some(0.30)],
         largest: [Some(0.0); 3],
@@ -175,6 +176,7 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
         })
         .collect();
     let t = FreeTable {
+        estimate_note: None,
         rows,
         mean: [Some(-12.3), Some(281.0), Some(0.30)],
         largest: [Some(0.0); 3],
@@ -190,6 +192,7 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
     let stop = session::Position::HALF_HOURS[2];
     let marks = FreeMarks {
         settling: Some((stop, 7.5)),
+        uncounted: false,
         ended: Vec::new(),
         settle_s: 20.0,
         stand_notes: Vec::new(),

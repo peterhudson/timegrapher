@@ -737,7 +737,7 @@ fn an_opened_take_reads_at_the_nearest_standard_everywhere() {
     near(w.rate_s_per_day, ws.rate_s_per_day, "the whole take");
     // Its Positions Test table.
     let stretches = [(Position::CH, 0.0, 30.0), (Position::H6, 30.0, 60.0)];
-    let table = |l| positions_table(l, None, &[], &[], &stretches, 10.0);
+    let table = |l| positions_table((l, None, &[], &[]), &[], &stretches, 10.0);
     let (mut t, ts) = (table(&log), table(&set_log));
     t.judge_lock(None, &log);
     let mut read = 0;
@@ -970,7 +970,7 @@ fn a_positions_table_off_standard_has_no_rate() {
     use timegrapher_core::session::{positions_table, Position};
     let log = log_of(&watch(17_570, 0.0, 60.0), None);
     let stretches = [(Position::CH, 0.0, 30.0), (Position::H6, 30.0, 60.0)];
-    let mut t = positions_table(&log, None, &[], &[], &stretches, 10.0);
+    let mut t = positions_table((&log, None, &[], &[]), &[], &stretches, 10.0);
     let read = |t: &timegrapher_core::session::PositionsTable| {
         (t.rows.iter())
             .filter_map(|r| r.measurement.as_ref())

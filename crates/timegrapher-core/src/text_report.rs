@@ -168,7 +168,7 @@ pub fn positions_listed(
     if let Some(e) = earlier {
         out += &comparison(e, (figures, list), &name);
     }
-    out += &notes(readings, &ix, &name);
+    out += &notes_with(readings, &ix, pf.left_out, &name);
     out
 }
 
@@ -449,11 +449,24 @@ fn comparison(
     out
 }
 
-/// The notes under a table: the beat error's source, then each
+/// The notes under a table: the beat error's source, that a co-axial's
+/// amplitudes are estimates ([`estimate_note`]), then each
 /// condition found in a position's sound, a bullet each, the position
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
+    notes_with(readings, ix, None, name)
+}
+
+/// [`notes`], with `left_out` ([`PositionsFigures::left_out`]) among them.
+fn notes_with(
+    readings: &[Reading],
+    ix: &StateIndices,
+    left_out: Option<&str>,
+    name: &dyn Fn(Position) -> String,
+) -> String {
     let mut lines = ix.beat_error_lines(name);
+    lines.extend(estimate_note(readings).map(String::from));
+    lines.extend(left_out.map(String::from));
     lines.extend(crate::take::run_note(readings).map(String::from));
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
@@ -466,6 +479,12 @@ fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> Str
         out += &wrap(&l, "- ");
     }
     out
+}
+
+/// The note under a table of `readings` where any amplitude in it is a
+/// co-axial's ([`crate::measure::coaxial_estimate_note`]).
+pub fn estimate_note(readings: &[Reading]) -> Option<&'static str> {
+    crate::measure::coaxial_estimate_note(readings.iter().flat_map(|r| &r.measurement.caveats))
 }
 
 /// The conditions found in one position's measurement, as plain facts:
@@ -497,7 +516,12 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
     let disagrees = |c: &&Caveat| m.watch_heard && matches!(c, Caveat::SetRateDisagrees { .. });
     let said = m.caveats.iter().filter(disagrees);
     out.extend(said.filter_map(|c| Some(format!("{label}: {}", c.long(None)?))));
-    out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
+    // No beats of a watch are heard while the verdict waits (#3837).
+    let waits = |c: &Caveat| m.awaiting && matches!(c, Caveat::ShortSpan { .. });
+    out.extend(m.caveats.iter().filter_map(|c| match waits(c) {
+        true => Some(format!("{label}: {}", crate::measure::waiting_text())),
+        false => caveat_condition(label, c),
+    }));
     out
 }
 
@@ -505,7 +529,7 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
 /// it.
 fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
     match c {
-        Caveat::ShortSpan { span_s } => Some(format!("{label}: {span_s:.0} s of beats")),
+        Caveat::ShortSpan { .. } => Some(format!("{label}: {}", c.short(0.0, 0)?)),
         Caveat::BeatErrorAsSize => Some(format!(
             "{label}: beat error given as a size, its sign differs either side of a cut"
         )),

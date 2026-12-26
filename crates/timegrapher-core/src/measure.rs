@@ -28,7 +28,7 @@ pub mod fit_span;
 mod side_caveats;
 pub mod skipped_places;
 mod waiting;
-pub use waiting::beats_not_counted_text;
+pub use waiting::{beats_not_counted_text, waiting_text};
 
 use side_caveats::amplitude_range_words;
 
@@ -65,7 +65,7 @@ pub fn regularity_assessed(listened_s: f64, holds_window: bool) -> bool {
 pub fn not_assessed_text(listened_s: f64) -> String {
     format!(
         "Beat regularity not assessed: {} s of sound, {SHORT_SPAN_S} s needed",
-        crate::library::fixed_text(listened_s, 1)
+        waiting::seconds_text(listened_s, 1)
     )
 }
 
@@ -135,10 +135,14 @@ pub fn verdict_heard(
 ///   [`crate::beats::NO_WATCH_JITTER_FRACTION`] is no watch;
 /// - a scatter from [`crate::beats::NOISE_DOUBT_FRACTION`] up to it, where
 ///   noise can still fall (#675) and so can a weak watch about to stop, is
-///   a watch unless the sound shows none.
+///   a watch unless the sound shows none;
+/// - where the rate `bph` was only `guessed`
+///   ([`crate::stream::BeatLog::rate_guessed`]), a scatter not under
+///   [`crate::beats::GUESSED_RATE_JITTER_FRACTION`], or none at all, is no
+///   watch whatever the sound (Norm 262 on #3894).
 pub fn no_watch_reason(
     jitter_us: Option<f64>,
-    bph: u32,
+    (bph, guessed): (u32, bool),
     assessed: bool,
     beat_sound: Option<bool>,
 ) -> Option<NoWatchReason> {
@@ -146,9 +150,18 @@ pub fn no_watch_reason(
         Some(NoWatchReason::Scatter)
     } else if beat_sound_needed(jitter_us, bph, assessed) && beat_sound == Some(false) {
         Some(NoWatchReason::NoBeatSound)
+    } else if guessed && !heard_at_a_guess(jitter_us, bph) {
+        Some(NoWatchReason::RateGuessed)
     } else {
         None
     }
+}
+
+/// Whether a timing scatter is under
+/// [`crate::beats::GUESSED_RATE_JITTER_FRACTION`].
+pub(crate) fn heard_at_a_guess(jitter_us: Option<f64>, bph: u32) -> bool {
+    crate::beats::timing_scatter_fraction(jitter_us, bph)
+        .is_some_and(|f| f < crate::beats::GUESSED_RATE_JITTER_FRACTION)
 }
 
 /// [`beat_sound_found`] for a stretch whose beats run from `first_s` to
@@ -358,8 +371,8 @@ pub enum Wait {
     EndedInSettle,
     /// The beats at the moment shown were heard at `heard`, another beat
     /// rate than the `read_at` the take is read at: another watch's
-    /// ([`Caveat::OtherRateHeard`], #3450), or those of a stopped or opened
-    /// take set to a rate no watch is heard at
+    /// ([`Caveat::OtherRateHeard`], #3450), or those of a watch read at a
+    /// rate set that isn't its own
     /// ([`Caveat::SetRateDisagrees`], #3566).
     OtherRate { heard: u32, read_at: u32 },
     /// The moment the cards show is masked: nothing in a masked stretch
@@ -383,6 +396,9 @@ pub enum Wait {
     /// lift angle used ([`Caveat::AmplitudeOutOfRange`]): a fact, not a
     /// wait, so never [`Wait::MoreBeats`] (#2578).
     OutOfRange,
+    /// Amplitude, where the unlock was too faint to read
+    /// ([`Caveat::UnlockTooFaint`]): a fact too (Hugh 108 on #2822).
+    UnlockTooFaint,
 }
 
 /// The Beat Error card's own wait: a reading with a rate but neither beat
@@ -432,6 +448,12 @@ pub fn wait_short_title(title: &str) -> Option<String> {
     (title == format!("{under} Heard")).then_some(under)
 }
 
+/// [`Wait::Settling`]'s sentence while the stand still turns, or is held by
+/// the E-STOP: the settle isn't counted down yet, so no seconds (#3975).
+pub const SETTLE_NOT_COUNTED: &str = "The figures need the watch settled in its new position: the \
+                                      settle is counted once the stand is there, or after All \
+                                      Clear.";
+
 /// The whole seconds of a settle still to come, as every countdown says
 /// them: rounded up, so it reads 1 s until the settle is over, never 0 s
 /// (#2044), but a rounding error over a whole second is that second: a
@@ -461,6 +483,7 @@ impl Wait {
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
             Wait::OutOfRange => "Out of Range".into(),
+            Wait::UnlockTooFaint => "Unlock Too Faint".into(),
         }
     }
 
@@ -526,6 +549,9 @@ impl Wait {
             Wait::TickAndTockUnclear => "Beat error needs the Tick and the Tock told apart: \
                                          they weren't told apart in this stretch."
                 .into(),
+            Wait::UnlockTooFaint => "Amplitude needs the unlock sound heard on both sides in \
+                                     enough windows: it was too faint to tell from noise."
+                .into(),
             Wait::OutOfRange => format!(
                 "Amplitude needs both sides read inside {} in enough windows: too few \
                  were at the lift angle used.",
@@ -562,6 +588,11 @@ pub fn no_watch_text(
         NoWatchReason::SkipsPlaces => {
             "No regular beat found at this beat rate (the beats found come at only some of its \
              beats, as a watch beating at another rate does)"
+                .into()
+        }
+        NoWatchReason::RateGuessed => {
+            "No regular beat found (the beat rate was only guessed, and the beats found are \
+             too uneven to tell from noise)"
                 .into()
         }
     }
@@ -628,7 +659,16 @@ pub enum NoWatchReason {
     /// lifted off the stand, with no regular beat over the window (Norm 261
     /// on #3375). Live readings only.
     StopsEarly,
+    /// On Auto, where listening never locked on, the beats at the rate
+    /// guessed scatter too much to tell a watch from noise
+    /// ([`crate::beats::GUESSED_RATE_JITTER_FRACTION`], #3894).
+    RateGuessed,
 }
+
+/// What helps where no watch is heard at a beat rate only guessed: a very
+/// quiet watch reads so too (#4143).
+pub const GUESSED_RATE_HELP: &str =
+    "If a watch is running, set its beat rate, or bring the microphone closer.";
 
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
@@ -668,6 +708,14 @@ impl NoWatchReason {
                      watch's."
                         .into(),
                 )
+            }
+            NoWatchReason::RateGuessed => {
+                return Some(format!(
+                    "Listening never settled on a beat rate in this sound, so Auto guessed one, \
+                     and noise can pass for a watch at a guessed rate. A guessed rate counts \
+                     only where the timing scatter is under {:.2}% of a beat. {GUESSED_RATE_HELP}",
+                    crate::beats::GUESSED_RATE_JITTER_FRACTION * 100.0
+                ))
             }
         };
         Some(format!(
@@ -741,11 +789,11 @@ pub fn too_short(
 /// ([`skipped_places::skips_places`], #2656).
 pub fn no_watch_reason_of(
     jitter_us: Option<f64>,
-    bph: u32,
+    (bph, guessed): (u32, bool),
     (assessed, beat_sound): (bool, Option<bool>),
     (beats, from_s): (&[crate::beats::Beat], f64),
 ) -> Option<NoWatchReason> {
-    match no_watch_reason(jitter_us, bph, assessed, beat_sound) {
+    match no_watch_reason(jitter_us, (bph, guessed), assessed, beat_sound) {
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }
@@ -788,7 +836,7 @@ pub enum DropWhy {
     /// The unlock's beat errors disagree in sign more than their spread
     /// allows ([`crate::confidence::unlock_inconsistent`], #1439).
     UnlockInconsistent,
-    /// No window gives an unlock beat error, and most windows that found
+    /// Too few windows give an unlock beat error, and most that found
     /// both sides' unlocks were withheld because the two sides'
     /// unlock-to-drop times disagree ([`crate::amplitude::sides_agree`],
     /// Norm's rulings on #1788 and #2486): one side's edge is on the wrong
@@ -862,6 +910,18 @@ fn out_of_range_short(lift_deg: f64) -> String {
     )
 }
 
+/// The floor that withholds an amplitude of `both` windows read on both
+/// sides, in a span of `n`: "under the 10% an amplitude needs", or a live
+/// reading's few (`live::figures`), "under the 3 an amplitude needs".
+fn under_what_it_needs(both: usize, n: usize) -> String {
+    let floor = if crate::confidence::too_few_windows(both, n) {
+        format!("{:.0}%", crate::confidence::MIN_WINDOW_SHARE * 100.0)
+    } else {
+        crate::confidence::MIN_VALUES.to_string()
+    };
+    format!("under the {floor} an amplitude needs")
+}
+
 /// [`Caveat::AmplitudeOutOfRange`] as a sentence, at the lift angle
 /// `lift_deg` where known (#2578; Norm 60 on #2625 for a few windows read
 /// on both sides).
@@ -871,21 +931,24 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
         |l| format!("a lift angle of {}°", crate::figure_text::plain_text(l)),
     );
     // Hugh 67's two forms (#2625): none read both sides, or some did,
-    // under the window-share floor (`confidence::too_few_windows`).
+    // under the window-share floor (`confidence::too_few_windows`) or, live,
+    // under three.
     let both = match c.two_sided {
         0 => "no window read both sides inside it".to_string(),
-        k => format!(
-            "only {k} of {} windows read both sides inside it, under the {:.0}% an \
-             amplitude needs",
-            c.windows_in_span,
-            crate::confidence::MIN_WINDOW_SHARE * 100.0
-        ),
+        k => {
+            let needs = under_what_it_needs(k, c.windows_in_span);
+            format!(
+                "only {k} of {} windows read both sides inside it, {needs}",
+                c.windows_in_span
+            )
+        }
     };
     format!(
-        "No amplitude: at {at}, {sides} side{} in {windows} window{} read outside {}, and \
+        "No amplitude: at {at}, {sides} side{} in {windows} window{} {} outside {}, and \
          {both}. Every amplitude is worked out from the lift angle.",
         plural(c.sides),
         plural(c.windows),
+        if c.sides == 1 { "was" } else { "were" },
         amplitude_range_words(lift_deg),
         sides = c.sides,
         windows = c.windows,
@@ -895,15 +958,15 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
 /// What [`Caveat::AmplitudeOutOfRange`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutOfRange {
-    /// Window sides read outside the range.
+    /// Window sides outside the range
+    /// ([`crate::amplitude::AmplitudeWindow::out_of_range`]).
     pub sides: usize,
     /// Windows with such a side.
     pub windows: usize,
     /// Windows that read both sides inside it.
     pub two_sided: usize,
     /// The nominal windows of the reading's span, the share floor's own
-    /// denominator ([`crate::confidence::too_few_windows`]); the windows
-    /// read where a reading has no floor (live).
+    /// denominator ([`crate::confidence::too_few_windows`]).
     pub windows_in_span: usize,
 }
 
@@ -912,8 +975,7 @@ pub struct OutOfRange {
 /// range: the one rule. `given` is the reading's own figure, after its
 /// window-share floor ([`crate::session::floor_figures`]) of
 /// `windows_in_span` nominal windows, so a few windows read on both
-/// sides, under that floor, still say why (Norm 60 on #2625). An
-/// assessment with no floor (live) takes any window's mean.
+/// sides, under that floor, still say why (Norm 60 on #2625).
 pub fn out_of_range(
     amplitude_windows: &[&crate::amplitude::AmplitudeWindow],
     given: bool,
@@ -922,9 +984,9 @@ pub fn out_of_range(
     if given {
         return None;
     }
-    let culled = amplitude_windows.iter().map(|w| w.culled());
-    let sides = culled.clone().flatten().filter(Option::is_some).count();
-    let windows = culled.filter(|c| *c != [None, None]).count();
+    let out = amplitude_windows.iter().map(|w| w.out_of_range());
+    let sides = out.clone().flatten().filter(|&o| o).count();
+    let windows = out.filter(|o| o.contains(&true)).count();
     let two_sided = amplitude_windows
         .iter()
         .filter(|w| w.mean().is_some())
@@ -937,14 +999,89 @@ pub fn out_of_range(
     }))
 }
 
-/// `caveats` with their [`Caveat::AmplitudeOutOfRange`] as `c` says: a
-/// reader with a window-share floor states it again by its own figure
-/// after the assessment's ([`out_of_range`]), so one replaces the other.
-pub fn say_out_of_range(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
-    caveats.retain(|c| !matches!(c, Caveat::AmplitudeOutOfRange(_)));
+/// What [`Caveat::UnlockTooFaint`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlockTooFaint {
+    /// Windows with a side whose unlock the sound didn't give.
+    pub windows: usize,
+    /// Windows that read both sides.
+    pub two_sided: usize,
+    /// The reading's windows, as [`OutOfRange::windows_in_span`].
+    pub windows_in_span: usize,
+}
+
+/// Why a reading gives no amplitude, from its `amplitude_windows` as
+/// [`out_of_range`] takes them: the larger cause by sides, one rule for
+/// every reader (Norm 121 on #2822). [`Caveat::AmplitudeOutOfRange`] is a
+/// claim about the watch, so it stands only where more sides read out of
+/// range than the sound left with no unlock
+/// ([`crate::amplitude::AmplitudeWindow::unlock_too_faint`]); else, with
+/// any of those, [`Caveat::UnlockTooFaint`].
+pub fn no_amplitude_why(
+    amplitude_windows: &[&crate::amplitude::AmplitudeWindow],
+    given: bool,
+    windows_in_span: usize,
+) -> Option<Caveat> {
+    if given {
+        return None;
+    }
+    let out = out_of_range(amplitude_windows, given, windows_in_span);
+    let out_sides = match out {
+        Some(Caveat::AmplitudeOutOfRange(c)) => c.sides,
+        _ => 0,
+    };
+    let faint = amplitude_windows.iter().map(|w| w.unlock_too_faint());
+    let sides = faint.clone().flatten().filter(|&f| f).count();
+    if sides == 0 || out_sides > sides {
+        return out;
+    }
+    let both = |w: &&&crate::amplitude::AmplitudeWindow| w.mean().is_some();
+    Some(Caveat::UnlockTooFaint(UnlockTooFaint {
+        windows: faint.filter(|f| f.contains(&true)).count(),
+        two_sided: amplitude_windows.iter().filter(both).count(),
+        windows_in_span,
+    }))
+}
+
+/// `caveats` with why the reading gives no amplitude as `c` says
+/// ([`no_amplitude_why`]): a reader with a window-share floor states it
+/// again by its own figure after the assessment's, so one replaces the
+/// other. [`Caveat::UnlockTooFaint`] counts the sides withheld as faint
+/// too, so it takes the place of [`Caveat::FaintSidesWithheld`] (#2822),
+/// which stands beside a figure read from other windows, as a live one from
+/// its last minute (Vernon 416 on #4198).
+pub fn say_no_amplitude_why(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
+    let faint = matches!(c, Some(Caveat::UnlockTooFaint(_)));
+    caveats.retain(|c| match c {
+        Caveat::AmplitudeOutOfRange(_) | Caveat::UnlockTooFaint(_) => false,
+        Caveat::FaintSidesWithheld { .. } => !faint,
+        _ => true,
+    });
     if let Some(c) = c {
         add(caveats, c);
     }
+}
+
+/// [`Caveat::UnlockTooFaint`] in a few words.
+const UNLOCK_TOO_FAINT_SHORT: &str = "unlock too faint to read";
+
+/// [`Caveat::UnlockTooFaint`] as a sentence (Hugh 108's words on #2822).
+fn unlock_too_faint_text(c: UnlockTooFaint) -> String {
+    let n = c.windows_in_span;
+    let both = match c.two_sided {
+        0 => "no window read both sides".to_string(),
+        k => format!(
+            "only {k} of {n} window{} read both sides, {}",
+            plural(n),
+            under_what_it_needs(k, n)
+        ),
+    };
+    format!(
+        "No amplitude: in {} of {n} window{} the unlock sound was too faint to tell from \
+         noise, and {both}.",
+        c.windows,
+        plural(n),
+    )
 }
 
 /// The long words of [`Caveat::OtherRateHeard`]: where the beats at
@@ -1171,23 +1308,33 @@ pub enum Caveat {
     /// while their edges still count for the unlock beat error.
     DropNotApart { sides: usize, windows: usize },
     /// The reading gives no amplitude, and `sides` window sides, in
-    /// `windows` windows, had their edges found but read outside
+    /// `windows` windows, were outside
     /// [`crate::amplitude::min_amplitude_deg`] to
     /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
-    /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
+    /// ([`crate::amplitude::AmplitudeWindow::out_of_range`]): why the amplitude is missing, as
     /// on a co-axial read at a Swiss lever's lift (#2578). `two_sided` of
     /// the `windows_in_span` windows read both sides inside it: none, or too few for a
     /// figure.
     AmplitudeOutOfRange(OutOfRange),
+    /// The reading gives no amplitude, and in `windows` windows the sound
+    /// gave a side no unlock: too faint to tell from noise, or none found
+    /// at all. Said in place of [`Caveat::AmplitudeOutOfRange`] where such
+    /// sides are as many as those read out of range or more
+    /// ([`no_amplitude_why`], #2822).
+    UnlockTooFaint(UnlockTooFaint),
     /// Stretches of the take were masked out of the readings by hand;
     /// `seconds` is their total within the stretch.
     Masked { seconds: f64 },
     /// The take's entries name `count` positions, so what goes with the
     /// amplitude across it may go with the position instead (#651).
     Positions { count: usize },
-    /// The first `seconds` of the stretch were noise before the watch was
-    /// heard, and are left out of the readings
-    /// ([`crate::session::watch_lead_s`], #844).
+    /// An hour's file is gone from the middle of the take, so what its
+    /// positions after that are of isn't known, and they are left out
+    /// ([`crate::recorder::keep_placed`], #4254).
+    SoundGone,
+    /// `seconds` of noise in the stretch before the watch was heard, left out
+    /// of the readings ([`crate::session::watch_lead_s`], #844): not where
+    /// the readings start where another watch came before it (#3702).
     LeadLeftOut { seconds: f64 },
     /// The template built from the first 47 s read both sides in fewer
     /// amplitude windows than the one a short window gave, as live locks
@@ -1245,6 +1392,65 @@ fn span_note(what: &str, average_s: f64) -> Option<String> {
     })
 }
 
+/// How far back a live reading's amplitude or unlock beat error is read
+/// where too few of the reading's own 2 s windows gave it, seconds: the
+/// latest [`confidence::MIN_NOISE_VALUES`] windows, a minute (Norm, #3977).
+pub const FEW_WINDOWS_SPAN_S: f64 =
+    confidence::MIN_NOISE_VALUES as f64 * crate::distribution::STRETCH_S;
+
+/// The figure's hover where it was read over `over_s` seconds, longer than
+/// Average Over, `average_s`, asks for ([`FEW_WINDOWS_SPAN_S`]).
+fn few_windows_note(over_s: f64, average_s: f64) -> String {
+    let own = amplitude_span_s(average_s).unwrap_or(average_s);
+    format!(
+        "Over the last {over_s:.0} s, not {average_s} s: too few of the 2 s \
+         readings in the last {own} s found it."
+    )
+}
+
+/// Why a live reading gives no amplitude, for its hover: `found` of the
+/// `cells` readings of 2 s in its last `over_s` seconds gave one, under
+/// the three or the tenth of them a figure needs ([`crate::live`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AmplitudeNotFound {
+    pub found: usize,
+    pub cells: usize,
+    pub over_s: f64,
+}
+
+impl AmplitudeNotFound {
+    pub fn text(&self) -> String {
+        let least = (confidence::MIN_VALUES..)
+            .find(|&k| !confidence::too_few_windows(k, self.cells))
+            .unwrap_or(confidence::MIN_VALUES);
+        let found = match self.found {
+            0 => "none".to_string(),
+            k => k.to_string(),
+        };
+        format!(
+            "No amplitude: {found} of the {} readings of 2 s in the last {:.0} s \
+             found it, and it needs {least}.",
+            self.cells, self.over_s
+        )
+    }
+}
+
+/// What an amplitude's hover says of the time it is read over, where that
+/// is not Average Over: `over_s` is
+/// [`crate::live::LiveReading::amplitude_over_s`].
+pub fn amplitude_over_note(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .map(|s| few_windows_note(s, average_s))
+        .or_else(|| amplitude_span_note(average_s))
+}
+
+/// [`amplitude_over_note`] for the unlock beat error.
+pub fn unlock_over_note(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .map(|s| few_windows_note(s, average_s))
+        .or_else(|| unlock_span_note(average_s))
+}
+
 /// The span the amplitude and the unlock beat error are read over where
 /// Average Over, `average_s`, is shorter than they need: [`SHORT_SPAN_S`]
 /// (Norm, #1951). None where they are read over the average itself. The
@@ -1283,6 +1489,7 @@ impl Caveat {
             }
             Caveat::CoaxialEstimate
             | Caveat::AmplitudeOutOfRange(_)
+            | Caveat::UnlockTooFaint(_)
             | Caveat::DropNotApart { .. } => &[Amplitude],
             Caveat::SidesByCount { .. }
             | Caveat::BeatErrorAsSize
@@ -1305,6 +1512,7 @@ impl Caveat {
             | Caveat::PausesUnseen { .. }
             | Caveat::Masked { .. }
             | Caveat::Positions { .. }
+            | Caveat::SoundGone
             | Caveat::LeadLeftOut { .. }
             | Caveat::LockTemplateKept
             | Caveat::PeriodMayBeNoise { .. }
@@ -1362,10 +1570,13 @@ impl Caveat {
                 format!("{sides} side{} left out, drop not distinct", plural(*sides))
             }
             Caveat::AmplitudeOutOfRange(_) => out_of_range_short(lift_deg),
+            Caveat::UnlockTooFaint(_) => UNLOCK_TOO_FAINT_SHORT.to_string(),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
             Caveat::OtherRateHeard { heard, .. } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
-            Caveat::ShortSpan { span_s } => format!("{span_s:.0} s of beats"),
+            Caveat::ShortSpan { span_s } => {
+                format!("{} s of beats", waiting::seconds_text(*span_s, 0))
+            }
             Caveat::Clipped { fraction } => format!("{:.0}% clipped", fraction * 100.0),
             Caveat::BeatsMissing { fraction } => {
                 let expected = (beats as f64 / fraction.max(1e-9)).round() as usize;
@@ -1396,7 +1607,10 @@ impl Caveat {
             Caveat::Positions { count } => format!(
                 "{count} positions: a rate change with position can read as one with amplitude"
             ),
-            Caveat::LeadLeftOut { seconds } => format!("first {seconds:.0} s left out"),
+            Caveat::SoundGone => "positions after sound gone from the middle left out".to_string(),
+            Caveat::LeadLeftOut { seconds } => {
+                format!("{seconds:.0} s of noise left out before the watch")
+            }
             Caveat::LockTemplateKept => "beat shape kept from lock-on".to_string(),
             Caveat::PeriodMayBeNoise { .. } => "cycle may be noise".to_string(),
             Caveat::PeriodSearchUncalibrated { .. } => {
@@ -1424,12 +1638,14 @@ impl Caveat {
             Caveat::FaintSidesWithheld { sides, windows } => side_caveats::faint_sides_text(*sides, *windows),
             Caveat::DropNotApart { sides, windows } => side_caveats::not_apart_text(*sides, *windows),
             Caveat::AmplitudeOutOfRange(c) => out_of_range_text(*c, lift_deg),
+            Caveat::UnlockTooFaint(c) => unlock_too_faint_text(*c),
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
             Caveat::OtherRateHeard { heard, from_s, to_s } => other_rate_text(*heard, (*from_s, *to_s)),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
-                "The beats span {span_s:.0} s, under the {SHORT_SPAN_S:.0} s needed to judge \
-                 whether they are regular."
+                "The beats span {} s, under the {SHORT_SPAN_S:.0} s needed to judge \
+                 whether they are regular.",
+                waiting::seconds_text(*span_s, 0)
             ),
             Caveat::Clipped { fraction } => format!(
                 "{:.0}% of the beats have a clipped sample, which moves the timing of the \
@@ -1463,8 +1679,8 @@ impl Caveat {
             ),
             Caveat::BreaksUnlisted { why } => {
                 format!(
-                    "{}, so its breaks were read from the clock log instead, which shows \
-                     a pause only where the time it lost is {:.1} s or more.",
+                    "{}, so its breaks were read from the clock log instead, which can \
+                     miss a pause that lost under {:.1} s.",
                     why.what(),
                     crate::breaks::MIN_GAP_S
                 )
@@ -1492,9 +1708,10 @@ impl Caveat {
                 "The take holds {count} positions, so a rate that changes with the \
                  position can show as one that goes with the amplitude."
             ),
+            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::MIDDLE_GONE),
             Caveat::LeadLeftOut { seconds } => format!(
-                "The first {seconds:.0} s held no regular beat before the watch was heard, \
-                 and are left out of the readings."
+                "{seconds:.0} s before the watch was heard held no regular beat, and are left \
+                 out of the readings."
             ),
             Caveat::LockTemplateKept => lock_template_kept_text(),
             Caveat::PeriodMayBeNoise { .. }
@@ -1554,6 +1771,7 @@ impl Caveat {
             Caveat::Masked { .. } => 12,
             Caveat::BeatErrorAsSize => 13,
             Caveat::Positions { .. } => 14,
+            Caveat::SoundGone => 14,
             Caveat::LeadLeftOut { .. } => 15,
             Caveat::LockTemplateKept => 15,
             Caveat::BeatErrorFromDrop { .. } => 16,
@@ -1563,7 +1781,7 @@ impl Caveat {
             Caveat::ReadingWindows { .. } => 17,
             Caveat::FaintSidesWithheld { .. } => 17,
             Caveat::DropNotApart { .. } => 17,
-            Caveat::AmplitudeOutOfRange(_) => 17,
+            Caveat::AmplitudeOutOfRange(_) | Caveat::UnlockTooFaint(_) => 17,
             Caveat::PeriodMayBeNoise { .. } => 19,
             Caveat::PeriodSearchUncalibrated { .. } => 19,
             Caveat::TimingModelMisfit { .. } => 19,
@@ -1671,6 +1889,18 @@ pub fn shorter_words(short: &str) -> &'static [&'static str] {
 /// [`Caveat::CoaxialEstimate`] as a sentence.
 pub const COAXIAL_ESTIMATE_LONG: &str = "The amplitude is a co-axial escapement estimate \
      (beta): it uses the Swiss lever's formula and has not been checked against a reference.";
+
+/// The note a table of readings carries, once, where any of its amplitudes
+/// is a co-axial's (#4226): [`Caveat::CoaxialEstimate`]'s sentence.
+/// `caveats` are the table's readings'.
+pub fn coaxial_estimate_note<'a>(
+    caveats: impl IntoIterator<Item = &'a Caveat>,
+) -> Option<&'static str> {
+    let mut caveats = caveats.into_iter();
+    caveats
+        .any(|c| *c == Caveat::CoaxialEstimate)
+        .then_some(COAXIAL_ESTIMATE_LONG)
+}
 
 /// [`Caveat::CoaxialBeatError`]'s few words where the unlock gave a beat
 /// error ([`coaxial_beat_error_short`]).
@@ -1947,12 +2177,15 @@ pub fn assess_in(
     if let Some(c) = side_caveats::drop_not_apart(amplitude_windows).filter(|_| c.watch_heard) {
         caveats.push(c);
     }
-    // Why no window gives an amplitude, where its sides read out of range
-    // (#2578).
-    let any = amplitude_windows.iter().any(|w| w.mean().is_some());
-    let n = amplitude_windows.len();
-    if let Some(c) = out_of_range(amplitude_windows, any, n).filter(|_| c.watch_heard) {
-        caveats.push(c);
+    // Why no window gives an amplitude (#2578, #2822).
+    if c.watch_heard {
+        let any = amplitude_windows.iter().any(|w| w.mean().is_some());
+        let n = amplitude_windows.len();
+        // Beside the faint sides withheld: the reader's own figure may be
+        // given yet, from other windows ([`say_no_amplitude_why`]).
+        if let Some(c) = no_amplitude_why(amplitude_windows, any, n) {
+            add(&mut caveats, c);
+        }
     }
     let confidence = c.watch_heard.then(|| Confidence {
         rate_pool_values: confidence::rate_pool_values(take.rate),
@@ -2710,7 +2943,8 @@ mod tests {
     fn in_the_doubt_zone_only_a_silent_beat_sound_is_no_watch() {
         // 1.5% of a beat at 28,800 bph.
         let doubt = Some(0.015 * 125_000.0);
-        let reason = |s, sound| no_watch_reason(doubt, 28_800, regularity_assessed(s, true), sound);
+        let reason =
+            |s, sound| no_watch_reason(doubt, (28_800, false), regularity_assessed(s, true), sound);
         for s in [5.0, 30.0] {
             assert_eq!(reason(s, Some(true)), None);
             assert_eq!(reason(s, None), None);
@@ -2718,9 +2952,30 @@ mod tests {
         }
         // Below the zone the timing alone says a watch, and at the limit
         // no watch, whatever the sound.
-        let at = |f: f64, sound| no_watch_reason(Some(f * 125_000.0), 28_800, true, sound);
+        let at = |f: f64, sound| no_watch_reason(Some(f * 125_000.0), (28_800, false), true, sound);
         assert_eq!(at(0.005, Some(false)), None);
         assert_eq!(at(0.02, Some(true)), Some(NoWatchReason::Scatter));
+    }
+
+    /// At a rate only guessed, a scatter of 0.35% of a beat or more, or
+    /// none at all, is no watch even where the sound shows one; under it
+    /// a watch is heard, and a rate not guessed is judged as before
+    /// (Norm 262 on #3894).
+    #[test]
+    fn a_guessed_rate_hears_a_watch_only_on_steady_beats() {
+        let at = |f: Option<f64>, guessed, assessed| {
+            let jitter_us = f.map(|f| f * 125_000.0);
+            no_watch_reason(jitter_us, (28_800, guessed), assessed, Some(true))
+        };
+        let guess = Some(NoWatchReason::RateGuessed);
+        assert_eq!(at(Some(0.0034), true, true), None);
+        assert_eq!(at(Some(0.0036), true, true), guess);
+        assert_eq!(at(Some(0.0036), false, true), None);
+        // The sound alone doesn't speak for a guess.
+        assert_eq!(at(None, true, false), guess);
+        assert_eq!(at(None, false, false), None);
+        // What says more is still said first.
+        assert_eq!(at(Some(0.03), true, true), Some(NoWatchReason::Scatter));
     }
 
     /// Beats too scattered to make 10 s of a run, in a minute of sound, as
@@ -2813,8 +3068,7 @@ mod tests {
         assert_eq!(
             unread.long(None).unwrap(),
             "This take's session.json could not be read, so its breaks were read from the \
-             clock log instead, which shows a pause only where the time it lost is 0.5 s or \
-             more."
+             clock log instead, which can miss a pause that lost under 0.5 s."
         );
         assert_eq!(
             serde_json::to_value(unread).unwrap(),
@@ -3007,8 +3261,8 @@ mod tests {
             },
             "breaks from the clock log",
             "Some of the breaks this take's session.json lists give no place or gap, so \
-             its breaks were read from the clock log instead, which shows a pause only \
-             where the time it lost is 0.5 s or more.",
+             its breaks were read from the clock log instead, which can miss a pause \
+             that lost under 0.5 s.",
         ),
         (
             Caveat::BreaksUnlisted {
@@ -3016,8 +3270,8 @@ mod tests {
             },
             "breaks from the clock log",
             "These files are not the whole of the take its session.json describes, so its \
-             breaks were read from the clock log instead, which shows a pause only where \
-             the time it lost is 0.5 s or more.",
+             breaks were read from the clock log instead, which can miss a pause that \
+             lost under 0.5 s.",
         ),
         (
             Caveat::PausesUnseen { count: 1 },
@@ -3056,9 +3310,9 @@ mod tests {
         ),
         (
             Caveat::LeadLeftOut { seconds: 31.6 },
-            "first 32 s left out",
-            "The first 32 s held no regular beat before the watch was heard, and are left \
-             out of the readings.",
+            "32 s of noise left out before the watch",
+            "32 s before the watch was heard held no regular beat, and are left out of the \
+             readings.",
         ),
         (
             Caveat::PeriodMayBeNoise {

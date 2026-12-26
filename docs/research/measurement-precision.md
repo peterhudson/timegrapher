@@ -22,6 +22,10 @@ n_eff = n × (1 − rho) / (1 + rho)
 SE = 1.2533 × s / sqrt(1 − rho) / sqrt(n_eff)
 ```
 
+An amplitude's or a beat error's SE is held to `1.2533 × sd`, `sd` the same
+values' standard deviation about their level's mean (#4238), before the
+between-levels term is added.
+
 Fewer than three values gives no estimate. `rho` is
 [`confidence::corrected_lag_one`](../../crates/timegrapher-core/src/confidence.rs)
 (#1544; levels and holes, #1637): the raw `r` reads low once the line is taken out, by about
@@ -178,6 +182,14 @@ bound. On 300 s and 600 s takes the limit is high (0.86 and 0.98 at mix 300),
 so there it seldom fires. Outside the simulated models (a slow
 wander under white readings, flicker in the timing) the rate is not
 guaranteed.
+
+The timing's first and last 5% are faded before its spectrum, and its steps
+are whole beats, so the cycles named don't turn on the second the reading
+starts on (#3901). Its rows of the table on 0.25 s and 4 s steps are drawn
+with the fade. On fresh takes (300 a cell) their maxima fall under p 0.01 in
+848 of 177,300 (1,773 expected) and under 0.001 in 76 (177). The rows on
+0.5 s steps are the ones drawn before it, kept because they hold on fresh
+takes with the fade: 123 and 9 of 23,100 (231 and 23).
 
 Default acceptance also requires a folded component to explain at least 0.5%
 of the detrended variance; up to four components are sought. The search refines

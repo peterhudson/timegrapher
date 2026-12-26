@@ -59,6 +59,9 @@ pub struct PositionsFigures {
     /// All six positions are in the list, so vertical less horizontal has
     /// what it is of; else no row or line names it ([`holds_the_six`]).
     pub six: bool,
+    /// Said where a row outside the six is in none of the figures under
+    /// the rows ([`crate::session::SIX_ONLY_NOTE`], #4055).
+    pub left_out: Option<&'static str>,
 }
 
 impl PositionsFigures {
@@ -72,6 +75,7 @@ impl PositionsFigures {
             counts: None,
             over,
             six: true,
+            left_out: None,
         }
     }
 
@@ -139,7 +143,14 @@ pub fn positions_figures(
         .collect();
     let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
     if is_the_six(&list) {
-        return PositionsFigures::of(ix);
+        let left_out = crate::session::six_only_note(ix.positions.iter().map(|v| v.position));
+        if left_out.is_none() {
+            return PositionsFigures::of(ix);
+        }
+        let six = crate::session::sourced_indices(None, figures);
+        let mut pf = PositionsFigures::of(six);
+        pf.ix.positions = ix.positions;
+        return PositionsFigures { left_out, ..pf };
     }
     let lf = list_figures(&list, &read);
     ix.x = lf.rate.mean;
@@ -158,6 +169,7 @@ pub fn positions_figures(
         counts: lf.counts_hover(),
         over: [lf.rate.stops, lf.amplitude.stops],
         six,
+        left_out: None,
     }
 }
 

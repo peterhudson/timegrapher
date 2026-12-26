@@ -357,7 +357,8 @@ fn pm_of(se: &Value, digits: usize) -> Value {
 /// `analyze`, the whole file's rate, amplitude and beat error and each take
 /// reading's, in the take's order; for a live reading, its amplitude's;
 /// for `session`, under `states`, each state's largest beat error's
-/// (`beat_error_max_se_ms`, #2893), in the states' order. A null ±
+/// (`beat_error_max_se_ms`, #2893), in the states' order, and for a
+/// Complication Test's take each reading's as `analyze`'s. A null ±
 /// where there is no standard error; `None` for other results.
 pub fn pm_texts(doc: &Value) -> Option<Value> {
     use timegrapher_core::library::{base_digits as base, figure_digits};
@@ -374,22 +375,19 @@ pub fn pm_texts(doc: &Value) -> Option<Value> {
             },
         })
     };
+    let of_readings = |list: &Value| -> Vec<Value> {
+        let of = |r: &Value| {
+            let c = &r["measurement"]["confidence"];
+            tiles(
+                &c["rate"]["se"],
+                &c["amplitude"]["se"],
+                &c["beat_error"]["se"],
+            )
+        };
+        list.as_array().into_iter().flatten().map(of).collect()
+    };
     if schema.starts_with("timegrapher.analyze/") {
-        let readings: Vec<Value> = doc["take"]["readings"]
-            .as_array()
-            .map(|rs| {
-                rs.iter()
-                    .map(|r| {
-                        let c = &r["measurement"]["confidence"];
-                        tiles(
-                            &c["rate"]["se"],
-                            &c["amplitude"]["se"],
-                            &c["beat_error"]["se"],
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let readings = of_readings(&doc["take"]["readings"]);
         let c = &doc["confidence"];
         let mut pm = tiles(
             &c["rate"]["se"],
@@ -405,7 +403,11 @@ pub fn pm_texts(doc: &Value) -> Option<Value> {
             .iter()
             .map(|s| json!({ "beat_error_max": pm_of(&s["beat_error_max_se_ms"], base::BEAT_ERROR) }))
             .collect();
-        return Some(json!({ "states": states }));
+        let mut pm = json!({ "states": states });
+        if doc["report"]["complication"].is_object() {
+            pm["readings"] = json!(of_readings(&doc["readings"]));
+        }
+        return Some(pm);
     }
     if schema.starts_with("timegrapher.live/") {
         // A live rate and beat error have no ±; its amplitude has.
@@ -595,16 +597,10 @@ fn strip(csv: &str, duration_s: f64) -> Value {
         let from = |s| chosen.filter(|c| c.1 == s).map(|c| c.0);
         row[4] = from(timegrapher_core::session::BeatErrorSource::Unlock);
         row[5] = from(timegrapher_core::session::BeatErrorSource::Drop);
+        // Every line holds every row, so [`thin`] keeps the same times of
+        // each and the view's box can read them all at one time.
         for (k, v) in row.into_iter().enumerate() {
-            match v {
-                Some(v) => series[k].push([t, v]),
-                // No figure here (a cut, a mask, too few beats): the line
-                // lifts, as the app's does, with one gap for the run.
-                None if series[k].last().is_some_and(|p| p[1].is_finite()) => {
-                    series[k].push([t, f64::NAN]);
-                }
-                None => {}
-            }
+            series[k].push([t, v.unwrap_or(f64::NAN)]);
         }
     }
     let [rates, amps, ticks, tocks, unlocks, drops] = series;
@@ -632,12 +628,12 @@ fn strip(csv: &str, duration_s: f64) -> Value {
         },
         "clock_ppm": clock_ppm,
         "y_range": ranges,
-        "rate": thin(rates),
-        "amplitude": thin(amps),
-        "amplitude_tick": thin(ticks),
-        "amplitude_tock": thin(tocks),
-        "beat_error_unlock": thin(unlocks),
-        "beat_error_drop": thin(drops),
+        "rate": one_gap(thin(rates)),
+        "amplitude": one_gap(thin(amps)),
+        "amplitude_tick": one_gap(thin(ticks)),
+        "amplitude_tock": one_gap(thin(tocks)),
+        "beat_error_unlock": one_gap(thin(unlocks)),
+        "beat_error_drop": one_gap(thin(drops)),
     })
 }
 
@@ -651,6 +647,16 @@ fn thin(points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
         .enumerate()
         .filter(|(i, p)| i % k == 0 || !p[1].is_finite())
         .map(|(_, p)| p)
+        .collect()
+}
+
+/// Where a line has no figure (a cut, a mask, too few beats) it lifts, as
+/// the app's does, with one gap for the run and none before the first figure.
+fn one_gap(points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    let mut drawn = false;
+    points
+        .into_iter()
+        .filter(|p| std::mem::replace(&mut drawn, p[1].is_finite()) || p[1].is_finite())
         .collect()
 }
 
@@ -1390,6 +1396,17 @@ mod tests {
                 { "beat_error_max": "0.04" }, { "beat_error_max": null }, { "beat_error_max": null },
             ] }))
         );
+        // A Complication Test's take also gives each reading's ±, as
+        // `analyze` does (#3945).
+        let test = json!({ "schema": "timegrapher.session/6",
+            "readings": [{ "measurement": { "confidence": { "rate": { "se": 1.24 } } } }],
+            "report": { "states": [], "complication": { "test": "whole" } } });
+        assert_eq!(
+            pm_texts(&test),
+            Some(json!({ "states": [], "readings": [
+                { "rate": "1.3", "amplitude": null, "beat_error": null, "digits": digits(1, 0, 2) },
+            ] }))
+        );
     }
 
     #[test]
@@ -1692,6 +1709,33 @@ mod tests {
         assert_eq!(s["y_range"]["beat_error"], range(&[-0.36, -0.38, -0.41]));
     }
 
+    /// The view's box reads every line at one time, so a long take's lines
+    /// keep the same times where one of them has a gap (#3941).
+    #[test]
+    fn a_long_takes_lines_keep_the_same_times() {
+        let mut csv =
+            "t_s,average_s,amplitude_deg,amplitude_even_deg,amplitude_odd_deg\n".to_string();
+        for i in 0..5000 {
+            let tock = if (100..150).contains(&i) { "" } else { "268" };
+            csv += &format!("{i},10,269,270,{tock}\n");
+        }
+        let s = strip(&csv, 5000.0);
+        let times = |k: &str| -> Vec<f64> {
+            let line = s[k].as_array().unwrap().iter();
+            line.filter(|p| p[1].is_number())
+                .map(|p| p[0].as_f64().unwrap())
+                .collect()
+        };
+        let whole = times("amplitude");
+        assert!(whole.len() > 1000 && whole.len() <= MAX_POINTS);
+        assert_eq!(times("amplitude_tick"), whole);
+        let tock: Vec<f64> = whole
+            .into_iter()
+            .filter(|t| !(100.0..150.0).contains(t))
+            .collect();
+        assert_eq!(times("amplitude_tock"), tock);
+    }
+
     #[test]
     fn thins_long_runs() {
         let pts: Vec<[f64; 2]> = (0..10_000).map(|i| [i as f64, 0.0]).collect();
@@ -1892,6 +1936,7 @@ mod tests {
                 hour(1, None, vec![]),
                 hour(2, Some(2.0), thin),
             ],
+            read_at: None,
             source: Default::default(),
             cycle: None,
             hours_read: None,

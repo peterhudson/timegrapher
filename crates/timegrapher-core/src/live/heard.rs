@@ -94,7 +94,13 @@ impl LiveAnalyzer {
     /// On Auto, in a lock off every standard rate, it gives no rate in
     /// s/d ([`LiveReading::read_off_standard`], #2223).
     pub fn reading_at(&self, end_s: f64, average_s: f64) -> LiveReading {
-        let mut r = (self.reading_as_file(end_s, end_s, average_s)).unwrap_or_else(|| {
+        self.reading_to(end_s, end_s, average_s)
+    }
+
+    /// [`Self::reading_at`], a read as a file's figures taken to
+    /// `read_end_s` ([`Self::reading_as_file`]).
+    pub(super) fn reading_to(&self, end_s: f64, read_end_s: f64, average_s: f64) -> LiveReading {
+        let mut r = (self.reading_as_file(end_s, read_end_s, average_s)).unwrap_or_else(|| {
             let own = self.own_reading_at(end_s, average_s);
             if self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s) {
                 as_file::without_figures(own)
@@ -122,10 +128,12 @@ impl LiveAnalyzer {
     /// is judged from, every beat and the one before, every candidate, the
     /// breaks, the sides told apart, the lock, the beats whose sound is
     /// kept, and the amplitude windows, which a later one may have judged
-    /// again; and the masks, cut to the stretch. None within [`SETTLES_S`]
-    /// of the newest sound, and while the figures are a read as a file's,
-    /// which each read moves. A setting and the clock are not in it, nor
-    /// is any "±", which borrows its noise from the hour around.
+    /// again; the last minute's too where some figure may be read over it
+    /// ([`super::figures::LiveFigures`]); and the masks, cut to the stretch.
+    /// None within [`SETTLES_S`] of the newest sound, and while the figures
+    /// are a read as a file's, which each read moves. A setting and the
+    /// clock are not in it, nor is any "±", which borrows its noise from the
+    /// hour around.
     pub fn rests_on(&self, end_s: f64, average_s: f64) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         if self.read_as_a_file() || self.duration_s() - end_s < SETTLES_S {
@@ -158,9 +166,39 @@ impl LiveAnalyzer {
                 .map(|v| v.map(f64::to_bits))
                 .hash(&mut on);
         }
+        if let Some(minute) = self.minute_asked(end_s, average_s) {
+            minute.from_s.to_bits().hash(&mut on);
+            for w in &minute.wins {
+                [w.even_deg, w.odd_deg, w.beat_error_unlock_ms]
+                    .map(|v| v.map(f64::to_bits))
+                    .hash(&mut on);
+            }
+        }
         let lock = (self.numbered_bph(), self.lock_off_standard(end_s));
         (lock, self.sides_known_at(end_s), self.taken_after(end_s)).hash(&mut on);
         Some(on.finish())
+    }
+
+    /// The last minute's windows, where a figure of the reading over
+    /// `average_s` may be read over them: fewer than 60% of the windows its
+    /// time can hold gave one. Judged on that time alone, never on its cuts,
+    /// so a reading found in all its windows costs only their count.
+    fn minute_asked(&self, end_s: f64, average_s: f64) -> Option<super::figures::WindowsHeld<'_>> {
+        let span_s = measure::amplitude_span_s(average_s).unwrap_or(average_s);
+        let own = self.amp_within(end_s - span_s, end_s);
+        let both = |w: &&AmplitudeWindow| w.mean().is_some() && w.beat_error_unlock_ms.is_some();
+        let coverage = crate::confidence::Coverage {
+            windows_used: own.iter().filter(both).count(),
+            windows_in_span: (span_s / crate::session::window_part_s(&self.amp)).ceil() as usize,
+        };
+        coverage.is_thin().then(|| self.minute_held(end_s))
+    }
+
+    /// The windows of the last minute up to `end_s`, cut where a reading is:
+    /// never across a break, a mask or a pause.
+    fn minute_held(&self, end_s: f64) -> super::figures::WindowsHeld<'_> {
+        let a = self.stretch_at(end_s - measure::FEW_WINDOWS_SPAN_S, end_s);
+        self.windows_held(&a.holes, a.from, end_s)
     }
 
     /// Where a stopped take's reading over `average_s` ends, and the
@@ -185,8 +223,27 @@ impl LiveAnalyzer {
     /// not read, it is the watch itself. Where none of them gives a rate or
     /// is a watch on its own, it stays at the last beat, whose reasons say
     /// why (another beat rate heard, say). None where no run of beats is
-    /// long enough for a piece.
+    /// long enough for a piece. Kept until the analyzer changes, as
+    /// [`Self::reading`] is: a window asks for it at least nine times a
+    /// frame, and each walks every beat (#4274).
     pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
+        let key = average_s.to_bits();
+        let (of, r) = (self.newest.stopped).get_or_init(|| (key, self.read_stopped(average_s)));
+        if *of == key {
+            // Every test that reads twice looks for a change that kept it.
+            #[cfg(test)]
+            assert_eq!(
+                format!("{r:?}"),
+                format!("{:?}", self.read_stopped(average_s)),
+                "a stale stopped reading"
+            );
+            return r.clone();
+        }
+        self.read_stopped(average_s)
+    }
+
+    /// [`Self::stopped_reading_at`], worked out.
+    pub(super) fn read_stopped(&self, average_s: f64) -> Option<(f64, LiveReading)> {
         let mut at = crate::beats::last_watch_beat_s(&self.beats)?;
         let after = (self.beats.iter()).filter(|b| b.is_good() && b.time > at);
         let good: Vec<Beat> = after.copied().collect();
@@ -297,21 +354,13 @@ impl LiveAnalyzer {
     /// its own beats, never live's own (#2731).
     pub(super) fn own_reading(&self, end_s: f64, average_s: f64, fit_span: bool) -> LiveReading {
         let window_from = end_s - average_s;
-        let masked_s = crate::session::masked_within(&self.masked, window_from, end_s);
+        let masked_s = crate::session::masked_within(&self.by_hand, window_from, end_s);
         let st = self.stretch_at(window_from, end_s);
-        let (from, lo, hi, span_s) = (st.from, st.lo, st.hi, st.span_s);
+        let (from, span_s) = (st.from, st.span_s);
         let holes = &st.holes;
         let bph = self.numbered_bph_at(end_s);
-        let (wins, amp_beats) = self.amplitude_stretch(&st, end_s, average_s);
-        // Fitted as every reading of a stretch is (#512). The latest run
-        // holds no cut (`stretch_at` starts it after the latest one), so
-        // it is fitted whole and its beat error's sign does not turn.
-        let crate::session::StretchFits { fit, figures, .. } =
-            crate::session::stretch_fits(&self.beats[lo..hi], bph, &[], &wins);
-        let figures = match amp_beats {
-            Some(r) => crate::session::stretch_fits(&self.beats[r], bph, &[], &wins).figures,
-            None => figures,
-        };
+        let (fit, read_from) = self.figures_over(&st, bph, end_s, average_s);
+        let figures = read_from.figures;
         let (run_from, rate_windows) = self.run_rate_windows(&st, bph, end_s);
         // The take's windows the ±s borrow their noise from (#1470): the
         // run's own rate windows when they hold enough.
@@ -319,10 +368,7 @@ impl LiveAnalyzer {
             .then(|| self.take_rate_windows(&st, bph, run_from, &rate_windows));
         let take_rate = take_rate.as_deref().unwrap_or(&rate_windows);
         let take_amp = self.take_amplitude_windows(&st, end_s);
-        let amplitude_se =
-            crate::confidence::amplitude_windows_se_or_why(wins.iter().copied(), &take_amp, |w| {
-                w.mean()
-            });
+        let (amplitude_se, unlock_se) = read_from.pms(&take_amp);
         let verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
         let (watch_heard, finding_beat, fit_waiting) =
             self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
@@ -343,16 +389,21 @@ impl LiveAnalyzer {
         let rate = fit.map(|f| self.on_shown_clock(f.rate_s_per_day, from, end_s));
         let assessment = self.assess_at(
             &st,
-            (&rate_windows, &wins, take),
+            (&rate_windows, &read_from.own.wins, take),
             bph,
             verdict.no_watch,
             (end_s, average_s, rate),
         );
         let mut caveats = assessment.caveats;
-        if stops_early(watch_heard, finding_beat, fit_waiting) {
-            let reason = NoWatchReason::StopsEarly;
-            measure::add(&mut caveats, Caveat::NoWatch { reason });
-        }
+        let of = read_from.amplitude();
+        crate::session::say_no_amplitude_why_floored(
+            &mut caveats,
+            &of.wins,
+            &figures,
+            of.cells,
+            read,
+        );
+        say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
@@ -377,7 +428,7 @@ impl LiveAnalyzer {
             beat_error_unlock_ms,
             beat_error_source,
             amplitude_deg: heard(figures.amplitude_deg),
-            amplitude_error_deg: heard(amplitude_se.ok()),
+            amplitude_error_deg: heard(figures.amplitude_deg.and(amplitude_se.ok())),
             amplitude_no_pm: amplitude_se.err().filter(|_| watch_heard),
             amplitude_even_deg: sided(figures.amplitude_even_deg),
             amplitude_odd_deg: sided(figures.amplitude_odd_deg),
@@ -397,18 +448,48 @@ impl LiveAnalyzer {
             rate_noise_values: crate::confidence::rate_value_count(take_rate.len())
                 .min(crate::confidence::MIN_NOISE_VALUES),
             rate_own_values: crate::confidence::rate_value_count(rate_windows.len()),
-            amplitude_values: wins.iter().filter(|w| w.mean().is_some()).count(),
+            amplitude_values: of.wins.iter().filter(|w| w.mean().is_some()).count(),
             amplitude_noise_values: take_amp
                 .iter()
                 .filter(|w| w.mean().is_some())
                 .count()
                 .min(crate::confidence::MIN_NOISE_VALUES),
-            beat_error_unlock_error_ms: sided(assessment.confidence.and_then(|c| c.beat_error.se)),
+            beat_error_unlock_error_ms: beat_error_unlock_ms.and(unlock_se.ok()),
+            amplitude_over_s: figures.amplitude_deg.and(read_from.amplitude_over_s(end_s)),
+            amplitude_not_found: read_from.amplitude_not_found(end_s).filter(|_| read),
+            unlock_over_s: beat_error_unlock_ms.and(read_from.unlock_over_s(end_s)),
             caveats,
             listening,
             whole_take: false,
             no_run: false,
         }
+    }
+
+    /// The fit of the reading over `st`, and its window figures: each from
+    /// the reading's own windows, or from the last minute's where too few
+    /// of its own gave it ([`super::figures::LiveFigures::of`]).
+    fn figures_over(
+        &self,
+        st: &Stretch,
+        bph: Option<u32>,
+        end_s: f64,
+        average_s: f64,
+    ) -> (
+        Option<crate::timing::TimingFit>,
+        super::figures::LiveFigures<'_>,
+    ) {
+        let (own, amp_beats) = self.amplitude_stretch(st, end_s, average_s);
+        // Fitted as every reading of a stretch is (#512). The latest run
+        // holds no cut (`stretch_at` starts it after the latest one), so
+        // it is fitted whole and its beat error's sign does not turn.
+        let crate::session::StretchFits { fit, figures, .. } =
+            crate::session::stretch_fits(&self.beats[st.lo..st.hi], bph, &[], &own.wins);
+        let figures = match amp_beats {
+            Some(r) => crate::session::stretch_fits(&self.beats[r], bph, &[], &own.wins).figures,
+            None => figures,
+        };
+        let figures = super::figures::LiveFigures::of(figures, own, || self.minute_held(end_s));
+        (fit, figures)
     }
 
     /// `rate`, a fit's over beats from `from` to `end_s`, on the clock the
@@ -435,7 +516,10 @@ impl LiveAnalyzer {
         st: &Stretch,
         end_s: f64,
         average_s: f64,
-    ) -> (Vec<&AmplitudeWindow>, Option<std::ops::Range<usize>>) {
+    ) -> (
+        super::figures::WindowsHeld<'_>,
+        Option<std::ops::Range<usize>>,
+    ) {
         let longer =
             measure::amplitude_span_s(average_s).map(|s| self.stretch_at(end_s - s, end_s));
         // The longer stretch's own holes: a gap before the average's
@@ -443,9 +527,19 @@ impl LiveAnalyzer {
         let (from, holes) = longer
             .as_ref()
             .map_or((st.from, &st.holes), |a| (a.from, &a.holes));
-        let wins =
-            crate::session::stretch_windows(holes, self.amp_within(from, end_s), from, end_s);
-        (wins, longer.map(|a| a.lo..a.hi))
+        let held = self.windows_held(holes, from, end_s);
+        (held, longer.map(|a| a.lo..a.hi))
+    }
+
+    /// The amplitude windows of the stretch from `from` to `end_s`, clear of
+    /// `holes`, and the 2 s cells they are counted against.
+    fn windows_held(&self, holes: &Cuts, from: f64, end_s: f64) -> super::figures::WindowsHeld<'_> {
+        let part = crate::session::window_part_s(&self.amp);
+        super::figures::WindowsHeld {
+            wins: crate::session::stretch_windows(holes, self.amp_within(from, end_s), from, end_s),
+            cells: crate::session::window_cells(holes, self.duration_s(), part, from, end_s),
+            from_s: from.max(0.0),
+        }
     }
 
     /// The amplitude windows whose midpoint lies from `from_s` up to but
@@ -483,10 +577,10 @@ impl LiveAnalyzer {
         } else {
             0.0
         };
-        let clipped_beats = self.clipped.partition_point(|&t| t <= end_s)
+        let clipped_beats = self.clipped.partition_point(|&t| t < end_s)
             - self
                 .clipped
-                .partition_point(|&t| t < self.beats.get(lo).map_or(end_s, |b| b.time));
+                .partition_point(|&t| t < self.beats.get(lo).map_or(end_s, |b| b.time.min(end_s)));
         Stretch {
             holes,
             listened_s,
@@ -498,8 +592,8 @@ impl LiveAnalyzer {
         }
     }
 
-    /// A reading's caveats of its window: the seconds masked in it, and
-    /// the rebuild's, where it kept its lock template.
+    /// A reading's caveats of its window: the seconds masked by hand in
+    /// it, and the rebuild's, where it kept its lock template.
     fn window_caveats(&self, caveats: &mut Vec<Caveat>, masked_s: f64, end_s: f64) {
         if masked_s > 0.0 {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });
@@ -737,6 +831,12 @@ impl LiveAnalyzer {
         let sound_beats = crate::session::stretch_beats(&self.beats, scatter_from, end_s);
         let beat_sound = match (bph, &self.beats[sound_beats]) {
             (Some(b), [first, .., last]) if measure::beat_sound_needed(jitter_us, b, assessed) => {
+                let answered = crate::sound_answers::verdict(
+                    self.sound_answers.answers(),
+                    (scatter_from, end_s),
+                    &[heard_since],
+                    &self.masked,
+                );
                 let snips: Vec<(f64, bool, &[f32])> = self
                     .sample
                     .items()
@@ -745,14 +845,16 @@ impl LiveAnalyzer {
                     .filter(|s| !crate::session::in_mask(&self.masked, s.0))
                     .map(|s| (s.0, s.1, s.2.as_slice()))
                     .collect();
-                measure::stretch_beat_sound(
-                    &snips,
-                    first.time,
-                    last.time,
-                    self.fs,
-                    b,
-                    &self.cfg.analysis.amplitude,
-                )
+                answered.or_else(|| {
+                    measure::stretch_beat_sound(
+                        &snips,
+                        first.time,
+                        last.time,
+                        self.fs,
+                        b,
+                        &self.cfg.analysis.amplitude,
+                    )
+                })
             }
             _ => None,
         };
@@ -761,7 +863,7 @@ impl LiveAnalyzer {
             // a run the look back cuts is no short run (Norm on #2311).
             Some(b) => match measure::no_watch_reason_of(
                 jitter_us,
-                b,
+                (b, self.only_guessed_at(end_s)),
                 (assessed, beat_sound),
                 (
                     &self.beats[crate::session::stretch_beats(&self.beats, heard_since, end_s)],
@@ -876,11 +978,39 @@ impl LiveAnalyzer {
     }
 }
 
-/// Whether a reading withheld by the fit-span rule is a watch lost early
-/// in its window, not a beat being found: no watch heard over it, with
+/// Takes the verdict of no watch out of the `caveats` of a reading that is
+/// finding the beat: that is a wait, never beside a verdict on the same
+/// sound (Norm 261, #3380). Two reasons are no such verdict, and are said:
+/// beats that came regularly in a run too short to read (Norm 261 on
+/// #3371), and places skipped at a set rate beside the rate the watch is
+/// heard at, which they are the reason for (Norm 142 on #2904).
+pub(super) fn drop_no_watch_verdict(caveats: &mut Vec<Caveat>) {
+    let other_rate = (caveats.iter()).any(|c| matches!(c, Caveat::SetRateDisagrees { .. }));
+    caveats.retain(|c| match c {
+        Caveat::NoWatch { reason } => {
+            reason.beats_were_regular() || (other_rate && *reason == NoWatchReason::SkipsPlaces)
+        }
+        _ => true,
+    });
+}
+
+/// Puts right why a reading with no watch heard gives no figures: none
+/// said where the beat is being found ([`drop_no_watch_verdict`]).
+/// Withheld by the fit-span rule with no beat being found, its watch was
+/// lost early in its window: no watch heard over it, with
 /// [`NoWatchReason::StopsEarly`] (Norm 261 on #3375).
-fn stops_early(watch_heard: bool, finding_beat: bool, fit_waiting: bool) -> bool {
-    fit_waiting && !watch_heard && !finding_beat
+fn say_why_withheld(
+    caveats: &mut Vec<Caveat>,
+    watch_heard: bool,
+    finding_beat: bool,
+    fit_waiting: bool,
+) {
+    if finding_beat {
+        drop_no_watch_verdict(caveats);
+    } else if fit_waiting && !watch_heard {
+        let reason = NoWatchReason::StopsEarly;
+        measure::add(caveats, Caveat::NoWatch { reason });
+    }
 }
 
 /// `r`, a stopped card's reading at a return shorter than a piece the fit
@@ -902,4 +1032,22 @@ fn too_short(r: LiveReading) -> LiveReading {
         },
     );
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stopped card's return too short to read says that alone, whatever
+    /// reason it had before, and keeps its other caveats.
+    #[test]
+    fn a_return_too_short_gives_that_reason_alone() {
+        let mut r = LiveAnalyzer::new(48_000, LiveConfig::default()).reading(10.0);
+        let other = Caveat::SetRateDisagrees { heard: 21_600 };
+        let said = |reason| Caveat::NoWatch { reason };
+        r.caveats = vec![said(NoWatchReason::SkipsPlaces), other];
+        let mut got = too_short(r).caveats;
+        got.sort_by_key(|c| *c == other);
+        assert_eq!(got, [said(NoWatchReason::TooShort), other]);
+    }
 }

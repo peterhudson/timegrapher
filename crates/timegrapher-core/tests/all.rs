@@ -5,6 +5,7 @@
 
 mod amplitude_out_of_range;
 mod amplitude_under_reach;
+mod auto_guess;
 mod breaks;
 mod coaxial;
 mod coaxial_sides;
@@ -17,6 +18,7 @@ mod fitted_period;
 mod flac_real_sound;
 mod frozen_input;
 mod guess_bph_sweep;
+mod keep_analysis_refused;
 mod lead_rule;
 mod leading_silence;
 mod library_add_recording;

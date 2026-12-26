@@ -23,7 +23,7 @@ use crate::amplitude::AmplitudeWindow;
 use crate::beats::Beat;
 use crate::breaks::{Break, JUMP_MATCH_S};
 use crate::clock::ClockFit;
-use crate::timing::WindowFit;
+use crate::timing::{TimingFit, WindowFit};
 use serde::Serialize;
 
 /// Seconds a bin or a hole's edge may be off by and still count as
@@ -68,6 +68,22 @@ fn count_gaps(beats: &[Beat]) -> Vec<f64> {
         .filter(|w| count_unsure(w[0], w[1]))
         .map(|w| w[1].time - EDGE_S)
         .collect()
+}
+
+/// The `windows` whose rate is a figure: those with no count gap between
+/// two of their `beats` (on true time, sorted), across which a step would
+/// read as rate, as no fit counts across one (#3936). What is said or
+/// drawn of the 10 s rates, and the noise of the rate's ±, read these;
+/// whether a watch is heard is judged on every window
+/// ([`crate::session::scatter_jitter_us`]), since at a wrong beat rate set
+/// most have a gap and the watch is still there.
+pub(crate) fn counted(mut windows: Vec<WindowFit>, beats: &[Beat]) -> Vec<WindowFit> {
+    windows.retain(|w| {
+        let lo = beats.partition_point(|b| b.time < w.start_s);
+        let hi = beats.partition_point(|b| b.time < w.end_s);
+        count_gaps(&beats[lo..hi]).is_empty()
+    });
+    windows
 }
 
 /// Whether good beat `b` comes so long after good beat `a` that the count
@@ -266,6 +282,24 @@ impl<'a> Cuts<'a> {
         self.clock.map_or(t, |c| c.map(t)) + gaps
     }
 
+    /// The mean true time of the sound from `from` to `to` (audio seconds):
+    /// each gap inside it counts for the share of the sound after it (Norm
+    /// 262 on #4391).
+    pub fn mean_time(&self, from: f64, to: f64) -> f64 {
+        let clock_breaks = self.clock.map_or(&[][..], |c| &c.breaks[..]);
+        let mut ends: Vec<f64> = (self.breaks.iter().chain(clock_breaks))
+            .map(|b| b.audio_s)
+            .filter(|&t| from < t && t < to)
+            .collect();
+        if ends.is_empty() {
+            return self.true_time((from + to) / 2.0);
+        }
+        ends.extend([from, to]);
+        ends.sort_by(f64::total_cmp);
+        let parts = ends.windows(2).map(|w| (w[1] - w[0], (w[0] + w[1]) / 2.0));
+        parts.map(|(s, mid)| s * self.true_time(mid)).sum::<f64>() / (to - from)
+    }
+
     /// The first audio second in `from..=to` at which [`Self::true_time`]
     /// reaches `true_s` (`to` when it never does): the inverse of true
     /// time, found by halving, to a microsecond. True time never runs
@@ -303,9 +337,11 @@ impl<'a> Cuts<'a> {
 
     /// Where the whole stretch holding `end` (true time) starts: the end
     /// of the latest hole begun by `end`, or `end` itself inside one.
-    /// Minus infinity with no hole by then.
+    /// Minus infinity with no hole by then. A mask that begins at `end`
+    /// holds none of the sound before it, so the stretch up to there is
+    /// read (#3970).
     pub fn stretch_from(&self, end: f64) -> f64 {
-        self.latest_hole_end(end, |_| true)
+        self.latest_hole_end(end, |h| h.kind != HoleKind::Mask || h.start_s < end)
     }
 
     /// The end of the latest hole begun by `end` that `keep` keeps, or
@@ -513,6 +549,20 @@ impl<'a> Cuts<'a> {
         step: f64,
         part: f64,
     ) -> Vec<WindowFit> {
+        self.windows_by(beats, (from, to), (len, step, part), |beats, s| {
+            crate::timing::window_fit(beats, bph, s + len / 2.0)
+        })
+    }
+
+    /// [`Self::windows`] from `from` to `to`, each window's fit given by
+    /// `fit` from its beats and its start.
+    pub(crate) fn windows_by(
+        &self,
+        beats: &[Beat],
+        (from, to): (f64, f64),
+        (len, step, part): (f64, f64, f64),
+        fit: impl Fn(&[Beat], f64) -> Option<TimingFit>,
+    ) -> Vec<WindowFit> {
         let mut out = Vec::new();
         let Some(first) = beats.get(beats.partition_point(|x| x.time < from)) else {
             return out;
@@ -522,7 +572,7 @@ impl<'a> Cuts<'a> {
             if self.whole(beats, s, s + len, part) && covered(&took, s, s + len, part) {
                 let lo = beats.partition_point(|x| x.time < s);
                 let hi = beats.partition_point(|x| x.time < s + len);
-                if let Some(fit) = crate::timing::window_fit(&beats[lo..hi], bph, s + len / 2.0) {
+                if let Some(fit) = fit(&beats[lo..hi], s) {
                     out.push(WindowFit {
                         start_s: s,
                         end_s: s + len,
@@ -717,6 +767,28 @@ mod tests {
         }
     }
 
+    /// A stretch's mean time counts a step inside it for the sound after
+    /// it, listed as a break or known to the clock log alone (#4391).
+    #[test]
+    fn a_mean_time_counts_a_step_only_the_clock_log_knows() {
+        let pairs: Vec<(f64, f64)> = (0..300)
+            .map(f64::from)
+            .map(|t| (t, if t < 40.0 { t } else { t + 240.0 }))
+            .collect();
+        let clock = ClockFit::new(&pairs).unwrap();
+        let listed = [brk(40.0, 240.0)];
+        for cuts in [
+            Cuts::new(Some(&clock), &[], &[]),
+            Cuts::new(None, &listed, &[]),
+        ] {
+            // 30 s, and 240 s for the last 20 of its 60 s.
+            let mean = cuts.mean_time(0.0, 60.0);
+            assert!((mean - 110.0).abs() < 1.0, "{mean}");
+            let before = cuts.mean_time(0.0, 30.0);
+            assert!((before - 15.0).abs() < 0.1, "{before}");
+        }
+    }
+
     /// Ten times the breaks take about ten times as long to cut at, not a
     /// hundred: every reading of a long take builds its cuts again.
     #[test]
@@ -883,6 +955,10 @@ mod tests {
         assert_eq!(cuts.stretch_from(40.0), 30.0);
         // Inside a mask, at the reading's own time: nothing to read.
         assert_eq!(cuts.stretch_from(65.0), 65.0);
+        // Up to where a mask begins, the sound before it is read (#3970);
+        // up to a break, nothing is, as before.
+        assert_eq!(cuts.stretch_from(60.0), 30.0);
+        assert_eq!(cuts.stretch_from(30.0), 30.0);
         assert_eq!(cuts.stretch_from(75.0), 70.0);
         assert_eq!(cuts.run_cut(&beats, 10.0, 20.0), f64::NEG_INFINITY);
         assert_eq!(cuts.run_cut(&beats, 25.0, 40.0), 30.0);

@@ -6,6 +6,9 @@
 //! hand (#2527). Read at the lock of the moment (main's rule before #2527),
 //! it ended stopped at 752.0 s with the last beat at 737.89 s (#2531).
 //!
+//! And `long` and `series` on a stand with no watch, and on a watch after a
+//! silent start (#4248).
+//!
 //! Runs where `TIMEGRAPHER_CORPUS` is set (the `regress (engine)` CI job,
 //! whose `--smoke` fetch brings this take), and skips elsewhere unless
 //! `TIMEGRAPHER_REQUIRE_CORPUS` is set.
@@ -141,4 +144,39 @@ fn a_relock_on_real_shop_noise_does_not_end_the_test_as_stopped() {
     assert!((last - 771.92).abs() < 0.005, "{doc}");
     assert_eq!(doc["check"]["to_s"], 772.0, "{doc}");
     let _ = fs::remove_dir_all(&d);
+}
+
+/// An empty stand gives no figure, though one 10 s reading of its 20
+/// minutes passes for a watch (#4248). A watch on between two stretches of
+/// the empty stand still gives its own rate.
+#[test]
+fn an_empty_stand_gives_no_rate_and_a_watch_between_two_gives_its_own() {
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(
+            std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_none(),
+            "TIMEGRAPHER_CORPUS is not set"
+        );
+        eprintln!("SKIP the empty stand: TIMEGRAPHER_CORPUS not set");
+        return;
+    };
+    let out = std::env::temp_dir().join(format!("tg-empty-stand-{}", std::process::id()));
+    let said = |command: &str, take: &str| {
+        let take = root.join("takes").join(take);
+        let mut args = vec![command, take.to_str().unwrap(), "--bph", "28800"];
+        if command == "long" {
+            args.extend(["--out", out.to_str().unwrap()]);
+        }
+        String::from_utf8(run(&args).stdout).unwrap()
+    };
+    for command in ["long", "series"] {
+        let text = said(command, "ym42_DU_65h_excerpt_emptystand");
+        let none = "No regular beat found (timing scatter 4.9 ms, 3.9% of a beat). There are no";
+        assert!(text.contains(none), "{command}: {text}");
+        assert!(!text.contains("s/d over the run"), "{command}: {text}");
+    }
+    let text = said("long", "fakemic_silentstart_stand_ym42_DU");
+    let rate = text.lines().find_map(|l| l.strip_prefix("Rate"));
+    let rate = rate.and_then(|l| l.trim().split(' ').next()?.parse::<f64>().ok());
+    assert!(rate.is_some_and(|r| (r - 52.5).abs() < 1.0), "{text}");
+    let _ = fs::remove_dir_all(&out);
 }

@@ -37,6 +37,7 @@ use free_marks::{
 pub use free_marks::{opened_readings, FreeMarks};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
+use timegrapher_core::analysis::lock_rate_of;
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
 use timegrapher_core::figure_text::{
@@ -44,6 +45,7 @@ use timegrapher_core::figure_text::{
 };
 use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
+use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
 use timegrapher_core::stand::note::{Fault, StandNote};
@@ -148,6 +150,11 @@ pub struct KeptRow {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub stand_notes: Vec<StandNote>,
+    /// The masks its take's session file gave its stretch when it was read
+    /// ([`session::RecordingEntry::masked`]), to tell a mask changed since
+    /// (#4223). Absent for none, and in a save from before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masked: Vec<[f64; 2]>,
 }
 
 impl KeptRow {
@@ -159,6 +166,19 @@ impl KeptRow {
         self.beat_error_source = x.beat_error_source;
         self.ses = FigureSes::of(x);
     }
+
+    /// Whether its position was read: with too little to read, its row is
+    /// dashes.
+    pub fn has_figures(&self) -> bool {
+        self.rate_s_per_day.is_some() || self.amplitude_deg.is_some()
+    }
+}
+
+/// `unix` seconds as a report or a run file gives a time, UTC.
+pub fn utc_of(unix: f64) -> String {
+    timegrapher_core::recorder::utc(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(unix.max(0.0)),
+    )
 }
 
 pub fn unix_now() -> f64 {
@@ -190,6 +210,11 @@ impl FullWind {
         ]
     }
 
+    /// Whether `other` is this same test's results, read as they may be.
+    pub fn same_test(&self, other: &FullWind) -> bool {
+        self.began_unix == other.began_unix
+    }
+
     /// Hours since this test began, at `now_unix`.
     pub fn hours_ago(&self, now_unix: f64) -> f64 {
         (now_unix - self.began_unix) / 3600.0
@@ -219,18 +244,23 @@ impl FullWind {
 /// for the one testing to pick from. A 24 hour half's results are never
 /// among them.
 pub fn full_winds_in(takes: &std::path::Path, now_unix: f64) -> Vec<FullWind> {
-    let Ok(dir) = std::fs::read_dir(takes) else {
-        return Vec::new();
-    };
-    let mut out: Vec<FullWind> = dir
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok())
-        .filter_map(|t| FullWind::from_json(&t).ok())
-        .filter(|f| f.wind_h.is_none())
+    let mut out: Vec<FullWind> = full_winds(takes)
+        .map(|(_, f)| f)
         .filter(|f| FULL_WIND_HOURS.contains(&f.hours_ago(now_unix)))
         .collect();
     out.sort_by(|a, b| b.began_unix.total_cmp(&a.began_unix));
     out
+}
+
+/// Every full-wind test kept in the takes folder `takes`, with its take's
+/// folder.
+pub fn full_winds(takes: &std::path::Path) -> impl Iterator<Item = (std::path::PathBuf, FullWind)> {
+    let dirs = std::fs::read_dir(takes).into_iter().flatten().flatten();
+    dirs.filter_map(|e| {
+        let text = std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok()?;
+        Some((e.path(), FullWind::from_json(&text).ok()?))
+    })
+    .filter(|(_, f)| f.wind_h.is_none())
 }
 
 /// A full-wind test as the list to pick from names it: when it began and
@@ -405,7 +435,7 @@ impl Kind {
         match self {
             Kind::Positions => TakeTest::Positions.name(),
             Kind::Poise => TakeTest::Poise.name(),
-            Kind::Complication => "Complication Test",
+            Kind::Complication => TakeTest::Complication.name(),
         }
     }
 
@@ -484,6 +514,9 @@ pub struct Test {
     /// The Positions Test's list it runs: Six for the other tests.
     list: List,
     pub bph_set: Option<u32>,
+    /// The breaks an opened take lists, with their gaps: empty for a test
+    /// listening, which is read again from its take as saved.
+    pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// The lift angle the readings are read at, for setting them against
     /// a full-wind test read at another (#1884).
     pub lift_deg: Option<f64>,
@@ -522,6 +555,14 @@ pub struct Test {
     pub full: Option<(FullWind, f64)>,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
+    /// What it was last read again from is its analysis alone (#2070).
+    pub from_kept: bool,
+    /// Read from its saved take before its lift or masks changed: it is
+    /// read from that take again on them (#4166).
+    pub saved_read_due: bool,
+    /// Its figures were read before the beat rate or escapement on show
+    /// was changed: only its saved take read again has them on it (#4196).
+    pub before_change: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -557,6 +598,14 @@ pub struct Test {
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
     pub stand_fault: Option<String>,
+    /// [`Self::stand_fault`] is of a measurement the stand didn't hold
+    /// still for, and why, not of a turn (#3855).
+    pub stand_fell: Option<LeftOut>,
+    /// A plan's, watched by nobody: a position measured waits for the
+    /// stand's read-back, and is measured again after a slip (#3855).
+    pub unattended: bool,
+    /// The position just measured waits for it: [`Phase::Moving`].
+    reading_back: bool,
     /// Why the stand flagged each step's reading it did, by step (#3030).
     stand_notes: Vec<(usize, Fault)>,
     /// A position's measuring clock has passed 0, even if that time was
@@ -581,16 +630,13 @@ pub enum SavedRead {
     /// Finished, its figures the listening's until its take is saved and
     /// read again: as it ends, or once its masks change.
     Pending,
-    /// Being read again from its sound.
+    /// Being read again from its take.
     Reading,
     /// Read again: its figures are the take's as saved.
     Read,
     /// It couldn't be read again, and why: its figures are the
     /// listening's.
     Failed(String),
-    /// Its take was kept by Save Analysis Only, with no sound to read it
-    /// again from: its figures are the listening's (#2070).
-    NoSound,
 }
 
 impl Test {
@@ -610,6 +656,7 @@ impl Test {
             order: ORDER.to_vec(),
             list: List::Six,
             bph_set: None,
+            breaks: Vec::new(),
             lift_deg: None,
             step: 0,
             start: None,
@@ -626,6 +673,9 @@ impl Test {
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
+            from_kept: false,
+            saved_read_due: false,
+            before_change: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),
@@ -635,6 +685,9 @@ impl Test {
             stand_checking: false,
             stand_arrived: false,
             stand_fault: None,
+            stand_fell: None,
+            unattended: false,
+            reading_back: false,
             stand_notes: Vec::new(),
             measured: false,
             measured_before: false,
@@ -708,15 +761,21 @@ impl Test {
     }
 
     /// A Complication Test kept with a take, at `p`, its Off, On and Off
-    /// stretches `spans` (seconds of the take's sound) as its session file
-    /// lists them (#1620): finished but not yet read ([`Self::finish`]).
-    pub fn saved_complication(p: Position, spans: &[(f64, f64)]) -> Option<Self> {
-        if spans.len() != complication::ORDER.len() {
-            return None;
-        }
+    /// stretches `spans`, or the first of them (seconds of the take's
+    /// sound), as its session file lists them (#1620): finished but not yet read ([`Self::finish`]).
+    /// When it began, in the take's seconds, and how long it settled are
+    /// the take's marks', none where it kept none (#3904).
+    pub fn saved_complication(
+        p: Position,
+        spans: &[(f64, f64)],
+        (began, settle_s): (Option<f64>, Option<f64>),
+    ) -> Option<Self> {
+        let (from, to) = *spans.first()?;
         let mut t = Test::complication(p);
         t.spans = spans.iter().map(|&(a, b)| (p, a, b)).collect();
-        t.began = spans.first().map(|s| s.0 - t.settle_s);
+        // The plots are drawn by the test's own times, not the app's.
+        (t.settle_s, t.measure_s) = (settle_s.unwrap_or(0.0), to - from);
+        t.began = Some(began.unwrap_or(from - t.settle_s));
         t.step = spans.len() - 1;
         Some(t)
     }
@@ -844,10 +903,17 @@ impl Test {
     /// full-wind test's for the 24 hour half, or a 24 hour half's with the
     /// results it was set against. None for an unfinished test.
     pub fn kept(&self, about: &About) -> Option<FullWind> {
-        if self.kind != Kind::Positions {
+        self.readings.as_ref()?;
+        self.kept_so_far(about)
+    }
+
+    /// [`Self::kept`], and an unfinished test's too, as Stop Test would
+    /// keep it: the positions it has finished, once there is one (#4191).
+    pub fn kept_so_far(&self, about: &About) -> Option<FullWind> {
+        if self.kind != Kind::Positions || !self.has_results() {
             return None;
         }
-        let readings = self.readings.as_ref()?;
+        let readings = self.readings_so_far();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -875,7 +941,7 @@ impl Test {
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.listened(),
+            listened: self.readings.is_none() || self.listened(),
             stops: if self.list == List::Picked {
                 self.stops.clone()
             } else {
@@ -886,9 +952,7 @@ impl Test {
 
     /// When the test began: `2026-10-08T21:04:05.123Z`.
     pub fn began_utc(&self) -> String {
-        timegrapher_core::recorder::utc(
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(self.began_unix),
-        )
+        utc_of(self.began_unix)
     }
 
     /// When the test began, seconds of the session's sound: the first
@@ -931,7 +995,8 @@ impl Test {
         if self.readings.is_some() {
             return Phase::Finished;
         }
-        if self.paused.is_some() {
+        // A plan's stand turning back to a position it slipped in says so.
+        if self.paused.is_some() && !(self.unattended && self.stand_moving) {
             return Phase::Paused;
         }
         if self.holding.is_some() {
@@ -940,7 +1005,9 @@ impl Test {
         // The stand turns the watch: to the first position before the test
         // begins (its settle starts once it is there), or on from one
         // measured.
-        if self.stand_moving && (self.start.is_none() || self.spans.len() > self.step) {
+        if self.stand_moving && (self.start.is_none() || self.spans.len() > self.step)
+            || self.reading_back
+        {
             return Phase::Moving;
         }
         if self.start.is_none() {
@@ -964,8 +1031,22 @@ impl Test {
         self.measured = true;
         if self.spans.len() <= self.step {
             self.spans.push((self.position(), from, to));
+            self.reading_back = self.unattended;
         }
-        Phase::Turn
+        match self.reading_back {
+            true => Phase::Moving,
+            false => Phase::Turn,
+        }
+    }
+
+    /// Whether the position just measured waits for the stand's read-back.
+    pub fn reading_back(&self) -> bool {
+        self.reading_back
+    }
+
+    /// The stand was in place to the measurement's end.
+    pub fn read_back(&mut self) {
+        self.reading_back = false;
     }
 
     /// The first position settles from `t`, the second Start is heard at.
@@ -979,9 +1060,7 @@ impl Test {
             return;
         }
         self.close_step(now, true);
-        self.spans.truncate(self.step);
-        self.done.truncate(self.step);
-        self.forget_stand_notes(self.step);
+        self.forget_step();
         self.start = None;
         self.paused = Some(now);
     }
@@ -1096,6 +1175,12 @@ impl Test {
         self.readings.is_none() && self.done.len() < self.spans.len()
     }
 
+    /// Whether there are results to keep: the test finished, or a position
+    /// has.
+    pub fn has_results(&self) -> bool {
+        self.readings.is_some() || !self.done.is_empty()
+    }
+
     /// The readings so far: each position measured, in order.
     pub fn readings_so_far(&self) -> &[Reading] {
         self.readings.as_deref().unwrap_or(&self.done)
@@ -1121,11 +1206,17 @@ impl Test {
             return self.resume(now);
         }
         self.close_step(now, true);
+        self.forget_step();
+        self.start = Some(now);
+        self.measured_before = self.measured;
+    }
+
+    /// Nothing measured in this position stands.
+    fn forget_step(&mut self) {
+        self.reading_back = false;
         self.spans.truncate(self.step);
         self.done.truncate(self.step);
         self.forget_stand_notes(self.step);
-        self.start = Some(now);
-        self.measured_before = self.measured;
     }
 
     /// The stand's notes on steps `from` on go with their readings.
@@ -1170,7 +1261,7 @@ impl Test {
     }
 
     /// Whether it ended whole: every position measured, and read.
-    fn ended_whole(&self) -> bool {
+    pub(crate) fn ended_whole(&self) -> bool {
         let n = self.order().len();
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
@@ -1209,6 +1300,8 @@ impl Test {
         if let Some(ended) = self.start.filter(|&e| now > e) {
             self.unused.push((ended, now, not_used));
         }
+        // Its stand was let go as it ended: nothing reads this one back.
+        self.unattended = false;
         self.step = last;
         self.spans.truncate(last);
         self.done.truncate(last);
@@ -1263,7 +1356,11 @@ impl Test {
     /// measured so far isn't used either.
     pub fn stop(&mut self, now: f64) {
         // A position already measured, waiting to be turned, keeps its
-        // measurement: only the wait since is unused.
+        // measurement: only the wait since is unused. One not read back
+        // yet has none.
+        if self.reading_back {
+            self.forget_step();
+        }
         let measured = self.spans.len() > self.step;
         self.close_step(now, !measured);
         if let Some(p) = self.paused.take().filter(|&p| now > p) {
@@ -1314,32 +1411,52 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
+        let lock_rate = lock_rate_of(log);
         let readings = self
             .spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &(_, from, to))| self.reading(i, from, to, log, clock, masked))
+            .filter_map(|(i, &(_, from, to))| {
+                self.reading(i, (from, to), (log, lock_rate), clock, masked)
+            })
             .collect();
         self.readings = Some(readings);
+        self.before_change = false;
     }
 
     /// Its positions' figures as `timegrapher session` reads the take's
     /// sound as saved (#1958): `saved`, one for each position measured,
     /// in order, its seconds measured, beat rate and measurement, from
-    /// core's read of each entry of its session file. False, and nothing
-    /// changed, when `saved` doesn't hold one for each.
-    pub fn finish_saved(&mut self, saved: Vec<(f64, u32, Measurement)>) -> bool {
-        if saved.len() != self.spans.len() || self.readings.is_none() {
-            return false;
-        }
-        let readings = saved
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, (seconds, bph, m))| self.reading_of(i, seconds, bph, m))
-            .collect();
-        self.readings = Some(readings);
+    /// core's read of each entry of its session file. One left under the
+    /// 10 s a reading needs, by a mask, has core's words for that there:
+    /// it keeps its row, which has no figures and says why (#4209). Why
+    /// not, and nothing changed, when `saved` doesn't hold one for each,
+    /// or has no reading for a row with a figure.
+    pub fn take_saved(&mut self, saved: Vec<SavedEntry>) -> Result<(), String> {
+        let other = || "its session file lists other stretches than the test measured".to_string();
+        let was = (self.readings.as_ref())
+            .filter(|_| saved.len() == self.spans.len())
+            .ok_or_else(other)?;
+        let read_at = saved.iter().flatten().next().map(|s| s.1);
+        let readings = (saved.into_iter().enumerate()).map(|(i, s)| match s {
+            Ok((seconds, bph, m)) => self.reading_of(i, seconds, bph, m).ok_or_else(other),
+            Err(why) => {
+                let blank = was.get(i).filter(|r| !has_figure(&r.measurement));
+                let mut r = blank.cloned().ok_or(why)?;
+                (r.bph_set, r.bph) = (self.bph_set, read_at.unwrap_or(r.bph));
+                Ok(r)
+            }
+        });
+        self.readings = Some(readings.collect::<Result<_, String>>()?);
         self.saved_read = SavedRead::Read;
-        true
+        self.before_change = false;
+        Ok(())
+    }
+
+    /// [`Self::take_saved`] of a take with a reading for every position.
+    #[cfg(test)]
+    pub fn finish_saved(&mut self, saved: Vec<(f64, u32, Measurement)>) -> bool {
+        self.take_saved(saved.into_iter().map(Ok).collect()).is_ok()
     }
 
     /// Whether its finished figures are the listening's, not yet (or not)
@@ -1347,7 +1464,7 @@ impl Test {
     pub fn listened(&self) -> bool {
         matches!(
             self.saved_read,
-            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_) | SavedRead::NoSound
+            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_)
         )
     }
 
@@ -1368,21 +1485,25 @@ impl Test {
             return Some(why.to_string());
         }
         match &self.saved_read {
-            SavedRead::Reading => {
+            _ if self.reads_saved() => {
                 Some("Analysing the saved take: these figures may change.".to_string())
             }
+            SavedRead::Failed(why) if self.before_change => Some(format!(
+                "These figures are from before the beat rate or escapement was changed: the \
+                 saved take couldn't be analysed again ({why})."
+            )),
             SavedRead::Failed(why) => Some(format!(
                 "These are the figures heard while listening: the saved take couldn't be \
                  analysed again ({why}). Opened again, the take may read differently."
             )),
-            SavedRead::NoSound => Some(
-                "These are the figures heard while listening: the take was saved without its \
-                 sound, so it couldn't be analysed again. Opened again, the take may read \
-                 differently."
-                    .to_string(),
-            ),
-            SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
+            _ => None,
         }
+    }
+
+    /// Whether its figures are being read from its saved take, or are about
+    /// to be: those on show are the listening's until then.
+    pub fn reads_saved(&self) -> bool {
+        self.saved_read == SavedRead::Reading || self.saved_read_due
     }
 
     /// What a finished test stopped before any position was measured says
@@ -1414,27 +1535,35 @@ impl Test {
         self.done.clear();
         if self.readings.is_some() {
             self.finish(log, clock, masked);
-            // Read again from its sound once the take is saved with them.
-            self.saved_read = SavedRead::Pending;
+            self.ask_saved_read();
         } else {
             self.read_new(log, clock, masked, settled_s);
         }
     }
 
+    /// What it was read on has changed: it is read again from its sound,
+    /// its saved take's where it was read from that before, else once the
+    /// take is saved.
+    pub fn ask_saved_read(&mut self) {
+        self.saved_read_due |= !matches!(self.saved_read, SavedRead::NotRead | SavedRead::Pending);
+        self.saved_read = SavedRead::Pending;
+    }
+
     /// Step `i`'s stretch of the session, `from` to `to` seconds, leaving
-    /// out the stretches `masked` as `session` does.
+    /// out the stretches `masked` as `session` does. `lock_rate` is `log`'s
+    /// ([`lock_rate_of`]), read once for every step: finding it goes through
+    /// the whole take's beats (#3572).
     fn reading(
         &self,
         i: usize,
-        from: f64,
-        to: f64,
-        log: &BeatLog,
+        (from, to): (f64, f64),
+        (log, lock_rate): (&BeatLog, Option<f64>),
         clock: Option<&ClockFit>,
         masked: &[(f64, f64)],
     ) -> Option<Reading> {
         // Cut at every jump in the beats, as the whole take is, so no fit
         // runs across one.
-        let jumps = crate::steady::reading_breaks(Vec::new(), log);
+        let jumps = crate::steady::reading_breaks(self.breaks.clone(), log);
         // A stop too short for its own ± borrows its noise only from the
         // test's stops, never the turns between (core's rule, #1624).
         let mut stops: Vec<(f64, f64)> = self.spans.iter().map(|&(_, a, b)| (a, b)).collect();
@@ -1446,7 +1575,7 @@ impl Test {
             session::measure_reading(log, clock, &jumps, masked, (from, to), &stops);
         // On Auto, a lock off every standard rate gives no rate in s/d, as
         // `session` reads the saved take's positions (#2253).
-        measurement.judge_lock(self.bph_set, log);
+        measurement.judge_lock_at(self.bph_set, log, lock_rate);
         self.reading_of(i, to - from, log.bph, measurement)
     }
 
@@ -1464,6 +1593,9 @@ impl Test {
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
             run: None,
+            complication: (self.kind == Kind::Complication)
+                .then(|| complication::ORDER.get(i).copied())
+                .flatten(),
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -1477,6 +1609,15 @@ impl Test {
             reference: None,
         })
     }
+}
+
+/// A position read from a saved take: its seconds measured, beat rate and
+/// measurement, or core's words for one too short to read.
+pub type SavedEntry = Result<(f64, u32, Measurement), String>;
+
+/// Whether `m` gives a rate, an amplitude or a beat error.
+fn has_figure(m: &Measurement) -> bool {
+    m.rate_s_per_day.is_some() || m.amplitude_deg.is_some() || m.beat_error().is_some()
 }
 
 /// The title for step `step`, with its buttons' code: "Crown Down (9H, 1
@@ -1695,7 +1836,9 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
 fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32) {
     let (settle, measure) = (test.settle_s, test.measure_s);
     match phase {
-        Phase::Moving => moving_words(test, step),
+        Phase::Moving if step + 1 < test.order().len() || !test.reading_back() => {
+            moving_words(test, step)
+        }
         Phase::Settling(left) => (
             step_title_at(test, step),
             format!(
@@ -1728,7 +1871,7 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
             ),
             0.0,
         ),
-        Phase::Turn => match test.order().get(step + 1).copied() {
+        Phase::Turn | Phase::Moving => match test.order().get(step + 1).copied() {
             Some(_) if test.kind == Kind::Complication => {
                 let next = test.step_code(step + 1);
                 // A whole sentence of its own, as the other tests' are
@@ -2194,7 +2337,9 @@ fn table_grid(
                         if let Some(w) = c.dur.filter(|_| dur) {
                             // Back in a stop read, its settle counts down
                             // (#2966).
-                            let left = t.free.as_ref().and_then(|m| m.left_in(kind, label));
+                            let left = (t.free.as_ref())
+                                .and_then(|m| Some((m, m.left_in(kind, label)?)))
+                                .map(|(m, left)| (left, m.settling_hover(left)));
                             duration_cell(ui, w, (d, left));
                         }
                         right_in(ui, c.rate, rate, false, pal.text);
@@ -2337,7 +2482,7 @@ fn unread_row(
             let (a, b) = m.ended_in(kind, &label)?;
             Some((a, b, m.settle_s))
         });
-    let free = (marks.filter(|_| kind == Kind::Poise)).map(|m| Unread::of(m, &label, short));
+    let free = (marks.filter(|_| kind == Kind::Poise)).map(|m| (Unread::of(m, &label, short), m));
     let label = kind.shown_row(&label, names);
     match (free, ended) {
         (Some(u), _) => free_pending_row(ui, (label, c), u),
@@ -2640,10 +2785,30 @@ fn earlier_line(full: &FullWind) -> String {
     parts.join(" · ")
 }
 
+/// The least height left under a held banner: the table's headings and a
+/// few of its rows.
+const UNDER_BANNER_H: f32 = 160.0;
+
+/// Whether the pane is tall enough to hold the banner over what scrolls,
+/// by the banner's height as last drawn, kept at `id`. A little less will
+/// do for one held already: its height can change as it goes in and out of
+/// what scrolls, and must not send it back.
+fn banner_held(ui: &egui::Ui, id: egui::Id) -> bool {
+    let was = id.with("held");
+    let (h, held) = ui.data(|d| (d.get_temp::<f32>(id), d.get_temp(was)));
+    let least = UNDER_BANNER_H - if held.unwrap_or(false) { 40.0 } else { 0.0 };
+    let held = ui.available_height() - h.unwrap_or(0.0) >= least;
+    ui.data_mut(|d| d.insert_temp(was, held));
+    held
+}
+
 /// The pane's body under its toolbar: the banner while the test runs,
-/// the table filling in as each position is measured, and with earlier
-/// results loaded, those results and both tests side by side. Returns
-/// what a button asked for.
+/// held above what scrolls, as `test_body` holds the other tests', so the
+/// next Start is in view however far the pane is scrolled (#2153, #2180),
+/// or at the top of what scrolls where the pane is too short to show the
+/// table under it ([`banner_held`]); the table filling in as each position
+/// is measured, and with earlier results loaded, those results and both
+/// tests side by side. Returns what a button asked for.
 #[allow(clippy::too_many_arguments)]
 pub fn pane(
     ui: &mut egui::Ui,
@@ -2658,18 +2823,23 @@ pub fn pane(
     note: Option<&str>,
     (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, (List, &str)),
 ) -> Option<Action> {
+    let on = test.zip(phase).filter(|(t, ph)| shows_banner(t, *ph));
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
-    let banner_on = test.zip(phase).is_some_and(|(t, ph)| shows_banner(t, ph));
     let id = ui.id().with("guided banner on");
-    let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(banner_on);
-    ui.data_mut(|d| d.insert_temp(id, banner_on));
+    let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(on.is_some());
+    ui.data_mut(|d| d.insert_temp(id, on.is_some()));
+    let banner_h = ui.id().with("guided banner height");
     // Wheel and scroll bar only, as every scroll area (#2113).
     let mut area = theme::scroll(egui::ScrollArea::both()).auto_shrink([false, false]);
     if changed {
         area = area.vertical_scroll_offset(0.0);
     }
-    let lines = info_lines(settle_s);
+    let mut lines = info_lines(settle_s);
+    // Only This Take's table has a Duration column (#4369).
+    if test.is_some() || saved.is_some() || free.is_some_and(|f| f.1.opened_test) {
+        lines.remove(0);
+    }
     let panel = |ui: &mut egui::Ui, h: f32| {
         theme::info_text(
             ui,
@@ -2700,7 +2870,29 @@ pub fn pane(
         if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
             none_measured_line(ui);
         }
-        action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
+        let mut pressed = None;
+        let mut head = |ui: &mut egui::Ui| {
+            let Some((t, ph)) = on else { return };
+            let top = ui.cursor().top();
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                pressed = banner(ui, t, ph, None);
+                ui.add_space(6.0);
+            });
+            let h = ui.cursor().top() - top;
+            ui.data_mut(|d| d.insert_temp(banner_h, h));
+        };
+        let held = on.is_some() && banner_held(ui, banner_h);
+        if held {
+            head(ui);
+        }
+        let scrolled = |ui: &mut egui::Ui| {
+            if !held {
+                head(ui);
+            }
+        };
+        let asked = crate::position_lanes::beside(ui, area, &lines, scrolled, |ui| body.show(ui));
+        action = pressed.or(asked);
     });
     action
 }
@@ -2819,9 +3011,9 @@ impl Body<'_> {
         if let Some(n) = self.note {
             ui.label(RichText::new(n).color(pal.text_secondary));
         }
-        let mut action = self.tables(ui);
+        self.tables(ui);
         self.comparison(ui);
-        action = self.full_winds(ui).or(action);
+        let action = self.full_winds(ui);
         ui.add_space(10.0);
         let about = about_text_for(
             self.test,
@@ -2829,7 +3021,10 @@ impl Body<'_> {
             (self.watch, self.saved.is_some(), self.ready),
             (self.list, self.first),
         );
-        if !about.is_empty() {
+        // While Start Test waits, the note over the tables says why, not
+        // to press it (#3908).
+        let waits = self.ready && self.note.is_some() && self.earlier.is_none();
+        if !about.is_empty() && !waits {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
         }
         if let Some(t) = self.test {
@@ -2838,23 +3033,15 @@ impl Body<'_> {
         action
     }
 
-    /// The banner while a test runs, then this test's table, the saved
-    /// run, or the take's own table; what the banner asked for.
-    fn tables(&self, ui: &mut egui::Ui) -> Option<Action> {
-        let mut action = None;
-        if let (Some(t), Some(ph)) = (self.test, self.phase) {
-            if shows_banner(t, ph) {
-                action = banner(ui, t, ph, None);
-                ui.add_space(6.0);
-            }
-        }
+    /// This test's table, the saved run, or the take's own table.
+    fn tables(&self, ui: &mut egui::Ui) {
         if let Some(t) = self.test {
             this_test(ui, t, self.phase, self.live);
         }
         // An opened 24 hour half, or test of positions picked, shows the run as
         // saved, not read again.
         match (self.test, self.saved) {
-            (None, Some(s)) => saved_test(ui, s),
+            (None, Some(s)) => saved_test(ui, s, self.free),
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
@@ -2866,7 +3053,6 @@ impl Body<'_> {
             }
             _ => {}
         }
-        action
     }
 
     /// The full-wind test loaded at the start against this one, when
@@ -2918,8 +3104,35 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
     )
 }
 
+/// The table of an opened test's saved results `s`, with the lines under it
+/// that the test's own table had: that a co-axial's amplitudes are estimates
+/// (#4286), then why each position with no figures has none (#4235). Both
+/// are from the take's own table `free`, as the results keep neither.
+pub(crate) fn saved_test_table(s: &FullWind, free: Option<&FreeTable>) -> Table {
+    let mut t = kept_table(s);
+    let Some(f) = free else {
+        return t;
+    };
+    let read = opened_readings(f);
+    let short = timegrapher_core::measure::waiting_text();
+    let empty = (t.rows.iter()).filter(|r| r.1.is_none() && r.3.is_none() && r.4.is_none());
+    let why: Vec<String> = empty
+        .flat_map(|(label, ..)| {
+            let row = |r: &&Reading| Kind::Positions.row_label(r.position) == *label;
+            // No reading at all: under 10 s left to read, or none.
+            read.iter().find(row).map_or_else(
+                || vec![format!("{label}: {short}")],
+                |r| text_report::conditions(label, r.bph_set, &r.measurement),
+            )
+        })
+        .collect();
+    let estimate = f.estimate_note.map(String::from);
+    t.notes.splice(0..0, estimate.into_iter().chain(why));
+    t
+}
+
 /// An opened 24 hour half's heading and table, from its saved results.
-fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
+fn saved_test(ui: &mut egui::Ui, s: &FullWind, free: Option<&FreeTable>) {
     heading(
         ui,
         &test_title(s.wind_h),
@@ -2928,7 +3141,7 @@ fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
     table_grid(
         ui,
         ("positions", Kind::Positions),
-        &kept_table(s),
+        &saved_test_table(s, free),
         None,
         None,
     );
@@ -3016,6 +3229,7 @@ fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &
     // The stand's notes kept with the take, after core's (#3053).
     let notes: Vec<String> = (f.beat_error_note.iter())
         .cloned()
+        .chain(f.estimate_note.map(String::from))
         .chain(Kind::Positions.stand_words(&m.stand_notes))
         .collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
@@ -3250,12 +3464,11 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
 /// [`table`] over `order`: a running test's own positions.
 fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
     let figures = text_report::figures(readings);
-    let notes = readings
-        .iter()
-        .flat_map(|r| {
-            text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
-        })
-        .collect();
+    let estimate = text_report::estimate_note(readings).map(String::from);
+    let conditions = readings.iter().flat_map(|r| {
+        text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
+    });
+    let notes = estimate.into_iter().chain(conditions).collect();
     let mut t = table_of_over(&figures, notes, kind, order);
     t.durations = readings.iter().map(|r| r.duration_s).collect();
     t
@@ -3477,6 +3690,9 @@ pub struct FreeTable {
     pub beat_error_max: Option<String>,
     pub dvh: [Option<f64>; 2],
     pub beat_error_note: Option<String>,
+    /// That a co-axial's amplitudes are estimates, the next line there
+    /// (core `measure::coaxial_estimate_note`, #4226).
+    pub estimate_note: Option<&'static str>,
 }
 
 impl FreeTable {
@@ -3524,6 +3740,7 @@ pub fn take_readings(
                     bph_set,
                     bph_set_from: None,
                     run: None,
+                    complication: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,
@@ -3663,16 +3880,7 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
     };
     let readings = test.readings_so_far();
     match test.kind {
-        Kind::Complication => {
-            let mut out = csv_report::head(&head, readings, sep);
-            out += &csv_report::line(
-                &["Position".into(), test.position().name().to_string()],
-                sep,
-            );
-            out.push('\n');
-            out += &complication_text(test, sep);
-            out
-        }
+        Kind::Complication => complication_export(&head, test, sep),
         Kind::Poise => poise_csv(&head, readings, sep),
         Kind::Positions => {
             let full = test.full.as_ref().map(|(f, h)| (kept_of(f), *h));
@@ -3683,6 +3891,38 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
             csv_report::positions_listed(&head, &figures, readings, earlier, (&order, &list), sep)
         }
     }
+}
+
+/// The Complication Test as text under `head`.
+fn complication_export(head: &csv_report::Head, test: &Test, sep: char) -> String {
+    let mut out = csv_report::head(head, test.readings_so_far(), sep);
+    out += &csv_report::line(
+        &["Position".into(), test.position().name().to_string()],
+        sep,
+    );
+    out.push('\n');
+    out += &complication_text(test, sep);
+    out
+}
+
+/// An opened take's Complication Test as text, as [`export_text`] gives
+/// the test's when it ran (#3904): when it began, Unix seconds, and its
+/// settling and measuring times are the take's, each left out where the
+/// take doesn't say.
+pub fn opened_complication_text(
+    test: &Test,
+    about: &About,
+    began_unix: Option<f64>,
+    (settle_s, measure_s): (Option<f64>, Option<f64>),
+    sep: char,
+) -> String {
+    let head = csv_report::Head {
+        began_utc: began_unix.map(utc_of),
+        settle_s,
+        measure_s,
+        ..csv_head(about)
+    };
+    complication_export(&head, test, sep)
 }
 
 /// Core's positions of `order`.
@@ -3966,8 +4206,8 @@ pub fn began_name(test: &Test) -> String {
 
 /// The name a test's text report and its CSV are saved under, before the
 /// extension: "Test Watch Positions Test 2026-11-13 19.17", the watch's
-/// name as a file name allows (left out with no watch), the test, and `stamp`, when it was saved
-/// ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
+/// name as a file name allows (left out with no watch), the test, and `stamp`, when its take
+/// began ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
 /// (Hugh on #2851).
 pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
     // No watch, no name for it: "Positions Test 2026-12-02 17.26".
@@ -3985,21 +4225,34 @@ pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
         .join(" ")
 }
 
-/// [`save_name`] now, with `ext`: "Test Watch Positions Test 2026-11-13
-/// 19.17.txt".
-pub fn save_file_name(kind: Kind, watch: &str, ext: &str) -> String {
-    let stamp = chrono::Local::now()
-        .format(timegrapher_core::library::TAKE_NAME_TIME)
-        .to_string();
+/// [`save_name`] with `ext`, "Test Watch Positions Test 2026-11-13
+/// 19.17.txt", stamped with when its `take` says it began, so one test
+/// keeps one name whenever it is saved (#3908); now where the take's name
+/// doesn't say.
+pub fn save_file_name(kind: Kind, watch: &str, take: Option<&str>, ext: &str) -> String {
+    let began = take.and_then(timegrapher_core::library::named_start);
+    let stamp = began.map_or_else(
+        || {
+            chrono::Local::now()
+                .format(timegrapher_core::library::TAKE_NAME_TIME)
+                .to_string()
+        },
+        |t| t.replace('T', " ").replace(':', "."),
+    );
     format!("{}.{ext}", save_name(kind, watch, &stamp))
 }
 
 /// The dialog for saving a test's text report, starting in `dir`, named
 /// by [`save_file_name`].
-pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn text_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as Text", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "txt"))
+        .set_file_name(save_file_name(kind, watch, take, "txt"))
         .add_filter("Text", &["txt"]);
     if dir.is_dir() {
         d = d.set_directory(dir);
@@ -4009,10 +4262,15 @@ pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileD
 
 /// The dialog for saving the test as a CSV file, starting in `dir`, named
 /// as its text report is ([`save_file_name`]) with `.csv`.
-pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn csv_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as CSV", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "csv"))
+        .set_file_name(save_file_name(kind, watch, take, "csv"))
         .add_filter("CSV", &["csv"]);
     if dir.is_dir() {
         d = d.set_directory(dir);

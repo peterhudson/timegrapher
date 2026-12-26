@@ -131,6 +131,8 @@ fn a_complication_test_finds_the_drop_with_it_on() {
     let kept = app.complication_test().expect("the table stays");
     let readings = kept.readings.as_ref().unwrap();
     assert_eq!(readings.len(), 3);
+    let of: Vec<_> = readings.iter().map(|r| r.complication).collect();
+    assert_eq!(of, complication::ORDER.map(Some));
     let m: Vec<_> = readings.iter().map(|r| r.measurement.clone()).collect();
     let amp = complication::change(SeriesKind::Amplitude, &m).unwrap();
     assert!(
@@ -399,6 +401,7 @@ fn the_pane_draws_the_table_and_three_plots_amplitude_first() {
         4,
         "{texts:?}"
     );
+    info_says_a_co_axials_amplitude_is_an_estimate(&mut app);
     a_hovered_stretch_gives_its_figures_in_each_title(&mut app);
     a_plot_turned_off_gives_the_others_its_room(&mut app);
     every_plot_off_leaves_the_table(&mut app);
@@ -406,6 +409,27 @@ fn the_pane_draws_the_table_and_three_plots_amplitude_first() {
     a_take_opened_again_starts_at_the_top(&mut app);
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The pane's Info says once that a co-axial's amplitudes are estimates,
+/// and a lever's never (#4286).
+fn info_says_a_co_axials_amplitude_is_an_estimate(app: &mut TimegrapherApp) {
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    app.bench.panes_view.complication_info = true;
+    for times in [0, 1] {
+        let drawn = draw_at(app, Vec2::new(1280.0, 900.0));
+        assert_eq!(drawn.iter().filter(|(t, _)| t == said).count(), times);
+        let test = app.bench.test.guided.as_mut().unwrap();
+        for r in test.readings.as_mut().unwrap() {
+            let caveat = timegrapher_core::measure::Caveat::CoaxialEstimate;
+            r.measurement.caveats.push(caveat);
+        }
+    }
+    app.bench.panes_view.complication_info = false;
+    let test = app.bench.test.guided.as_mut().unwrap();
+    for r in test.readings.as_mut().unwrap() {
+        r.measurement.caveats.pop();
+    }
 }
 
 /// #1729's hover: the On row hovered in the table puts On's figure, with
@@ -614,7 +638,30 @@ fn draw_along(
     size: Vec2,
     path: &[egui::Pos2],
 ) -> Vec<(String, egui::Rect)> {
-    let ctx = themed();
+    texts_of(&shapes_along(&themed(), app, size, path))
+}
+
+/// Each text in `shapes` and where it is.
+fn texts_of(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+    shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`draw_along`] in `ctx`: all the last frame drew.
+fn shapes_along(
+    ctx: &egui::Context,
+    app: &mut TimegrapherApp,
+    size: Vec2,
+    path: &[egui::Pos2],
+) -> Vec<egui::epaint::ClippedShape> {
     let mut drawn = Vec::new();
     for &at in path {
         let input = egui::RawInput {
@@ -628,23 +675,13 @@ fn draw_along(
                 app.complication_pane(ui);
             });
         });
-        drawn = out
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some((
-                    t.galley.text().to_string(),
-                    t.galley.rect.translate(t.pos.to_vec2()),
-                )),
-                _ => None,
-            })
-            .collect();
         if let Ok(d) = std::env::var("SHOT_DIR") {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
             let back = ctx.style().visuals.window_fill;
             let svg = crate::export::svg(&out.shapes, screen, back);
             std::fs::write(format!("{d}/complication-hover-{}.svg", at.y as i32), svg).unwrap();
         }
+        drawn = out.shapes;
     }
     drawn
 }
@@ -681,6 +718,12 @@ fn a_new_lift_rereads_it(again: &mut TimegrapherApp) {
     for (a, b) in was.iter().zip(&now) {
         assert!((b - a * k).abs() < 0.05, "{a} then {b}");
     }
+}
+
+/// The test's stretches as read.
+fn measurements(test: &guided::Test) -> Vec<timegrapher_core::session::Measurement> {
+    let read = test.readings.as_ref().unwrap().iter();
+    read.map(|r| r.measurement.clone()).collect()
 }
 
 /// A Complication Test saved with its take and the take opened again in
@@ -735,13 +778,11 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     app.bench.test.guided = Some(test);
     app.guided_tick(&egui::Context::default());
     let before = app.complication_test().expect("finished");
-    let first: Vec<_> = before
-        .readings
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|r| r.measurement.clone())
-        .collect();
+    // Copy on the test itself keeps the test's own start.
+    let copied = app.complication_export(&egui::Context::default(), '\t');
+    let began = format!("\nTest Began (UTC)\t{}\n", before.began_utc());
+    assert!(copied.is_some_and(|t| t.contains(&began)), "{began:?}");
+    let first = measurements(before);
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
@@ -760,6 +801,7 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     assert!(again.bench.recording.live.is_some(), "{:?}", again.message);
     assert!(again.bench.test.guided.is_none(), "no test on the Bench");
     each_stretch_is_the_takes_own(&mut again);
+    copy_gives_the_takes_own_times(&mut again, &saved);
     let drawn = draw_at(&mut again, Vec2::new(1280.0, 900.0));
     let texts: Vec<&str> = drawn.iter().map(|(t, _)| t.as_str()).collect();
     assert!(texts.contains(&"On less Off"), "{texts:?}");
@@ -770,15 +812,8 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         "{texts:?}"
     );
     // The same stretches read the same way as at the end of the run.
-    let saved = again.bench.test.complication_saved.as_ref();
-    let kept = saved.expect("its test");
-    let back: Vec<_> = kept
-        .readings
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|r| r.measurement.clone())
-        .collect();
+    let kept = again.bench.test.complication_saved.as_ref();
+    let back = measurements(kept.expect("its test"));
     for q in [SeriesKind::Amplitude, SeriesKind::Rate] {
         let (a, b) = (
             complication::change(q, &first).unwrap().on_less_off.value,
@@ -786,8 +821,75 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         );
         assert!((a - b).abs() < 0.05, "{q:?}: {a} then {b}");
     }
+    session_finds_the_same(&again, &saved, &back);
     a_new_lift_rereads_it(&mut again);
+    a_test_stopped_early_shows_what_it_measured(&saved, &back);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same take as a test stopped before its last Off, then before its On,
+/// saves it: opened again, its rows are the stretches it measured, and
+/// there is no On less Off (Walter 303 on #4181).
+fn a_test_stopped_early_shows_what_it_measured(
+    take: &std::path::Path,
+    whole: &[timegrapher_core::session::Measurement],
+) {
+    let (mut m, _) = read_manifest(take).unwrap().unwrap();
+    for names in [&["Off", "On"][..], &["Off"]] {
+        m.recordings.truncate(names.len());
+        std::fs::write(take.join(MANIFEST), toml::to_string_pretty(&m).unwrap()).unwrap();
+        let mut app = super::tests::reopened(take);
+        let texts: Vec<String> = draw_at(&mut app, Vec2::new(1280.0, 900.0))
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        let shown = app.complication_shown().expect("its rows");
+        let figures = |m: &[timegrapher_core::session::Measurement]| -> Vec<_> {
+            let of = |m: &timegrapher_core::session::Measurement| {
+                (m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms)
+            };
+            m.iter().map(of).collect()
+        };
+        let read = figures(&measurements(shown));
+        assert_eq!(read, figures(&whole[..names.len()]), "{names:?}");
+        for name in names {
+            assert!(texts.iter().any(|t| t == name), "{name}: {texts:?}");
+        }
+        assert!(
+            !texts.iter().any(|t| t.contains("with the complication on")),
+            "{texts:?}"
+        );
+        let copied = app.complication_export(&egui::Context::default(), '\t');
+        let copied = copied.expect("something to copy");
+        assert!(!copied.contains("On less Off"), "{copied}");
+    }
+}
+
+/// `session` reads each stretch by its entry, and from those the pane's
+/// words, ± included (Norm 263 on #3945).
+fn session_finds_the_same(
+    app: &TimegrapherApp,
+    take: &std::path::Path,
+    pane: &[timegrapher_core::session::Measurement],
+) {
+    use timegrapher_core::complication;
+    let (m, _) = read_manifest(take).unwrap().unwrap();
+    let read: Vec<_> = timegrapher_core::take_context::measure_entries(
+        take,
+        &m,
+        &app.entry_settings(&m),
+        timegrapher_core::take::usb,
+        |first| timegrapher_core::take::correction_for(&m, first, None, None),
+        |_, _| {},
+    )
+    .into_iter()
+    .map(|r| r.unwrap().measurement)
+    .collect();
+    for q in complication::SHOWN {
+        let words =
+            |m| complication::finding_text(q, complication::change(q, m).unwrap().on_less_off);
+        assert_eq!(words(&read), words(pane), "{q:?}");
+    }
 }
 
 /// The app set to measure 30 s, the take measured 60 s a stretch: on an
@@ -805,6 +907,52 @@ fn each_stretch_is_the_takes_own(again: &mut TimegrapherApp) {
         "{texts:?}"
     );
     again.bench.test.guided_measure_s = was;
+}
+
+/// Copy on an opened take's test gives when it began and its settling and
+/// measuring times as the take kept them, not the time it was opened and
+/// the app's settings; one that kept no marks leaves out what it doesn't
+/// say (#3904).
+fn copy_gives_the_takes_own_times(again: &mut TimegrapherApp, take: &std::path::Path) {
+    let ctx = egui::Context::default();
+    // As the app opens a take.
+    again.bench.recording.input = Input::File;
+    again.bench.keeping.opened_path = take.display().to_string();
+    let start = timegrapher_core::library::started_utc_in(take).unwrap();
+    let start = timegrapher_core::full_wind::unix_of_utc(&start).unwrap();
+    let began = guided::utc_of(start + T0);
+    let test = again.complication_shown().unwrap();
+    assert_eq!(test.began_s().map(f64::round), Some(T0), "the plots' start");
+    // Its bars and the axis's end are drawn by these, not by the app's.
+    assert!((test.settle_s - SETTLE).abs() < 0.1, "{}", test.settle_s);
+    let each = test.measure_s;
+    assert!((each - (EACH - SETTLE)).abs() < 0.1, "{each}");
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    for line in [
+        format!("\nTest Began (UTC)\t{began}\n"),
+        format!("\nSettling (s)\t{SETTLE:.0}\n"),
+        format!("\nMeasured (s)\t{:.0}\n", EACH - SETTLE),
+    ] {
+        assert!(text.contains(&line), "{line:?} in {text}");
+    }
+    // Settlings of different lengths have no one length to give.
+    let settling = |u: &&mut (f64, f64, &str)| u.2 == guided::SETTLING;
+    let unused = &mut again.bench.test.guided_unused;
+    unused.iter_mut().find(settling).unwrap().1 += 3.0;
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    assert!(!text.contains("Settling"), "{text}");
+    assert!(text.contains("\nMeasured (s)\t"), "{text}");
+    let unused = &mut again.bench.test.guided_unused;
+    unused.iter_mut().find(settling).unwrap().1 -= 3.0;
+    let test = &mut again.bench.test;
+    let unused = std::mem::take(&mut test.guided_unused);
+    let measured = std::mem::take(&mut test.guided_measured);
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    assert!(!text.contains("Test Began"), "{text}");
+    assert!(!text.contains("Settling"), "{text}");
+    assert!(text.contains("\nMeasured (s)\t"), "{text}");
+    let test = &mut again.bench.test;
+    (test.guided_unused, test.guided_measured) = (unused, measured);
 }
 
 /// Between stretches the banner says to turn the complication on, and
@@ -1077,5 +1225,116 @@ fn new_test_shows_the_start_test_it_names() {
         app.new_take(kind, false);
         assert_eq!(app.ready_test(), Some(kind));
         assert!(app.bench.panes_view.show_readings, "{kind:?}");
+    }
+}
+
+/// An opened take with no clock log, of a watch losing amplitude steadily
+/// and 20° lower with the complication on, paused 4 minutes before On: its
+/// On less Off counts the pause, as `session`'s does (#4391). Where On's
+/// unlock isn't heard, every row and On less Off are the drop's (#4392).
+#[test]
+fn an_opened_test_counts_a_pause_and_keeps_to_one_beat_error() {
+    use timegrapher_core::complication;
+    use timegrapher_core::session::BeatErrorSource::Drop;
+    use timegrapher_core::steadiness::SeriesKind;
+    let base =
+        std::env::temp_dir().join(format!("tg-app-complication-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let real = |t: f64| if t < 62.0 { t } else { t + 240.0 };
+    let on = |t: f64| (62.0..127.0).contains(&t);
+    let cfg = SynthConfig {
+        duration_s: 190.0,
+        ..Default::default()
+    };
+    let amp = |t: f64| 290.0 - real(t) / 10.0 - if on(t) { 20.0 } else { 0.0 };
+    let sound = generate(&cfg, amp, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &sound).unwrap();
+    let about = serde_json::json!({"sample_rate": 48_000, "segments": ["audio-001.wav"],
+        "breaks": [{"frame": 62 * 48_000, "audio_s": 62.0, "gap_s": 240.0}]});
+    std::fs::write(base.join("session.json"), about.to_string()).unwrap();
+    let mut text = "bph = 28800\nlift = 52\n".to_string();
+    for (of, from, to) in [("off", 0, 60), ("on", 65, 125), ("off", 130, 190)] {
+        text += &format!(
+            "[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n\
+             start_s = {from}.0\nend_s = {to}.0\ncomplication = \"{of}\"\n"
+        );
+    }
+    std::fs::write(base.join(MANIFEST), text).unwrap();
+
+    let mut app = super::tests::reopened(&base);
+    let _ = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+    let read = measurements(app.complication_shown().expect("its rows"));
+    let d = complication::change(SeriesKind::Amplitude, &read).unwrap();
+    assert!((d.on_less_off.value + 20.0).abs() < 1.0, "{d:?}");
+    session_finds_the_same(&app, &base, &read);
+    the_offs_line_ends_at_the_ring(&mut app);
+
+    let test = app.bench.test.complication_saved.as_mut().unwrap();
+    let rows = test.readings.as_mut().unwrap();
+    for r in rows.iter_mut() {
+        r.measurement.beat_error_ms = Some(1.43);
+    }
+    let on = &mut rows[1].measurement;
+    (on.beat_error_unlock_ms, on.beat_error_source) = (None, Some(Drop));
+    let copied = app
+        .complication_export(&egui::Context::default(), '\t')
+        .expect("a table");
+    for row in ["Off", "On"] {
+        let of = |l: &&str| l.starts_with(&format!("{row}\t"));
+        assert!(copied.lines().any(|l| of(&l)), "{copied}");
+        for l in copied.lines().filter(of) {
+            assert!(l.ends_with("\t1.43"), "{copied}");
+        }
+    }
+    let drawn = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+    let texts: Vec<&str> = drawn.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(
+        texts.iter().filter(|t| **t == "1.43").count(),
+        3,
+        "{texts:?}"
+    );
+    // The first Off hovered at its beat error: the plot's title and the
+    // cell's own words give the drop's, though its unlock was heard.
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let cell = drawn.iter().find(|(t, _)| t == "1.43").unwrap().1.center();
+    let hovered = shapes_along(&ctx, &mut app, Vec2::new(1280.0, 900.0), &[cell; 4]);
+    let texts: Vec<String> = texts_of(&hovered).into_iter().map(|(t, _)| t).collect();
+    for said in ["  1.43 ms", "Beat Error from the Drop"] {
+        assert!(texts.iter().any(|t| t == said), "{said}: {texts:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// In each plot the dashes from the first Off lead to the ring, where On
+/// would sit, a pause before On and all.
+fn the_offs_line_ends_at_the_ring(app: &mut TimegrapherApp) {
+    let ctx = themed();
+    let quiet = theme::palette(ctx.style().visuals.dark_mode).text_secondary;
+    let corner = egui::pos2(5.0, 895.0);
+    let drawn = shapes_along(&ctx, app, Vec2::new(1280.0, 900.0), &[corner; 2]);
+    let of = |s: &egui::Stroke| s.color == quiet;
+    let rings: Vec<egui::Pos2> = (drawn.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(c) if of(&c.stroke) => Some(c.center),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rings.len(), 4, "a ring in each plot, then the key's");
+    for &ring in &rings[..3] {
+        // No more than a gap between the last dash and the ring.
+        let nearest = (drawn.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, stroke } if of(stroke) => Some(points[1]),
+                _ => None,
+            })
+            .filter(|end| end.x <= ring.x)
+            .map(|end| end.distance(ring))
+            .fold(f32::INFINITY, f32::min);
+        assert!(nearest < 5.0, "{nearest} from the ring at {ring:?}");
     }
 }

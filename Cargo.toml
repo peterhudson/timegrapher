@@ -16,6 +16,16 @@ timegrapher-core = { path = "crates/timegrapher-core" }
 [profile.release]
 debug = 1
 
+# Core reads the sound: without optimisation, app tests that wait for a take
+# to be read run out of time in a debug build (#3982).
+[profile.dev.package.timegrapher-core]
+opt-level = 2
+
+# The command line: without optimisation, setting up its commands needs more
+# than the 1 MB of stack Windows gives a program's start (#4156).
+[profile.dev.package.timegrapher-cli]
+opt-level = 1
+
 # Function limits (architecture guide, section 12): 100 lines and a
 # cognitive complexity of 25, Clippy's defaults. A function over either
 # today carries #[expect]; the mark comes off when it is split.

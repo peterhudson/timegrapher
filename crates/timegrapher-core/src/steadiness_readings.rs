@@ -87,6 +87,7 @@ impl SeriesReadings {
                 beat_error_sources: Default::default(),
                 values: Vec::new(),
                 counted: self.selected_be.counted,
+                turned: false,
             };
         }
         self
@@ -146,7 +147,7 @@ pub(super) fn isochronism_of(
 ) -> (IsoRead, Option<crate::walk::IsochronismWalk>) {
     (
         isochronism_curve(&s.rate_grid, &s.amp_paired, &s.amp_noise, cfg),
-        crate::walk::walk(&s.rate_grid, &s.amp_grid, cfg.wind_h),
+        crate::walk::walk(&s.rate_grid, &s.amp_grid, cfg.wind_h).map(|w| w.on_take(cfg)),
     )
 }
 

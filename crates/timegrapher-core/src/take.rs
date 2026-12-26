@@ -394,6 +394,9 @@ pub enum NoReading {
     /// It is the position the stand turned the watch from as a cycled run
     /// began ([`cycled_run`]), so no part of the run.
     BeforeRun,
+    /// Some of the take's sound, before it or in it, is gone
+    /// ([`Manifest::sound_gone`]).
+    SoundGone,
 }
 
 impl std::fmt::Display for NoReading {
@@ -420,8 +423,25 @@ impl std::fmt::Display for NoReading {
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
             NoReading::BeforeRun => write!(f, "before the run began"),
+            NoReading::SoundGone => {
+                write!(
+                    f,
+                    "some of the take's sound is gone before this position's end"
+                )
+            }
         }
     }
+}
+
+/// What is said of a take whose session file `file` lists nothing that
+/// gives a reading, with the first reason `why`: `session`, `long` and
+/// `series` alike (#4010).
+pub fn nothing_to_read(file: &Path, why: Option<&str>) -> String {
+    let why = why.map(|w| format!(": {w}")).unwrap_or_default();
+    format!(
+        "{}: no recording listed with anything to read{why}",
+        file.display()
+    )
 }
 
 /// Why [`measure_entry`] gives no reading: the entry has nothing to read
@@ -459,6 +479,14 @@ impl From<EntryError> for String {
 /// spelling check for every reader.
 pub fn names_whole_folder(file: &str) -> bool {
     matches!(file, "." | "./" | "")
+}
+
+/// The recording entry `e` of the take in `base` is read from, which its
+/// noise is taken within (#4139, Norm 263): the file it names, or the
+/// take's whole folder ([`names_whole_folder`]), so entries that name the
+/// same are of one recording, however each spells it.
+pub fn recording_of(base: &Path, e: &RecordingEntry) -> PathBuf {
+    base.join(&e.file)
 }
 
 /// Where the take `m` lists the entry `e`; none for one made up to read
@@ -507,6 +535,9 @@ pub fn reading_window(
     given_settle_s: Option<f64>,
     duration_s: f64,
 ) -> Result<Window, NoReading> {
+    if m.sound_gone(e) {
+        return Err(NoReading::SoundGone);
+    }
     if reads_nothing(e) {
         return Err(NoReading::Nothing);
     }
@@ -619,14 +650,16 @@ pub type ListedPosition<P> = (f64, f64, Option<f64>, P, bool);
 /// seconds: `offset_s` is where its recording starts in the take and
 /// `window` its reading window already moved there (none where it reads
 /// nothing); the entry's own `start_s` and `end_s` are moved by
-/// `offset_s`. None when it names no position.
+/// `offset_s`. None when it names no position, or one whose sound isn't
+/// known ([`Manifest::sound_gone`]).
 pub fn listed_position(
     e: &RecordingEntry,
     m: &Manifest,
     window: Option<Window>,
     offset_s: f64,
 ) -> Option<ListedPosition<session::Position>> {
-    let p = session::Position::parse(e.position.as_deref()?)?;
+    let named = e.position.as_deref().filter(|_| !m.sound_gone(e))?;
+    let p = session::Position::parse(named)?;
     let start = e.start_s.unwrap_or(0.0) + offset_s;
     let (from, to) = match window {
         Some(w) => (w.from_s, w.to_s),
@@ -815,12 +848,29 @@ pub fn lift_default_why(calibre: Option<&Calibre>) -> Option<String> {
     }
 }
 
-/// The calibre `name` names in the table or `user`'s calibres, or `None`
-/// when neither has it.
+/// The calibre a file names `name`, in the table or `user`'s calibres, or
+/// `None` when neither has it. A name typed goes by [`calibre_typed`].
 pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> Option<Calibre> {
-    use crate::calibre_store::{Catalog, Entry};
-    let cat = Catalog::new(user);
-    let entry = cat.find(name)?;
+    let cat = crate::calibre_store::Catalog::new(user);
+    Some(calibre_of(&cat, cat.find(name)?))
+}
+
+/// [`calibre_named`] for a name a person typed: refused where several
+/// calibres share it ([`crate::calibre_store::Catalog::typed`]).
+pub fn calibre_typed(
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<Option<Calibre>, String> {
+    let cat = crate::calibre_store::Catalog::new(user);
+    Ok(cat.typed(name)?.map(|e| calibre_of(&cat, e)))
+}
+
+/// `entry` of `cat` as a take is read with it.
+fn calibre_of(
+    cat: &crate::calibre_store::Catalog<'_>,
+    entry: crate::calibre_store::Entry<'_>,
+) -> Calibre {
+    use crate::calibre_store::Entry;
     let mut wheels = cat.wheels(entry);
     if let Entry::Table(c) = entry {
         // Preserve shipped first-match naming order; Catalogue supplies
@@ -834,7 +884,7 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
         ordered.extend(wheels);
         wheels = ordered;
     }
-    Some(Calibre {
+    Calibre {
         name: entry.name().to_string(),
         bph: entry.bph(),
         lift_angle_deg: entry.lift_angle_deg(),
@@ -845,7 +895,7 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
             .and_then(|e| crate::escapement::Escapement::of_kind(&e.kind)),
         meshes: cat.meshes(entry),
         wheels,
-    })
+    }
 }
 
 /// What a reader gives that comes before the session file: a beat rate
@@ -1002,6 +1052,8 @@ pub struct EntrySettings {
 /// as [`measure_entry`] reads them, before any stretch is measured.
 #[derive(Clone)]
 pub struct OpenedEntry {
+    /// The recording it is ([`recording_of`]); none for loose sound files.
+    pub recording: Option<PathBuf>,
     /// The sound files read, in order; empty for a take kept as its
     /// analysis alone.
     pub files: Vec<PathBuf>,
@@ -1190,6 +1242,9 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
     for s in &mut l.snippets {
         s.0 -= from_s;
     }
+    // The answers are each half second of the take's own time: moved here
+    // they would tell of its start. The sample above is asked instead.
+    l.sound_answers.clear();
     l.duration_s = to_s.min(log.duration_s) - from_s;
     l
 }
@@ -1235,7 +1290,9 @@ pub fn open_entry(
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
         masked: &e.masked,
     };
-    open_sound(sound, s, usb, correction, progress)
+    let mut opened = open_sound(sound, s, usb, correction, progress)?;
+    opened.recording = Some(recording_of(base, e));
+    Ok(opened)
 }
 
 /// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
@@ -1341,6 +1398,7 @@ fn open_sound(
     )?;
     let breaks::Found { breaks, unlisted } = found;
     let opened = OpenedEntry {
+        recording: None,
         files,
         kept,
         log,
@@ -1697,16 +1755,24 @@ pub fn measure_entry(
 /// again whole.
 const OTHER_RATE_S: f64 = 60.0;
 
+/// The least signal figure ([`crate::live::signal_figure`]) of a watch heard
+/// at a whole fraction of the rate set for that rate to be named: a watch at
+/// the rate set, one side of it lost in noise, read at most 4.68 at half of
+/// it, and a loud one set to twice its rate 71 or more (Norm 262 on #3538).
+const FRACTION_SIGNAL_X: f32 = 5.0;
+
 /// The beat rate heard in the stretch `from_s` to `to_s` of `files`, where
 /// no watch is heard at the rate it was read at and `differs` says this is
 /// another. Listening locks on to some rate in heavy noise too, so the
 /// rate is one heard only where the same sound, read at it, hears a watch
-/// (Norm 262 on #3516 and #3518).
+/// (Norm 262 on #3516 and #3518). A whole fraction of the rate it was read
+/// at (`bph`) is named only at a signal of [`FRACTION_SIGNAL_X`] or more: a
+/// quiet watch at `bph` with one side lost in noise sounds the same.
 fn other_rate_heard(
     files: &[PathBuf],
     (from_s, to_s): (f64, f64),
     masked: &[(f64, f64)],
-    stream: &StreamConfig,
+    (bph, stream): (u32, &StreamConfig),
     differs: impl FnOnce(u32) -> bool,
 ) -> Option<u32> {
     let a = &stream.analysis;
@@ -1726,7 +1792,12 @@ fn other_rate_heard(
         .map(|&(m0, m1)| (m0 - from_s, m1 - from_s))
         .collect();
     let read = session::measure_masked(&log, None, &[], &masked, 0.0, to_s - from_s);
-    read.watch_heard.then_some(other)
+    let clear = || {
+        let env = crate::dsp::envelope(&sound, sample_rate as f64, &a.envelope);
+        crate::live::signal_figure(&env, sample_rate as f64, &log.beats)
+            .is_some_and(|x| x >= FRACTION_SIGNAL_X)
+    };
+    (read.watch_heard && (!bph.is_multiple_of(other) || clear())).then_some(other)
 }
 
 /// The beat rate a take read alone at a rate set, `stream`'s, names where
@@ -1741,12 +1812,14 @@ pub fn heard_at_other_rate(
     masked: &[(f64, f64)],
     stream: &StreamConfig,
 ) -> Option<u32> {
-    let set = Some(stream.analysis.bph?);
+    let bph = stream.analysis.bph?;
     let differs = |n| {
-        crate::set_rate::disagrees_with(set, (true, false), false, Some(n), None, None).is_some()
+        let heard = Some(n);
+        crate::set_rate::disagrees_with(Some(bph), (true, false), false, heard, None, None)
+            .is_some()
     };
     let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
-    other_rate_heard(files, span, masked, stream, differs)
+    other_rate_heard(files, span, masked, (bph, stream), differs)
 }
 
 /// Whether the read of the whole take named in `m` a watch heard at another
@@ -1771,7 +1844,8 @@ pub fn name_rate_heard(
     spans: &[(f64, f64)],
     masked: &[(f64, f64)],
 ) {
-    let other = |&span: &(f64, f64)| other_rate_heard(files, span, masked, stream, |n| n != bph);
+    let other =
+        |&span: &(f64, f64)| other_rate_heard(files, span, masked, (bph, stream), |n| n != bph);
     let locked = || spans.iter().find_map(other);
     let heard = measurement.watch_heard;
     let sound = !names_other_rate(measurement);
@@ -1790,6 +1864,7 @@ pub fn measure_opened(
     s: &EntrySettings,
 ) -> Result<EntryRead, EntryError> {
     let OpenedEntry {
+        recording,
         files,
         kept,
         mut log,
@@ -1815,7 +1890,7 @@ pub fn measure_opened(
     // Not in the window itself: readers that join a take's files read it
     // too, and a short last file counts in theirs (Norm 263 on #3006).
     let held_s = session::settled_s(&masked, settle_s, end_s);
-    let of_test = m.recordings.len() > 1 && listed_at(e, m).is_some();
+    let of_test = m.lists_several() && listed_at(e, m).is_some();
     if of_test && !session::holds_reading(held_s, session::POSITION_MIN_S) {
         return Err(EntryError::NoReading(NoReading::Short {
             measured_s: held_s,
@@ -1846,16 +1921,17 @@ pub fn measure_opened(
             measurement = measure(&log);
         }
     }
+    measurement.recordings = recording.into_iter().collect();
     measurement.take_doubts(s.stream.analysis.lift_known, unlisted);
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
-    let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
+    let (several, heard) = (m.lists_several(), measurement.watch_heard);
     // Not where the whole take's read named the rate ([`crate::other_rate`]).
     let sound = kept.is_none() && !names_other_rate(&measurement);
     // A position's is asked over its whole stretch: its watch may start
     // late, or be the second heard there (Norm 262 on #3518).
-    if entries > 1 && sound {
+    if several && sound {
         let sound = (files.as_slice(), &s.stream);
         let own = [(settle_s, end_s)];
         name_rate_heard(&mut measurement, log.bph, sound, &own, &masked);
@@ -1863,7 +1939,7 @@ pub fn measure_opened(
     // Read alone at a rate set, with no watch heard, it names the rate
     // heard (#3472), also where `analyze`, which asks for skipped places
     // first, may not.
-    if entries < 2 && !heard && sound {
+    if !several && !heard && sound {
         let other = heard_at_other_rate(&files, (settle_s, end_s), &masked, &s.stream);
         if let Some(heard) = other {
             crate::measure::add(
@@ -2090,6 +2166,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let none = Cuts::new(None, &[], &[]);
         let part = trimmed(&log, &none, 10.0, 30.0);
@@ -2102,6 +2179,22 @@ mod tests {
         let part = trimmed(&log, &masked, 10.0, 30.0);
         let starts: Vec<f64> = part.amplitude_windows.iter().map(|w| w.start_s).collect();
         assert_eq!(starts, vec![18.5]);
+    }
+
+    /// A part timed from its own start isn't judged on what the sound of
+    /// the take's start was answered (#3528): a position measured after one
+    /// with no watch found no cycle in its rate.
+    #[test]
+    fn a_measured_part_takes_no_answer_of_the_takes_start() {
+        use crate::sound_answers::Answer;
+        let mut log = bare_log(200.0, &[]);
+        log.sound_answers = vec![Answer::NoWatch; 200];
+        log.sound_answers.resize(401, Answer::Watch);
+        let cfg = crate::amplitude::AmplitudeConfig::default();
+        let heard = |l: &BeatLog, span| l.beat_sound(span, &[], &[], &cfg);
+        assert_eq!(heard(&log, (120.0, 180.0)), Some(true));
+        let part = trimmed(&log, &Cuts::new(None, &[], &[]), 110.0, 200.0);
+        assert_eq!(heard(&part, (10.0, 70.0)), None);
     }
 
     /// A take's clock from a known correction runs over all its sound
@@ -2217,6 +2310,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2606,6 +2700,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let read = kept_at_lift(&kept, 45.0, Default::default());
         let at10 = &read.amplitude_windows[10];
@@ -3352,6 +3447,7 @@ mod tests {
                 sided: Vec::new(),
                 by_count: Vec::new(),
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             };
             let found = breaks(&mut log, Listed::Session(Ok(Some(&json))), Some(&mut fit));
             let lead = |b: &crate::beats::Beat| {

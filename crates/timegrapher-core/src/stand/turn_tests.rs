@@ -1564,6 +1564,103 @@ fn a_run_never_carries_on_past_an_unread_servo_or_a_limit() {
     assert!(!t.carries_on() && !t.confirmed());
 }
 
+/// Norm 262 on #3855: a plan's reading counts with both servos within
+/// `REST_DEG` of the planned angles as it ends. A drift of 22 counts
+/// (1.93°) keeps its fault and nobody is asked, as they are in a test by
+/// hand; 29 counts (2.55°) is a slip, and the stand turns back.
+#[test]
+fn a_plans_reading_that_drifts_in_place_counts_and_one_that_slips_does_not() {
+    let mut port = 9071;
+    for id in [TILT, ROTATION] {
+        for sign in [1, -1] {
+            let (mut t, w, _) = opened(port);
+            port += 1;
+            t.confirm();
+            t.turn(Position::H3).unwrap();
+            t.reading_starts().unwrap();
+            knock(&w, id, 22 * sign);
+            let fault = t.reading_held(true).unwrap();
+            assert!(
+                matches!(fault, Some(crate::stand::note::Fault::Moved { .. })),
+                "{fault:?}"
+            );
+            assert!(t.confirmed() && !t.moved(), "{id} {sign}");
+            knock(&w, id, -22 * sign);
+            t.reading_starts().unwrap();
+            knock(&w, id, 29 * sign);
+            let e = t.reading_held(true).unwrap_err();
+            assert!(e.ends_with("so its measurement isn't used"), "{e}");
+            assert!(t.moved() && !t.confirmed(), "{id} {sign}");
+            assert!(t.carries_on());
+            t.turn(Position::H3).unwrap();
+            t.reading_starts().unwrap();
+            assert_eq!(t.reading_held(true), Ok(None));
+            // By hand, the smaller drift asks.
+            t.reading_starts().unwrap();
+            knock(&w, id, 22 * sign);
+            assert!(t.reading_ends().is_some());
+            assert!(!t.confirmed(), "{id} {sign}");
+        }
+    }
+}
+
+/// A plan stops at the second slip with no whole reading held between, as
+/// the reading starts or as it ends; one given up part way holds nothing
+/// (Norm 262 on #3855).
+#[test]
+fn a_plans_test_carries_on_after_one_slip_until_a_whole_reading_holds() {
+    let (mut t, w, _) = opened(9081);
+    t.confirm();
+    t.turn(Position::H3).unwrap();
+    knock(&w, ROTATION, 200);
+    assert!(t.reading_starts().is_err(), "slipped as it starts");
+    assert!(t.carries_on());
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    assert_eq!(t.reading_held(true), Ok(None));
+    knock(&w, ROTATION, 200);
+    assert!(t.reading_starts().is_err());
+    assert!(t.carries_on(), "a single slip again");
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    assert_eq!(t.reading_held(false), Ok(None), "given up");
+    t.reading_starts().unwrap();
+    knock(&w, ROTATION, 200);
+    assert!(t.reading_held(true).is_err());
+    assert!(!t.carries_on() && !t.confirmed(), "two in a row");
+}
+
+/// A plan's reading whose servo can't be read as it starts or ends, or
+/// reads outside its limits, isn't used, and the plan doesn't go on (Norm 262 on #3855).
+#[test]
+fn a_plans_test_never_carries_on_past_an_unread_servo_or_a_limit() {
+    for (serial, starts) in [(9082, false), (9084, true)] {
+        let (mut t, w, _) = opened(serial);
+        t.confirm();
+        t.turn(Position::H9).unwrap();
+        if !starts {
+            t.reading_starts().unwrap();
+        }
+        for _ in 0..8 {
+            w.bus.bus().queue_fault(Fault::Drop);
+        }
+        let read = match starts {
+            true => t.reading_starts(),
+            false => t.reading_held(true).map(|_| ()),
+        };
+        assert!(read.is_err());
+        assert!(!t.moved() && !t.carries_on() && !t.confirmed());
+    }
+    let (mut t, w, _) = opened(9083);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    t.reading_starts().unwrap();
+    knock(&w, ROTATION, -1650);
+    let e = t.reading_held(true).unwrap_err();
+    assert!(e.contains("is outside its limits, not at +90°"), "{e}");
+    assert!(!t.carries_on() && !t.confirmed());
+}
+
 /// Norm 262's ruling on #3142, test 8: a turn that stalls, its servo still
 /// saying it moves, is a turn that missed. Its words say where it stopped
 /// (Hugh 211), the torque goes off on both servos and the stand's position
@@ -1802,5 +1899,81 @@ fn a_slip_past_the_seam_inside_a_turn_ends_it() {
         for id in [TILT, ROTATION] {
             assert_eq!(w.bus.bus().torque_on(id), Some(false));
         }
+    }
+}
+
+/// A position reply over 100 ms late, asked for again: the second reply
+/// lands where the position correction's is awaited. Nothing tells them
+/// apart, so it must not be written to the servo as its correction.
+#[test]
+fn a_late_position_reply_is_not_kept_as_the_position_correction() {
+    for (from, to, servo) in [
+        (Position::H9, Position::H3, ROTATION),
+        (Position::CB, Position::H3, TILT),
+    ] {
+        let (mut t, w, stand) = station(
+            axis(Role::Rotation, Direction::Forward, -163.75, 186.25),
+            axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+        );
+        t.turn_to(from).unwrap();
+        drop(t);
+        let offset = || w.bus.bus().offset(servo).unwrap();
+        let before = offset();
+        // The port opened afresh, as for each test or run.
+        let c = Controller::new(Box::new(LateReply {
+            inner: w.clone(),
+            servo,
+            reads: 0,
+            done: false,
+        }));
+        let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
+        let turned = t.turn_to(to);
+        let reading = t.begin_reading();
+        let way = w.bus.bus().longest_way(servo);
+        assert_eq!(
+            offset(),
+            before,
+            "{from:?} to {to:?}: the servo's stored correction changed. Turn {turned:?}, \
+             reading starts {reading:?}, longest way {way:?} counts"
+        );
+    }
+}
+
+/// Drops `servo`'s reply to the last position read before its position
+/// correction is read; that read is asked again, and its spare reply
+/// comes in just ahead of the correction's.
+struct LateReply {
+    inner: Watched,
+    servo: u8,
+    reads: usize,
+    done: bool,
+}
+
+impl ByteStream for LateReply {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let read = |a: u8| bytes[2] == self.servo && bytes[4] == 2 && bytes[5] == a;
+        if read(register::POSITION_CORRECTION) && !self.done {
+            self.done = true;
+            let mut b = self.inner.bus.bus();
+            let at = b.position(self.servo).unwrap();
+            let late = crate::stand::feetech::packet(self.servo, 0, &at.to_le_bytes());
+            b.queue_fault(Fault::Noise(late));
+        } else if read(register::PRESENT_POSITION) && bytes[6] == 2 {
+            self.reads += 1;
+            // Read to plan the turn, then to drive the servo.
+            if self.reads == 2 {
+                self.inner.bus.bus().queue_fault(Fault::Drop);
+            }
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
     }
 }

@@ -18,12 +18,11 @@ Clock        not calibrated: rates are read on the sound card's clock, whose err
 Rate         +4.0 s/d over the run (the time gained over the time heard); 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
-Periodic changes in rate (the rate itself, not 10 s readings):
+Periodic changes in rate (the rate read from the beats, not 10 s readings):
   Shortest cycle searched: 3 s
-      59.99 s ±2.00   rate swing 37.02 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
-      12.07 s ±0.08   timing swing 0.010 ms peak to peak  explains    –  false alarm 3e-3
+      60.00 s ±2.00   rate swing 37.06 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
+    The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.
   A rate cycle is found in the beat timing, which wanders as a walk, so a share of its variation says nothing about the cycle and none is given (–).
-  A rate cycle shorter than 30 s is sized as a timing swing in ms: a 10 s rate reading is too coarse to follow it.
 Periodic changes in amplitude:
   Shortest cycle searched: 16 s
       60.03 s ±2.00   11.5° peak to peak                  explains 100%  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
@@ -57,7 +56,7 @@ folder next to the recording (`--out` to choose):
 | --- | --- |
 | `report.html` | The report: rate and amplitude over the run, the period searches, and for each component found its average cycle and a raster with one row per cycle. Self-contained; open it in a browser. |
 | `summary.json` | The figures in the printed summary. |
-| `beats.csv` | Every beat: number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
+| `beats.csv` | Every beat read (none from a stretch left out): number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
 | `amplitude.csv` | Amplitude of the Tick and the Tock (columns `even_deg` and `odd_deg`), and beat error from the drop and from the unlock, in 2 s windows. |
 | `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. |
 | `folds.csv` | The average cycle of each component found. |
@@ -77,8 +76,9 @@ each folder expands at its argument position. The same expansion is used by
 
 A take's folder (one holding a `session.toml`), given alone, is read as a
 take, as `session` and the app read it. So is one sound file given alone
-whose folder's `session.toml` lists it, read as the entries that name it,
-as the app opens it: its beat rate, lift angle, escape
+whose folder's `session.toml` lists it, read as the entries that name it
+are read in the whole take (one that carries on from the file before it
+doesn't settle again): its beat rate, lift angle, escape
 wheel teeth, calibre and wheels, its `card_ppm_fast`, the clock log its entries
 name and every entry's `masked` stretches, with `--bph`, `--lift`,
 `--calibre`, `--escape-teeth`, `--clock` and `long`'s `--card-ppm` and `--device` given
@@ -91,17 +91,31 @@ joined; `beats.csv` and `amplitude.csv` then give the joined times in both
 columns. A take that leaves nothing out this way (one entry with
 `settle_s = 0`, as the app keeps a take of one position), whose entries
 name no position, or whose entries' stretches overlap (the sound they
-share would be read twice), is read whole. A take whose entries name several
+share would be read twice), is read whole. One whose entries all have nothing to read,
+settling to their ends, gives no figures, and the reason `session` gives.
+A take whose entries name several
 recordings is read whole as its folder, in the order above; masks in such
 a take, or entries naming two clock logs, are refused rather than placed
-wrong. The JSON's `input.settings` gives the session file read as `take`,
-the stretches left out as `masked`, and the stretches read, audio
-seconds, as `stretches` (null when the take is read whole).
+wrong. In a take of several positions with an hour's file gone from its
+middle, the positions after it are left out too, and the output says so
+(the `sound_gone` caveat, #4254). The JSON's `input.settings` gives the session file read as `take`,
+the stretches left out, masked by hand, settling, after an hour that is gone or heard no watch in, as
+`masked`, and the stretches read, audio seconds, as `stretches` (null when
+the take is read whole).
 
 A folder of recordings with no `session.toml`, given alone, is read at
 the calibre, escapement, beat rate and lift angle its `session.json`
 says it was recorded with, as the app opens it, with the flags given
 first.
+
+Only the stretches a watch is heard in are read, as `series` reads them
+([series.md](series.md)), with the heard flags from 10 s readings: a hum
+before the watch goes on, or a stretch where it is off the stand, gives no
+rate and joins no cycle. A take where the watch is heard throughout is
+read whole, and so is one where it is heard nowhere, to say why there are
+no figures. So too, by `long` and `series` alike, is one that reads whole as
+no watch and has no three readings together that hear one: in a long take of
+the stand's noise, one can pass by chance (#4248).
 
 Options as for `analyze` (`--bph`, `--lift`, `--notch`, `--highpass`),
 plus three that name the periodic components after wheels:
@@ -109,7 +123,8 @@ plus three that name the periodic components after wheels:
 - `--calibre NAME` takes the train from the table of common calibres
   (`crates/timegrapher-core/data/train-wheels.json`): "ETA 2824-2",
   "Rolex 3235", "NH35" and so on. A name not in the catalogue is an error
-  that points to `timegrapher calibres --search NAME`.
+  that points to `timegrapher calibres --search NAME`, and one several
+  calibres share is an error that lists them.
   It also sets the lift angle when `--lift` is not given (52° when the
   table has no lift angle for the calibre); it does not set the beat
   rate, which `--bph` gives or the recording shows.
@@ -222,7 +237,9 @@ a break, as sizes, given as positive, and then the slices' beat errors
 and `series`' are sizes too); no 10 s window, slice or 2 s window (`series`' or `long`'s amplitude, #636) reaches into a
 break's gap from either side (a slice that would, or that has a 2 s
 stretch with no beat in it, is left empty, rate, beat error and
-amplitude alike, rather than read from part of its span), and the gap runs from the last sound before the pause to where
+amplitude alike, rather than read from part of its span; one with a
+stretch of more than 1 s and no good beat in it reads its rate on each
+side apart, and none where neither is 10 s long, #4016), and the gap runs from the last sound before the pause to where
 the clock log shows it took up again, so sound inside it belongs to
 neither stretch; and the period search and Steadiness run on true time,
 so a gap is a missing stretch. The JSON lists the breaks as `breaks`.
@@ -234,6 +251,9 @@ sides after it are named by the beat count across it; the printed
 Where the beat error is given as a size, a `Conditions` line ("beat error
 given as a size: its sign differs either side of a cut") and the caveat
 `beat_error_as_size` say so, as for `analyze`.
+On a co-axial, a `Conditions` line in the text and in `report.html` says
+that the amplitude is an estimate, and the JSON carries the caveat
+`coaxial_estimate`; `series` says the same.
 `analyze` on a single file does not look for breaks, so read a paused
 take with `long`, `series` or `session`.
 
@@ -245,8 +265,10 @@ take with `long`, `series` or `session`.
    clock its period is exact and its phase does not wander when the rate
    does.
 2. **Series.** Timing offset from a steady rate (every clean beat, in
-   0.25 s bins for runs up to 12 h, 0.5 s up to 80 h, 4 s beyond) and amplitude (2 s
-   windows). Slow drift is removed with a running median of 30 minutes (a
+   bins of one beat for runs up to 12 h, then of the fewest whole beats
+   that last 0.5 s up to 80 h and 4 s beyond) and amplitude (2 s
+   windows). Whole beats, so a bin holds the same number of beats
+   whichever second the reading starts on. Slow drift is removed with a running median of 30 minutes (a
    quadratic for runs under 20 minutes). On the timing the median is taken
    twice: first a local robust line (the median slope over half a window,
    then the median level, joined between reads by a cubic through each
@@ -260,7 +282,9 @@ take with `long`, `series` or `session`.
    readings is left out. The
    beat error's wheel lines, the time-frequency maps, the kurtograms and
    the gappy spectra are detrended the same way.
-3. **Score.** The power spectrum is divided by the shape of AR(1) noise,
+3. **Score.** The timing's first and last 5% are faded in and out, so that
+   a jump the detrend leaves at an end doesn't spread over every period
+   (#3901). The power spectrum is divided by the shape of AR(1) noise,
    with ρ read as everywhere else, and under the running median by the
    median's own noise shape (#723, #753). What is left is normalized
    using a local-median noise estimate; above the running median's
@@ -276,17 +300,27 @@ take with `long`, `series` or `session`.
    strong line just below the shortest period searched (a 3.75 s escape
    wheel under the 4 s floor of a run over 12 hours, whose timing is
    gridded every half second) would otherwise lift every period it divides,
-   7.5, 15 and 30 s. With default settings, a component must pass the
+   7.5, 15 and 30 s. A clean, sharp event in the timing can score best at
+   a half or a third of its period, so 2 or 3 times the period is taken
+   where that passes too and its fold explains at least three times the
+   variation (#3901). And a period in the timing must pass on power of its
+   own: scored again without the harmonics that belong to one or two shorter
+   cycles, or 60 s and 45 s would be named 180 s. What is left must also be at
+   least 1% of its whole score, as strong cycles spill a little onto it. With default settings, a component must pass the
    model-based 1% whole-search threshold and, on the amplitude and beat
    error, explain at least 0.5% of the detrended variation; on the timing,
    whose walk puts most of its power at the longest periods, it must swing
    the rate by at least 0.05 s/d (`MIN_RATE_SWING_S_PER_DAY`), or, for a
    cycle shorter than 30 s, which is sized in ms, swing the timing by at
-   least 0.0005 ms (`MIN_TIMING_SWING_MS`), so no line named reads 0.000 ms. This is not a calibrated 1% false-positive guarantee
+   least 0.0005 ms (`MIN_TIMING_SWING_MS`), so no line named reads 0.000 ms. A cycle in the timing under a twentieth
+   of a stronger one, both in ms and in ms per second of its period, isn't
+   listed: it can't be told from what taking the stronger one out leaves. This is not a calibrated 1% false-positive guarantee
    for every noise process, missing-data pattern or repeated search.
-4. **Fold and subtract.** The strongest period is refined, the series is
+4. **Fold and subtract.** The strongest period is refined to where the
+   score's own sum is highest, the series is
    folded at it (median per phase bin) to give the average cycle and the
-   raster, that cycle is subtracted, and the search repeats. Wheel periods
+   raster, that cycle is subtracted, and the search repeats, for up to four cycles. Where all four places are
+   taken they are the strongest four, not all there are. Wheel periods
    are integer ratios of each other, so without the subtraction one fault
    would appear at several periods.
 5. **Name.** A component matches a wheel when their periods agree within
@@ -308,8 +342,11 @@ minus the slope of the average cycle, in s/d. A cycle shorter than 30 s
 (three 10 s rate readings) is reported as the timing swing instead, in ms
 peak to peak: an escape wheel's tooth pattern moves each beat by a fraction
 of a millisecond, which as a slope is hundreds of s/d that no rate reading
-would show. The swing in s/d is that of the rate itself, moment to
-moment through the cycle. A rate reading is the slope of a line fitted
+would show. The swing in s/d is that of the rate read from the beats,
+moment to moment through the cycle. Where the amplitude has a cycle of the
+same period, within the search's resolution, `long` says that some or
+all of the swing may not be the rate: a change of amplitude moves the
+drop, and with it the beats. A rate reading is the slope of a line fitted
 through its 10 s of beats, so `series`' cycle (folded from the readings)
 and the FFT's swing in the readings (`spectra[].reading_swing`) show
 less of it: 3(sin *x* − *x* cos *x*)/*x*³ of it, *x* = π·10/*P*, for a
@@ -319,9 +356,9 @@ which is 18% less at 20 s). The JSON keeps `peak_to_peak` in s/d and adds
 show.
 
 The shortest period searched is eight bins of the series (the fold's
-eight phase bins), so 2 s on the 0.25 s grid of runs up to 12 hours, 4 s
-on the 0.5 s grid up to 80 hours, 32 s on the 4 s grid beyond, and 16 s
-for amplitude. Up to 80 hours that reaches a 5 s escape wheel (20 teeth at
+eight phase bins) and no less than 3 s: 3 s for runs up to 12 hours; at
+28,800 and 21,600 bph 4 s up to 80 hours and 32 s beyond; and 16 s for
+amplitude. Up to 80 hours that reaches a 5 s escape wheel (20 teeth at
 28,800 bph, 15 at 21,600), but not a 3.75 s one (15 teeth at 28,800 bph),
 which a run over 12 hours does not search.
 With fewer bins per turn, a period that is a whole number of bins folds

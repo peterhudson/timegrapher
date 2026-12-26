@@ -654,6 +654,49 @@ fn analyze_gives_the_clis_document(c: &mut Client, take: &Path) {
     );
 }
 
+/// `check_recording` reads a co-axial take as `analyze_recording` does
+/// (#3931): its beat error from the unlock, with the beat rate given or
+/// not; the same sound as a Swiss lever's falls back to the drop.
+#[test]
+fn a_check_of_a_co_axial_gives_the_unlocks_beat_error() {
+    let cli = cli();
+    let dir = std::env::temp_dir().join(format!("timegrapher-mcp-coaxial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let take = dir.join("take.wav");
+    // Over the 380° gate at 52°, as a co-axial's short unlock-to-drop reads.
+    let args = ["--duration", "40", "--bph", "21600", "--amplitude", "420"];
+    let made = Command::new(&cli)
+        .arg("synth")
+        .arg(&take)
+        .args(args)
+        .output();
+    assert!(made.unwrap().status.success());
+    let mut c = Client::start(&cli, &take);
+    for (escapement, source) in [("co-axial", "unlock"), ("swiss lever", "drop")] {
+        let toml = format!(
+            "escapement = \"{escapement}\"\n[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\n"
+        );
+        std::fs::write(dir.join("session.toml"), toml).unwrap();
+        for ask in [
+            json!({ "recording": path(&take) }),
+            json!({ "recording": path(&take), "bph": 21600 }),
+        ] {
+            let analyzed = c.call("analyze_recording", ask.clone());
+            let checked = c.call("check_recording", ask);
+            let (a, r) = (
+                &analyzed["structuredContent"],
+                &checked["structuredContent"]["check"],
+            );
+            assert_eq!(a["beat_error_source"], source, "{a}");
+            assert_eq!(r["beat_error_source"], source, "{r}");
+            assert!(r["beat_error_ms"].is_number(), "{r}");
+        }
+    }
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A session, a check of the recording, and mistakes.
 fn sessions_checks_and_mistakes(c: &mut Client, dir: &Path, take: &Path) {
     let r = c.call(
@@ -661,7 +704,7 @@ fn sessions_checks_and_mistakes(c: &mut Client, dir: &Path, take: &Path) {
         json!({ "paths": [path(&dir.join("session"))] }),
     );
     assert!(r.get("isError").is_none(), "{r}");
-    assert_eq!(r["structuredContent"]["schema"], "timegrapher.session/5");
+    assert_eq!(r["structuredContent"]["schema"], "timegrapher.session/6");
     assert_eq!(
         r["structuredContent"]["readings"].as_array().unwrap().len(),
         3

@@ -113,6 +113,27 @@ impl PartialEq for Code<'_> {
 }
 
 impl RecordedSetup {
+    /// Its moves counted from the first sound still there, the `gone_s`
+    /// before it gone with its take (#4167): the last of those is where
+    /// that sound starts. Where `gone_s` isn't known, a take that moved is
+    /// one whose positions nobody knows.
+    fn moved_back(&mut self, gone_s: Option<f64>) {
+        let Some(gone_s) = gone_s else {
+            if !self.moves.is_empty() {
+                (self.position, self.first_position) = (None, Some(String::new()));
+                self.moves.clear();
+            }
+            return;
+        };
+        let before = self.moves.iter().filter(|m| m.0 <= gone_s).count();
+        if gone_s > 0.0 {
+            if let Some((_, code)) = self.moves.drain(..before).next_back() {
+                self.first_position = Some(code);
+            }
+            self.moves.iter_mut().for_each(|m| m.0 -= gone_s);
+        }
+    }
+
     /// Whether nobody ever knew the position it was heard in: written
     /// empty, and the watch never moved (#3449).
     pub fn unplaced(&self) -> bool {
@@ -168,6 +189,26 @@ impl RecordedSetup {
     }
 }
 
+impl Recorder {
+    /// What the `session.json` of a copy saved now says the take was
+    /// recorded with ([`Recorder::copy_info`]), as [`recorded_setup`] reads
+    /// it.
+    pub fn copy_setup(&self) -> RecordedSetup {
+        let (i, marked) = self.copy_info();
+        RecordedSetup {
+            watch: i.watch,
+            position: Some(i.position).filter(|p| !p.trim().is_empty()),
+            lift_deg: input_domain::lift_deg(i.lift_deg).ok(),
+            bph: i.bph,
+            on_auto: i.bph.is_none() && marked != Some(true),
+            calibre: Some(i.calibre).filter(|c| !c.trim().is_empty()),
+            escapement: i.escapement,
+            first_position: Some(self.first_position.clone()),
+            moves: Vec::new(),
+        }
+    }
+}
+
 /// A note as [`Recorder::note`] wrote it, read loosely.
 #[derive(Deserialize)]
 struct WrittenNote {
@@ -196,6 +237,9 @@ struct Written {
     #[serde(default)]
     escapement: serde_json::Value,
     first_position: Option<String>,
+    /// [`SETTLE_KEY`].
+    #[serde(default)]
+    settle_s: serde_json::Value,
     /// Kept loose, as `calibre` is: a note that can't stand is left out.
     #[serde(default)]
     notes: Vec<serde_json::Value>,
@@ -215,7 +259,7 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
     let w: Written = serde_json::from_str(&text).ok()?;
     let lift = w.lift_deg?;
     let marked = w.bph_from_watch == serde_json::Value::Bool(true);
-    Some(RecordedSetup {
+    let mut r = RecordedSetup {
         watch: w.watch,
         position: w.position.filter(|p| !p.trim().is_empty()),
         lift_deg: input_domain::lift_deg(lift).ok(),
@@ -236,7 +280,9 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
             .filter_map(|n| Some((n.audio_s, n.text.strip_prefix(MOVED_TO)?.to_string())))
             .filter(|(_, code)| code.is_empty() || session::Position::parse(code).is_some())
             .collect(),
-    })
+    };
+    r.moved_back(on_disk::gone_before_s(dir));
+    Some(r)
 }
 
 /// The beat rate heard the longest, as [`Recorder::heard_longest`] kept it
@@ -248,6 +294,85 @@ pub(crate) fn heard_longest(dir: &Path) -> Option<u32> {
     input_domain::bph(w.bph_heard_longest.as_u64()?).ok()
 }
 
+/// Whether Auto was picked for the take in `dir` once it was saved,
+/// whatever it was recorded at: its `session.json` says so with
+/// [`crate::set_rate::WATCH_RATE_KEY`] `false` (#4225).
+pub fn auto_picked(dir: &Path) -> bool {
+    auto_marked(dir, false)
+}
+
+/// Whether the take in `dir`, recorded on Auto, is read at a beat rate
+/// set since: [`crate::set_rate::mark_watch_rate`]'s mark is on it.
+pub(crate) fn rate_marked(dir: &Path) -> bool {
+    auto_marked(dir, true)
+}
+
+/// Whether the `session.json` in `dir` has a null `bph`, and `mark` for
+/// [`crate::set_rate::WATCH_RATE_KEY`].
+fn auto_marked(dir: &Path, mark: bool) -> bool {
+    let text = read_settled(&dir.join(take::RECORD)).ok();
+    text.and_then(|t| serde_json::from_str::<Written>(&t).ok())
+        .is_some_and(|w| w.bph == Some(None) && w.bph_from_watch == serde_json::Value::Bool(mark))
+}
+
+/// The key [`Recorder::set_settle_s`] is kept under.
+const SETTLE_KEY: &str = "settle_s";
+
+/// The Settle the take in `dir` was taken with, seconds, as its
+/// `session.json` keeps it ([`Recorder::set_settle_s`]); `None` where it
+/// says none that can stand, as in a take kept before #3889.
+pub fn settle_kept(dir: &Path) -> Option<f64> {
+    let text = read_settled(&dir.join(take::RECORD)).ok()?;
+    let w: Written = serde_json::from_str(&text).ok()?;
+    w.settle_s.as_f64().filter(|s| s.is_finite() && *s >= 0.0)
+}
+
+/// The take in `dir` given another Settle once saved, `s` seconds. A take
+/// with no `session.json` is left without one.
+pub fn keep_settle(dir: &Path, s: f64) -> Result<(), String> {
+    put_key(dir, SETTLE_KEY, s.into()).map(|_| ())
+}
+
+/// Put `key` as `value` in the `session.json` in `dir`: as the first key,
+/// the rest of the file as it was, or in place of the value it had, every
+/// other value kept and the keys then in alphabetical order. A take
+/// with no `session.json`, or one that says so already, is left as it is;
+/// one that isn't a JSON object is refused. Whether it was written now.
+pub(crate) fn put_key(dir: &Path, key: &str, value: serde_json::Value) -> Result<bool, String> {
+    use serde_json::Value;
+    let file = dir.join(take::RECORD);
+    let text = match read_settled(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let bad = || {
+        format!(
+            "{} is not a session file this build can read",
+            file.display()
+        )
+    };
+    let v: Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    let o = v.as_object().ok_or_else(bad)?;
+    if o.get(key) == Some(&value) {
+        return Ok(false);
+    }
+    let line = format!("\"{key}\": {value}");
+    let open = text.find('{').ok_or_else(bad)?;
+    let (head, rest) = text.split_at(open + 1);
+    let put = if o.contains_key(key) {
+        let mut o = o.clone();
+        o.insert(key.into(), value);
+        serde_json::to_string_pretty(&o).map_err(|e| e.to_string())?
+    } else if o.is_empty() {
+        format!("{{{line}}}\n")
+    } else {
+        format!("{head}\n  {line},{rest}")
+    };
+    crate::library::write_atomic(&file, put.as_bytes())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +382,29 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The Settle is kept, given another in place, and left out on its own
+    /// where it can't stand; a take that never had one gains it (#3889).
+    #[test]
+    fn a_take_keeps_its_settle() {
+        let d = dir("settle");
+        let file = d.join(take::RECORD);
+        assert!(keep_settle(&d, 5.0).is_ok() && !file.exists(), "no file");
+        fs::write(&file, "{\n  \"lift_deg\": 52.0\n}").unwrap();
+        assert_eq!(settle_kept(&d), None);
+        for s in [20.0, 7.5] {
+            keep_settle(&d, s).unwrap();
+            assert_eq!(settle_kept(&d), Some(s));
+            assert_eq!(recorded_setup(&d).unwrap().lift_deg, Some(52.0));
+        }
+        for bad in ["-1", "null", "\"20 s\""] {
+            let text = format!("{{\"lift_deg\": 52.0, \"settle_s\": {bad}}}");
+            fs::write(&file, text).unwrap();
+            assert_eq!(settle_kept(&d), None, "{bad}");
+            assert!(recorded_setup(&d).is_some(), "{bad}");
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// What a recorder writes reads back as it was written.

@@ -97,6 +97,38 @@ pub fn left_out_text(position: &str, why: LeftOut, names: PositionNames) -> Stri
     format!("Left out a {named} visit: {}", why.text())
 }
 
+/// [`turned_back_text`] as the status bar says it while the plan runs.
+pub fn turned_back_now_text(position: &str, why: LeftOut, names: PositionNames) -> String {
+    let said = turned_back_text(position, why, names);
+    format!("{said}. The plan goes on.")
+}
+
+/// A plan's test turned its stand back to `position` (its common code),
+/// the first measurement there not used, and why, in `names` (#3855), as
+/// the step's row says it.
+pub fn turned_back_text(position: &str, why: LeftOut, names: PositionNames) -> String {
+    let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
+    format!("Turned back to measure {named} again: {}", why.text())
+}
+
+/// Why a plan's stand turns no more once a measurement in `position` isn't
+/// used and the plan can't go on, `reason` as the stand gives it (#3855).
+pub fn position_fault_text(
+    position: &str,
+    why: LeftOut,
+    reason: &str,
+    names: PositionNames,
+) -> String {
+    let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
+    match why {
+        LeftOut::Moved => {
+            let reason = reason.trim_end_matches('.');
+            format!("The stand moved during {named}: {reason}.")
+        }
+        LeftOut::NotRead => visit_fault_text(why, reason),
+    }
+}
+
 impl LeftOut {
     /// Why, in the words every surface says it with.
     pub fn text(self) -> &'static str {
@@ -191,7 +223,8 @@ impl Cycle {
     /// What to do at `now_s`, the audio second the beats in `heard` have
     /// been read to, with beats `beat_s` seconds apart (the test's rate,
     /// [`super::beat_s`]). The watch is heard while its last beat is no
-    /// more than [`RUN_GAP_BEATS`] beats old. Beats back after a pause that
+    /// more than [`RUN_GAP_BEATS`] beats old, or one more where only one
+    /// side is heard ([`Heard::one_side`], #4134). Beats back after a pause that
     /// ended in this visit (a run of [`super::RUN_BEATS`], as [`Heard`]
     /// takes it) make the next turn due at once.
     pub fn next(&self, heard: &Heard, now_s: f64, beat_s: f64) -> Next {
@@ -218,10 +251,8 @@ impl Cycle {
             return Next::Stay;
         }
         // By the clock: a watch not heard since sound was lost waits too.
-        if heard
-            .last_s
-            .is_none_or(|l| now_s - l > RUN_GAP_BEATS * beat_s)
-        {
+        let gap = RUN_GAP_BEATS + f64::from(heard.one_side);
+        if heard.last_s.is_none_or(|l| now_s - l > gap * beat_s) {
             return Next::Unheard;
         }
         Next::Turn(self.positions[to])

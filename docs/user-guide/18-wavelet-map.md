@@ -22,15 +22,16 @@ The picture is the same 12 hours as chapter 17's, on the plain scale.
 
 The toolbar is the STFT Map's (chapter 17): the series, chosen together
 with the STFT Map, **dB Scale** for this map, **Wheel Periods**,
-**Mesh** (not yet in the picture; chapter 11) and **Export…**. The pointer over a cell gives its size, period and time.
+**Mesh** and **Export…**. The pointer over a cell gives its size, period
+and time.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 1 | Bursts along one period | A swing at one period that comes and goes: here near 4 to 5 minutes, bright in some hours and faint in others. |
+| 1 | Bursts along one period | A swing at one period that comes and goes: here along the line of the Centre Pinion Mesh, 4 min 17 s, bright in some hours and faint in others. |
 | 2 | The empty edge | Not read. Near each end of a stretch, a period's wavelet would reach past the readings, so the cells there are left empty. Long periods need more room, so the read area is a dome: its **cone of influence**. |
 | 3 | Bright cells at long periods | A slow swing: here the beat timing wandering over 10 to 40 minutes. |
 | 4 | The key | As the STFT Map's: **Timing Swing (ms)** for the rate's map, from 0 up to the size 99.5% of the cells read stay under. |
-| 5 | A wheel's name | The wheels' short names, level with their lines. |
+| 5 | A wheel's name | The wheels and meshes, named level with their lines. In a short pane some are left out, the meshes first; point at a line for its name. |
 
 Two more things can show. **A gap** in the readings splits the map:
 each unbroken stretch is read alone, with its own dome. **A stripe up the
@@ -39,10 +40,10 @@ take in the picture has neither.
 
 **In the picture,** the 4-minute swing that Cycle folds (chapter 12)
 shows as a row of patches near 4 to 5 minutes. It is not steady: it
-comes in bursts, brightest near 1, 5, 6½ to 7 and 10 to 11 hours, and
-faint between, which the Cycle view, laying all 168 cycles together,
+comes in bursts, brightest near ½, 6½ to 7 and 8½ hours, and faint
+between, which the Cycle view, laying all 168 cycles together,
 can't show. Above it, swings of 10 to 40 minutes flare and fade: the
-slow wander of the timing, brightest from about 7 to 9 hours. The
+slow wander of the timing, brightest from about 6 to 9½ hours. The
 escape wheel's steady 5 s line (chapter 17) is too small to show on
 this scale.
 

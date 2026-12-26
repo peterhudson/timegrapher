@@ -1,6 +1,6 @@
 # 12. Cycle
 
-![Cycle, the rate over 12 hours folded at the amplitude's 4-minute cycle, marks 1 to 5](images/steady-cycle.png)
+![Cycle, the rate over 12 hours folded at its 4-minute cycle, marks 1 to 5](images/steady-cycle.png)
 
 **What it shows:** the readings folded at one period, so each cycle is
 laid over the one before. Along the bottom is the time into the cycle,
@@ -25,7 +25,7 @@ take.
    search listed one: "60 s cycle,
    Fourth Wheel, 30 cycles folded".
 2. **Another series' cycle,** when this series has none: "Folded at the
-   amplitude's 4 min cycle, 168 cycles", as in the picture. It then
+   amplitude's 4 min cycle, 168 cycles". It then
    shows whether the same cycle is in this series too.
 3. **The longest wheel's turn that fits,** when no series has a cycle:
    "Folded at the third wheel's 9 min turn, 4 cycles".
@@ -47,17 +47,15 @@ folded, the line can zigzag with the scatter of a few readings at each
 point; with many, the scatter averages out and a smaller cycle shows.
 
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
-from chapter 8. The tests found a 4-minute cycle in the amplitude
-(chapter 9), and none in the rate, so the rate is folded at the
-amplitude's cycle: 168 cycles laid over each other. The rate follows it.
-The line falls to about −72 s/d near 1:45 into the cycle and rises to
-about −63 s/d near 3:30, one smooth swing of 8.8 s/d, and the boxes
-move with it. Each reading scatters about as much (the boxes are 9.7 s/d
-high), so no reading, and no card, would show this swing; folding
-168 cycles does. The dots of every colour lie mixed together, so it
-held through the 12 hours. Four minutes matches none of the wheel
-periods the calibre table gives for this movement (chapter 11 marks
-them).
+from chapter 8, folded at the 4-minute cycle the tests found in the rate:
+168 cycles laid over each other. The line falls to about −71 s/d near
+1:45 into the cycle and rises to about −63 s/d near 3:30, one smooth
+swing of 8.2 s/d, and the boxes move with it. Each reading scatters
+about as much (the boxes are 9.9 s/d high), so no reading, and no card,
+would show this swing; folding 168 cycles does. The dots of every colour
+lie mixed together, so it held through the 12 hours. The cycle is
+4 min 17 s: the time one tooth of the barrel takes to pass the centre
+wheel's pinion, the **Centre Pinion Mesh** that chapter 11 marks.
 
 ## What to Look For
 

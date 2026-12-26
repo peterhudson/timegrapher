@@ -875,6 +875,13 @@ fn figures_after_a_pause_stay_while_the_run_since_is_regular() {
                     )
                 });
                 assert!(!too_short, "{who} {gap} s pause at {t} s: {r:?}");
+                // Finding the beat is no verdict of no watch (#3380).
+                assert!(
+                    !r.finding_beat
+                        || (measure::no_watch_reason_in(&r.caveats))
+                            .is_none_or(NoWatchReason::beats_were_regular),
+                    "{who} {gap} s pause at {t} s: {r:?}"
+                );
                 match (r.rate_s_per_day, rated) {
                     (Some(_), None) => rated = Some(t),
                     (Some(_), Some(_)) => {}
@@ -1191,4 +1198,52 @@ fn a_watch_back_after_a_pause_is_found_never_a_bare_unit() {
         }
         assert!(withheld > 0, "{gap} s pause: no reading was withheld");
     }
+}
+
+/// Norm 262's listens on #3380: a watch back from a pause of quiet noise
+/// is being found, with no verdict of no watch beside it, as live reads it
+/// and with its figures from reads as a file.
+#[test]
+fn a_beat_being_found_after_a_quiet_pause_is_no_verdict_of_no_watch() {
+    crate::cores::on_every_core(
+        &[(30.0, false), (14.0, false), (30.0, true)],
+        |&(db, file)| {
+            let cfg = SynthConfig {
+                duration_s: 75.0,
+                snr_db: db,
+                ..Default::default()
+            };
+            let mut s = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+            let mut level: Vec<f32> = s[..FS as usize * 4].iter().map(|x| x.abs()).collect();
+            level.sort_by(f32::total_cmp);
+            let noise = f64::from(level[level.len() / 2]) / 0.6745;
+            let mut r = crate::synth::Rng::new(3380);
+            for x in &mut s[FS as usize * 40..FS as usize * 65] {
+                *x = (r.normal() * noise) as f32;
+            }
+            let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+            if file {
+                live = live.with_figures_as_file();
+            }
+            let mut finding = 0;
+            for (k, c) in s.chunks(FS as usize / 4).enumerate() {
+                live.push(c);
+                if file && k >= 160 && k % 8 == 0 {
+                    live.read_as_file_now();
+                }
+                let r = live.reading(20.0);
+                if !r.finding_beat || k < 160 {
+                    continue;
+                }
+                finding += 1;
+                let why = measure::no_watch_reason_in(&r.caveats);
+                assert!(
+                    why.is_none_or(NoWatchReason::beats_were_regular),
+                    "{db} dB, {file}, {} s: {why:?}",
+                    0.25 * (k + 1) as f64
+                );
+            }
+            assert!(finding > 20, "{db} dB, {file}: being found {finding} times");
+        },
+    );
 }

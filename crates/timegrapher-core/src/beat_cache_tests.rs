@@ -424,6 +424,24 @@ fn a_copy_keeps_the_sides_not_apart() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A copy keeps whether the beats' sound was a watch's at each half second
+/// (`bc/9`, #3528), so a take opened from it gives the same verdicts.
+#[test]
+fn a_copy_keeps_the_sound_answers() {
+    use crate::sound_answers::Answer;
+    let dir = folder("answers");
+    let files = take(&dir);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let cfg = StreamConfig::default();
+    let (mut log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
+    assert!(!log.sound_answers.is_empty());
+    log.sound_answers[1] = Answer::NoWatch;
+    log.sound_answers[2] = Answer::NotKnown;
+    let (back, _) = decode(&encode(&log, peak)).expect("the copy reads");
+    assert_eq!(back.sound_answers, log.sound_answers);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A window's sides withheld as too faint to read are kept in the copy and
 /// read back, so a take opened from its copy names them as the first read
 /// did (#1738).
@@ -475,7 +493,7 @@ fn a_copy_keeps_the_sides_judged_to_disagree() {
 }
 
 /// A copy keeps which windows had a side read on the wrong sound (#1788),
-/// with the marks kept beside it and without.
+/// and which lie in a chunk under the search's reach (#2822), with the marks kept beside it and without.
 #[test]
 fn a_copy_keeps_the_windows_with_a_side_misread() {
     let dir = folder("misread");
@@ -490,6 +508,7 @@ fn a_copy_keeps_the_windows_with_a_side_misread() {
         x.sides_moved = [true; 2];
         x.faint_withheld = [true; 2];
     });
+    log.amplitude_windows[2].edit_extra(|x| x.under_reach = true);
     let (back, _) = decode(&encode(&log, peak)).expect("the copy reads");
     for (b, w) in back.amplitude_windows.iter().zip(&log.amplitude_windows) {
         assert_eq!(b.extra(), w.extra());

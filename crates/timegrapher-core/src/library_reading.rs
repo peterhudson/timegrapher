@@ -215,7 +215,7 @@ pub(super) fn measure_take_with(
     let m = manifest_of(dir)?;
     let linked = linked(dir, &m);
     let cal = calibre_of(&m)?;
-    let settings = own_settings_of(&m, cal.as_ref());
+    let settings = own_settings_of(&m, cal.as_ref())?;
     let mut used = None;
     let mut unread = None;
     let mut found = None;
@@ -258,10 +258,7 @@ pub(super) fn measure_take_with(
     }
     let Some((e, read)) = found else {
         return Err(unread.unwrap_or_else(|| {
-            format!(
-                "{}: no recording listed with anything to read",
-                dir.join(crate::take::MANIFEST).display()
-            )
+            crate::take::nothing_to_read(&dir.join(crate::take::MANIFEST), None)
         }));
     };
     // A position listed as more than one entry (a take kept as one file
@@ -321,7 +318,7 @@ fn position_whole(
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Option<crate::session::Measurement> {
     use crate::take_context::{Masks, TakeContext};
-    let settings = own_settings_of(m, cal.as_ref());
+    let settings = own_settings_of(m, cal.as_ref()).ok()?;
     let (ctx, log) = TakeContext::open(
         dir,
         m,
@@ -347,24 +344,32 @@ fn position_whole(
     Some(x)
 }
 
-/// The take in `dir`'s session file.
-pub(super) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
+/// The take in `dir`'s session file, its positions kept to the sound they
+/// are of ([`crate::recorder::keep_placed`]).
+pub fn manifest_of(dir: &Path) -> Result<Manifest, String> {
     let file = dir.join(crate::take::MANIFEST);
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+    let mut m = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    crate::recorder::keep_placed(dir, &text, &mut m);
+    Ok(m)
 }
 
 /// The settings a take's own figures are read with, nothing given: its
 /// session file `m`, else its calibre `cal`, else the defaults
 /// ([`crate::take::stream_settings`]). One place for a take's own
 /// reading here and for a surface that reads a take's figures beside
-/// the Bench's ([`own_settings`]).
-fn own_settings_of(m: &Manifest, cal: Option<&crate::take::Calibre>) -> crate::take::EntrySettings {
-    crate::take::EntrySettings {
+/// the Bench's ([`own_settings`]). Why not, where `m` gives one no take is
+/// opened with (#3959).
+fn own_settings_of(
+    m: &Manifest,
+    cal: Option<&crate::take::Calibre>,
+) -> Result<crate::take::EntrySettings, String> {
+    m.validate_analysis_inputs()?;
+    Ok(crate::take::EntrySettings {
         stream: crate::take::stream_settings(m, cal, crate::take::Given::default()),
         card_clock: false,
         settle_s: None,
-    }
+    })
 }
 
 /// The settings the take whose session file is `m` is read with for its
@@ -373,7 +378,7 @@ fn own_settings_of(m: &Manifest, cal: Option<&crate::take::Calibre>) -> crate::t
 /// Bench's (Walter 147 on #2877: the app's Dynamic Poise row read a take
 /// at the Bench's lift).
 pub fn own_settings(m: &Manifest) -> Result<crate::take::EntrySettings, String> {
-    Ok(own_settings_of(m, calibre_of(m)?.as_ref()))
+    own_settings_of(m, calibre_of(m)?.as_ref())
 }
 
 /// The take a surface reads another take beside: the watch it is of (its

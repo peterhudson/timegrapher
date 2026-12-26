@@ -47,6 +47,9 @@ same test up for the watch picked there, and saves the take into it
 Each stretch settles, then is measured. On the Paper Strip the time the
 test doesn't use is marked **Not Used for Complication Test**.
 
+**Stopped early:** the stretches measured in full keep their rows, also when
+the take is opened again. There is no On less Off without the second Off.
+
 ## The Results
 
 | Part | What it shows |
@@ -73,6 +76,13 @@ where `t₁`, `t_on` and `t₂` are the three stretches' middles. With the
 stretches evenly spaced, as the guided test spaces them, `w₁ = w₂ = ½`
 and Off at On is the mean of the two Offs. A run-down that moves the
 watch steadily over the test moves both Offs and On alike, and drops out.
+The middles are in time really passed, so a pause counts, although the
+plots' time axis leaves it out.
+
+The beat error comes from one place in all three stretches: from the
+unlock where each of them has it, else from the drop, which gives no ±.
+A co-axial's never comes from the drop, so without the unlock in all three
+it has no On less Off.
 
 The three stretches are read apart, each after its own settling, so their
 errors are independent and add in quadrature:

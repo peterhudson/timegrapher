@@ -89,7 +89,9 @@ each of the eight stops in the same order, 45° at a time, and you
 press nothing between them. It works as in the Positions Test
 ([chapter 20](20-positions-test.md#on-a-motorised-stand)): torque off
 while each stop is measured, the stand read back, and a note in **Info**
-for a stop it moved more than 1° during, kept with the saved take.
+for a stop it moved more than 1° during, kept with the saved take. In a
+test plan, a stop it moved more than 2° from is measured again
+([chapter 20d](20d-test-plans.md#if-something-goes-wrong)).
 
 ## Two Amplitudes
 
@@ -108,7 +110,8 @@ With a test in **Compare With**, the pane shows both:
   is clear of the noise, else **Not stated**; and **Two Amplitudes**,
   whether one heavy spot fits both waves, or why they can't be compared.
 - **Plot and Dial** draw both tests at one scale, each wave with its own
-  dotted mean, and without the Fastest names, which the lines give.
+  dotted mean where its stops go evenly round, and without the Fastest
+  names, which the lines give.
 - **Info** names each test by its wind ("Full wind at 280° against let
   down at 171°") and gives the whole answer: the bound on any part that doesn't
   follow the amplitude, and, where one heavy spot doesn't explain both,
@@ -128,9 +131,9 @@ from its saved positions.
 | --- | --- | --- |
 | 2 | The table | The eight positions in the stand's order, each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Average** (its rate less the average), **Amplitude** (°) and **Beat Error** (ms), each but From Average with its ± where it has one, then an **Average** row. Each stop is named by the hour, as on its buttons: "Crown Down (9H)", "7:30 Up (7H30)". There is no Largest Difference: that is the six positions' figure (M8). |
 | | The picture | Each rate at the hour that was at the top, with its ± (one standard error), in magenta. In Plot, along a line from 12H to 12H with a mark every 45° ("Hour at the top"). In Dial, round a watch face, further out when faster, turned so the stop being read is at the top, as the watch sits in the stand facing you; it stays at the last stop read, and a right-click offers Turn to 12H at the Top. With Position Names set to Hour Down, each rate is drawn at the hour that was at the bottom, so the stop being read is marked at the bottom (3 Down beside the 3 o'clock), and the right-click offers Turn to 6 Down; the Plot's line is "Hour at the bottom", each hour named alone ("6", "7:30"). |
-| 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. |
+| 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. Drawn only where the stops go evenly round the dial, as all eight do; elsewhere it isn't the middle of the wave. |
 | 5 | The fitted wave | Once five positions are in, with no gap of more than 180° round the dial between them, the wave the rate makes once round, in grey, with a line to its fastest hour. Until then, the space reads "Fitted once 5 positions are measured". A take opened again with fewer upright positions, such as a Positions Test's four, reads "Needs 5 upright positions to fit; this take has 4". |
-| 3 | The line over the picture | The wave in one line: its size each way from the average with its ±, and its fastest hour, then the amplitudes it was measured at. Where the wave isn't clear of its ± (by 2 standard errors), no fastest hour is named. Where it has no ± at all, because each position was measured too briefly, Info says how long each needs. |
+| 3 | The line over the picture | The wave in one line: its size each way with its ±, and its fastest hour, then the amplitudes it was measured at. Where the wave isn't clear of its ± (by 2.49 standard errors), no fastest hour is named. Where it has no ± at all, because each position was measured too briefly, Info says how long each needs. |
 | 4 | The heavy spot | A row over the pictures, under the line over the picture: the hour at the top when it hangs lowest, with its ± in degrees, or **Not stated**. Info gives it too. |
 
 **Measured and inferred.** The wave and its fastest hour are what the
@@ -144,7 +147,7 @@ which.
 - **Near 219.5° amplitude.** Poise moves the rate least at 219.5°, and
   the other way above it (M13). Where any position's amplitude may be
   near it, from about 203° to 239° allowing for its ± and for a lift
-  angle a few percent out, the box reads **Not stated** and a grey chip
+  angle a few percent out, the row reads **Not stated** and a grey chip
   under the line over the picture says why. The wave is still shown,
   but poise moves the rate least there, and the wave may come mostly
   from other causes.

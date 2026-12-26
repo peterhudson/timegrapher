@@ -6,7 +6,8 @@
 //! A beat counts as heard when it matches the beat's sound well (quality
 //! over 0.4, as the timing grid takes beats) and sits in a run of at
 //! least [`RUN_BEATS`] such beats, each within one and a half beats of
-//! the last, so a lone click in a quiet room is not taken for the watch.
+//! the last, or each two beats after it ([`SIDE_STEP_OFF`]: one side heard
+//! alone), so a lone click in a quiet room is not taken for the watch.
 //! The run ends at the last beat heard before [`STOP_AFTER_S`] with none;
 //! beats that come back sooner join the run, and each such silence of
 //! [`PAUSE_S`] or more is listed as a stop on the way. Run time is the
@@ -38,6 +39,11 @@ pub const RUN_BEATS: usize = 8;
 /// [`Hearing`] joins beats with, and the age of the last beat a cycled
 /// run's turn may start after ([`cycle`]).
 pub const RUN_GAP_BEATS: f64 = 1.5;
+/// The most a good beat may be off two beats after the last, in beats, in
+/// a run of one side heard alone (Norm 269 on #4134). A watch's side comes
+/// back to the same place each time. Speech and knocks do not: a wide gap
+/// joined them into runs, and a stopped watch's test went on (#4081).
+const SIDE_STEP_OFF: f64 = 0.02;
 /// Seconds of the newest beats a [`Hearing`] reads again each time: more
 /// than the [`crate::live::LiveConfig::window_s`] of sound the analyzer
 /// times its beats again in.
@@ -89,7 +95,8 @@ pub enum Ending {
     /// heard, with no stop found yet ([`STOP_AFTER_S`] of silence not yet
     /// passed; [`Results::still_listening`]): the run so far.
     Listening,
-    /// The recording failed (a full disk, say) while the watch still ran:
+    /// The recording failed (a full disk, say), or the app stopped before
+    /// it was saved (#3871), while the watch still ran:
     /// the run is at least as long as heard, never a stop of the watch.
     RecordingFailed,
     /// The input failed (a microphone unplugged, or no sound arriving)
@@ -126,7 +133,9 @@ impl Ending {
             ),
             Ending::TakeEnded => "The take ended while the watch still ran".to_string(),
             Ending::Listening => "Still listening, no stop found yet".to_string(),
-            Ending::RecordingFailed => "The recording failed while the watch still ran".to_string(),
+            Ending::RecordingFailed => {
+                "The recording was cut off while the watch still ran".to_string()
+            }
             Ending::InputFailed => "The sound input failed while the watch still ran".to_string(),
             Ending::StopNotConfirmed => "Ended early while the watch still ran".to_string(),
         }
@@ -154,7 +163,7 @@ impl Ending {
             Ending::Limit => format!("Reached the {} limit", limit_text()),
             Ending::TakeEnded => "Take ended".to_string(),
             Ending::Listening => "Still listening".to_string(),
-            Ending::RecordingFailed => "Recording failed".to_string(),
+            Ending::RecordingFailed => "Recording cut off".to_string(),
             Ending::InputFailed => "Input failed".to_string(),
             Ending::StopNotConfirmed => "Ended early".to_string(),
         }
@@ -211,6 +220,16 @@ pub fn title(run_s: f64, ending: Ending, source: Source, restarts: usize) -> Str
         line += &format!(" \u{b7} {}", restarted_text(restarts));
     }
     line
+}
+
+/// A run's title `line`, saying that its time counts from the plan's full
+/// wind where it does (`wind_s` over 0), as the hours under it count from
+/// the step's own start (#3871): "1 h 29 min from the wind · Running".
+pub fn from_wind(line: String, wind_s: f64) -> String {
+    match wind_s > 0.0 {
+        true => line.replacen(" \u{b7} ", " from the wind \u{b7} ", 1),
+        false => line,
+    }
 }
 
 /// How many times the beats stopped and came back on the way, in a few
@@ -286,6 +305,8 @@ pub struct Heard {
     /// The first and last beats heard, audio seconds; `None` before any.
     pub first_s: Option<f64>,
     pub last_s: Option<f64>,
+    /// Whether the last run is one side's alone, two beats apart (#4134).
+    pub one_side: bool,
     /// Silences of [`PAUSE_S`] or more inside the run.
     pub pauses: Vec<Pause>,
     /// Each stretch of the clock with no sound in it, start and end, audio
@@ -370,17 +391,19 @@ pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
 
 /// A Power Reserve Test's results from its saved take (#2543), ended
 /// `live` as its live check decided. `at_rate` is the take read at the
-/// test's rate ([`TestRate`]: the rate given, else the one the watch was
-/// heard at last, as the live check holds it), and `own` the same take
-/// read at the rate it picks for itself. The run (first and last beat,
-/// pauses) and each hour ([`hours`], on the take's `clock` and `breaks`)
-/// are read from `at_rate`, as the live check and the app read them; the
+/// test's rate ([`TestRate`], as the live check holds it), and `own` the
+/// same take read at the rate it picks for itself. The run (first and last
+/// beat, pauses; its beats joined at `run_bph`, [`TestRate::run_bph`], else
+/// at the test's rate) and each hour ([`hours`], on the take's `clock` and
+/// `breaks`) are read from `at_rate`, as the live check and the app read
+/// them; the
 /// ending is `live` checked against `own` ([`confirmed`]), the
 /// independent backstop that must not share the live check's rate (Norm
 /// on #2543). `None` when no beat was heard at the test's rate.
 #[allow(clippy::too_many_arguments)]
 pub fn of_test(
     at_rate: &crate::stream::BeatLog,
+    run_bph: Option<u32>,
     own: &crate::stream::BeatLog,
     clock: Option<&crate::clock::ClockFit>,
     breaks: &[crate::breaks::Break],
@@ -391,13 +414,18 @@ pub fn of_test(
 ) -> Option<Results> {
     let saved = heard(&own.beats, beat_s(Some(own.bph)));
     let ending = confirmed(live, &saved, own.duration_s);
-    let run = heard(&at_rate.beats, beat_s(Some(at_rate.bph)));
+    let run = heard(&at_rate.beats, beat_s(run_bph.or(Some(at_rate.bph))));
     // True time through the take's breaks too: the one rule hours use.
     let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
         crate::clean::true_time(clock, breaks, s)
     })?;
     r.times = Some(Times::Sound);
-    r.hours = hours(at_rate, clock, breaks, &[], r.first_beat_s, r.last_beat_s);
+    r.read_hours(&Sound {
+        log: at_rate,
+        clock,
+        breaks,
+        masked: &[],
+    });
     Some(r)
 }
 
@@ -407,29 +435,40 @@ pub fn beat_s(bph: Option<u32>) -> f64 {
     3600.0 / f64::from(bph.unwrap_or(UNHEARD_BPH).max(1))
 }
 
-/// How a Power Reserve Test picks the one beat rate it reads its beats
-/// at (#2496): a movement's rate doesn't change while it runs down (Norm,
+/// How a Power Reserve Test picks the beat rate it reads its beats at
+/// (#2496): a movement's rate doesn't change while it runs down (Norm,
 /// #1397), but Auto's lock can be on noise, at the start (handling, #1617)
-/// or later (a relock, #2496). Read at a wrong rate, the watch's own beats
-/// make no runs and an old run ends the test as stopped. So the test keeps
-/// the rate under which the watch was heard last: the rate given, else
-/// the first lock, moved to a new lock only when the beats read at it have
-/// a later latest run than at the rate held (a tie keeps the held rate).
-/// With no lock (Auto let go after a stop, #1394) the held rate stays.
-/// It reads the beats at both rates as they come in, each only once
-/// (#1892).
+/// or later (a relock, #2496). Two questions, each with its own rate, both
+/// the rate given, else the first lock, until a new lock takes over:
+///
+/// - *At what rate does it beat?* The hours are read at the rate all the
+///   beats so far come nearest to one beat apart at (#4074, #4081).
+///   Another watch put on in the test, heard for longer than the first,
+///   can take the rate over so: no one rate is right for such a test
+///   (Norm 262 on #4074).
+/// - *Is it still beating?* The runs, which the stop is told by, are read
+///   at the rate under which the watch was heard last: a new lock's where
+///   the beats read at it have a later latest run than at the rate held,
+///   or as late a one and come nearer to one beat apart
+///   ([`Self::run_bph`], #4081). Read at a wrong rate, a watch's own beats
+///   make no runs, and an old run ends the test as stopped. A watch that
+///   loses one side makes runs at its own rate still ([`SIDE_STEP_OFF`]).
+///
+/// With no lock (Auto let go after a stop, #1394) both rates stay. It
+/// reads the beats at each rate as they come in, each only once (#1892).
 #[derive(Debug, Clone, Default)]
 pub struct TestRate {
-    /// The beats read at the rate held.
-    at_held: Hearing,
-    /// The beats read at the lock of the moment, when it differs.
-    at_lock: Hearing,
+    /// The rate the runs are read at, where it isn't the hours'.
+    run: Option<u32>,
+    /// The beats read at each rate in use.
+    read: Vec<(Option<u32>, Hearing)>,
 }
 
 impl TestRate {
-    /// The rate `held` (the test's rate, `None` before it has one) after
-    /// the beats heard so far in `beats` (in time order), with Auto
-    /// locked at `lock` now; and the beats heard at that rate.
+    /// The rate `held` (the one the test's hours are read at, `None`
+    /// before it has one) after the beats heard so far in `beats` (in time
+    /// order), with Auto locked at `lock` now; and the beats heard, at the
+    /// rate the runs are read at ([`Self::run_bph`]).
     pub fn hold(
         &mut self,
         held: &mut Option<u32>,
@@ -439,16 +478,37 @@ impl TestRate {
         if held.is_none() {
             *held = lock;
         }
-        let at_held = self.at_held.update(beats, beat_s(*held));
-        if let Some(l) = lock.filter(|&l| Some(l) != *held) {
-            let at_lock = self.at_lock.update(beats, beat_s(Some(l)));
-            if at_lock.last_s > at_held.last_s {
-                *held = Some(l);
-                std::mem::swap(&mut self.at_held, &mut self.at_lock);
-                return (*held, at_lock);
+        let mut run = self.run.or(*held);
+        let mut at_run = self.at(run, beats);
+        if lock.is_some() && (lock != *held || lock != run) {
+            let at_lock = self.at(lock, beats);
+            if at_lock.off < self.at(*held, beats).off {
+                *held = lock;
+            }
+            let (to_lock, to_run) = (at_lock.closed.last_s, at_run.closed.last_s);
+            if to_lock > to_run || to_lock == to_run && at_lock.off < at_run.off {
+                (run, at_run) = (lock, at_lock);
             }
         }
-        (*held, at_held)
+        self.run = run;
+        self.read.retain(|r| [*held, run, lock].contains(&r.0));
+        (*held, at_run.closed)
+    }
+
+    /// The rate the runs are read at: what the stop is told by, and a
+    /// run's first and last beats. `None` before there is one.
+    pub fn run_bph(&self) -> Option<u32> {
+        self.run
+    }
+
+    /// All of `beats` read at `bph`.
+    fn at(&mut self, bph: Option<u32>, beats: &[Beat]) -> Hearing {
+        let i = self.read.iter().position(|r| r.0 == bph);
+        let i = i.unwrap_or_else(|| {
+            self.read.push((bph, Hearing::default()));
+            self.read.len() - 1
+        });
+        self.read[i].1.carried(beats, beat_s(bph))
     }
 }
 
@@ -479,6 +539,12 @@ pub struct Hearing {
     closed: Heard,
     /// The run still open: its first and last good beats, and how many.
     run: Option<(f64, f64, usize)>,
+    /// Whether the open run is one side's, its beats two beats apart
+    /// ([`SIDE_STEP_OFF`]), and not one apart.
+    one_side: bool,
+    /// How far the good beats are from one beat after the one before, in
+    /// beats, added up: one that starts a run counts as a whole beat.
+    off: f64,
 }
 
 impl Hearing {
@@ -492,6 +558,11 @@ impl Hearing {
     /// What the beats heard in `beats` (in time order) at `beat_s` seconds
     /// a beat put the run at, as [`heard`] reads it.
     pub fn update(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
+        self.carried(beats, beat_s).closed
+    }
+
+    /// [`Self::update`], all it holds with every beat read.
+    fn carried(&mut self, beats: &[Beat], beat_s: f64) -> Hearing {
         let time = |b: &Beat| b.time;
         let last = self.settled.checked_sub(1).and_then(|i| beats.get(i));
         let kept = self.beat_s == beat_s
@@ -513,13 +584,12 @@ impl Hearing {
         self.read(&beats[self.settled..to]);
         let mut out = self.clone();
         out.read(&beats[to..]);
-        close(out.run, &mut out.closed);
-        out.closed
+        close(out.run, out.one_side, &mut out.closed);
+        out
     }
 
     /// Carry the runs on through `beats`, the next ones in time order.
     fn read(&mut self, beats: &[Beat]) {
-        let gap = RUN_GAP_BEATS * self.beat_s;
         self.settled += beats.len();
         for b in beats {
             self.first.get_or_insert(b.time);
@@ -527,21 +597,34 @@ impl Hearing {
             if !b.is_good() {
                 continue;
             }
+            let step = (self.run).map_or(f64::INFINITY, |r| (b.time - r.1) / self.beat_s);
+            let next = step <= RUN_GAP_BEATS;
+            let one_side = (step - 2.0).abs() <= SIDE_STEP_OFF;
+            self.off += if next { (step - 1.0).abs() } else { 1.0 };
             self.run = match self.run {
-                Some((a, l, n)) if b.time - l <= gap => Some((a, b.time, n + 1)),
+                Some((a, _, n)) if (next || one_side) && (n == 1 || one_side == self.one_side) => {
+                    Some((a, b.time, n + 1))
+                }
+                // A step of the other kind: the last beat starts the next run.
+                Some((_, l, _)) if next || one_side => {
+                    close(self.run, self.one_side, &mut self.closed);
+                    Some((l, b.time, 2))
+                }
                 open => {
-                    close(open, &mut self.closed);
+                    close(open, self.one_side, &mut self.closed);
                     Some((b.time, b.time, 1))
                 }
             };
+            self.one_side = one_side;
         }
     }
 }
 
-/// A run of good beats, its first and last and how many, ended: heard if
+/// A run of good beats, its first and last and how many, and whether it
+/// is one side's alone, ended: heard if
 /// it is [`RUN_BEATS`] long or more, after a pause if [`PAUSE_S`] or more
 /// of sound was listened to since the last run heard.
-fn close(run: Option<(f64, f64, usize)>, out: &mut Heard) {
+fn close(run: Option<(f64, f64, usize)>, one_side: bool, out: &mut Heard) {
     let Some((a, b, _)) = run.filter(|r| r.2 >= RUN_BEATS) else {
         return;
     };
@@ -552,7 +635,32 @@ fn close(run: Option<(f64, f64, usize)>, out: &mut Heard) {
     }
     out.first_s.get_or_insert(a);
     out.last_s = Some(b);
+    out.one_side = one_side;
 }
+
+/// Values v1.2.1 doesn't know, each beside what [`FILE`] keeps in its place:
+/// v1.2.1 and before refuse the whole file over one (Felix 91 on #4115,
+/// #4368). They pass over the key that names it, and read the nearest thing
+/// they do know. A quote inside a name is escaped in JSON, so no name holds
+/// any of these.
+const KEPT_AS: [(&str, &str); 4] = [
+    (r#""reason": "rate_guessed""#, r#""rate_guessed": true"#),
+    // To v1.2.1: "The amplitude was read from 0 of 1800 windows".
+    (
+        r#""code": "unlock_too_faint""#,
+        r#""unlock_too_faint": true, "code": "reading_windows", "reading": "amplitude", "windows_used": 0"#,
+    ),
+    // "The take ended while the watch still ran".
+    (
+        r#""ending": "plan_ended""#,
+        r#""plan_ended": true, "ending": "take_ended""#,
+    ),
+    // "Ended early while the watch still ran", a run of at least its length.
+    (
+        r#""ending": "turn_back_failed""#,
+        r#""turn_back_failed": true, "ending": "stop_not_confirmed""#,
+    ),
+];
 
 /// One hour of the run (or its last part hour), as read from the beats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -795,14 +903,21 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 /// it holds no [`FILE`]; a file there that can't be read or parsed is an
 /// error in words, as opening the take says it (Felix 66 on #3295). The
 /// one reader of a take's file: a run kept before #3735 is moved onto the
-/// take's sound here ([`Results::times`]).
+/// take's sound here ([`Results::times`]). A run turned through several
+/// positions, an hour of its sound gone from the middle, is an error too:
+/// its visits count from the whole take's start (#4254).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
         |e: &dyn std::fmt::Display| format!("This take's Power Reserve results can't be read: {e}");
     match std::fs::read_to_string(dir.join(FILE)) {
         Ok(text) => Results::from_json(&text)
             .and_then(|r| r.on_its_sound(dir))
-            .map(Some)
+            .and_then(|r| {
+                match r.mean_over().is_some() && crate::recorder::middle_gone_at_s(dir).is_some() {
+                    true => Err(crate::recorder::MIDDLE_GONE.into()),
+                    false => Ok(Some(r.with_read_at(dir))),
+                }
+            })
             .map_err(|e| why(&e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(why(&e)),
@@ -810,16 +925,92 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
 }
 
 /// [`read_in`], its hours read again from the take's beats where the file
-/// keeps them from before #3430 ([`Results::hours_left_out`]), nothing
-/// written into the take. A take that can't be opened leaves them out.
+/// keeps them from before #3430 ([`Results::hours_left_out`]), or where the
+/// take is read at another lift angle, for another escapement or with other
+/// masks now ([`Results::to_read_again`]), nothing written into the take. A take
+/// that can't be opened leaves them out, and so does one with sound gone
+/// from before its last hour ([`Results::to_read_again`]).
 pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let mut results = read_in(dir)?;
-    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
-        if let Ok((_, ctx, log)) = crate::plan::run_down::whole_take(dir) {
-            r.read_hours_in(&ctx, &log);
+    if let Some(r) = results.as_mut() {
+        let m = crate::library::manifest_of(dir).ok();
+        let mut own = m.as_ref().and_then(|m| ReadAt::own(m).ok());
+        if let Some(own) = own.as_mut() {
+            let run = crate::plan::run_down::manifest_of_run(dir, &r.started_utc);
+            own.masked =
+                run.map_or_else(|_| Vec::new(), |m| crate::take_context::masks_of(dir, &m));
+        }
+        // A run `timegrapher record` kept is in a folder of its own inside.
+        let inside = m.iter().flat_map(|m| &m.recordings);
+        let mut takes = inside
+            .filter(|e| e.date.as_deref() == Some(&r.started_utc))
+            .map(|e| dir.join(&e.file));
+        let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
+        let off = off(dir) || takes.any(|d| off(&d));
+        if r.to_read_again(own.as_ref(), off) {
+            if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
+                r.read_hours_in(&ctx, &log);
+            }
         }
     }
     Ok(results)
+}
+
+/// What is said of hours that would have to be read again, with sound gone
+/// from before the take's last hour (#4254).
+pub const HOURS_OFF_SOUND: &str =
+    "Some of the take's sound is gone, so its hours can't be read again. They are left out.";
+
+/// What a run's hours rest on beside its sound: the lift angle and the
+/// escapement they were read for, both of which a move to another watch can
+/// change (#4289), and the stretches masked by hand, which a save of the
+/// opened take changes in its session file alone (#4342).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadAt {
+    pub lift_deg: f64,
+    pub escapement: crate::escapement::Escapement,
+    /// Seconds of the take, as the run's own times are; left out for none,
+    /// as in a file kept before it said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masked: Vec<(f64, f64)>,
+}
+
+/// How far apart two ends of a mask may be and still be one, seconds: a
+/// mask laid over several sound files is put together from their lengths.
+const MASK_EDGE_S: f64 = 1e-3;
+
+impl ReadAt {
+    /// What the take of session file `m` is read at for its own figures
+    /// ([`crate::library::own_settings`]), but for its masks.
+    fn own(m: &crate::session::Manifest) -> Result<ReadAt, String> {
+        let now = crate::library::own_settings(m)?.stream.analysis.amplitude;
+        Ok(ReadAt {
+            lift_deg: now.lift_deg,
+            escapement: now.escapement,
+            masked: Vec::new(),
+        })
+    }
+
+    /// What the take in `dir` was read at as its `session.json` was last
+    /// saved, which a move to another watch leaves as it was; none without
+    /// that file, as in a folder `timegrapher record` was given.
+    fn recorded(dir: &std::path::Path) -> Option<ReadAt> {
+        let was = crate::recorder::recorded_setup(dir)?;
+        let m = crate::session::Manifest {
+            calibre: was.calibre,
+            escapement: was.escapement,
+            ..Default::default()
+        };
+        Some(ReadAt {
+            lift_deg: was.lift_deg?,
+            ..ReadAt::own(&m).ok()?
+        })
+    }
+}
+
+/// [`Results::read_at`], none where it isn't one this version knows.
+fn read_at_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadAt>, D::Error> {
+    serde_json::Value::deserialize(d).map(|v| serde_json::from_value(v).ok())
 }
 
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
@@ -857,6 +1048,15 @@ pub struct Results {
     /// The run hour by hour; empty until the take's bins are read.
     #[serde(default)]
     pub hours: Vec<Hour>,
+    /// What its `hours` were read at (#4289); left out where not known, and
+    /// for a long take's, read as its readings are. One a later version
+    /// wrote that can't be read here counts as not known.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_at_or_none"
+    )]
+    pub read_at: Option<ReadAt>,
     /// What the results are read from; left out for a test.
     #[serde(default, skip_serializing_if = "Source::is_test")]
     pub source: Source,
@@ -901,6 +1101,7 @@ impl Results {
             wind_s: 0.0,
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
+            read_at: None,
             source: Source::Test,
             cycle: None,
             hours_read: None,
@@ -908,16 +1109,21 @@ impl Results {
         })
     }
 
+    /// The text of [`FILE`], readable to v1.2.1 ([`KEPT_AS`]).
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("results serialise") + "\n"
+        let text = serde_json::to_string_pretty(self).expect("results serialise") + "\n";
+        (KEPT_AS.iter()).fold(text, |text, (ours, kept)| text.replace(ours, kept))
     }
 
     /// The results `text` keeps. The hours of a run turned through several
     /// positions kept before they were read over whole rounds are left
     /// out ([`Results::hours_left_out`]).
     pub fn from_json(text: &str) -> Result<Results, String> {
+        let ours = (KEPT_AS.iter()).fold(text.to_string(), |text, (ours, kept)| {
+            text.replace(kept, ours)
+        });
         let mut r: Results =
-            serde_json::from_str(text).map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
+            serde_json::from_str(&ours).map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
         if r.schema != SCHEMA {
             return Err(format!("{FILE} is {}, not {SCHEMA}", r.schema));
         }
@@ -939,15 +1145,77 @@ impl Results {
         self.mean_over().is_some() && self.hours_read.is_none()
     }
 
-    /// What its hours are, in words, for a run turned through several
-    /// positions: the mean of them, or why they are left out.
+    /// Why its hours are left out, in words; none where they aren't.
+    pub fn left_out_words(&self) -> Option<&'static str> {
+        if self.hours_left_out() {
+            return Some(rounds::OLD_HOURS);
+        }
+        (self.hours.is_empty() && self.read_at.is_some()).then_some(HOURS_OFF_SOUND)
+    }
+
+    /// What its hours are, in words: why they are left out, or for a run
+    /// turned through several positions, the mean of them.
     pub fn hours_words(&self) -> Option<String> {
-        let positions = self.mean_over()?;
-        Some(if self.hours_left_out() {
-            rounds::OLD_HOURS.to_string()
-        } else {
-            rounds::hours_words(positions)
-        })
+        let left_out = self.left_out_words().map(String::from);
+        left_out.or_else(|| self.mean_over().map(rounds::hours_words))
+    }
+
+    /// With what its hours were read at, for a file kept before it said
+    /// ([`ReadAt::recorded`]).
+    fn with_read_at(mut self, dir: &std::path::Path) -> Results {
+        if self.read_at.is_none() && !self.hours.is_empty() {
+            self.read_at = ReadAt::recorded(dir);
+        }
+        self
+    }
+
+    /// The stretches `masked` leaves out of its run, cleaned: one outside it
+    /// changes none of its hours.
+    fn masks_in_run(&self, masked: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let (first, last) = (self.first_beat_s, self.last_beat_s);
+        let in_run = masked.iter().map(|&(a, b)| [a.max(first), b.min(last)]);
+        let mut out = crate::session::masked_spans(&in_run.collect::<Vec<_>>());
+        out.retain(|(a, b)| b - a > MASK_EDGE_S);
+        out
+    }
+
+    /// Whether hours read at `at` are those read at `now`.
+    pub fn reads_same(&self, at: &ReadAt, now: &ReadAt) -> bool {
+        let (was, is) = (
+            self.masks_in_run(&at.masked),
+            self.masks_in_run(&now.masked),
+        );
+        let near = |a: f64, b: f64| (a - b).abs() <= MASK_EDGE_S;
+        (at.lift_deg, at.escapement) == (now.lift_deg, now.escapement)
+            && was.len() == is.len()
+            && (was.iter().zip(&is)).all(|(a, b)| near(a.0, b.0) && near(a.1, b.1))
+    }
+
+    /// Whether its hours are to be read again from its take
+    /// ([`Self::read_hours`]), read at `now` where that is known and not what
+    /// they were read at; they are left out until then. Where nothing says
+    /// what they were read at they stand, but with a mask in the run now
+    /// they are read again, as none may have been then. Never where the
+    /// take's times are `off` its sound ([`crate::recorder::off_its_sound`]):
+    /// each hour would be read on another's sound (#4254). They stay left
+    /// out, and `read_at` still says what they were read at, which is how
+    /// [`Self::left_out_words`] knows.
+    pub fn to_read_again(&mut self, now: Option<&ReadAt>, off: bool) -> bool {
+        let other = now.is_some_and(|now| match &self.read_at {
+            Some(at) => !self.reads_same(at, now),
+            None => !off && !self.hours.is_empty() && !self.masks_in_run(&now.masked).is_empty(),
+        });
+        if other {
+            self.hours.clear();
+            self.read_at = self.read_at.take().filter(|_| off);
+        }
+        (other || self.hours_left_out()) && !off
+    }
+
+    /// Leave its hours, read at `was`, out for good.
+    pub fn leave_out(&mut self, was: ReadAt) {
+        self.hours.clear();
+        self.read_at = Some(was);
     }
 
     /// Read its hours from the take's `sound` ([`hours_of_run`]).
@@ -957,6 +1225,11 @@ impl Results {
         let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
         let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
         self.keep_hours(hours);
+        self.read_at = (!self.hours.is_empty()).then_some(ReadAt {
+            lift_deg: sound.log.lift_deg,
+            escapement: sound.log.escapement,
+            masked: sound.masked.to_vec(),
+        });
     }
 
     /// Its hours, `hours` as [`hours_of_run`] read them, marked with how
@@ -1733,8 +2006,9 @@ mod tests {
         assert_eq!(limit_text(), "80 h");
         assert_eq!(
             Ending::RecordingFailed.text(),
-            "The recording failed while the watch still ran"
+            "The recording was cut off while the watch still ran"
         );
+        assert_eq!(Ending::RecordingFailed.short(), "Recording cut off");
     }
 
     /// The last beat's time is the take's start on by the first beat and
@@ -1779,8 +2053,8 @@ mod tests {
     fn a_run_whose_recording_failed_reads_at_least() {
         assert_eq!(
             sentence(7260.0, Ending::RecordingFailed, Source::Test, "DU", None),
-            "Power reserve at least 2 h 01 min in DU. The recording failed while the watch \
-             still ran."
+            "Power reserve at least 2 h 01 min in DU. The recording was cut off while the \
+             watch still ran."
         );
         let v: serde_json::Value = serde_json::to_value(Ending::RecordingFailed).unwrap();
         assert_eq!(v, "recording_failed");
@@ -1857,6 +2131,7 @@ mod tests {
         let saved = |last: Option<f64>| Heard {
             first_s: last.map(|_| 1.0),
             last_s: last,
+            one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
         };
@@ -1936,7 +2211,7 @@ mod tests {
         b.extend(beats(32.0, 732.0, 0.125, 1.0));
         let locks = [
             (Some(72_000), 30.0),
-            (Some(28_800), 40.0),
+            (Some(28_800), 100.0),
             (Some(28_800), 400.0),
             (Some(72_000), 731.0),
         ];
@@ -1945,6 +2220,17 @@ mod tests {
             held,
             [Some(72_000), Some(28_800), Some(28_800), Some(28_800)]
         );
+        // 8 s into the watch the stop is told by its own rate already
+        // (Norm 262 on #4081).
+        let (mut rate, mut held) = (TestRate::default(), None);
+        for (lock, at) in [(72_000, 30.0), (28_800, 40.0)] {
+            rate.hold(
+                &mut held,
+                Some(lock),
+                &b[..b.partition_point(|x| x.time <= at)],
+            );
+        }
+        assert_eq!((held, rate.run_bph()), (Some(72_000), Some(28_800)));
     }
 
     /// A lock at half the watch's rate hears the watch to the same last
@@ -1956,6 +2242,333 @@ mod tests {
         let b = beats(0.0, 700.0, 0.125, 1.0);
         let locks = [(Some(28_800), 400.0), (Some(14_400), 699.0)];
         assert_eq!(held_through(&b, &locks), [Some(28_800); 2]);
+    }
+
+    /// A first lock guessed from knocks at a slower rate than the watch's
+    /// gives way once more of the beats are the watch's (#4074), though the
+    /// watch's beats make runs at it too; and a later lock on noise doesn't
+    /// move it back.
+    #[test]
+    fn a_first_lock_slower_than_the_watch_gives_way_to_it() {
+        for (slow, step) in [(14_400, 0.25), (19_800, 2.0 / 11.0), (21_600, 1.0 / 6.0)] {
+            // 20 s of knocks heard under the slow lock, then the watch at
+            // 28,800.
+            let mut b = beats(0.0, 20.0, step, 1.0);
+            b.extend(beats(20.0, 720.0, 0.125, 1.0));
+            // Its beats make runs at the slow rate to the end.
+            assert_eq!(heard(&b, beat_s(Some(slow))).last_s, Some(719.875));
+            let locks = [
+                (Some(slow), 19.0),
+                (Some(28_800), 60.0),
+                (None, 400.0),
+                (Some(slow), 719.0),
+            ];
+            let held = held_through(&b, &locks);
+            assert_eq!(held[0], Some(slow));
+            assert_eq!(held[1..], [Some(28_800); 3], "after {slow}");
+        }
+    }
+
+    /// A watch heard poorly keeps its own rate against a slower lock its
+    /// beats make runs at as well: with 3 gaps in 10 a beat short, and with
+    /// noise in 4 gaps in 10 (Norm 262 on #4074).
+    #[test]
+    fn a_watch_heard_poorly_keeps_its_own_rate() {
+        let (watch, slow) = (Some(28_800), Some(21_600));
+        // 30 beats, then 12 with a beat short before each, 20 times over.
+        let every = beats(0.0, 1_100.0, 0.125, 1.0);
+        let short = |i: usize| i % 54 >= 30 && i.is_multiple_of(2);
+        let missed: Vec<Beat> = (every.iter().enumerate())
+            .filter(|(i, _)| *i < 54 * 20 + 30 && !short(*i))
+            .map(|(_, b)| *b)
+            .collect();
+        let gaps = missed.windows(2).map(|w| w[1].time - w[0].time);
+        let share = gaps.filter(|g| *g > 0.2).count() as f64 / missed.len() as f64;
+        assert!((0.27..0.3).contains(&share), "{share}");
+        let mut noisy = every[..1000].to_vec();
+        let between = |b: &Beat| Beat {
+            time: b.time + 0.05,
+            ..*b
+        };
+        noisy.extend((0..999).filter(|i| i % 5 < 2).map(|i| between(&every[i])));
+        noisy.sort_by(|a, b| a.time.total_cmp(&b.time));
+        for b in [missed, noisy] {
+            let run_to = |bph| heard(&b, beat_s(bph)).last_s;
+            assert_eq!(run_to(slow), run_to(watch), "a tie");
+            let (mut rate, mut held) = (TestRate::default(), watch);
+            assert_eq!(rate.hold(&mut held, slow, &b).0, watch);
+        }
+    }
+
+    /// Ten minutes at the watch's rate aren't given up for a lock on noise
+    /// of a minute, whose own beats come at the noise's rate.
+    #[test]
+    fn a_minute_of_noise_does_not_move_a_long_run() {
+        for (noise, step) in [(21_600, 1.0 / 6.0), (36_000, 0.1)] {
+            let mut b = beats(0.0, 600.0, 0.125, 1.0);
+            b.extend(beats(600.0, 660.0, step, 1.0));
+            let (mut rate, mut held) = (TestRate::default(), None);
+            for at in 1..=660 {
+                let upto = &b[..b.partition_point(|x| x.time <= f64::from(at))];
+                let lock = if at <= 602 { 28_800 } else { noise };
+                let (bph, _) = rate.hold(&mut held, Some(lock), upto);
+                assert_eq!(bph, Some(28_800), "{noise} at {at} s");
+            }
+        }
+    }
+
+    /// A rate given stays, though the watch beats at another its beats fit
+    /// better: listening then locks at none but the one given.
+    #[test]
+    fn a_rate_given_never_moves() {
+        let sound = crate::synth::generate(&Default::default(), |_| 280.0, |_| 0.0).samples;
+        let mut cfg = crate::live::LiveConfig::default();
+        cfg.analysis.bph = Some(21_600);
+        let mut live = crate::live::LiveAnalyzer::new(48_000, cfg);
+        let (mut rate, mut held) = (TestRate::default(), Some(21_600));
+        for s in sound.chunks(48_000) {
+            live.push(s);
+            let (bph, _) = rate.hold(&mut held, live.bph(), live.beats());
+            assert_eq!(bph, Some(21_600));
+        }
+    }
+
+    /// A beat that starts a run is a whole beat off at any rate, and two
+    /// rates the beats fit as well keep the one held, none heard yet among
+    /// them (Vernon 412 on #4074).
+    #[test]
+    fn a_break_is_a_beat_off_and_an_equal_sum_keeps_the_rate() {
+        let mut b = beats(0.0, 1.0, 0.125, 1.0);
+        b.extend(beats(10.0, 11.0, 0.125, 1.0));
+        for (step, off) in [(0.125, 2.0), (0.25, 2.0 + 14.0 * 0.5)] {
+            assert_eq!(Hearing::default().carried(&b, step).off, off);
+        }
+        let (mut rate, mut held) = (TestRate::default(), Some(28_800));
+        for lock in [21_600, 36_000] {
+            assert_eq!(rate.hold(&mut held, Some(lock), &[]).0, Some(28_800));
+        }
+    }
+
+    /// The runs go to the watch's own rate where a slower one hears it too:
+    /// after a slower first lock, and once both sides are heard again. So
+    /// clicks after it stops, too far apart for its rate, don't keep the
+    /// test going.
+    #[test]
+    fn the_runs_leave_a_slower_rate_for_the_watchs() {
+        for (a, b, rates) in [
+            (0.0, 20.0, [14_400, 28_800, 28_800]),
+            (300.0, 400.0, [28_800, 14_400, 28_800]),
+        ] {
+            let mut heard = beats(0.0, a, 0.125, 1.0);
+            heard.extend(beats(a, b, 0.25, 1.0));
+            heard.extend(beats(b, 600.0, 0.125, 1.0));
+            heard.extend(beats(900.0, 910.0, 0.3, 1.0));
+            let (mut rate, mut held) = (TestRate::default(), None);
+            let locks = rates.into_iter().map(Some).zip([a.max(19.0), 390.0, 590.0]);
+            for (lock, at) in locks.chain([(None, 1201.0)]) {
+                let upto = &heard[..heard.partition_point(|x| x.time <= at)];
+                let (_, h) = rate.hold(&mut held, lock, upto);
+                assert_eq!(h.stopped(at), at > 1200.0, "{a}, at {at} s: {:?}", h.last_s);
+            }
+        }
+    }
+
+    /// A watch that loses one side after 5 minutes keeps its hours at its
+    /// own rate, though Auto locks at half of it, and is heard on to its
+    /// last beat: the test ends 10 minutes after that, not before (#4081).
+    #[test]
+    fn a_watch_that_loses_a_side_keeps_its_rate_and_is_still_heard() {
+        let mut b = beats(0.0, 300.0, 0.125, 1.0);
+        b.extend(beats(300.0, 480.0, 0.25, 1.0));
+        let (mut rate, mut held) = (TestRate::default(), None);
+        for at in 1..=1100 {
+            let now = f64::from(at);
+            let upto = &b[..b.partition_point(|x| x.time <= now)];
+            let lock = if at < 315 { 28_800 } else { 14_400 };
+            let (bph, h) = rate.hold(&mut held, Some(lock), upto);
+            assert_eq!(bph, Some(28_800), "at {at} s");
+            assert_eq!(h.stopped(now), now >= 479.75 + STOP_AFTER_S, "at {at} s");
+        }
+        assert_eq!(rate.run_bph(), Some(28_800));
+        // Its saved take read at both rates again: the whole run, its hours
+        // at the watch's rate.
+        let mut log = take_of(480.0, 620.0);
+        (log.bph, log.beats) = (28_800, b);
+        let own = log.clone();
+        let r = of_test(
+            &log,
+            rate.run_bph(),
+            &own,
+            None,
+            &[],
+            Ending::Stopped,
+            "",
+            "DU",
+            true,
+        )
+        .unwrap();
+        assert_eq!((r.ending, r.last_beat_s), (Ending::Stopped, 479.75));
+        assert_eq!(r.hours[0].bph, Some(28_800));
+    }
+
+    /// One side silent for longer than the stop waits, at a rate with no
+    /// standard rate at half of it, and with the rate set: the test goes
+    /// on, live and saved, to the watch's last beat (#4134).
+    #[test]
+    fn a_watch_with_one_side_silent_for_over_ten_minutes_is_still_heard() {
+        let fs = 48_000;
+        for (bph, given) in [(21_600, None), (28_800, Some(28_800))] {
+            let mut cfg = crate::synth::SynthConfig {
+                bph,
+                snr_db: 30.0,
+                duration_s: 30.0,
+                ..Default::default()
+            };
+            let mut sound = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+            cfg.duration_s = 650.0;
+            cfg.odd_gains = Some([0.0; 3]);
+            let one_side = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+            sound.extend(&one_side[30 * fs..]);
+            let mut cfg = crate::live::LiveConfig::default();
+            cfg.analysis.bph = given;
+            let mut live = crate::live::LiveAnalyzer::new(fs as u32, cfg);
+            let (mut rate, mut held) = (TestRate::default(), given);
+            let mut last = None;
+            for (i, s) in sound.chunks(2 * fs).enumerate() {
+                live.push(s);
+                let now = 2.0 * (i + 1) as f64;
+                let (_, h) = rate.hold(&mut held, live.bph(), live.beats());
+                assert!(!h.stopped(now), "{bph} at {now} s: {:?}", h.last_s);
+                last = h.last_s;
+            }
+            assert!(last.unwrap() > 640.0, "{bph}, live: {last:?}");
+            let mut cfg = crate::stream::StreamConfig::default();
+            cfg.analysis.bph = Some(bph);
+            let log = crate::stream::analyze_samples(&sound, fs as u32, &cfg);
+            let saved = heard(&log.beats, beat_s(Some(bph)));
+            assert!(saved.last_s.unwrap() > 648.0, "{bph}, saved: {saved:?}");
+            assert_eq!(saved.pauses, [], "{bph}");
+        }
+    }
+
+    /// Beats two beats apart are a run only while each is on time, and a
+    /// run is all one side's or none of it: 7 of each make no 8 (#4134).
+    /// Read as they come in, the runs are the same.
+    #[test]
+    fn one_sides_beats_are_a_run_only_on_time() {
+        let steps = |s: &[f64]| {
+            let at = s.iter().scan(0.0, |t, step| {
+                *t += step * 0.125;
+                Some(*t)
+            });
+            at.map(|t| beats(t, t + 1.0, 1.0, 1.0)[0])
+                .collect::<Vec<_>>()
+        };
+        let last = |b: &[Beat]| {
+            let mut h = Hearing::default();
+            for n in 1..b.len() {
+                h.update(&b[..n], 0.125);
+            }
+            let whole = heard(b, 0.125);
+            assert_eq!(h.update(b, 0.125), whole);
+            whole.last_s
+        };
+        assert_eq!(last(&steps(&[2.0; 7])), None);
+        assert_eq!(last(&steps(&[2.0; 8])), Some(2.0));
+        assert!(last(&steps(&[2.019, 1.981].repeat(4))).is_some());
+        assert_eq!(last(&steps(&[2.021; 20])), None);
+        assert_eq!(last(&steps(&[1.979; 20])), None);
+        // Seven one apart, then seven two apart, the one between in both.
+        let mixed = [[1.0; 7].as_slice(), &[2.0; 6]].concat();
+        assert_eq!(last(&steps(&mixed)), None);
+    }
+
+    /// Loud speech beside a stopped watch doesn't keep its test going: it
+    /// ends 10 minutes after the last beat (Norm 262 on #4081; with runs
+    /// that bridge a silent beat it went on).
+    #[test]
+    fn speech_after_the_stop_does_not_keep_a_test_going() {
+        let fs = 48_000;
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 40.0,
+            snr_db: 18.0,
+            ..Default::default()
+        };
+        let mut sound = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let mut rng = crate::synth::Rng::new(10);
+        let mut speech = vec![0.0f32; 640 * fs];
+        let mut at = 0;
+        // Voiced and hissed syllables, a short or a long gap after each.
+        while at < speech.len() {
+            let n = (fs as f64 * (0.08 + 0.2 * rng.next_f64())) as usize;
+            let (pitch, gain) = (100.0 + 120.0 * rng.next_f64(), 0.05 + 0.25 * rng.next_f64());
+            let hiss = rng.next_f64() < 0.35;
+            for (i, v) in speech[at..].iter_mut().take(n).enumerate() {
+                let swell = (std::f64::consts::PI * i as f64 / n as f64).sin();
+                let turn = std::f64::consts::TAU * pitch * i as f64 / fs as f64;
+                let voice = match hiss {
+                    true => 2.0 * rng.next_f64() - 1.0,
+                    false => (1..20)
+                        .map(|h| 0.5 * (turn * h as f64).sin() / h as f64)
+                        .sum(),
+                };
+                *v = (gain * swell * voice) as f32;
+            }
+            let gap = match rng.next_f64() < 0.15 {
+                true => 0.4 + 1.5 * rng.next_f64(),
+                false => 0.02 + 0.1 * rng.next_f64(),
+            };
+            at += n + (fs as f64 * gap) as usize;
+        }
+        for v in &mut speech {
+            *v += (0.003 * rng.normal()) as f32;
+        }
+        sound.extend(speech);
+        for given in [None, Some(28_800)] {
+            let mut cfg = crate::live::LiveConfig::default();
+            cfg.analysis.bph = given;
+            let mut live = crate::live::LiveAnalyzer::new(fs as u32, cfg);
+            let (mut rate, mut held) = (TestRate::default(), given);
+            let mut ended = None;
+            for (i, s) in sound.chunks(2 * fs).enumerate() {
+                live.push(s);
+                let now = 2.0 * (i + 1) as f64;
+                let (_, h) = rate.hold(&mut held, live.bph(), live.beats());
+                ended = ended.or(h.stopped(now).then_some((now, h.last_s)));
+            }
+            let (now, last) = ended.expect("the test ends");
+            assert!((last.unwrap() - 40.0).abs() < 1.5, "{given:?}: {last:?}");
+            assert!(now < 40.0 + STOP_AFTER_S + 4.0, "{given:?}: {now}");
+        }
+    }
+
+    /// How far the beats are from a beat apart is the same read as they
+    /// come in as in one go: the newest timed again each time, a stretch
+    /// dropped, and the oldest dropped (Norm 262 on #4074).
+    #[test]
+    fn beats_off_their_step_add_up_the_same_a_piece_at_a_time() {
+        let window_s = crate::live::LiveConfig::default().window_s;
+        for step in [0.125, 1.0 / 6.0, 0.25] {
+            let all = beats(0.0, 200.0, 0.125, 1.0);
+            let mut h = Hearing::default();
+            let mut same = |b: &[Beat], what: &str| {
+                let whole = Hearing::default().carried(b, step);
+                assert_eq!(h.carried(b, step).off, whole.off, "{what}");
+                whole.off
+            };
+            for now in (2..200).step_by(2).map(f64::from) {
+                let mut b = all[..all.partition_point(|b| b.time < now)].to_vec();
+                for x in b.iter_mut().filter(|x| x.time > now - window_s) {
+                    x.time += 1e-3 * (now + x.time).sin();
+                }
+                same(&b, "timed again");
+            }
+            let mut holed = all.clone();
+            holed.retain(|b| !(50.0..100.0).contains(&b.time));
+            let (off, on) = (same(&all, "all"), same(&holed, "a stretch dropped"));
+            assert_ne!(off, on);
+            same(&holed[16..], "the oldest dropped");
+        }
     }
 
     /// After a real stop Auto lets go (#1394): the rate stays held and the
@@ -2009,7 +2622,7 @@ mod tests {
         let mut at_rate = jittered(700.0);
         at_rate.duration_s = own.duration_s;
         for live in [Ending::ByHand, Ending::Stopped] {
-            let r = of_test(&at_rate, &own, None, &[], live, "", "DU", true).unwrap();
+            let r = of_test(&at_rate, None, &own, None, &[], live, "", "DU", true).unwrap();
             assert_eq!(r.ending, live, "the take on its own shows a stop");
             assert_eq!(r.last_beat_s, at_rate.beats.last().unwrap().time);
             assert!(r.pauses.is_empty());
@@ -2021,6 +2634,7 @@ mod tests {
         let ran_on = take_of(700.0, 0.0);
         let r = of_test(
             &at_rate,
+            None,
             &ran_on,
             None,
             &[],
@@ -2053,6 +2667,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: vec![],
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2236,6 +2851,129 @@ mod tests {
             from_long_take(&silent, None, &[], &[], &["DU"], "", true),
             None
         );
+    }
+
+    /// An hour read at a rate only guessed: the file names no reason
+    /// v1.2.1 would refuse it for, and reads back as it was. A name that
+    /// holds the words is left alone (Felix 91 on #4115).
+    #[test]
+    fn an_hour_at_a_guessed_rate_keeps_the_file_readable_to_v1_2_1() {
+        use crate::measure::{Caveat, NoWatchReason};
+        let long = take_of(LONG_TAKE_S + 60.0, 0.0);
+        let position = r#""reason": "rate_guessed" "rate_guessed": true"#;
+        let mut r = from_long_take(&long, None, &[], &[], &["DU"], "", true).unwrap();
+        r.position = position.into();
+        let reason = NoWatchReason::RateGuessed;
+        r.hours[0].caveats = vec![Caveat::NoWatch { reason }];
+        let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
+        let kept = serde_json::json!([{ "code": "no_watch", "rate_guessed": true }]);
+        assert_eq!(v["hours"][0]["caveats"], kept);
+        assert_eq!(v["position"], position);
+        let back = Results::from_json(&r.to_json()).unwrap();
+        assert_eq!(back.hours[0].caveats, r.hours[0].caveats);
+        assert_eq!(back.position, position);
+    }
+
+    /// Every value a run's file can hold is one v1.2.1 knows, or is kept as
+    /// one it does: it refuses the whole file over any other (#4368). Read
+    /// back, each is as it was.
+    #[test]
+    fn a_run_holds_no_value_v1_2_1_refuses() {
+        use crate::{breaks, clock, confidence, longterm, measure, session};
+        // Every value of `T`, as serde lists them in refusing another.
+        fn values<T: serde::de::DeserializeOwned>(json: &str) -> Vec<String> {
+            let refused = serde_json::from_str::<T>(json).err().expect("refused");
+            let refused = refused.to_string();
+            let known = refused.split_once("expected ").expect("a list").1;
+            known
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(Into::into)
+                .collect()
+        }
+        let none = r#""none""#;
+        let now = [
+            values::<Ending>(none),
+            values::<Source>(none),
+            values::<session::BeatErrorSource>(none),
+            values::<measure::Caveat>(r#"{"code": "none"}"#),
+            values::<measure::NoWatchReason>(none),
+            values::<measure::DropWhy>(none),
+            values::<measure::Counted>(none),
+            values::<confidence::Figure>(none),
+            values::<breaks::Unlisted>(none),
+            values::<clock::Against>(none),
+            values::<longterm::NullModel>(none),
+        ];
+        // The same lists, as v1.2.1's own code gives them.
+        let v1_2_1 = [
+            "stopped by_hand limit take_ended listening recording_failed input_failed \
+             stop_not_confirmed",
+            "test long_take",
+            "unlock drop",
+            "no_watch set_rate_disagrees other_rate_heard off_standard_rate clipped \
+             beats_missing lift_unknown coaxial_estimate clock_unknown usb_lines_not_used \
+             clock_sources_disagree short_span breaks breaks_unlisted pauses_unseen \
+             sides_by_count beat_error_as_size beat_error_from_drop coaxial_beat_error \
+             beat_error_unknown_source beat_error_source_readings reading_windows \
+             faint_sides_withheld drop_not_apart amplitude_out_of_range masked positions \
+             lead_left_out lock_template_kept period_may_be_noise \
+             period_search_uncalibrated timing_model_misfit",
+            "scatter no_beat_sound too_short skips_places",
+            "unlock_not_found unlock_inconsistent sides_disagree",
+            "readings windows",
+            "rate amplitude beat_error",
+            "unreadable entries_skipped not_the_take",
+            "clock_log correction",
+            "Readings Timing",
+        ];
+        for (now, then) in now.iter().zip(v1_2_1) {
+            let then: Vec<&str> = then.split(' ').collect();
+            assert!(then.iter().all(|t| now.iter().any(|n| n == t)), "{then:?}");
+            for new in now.iter().filter(|n| !then.contains(&n.as_str())) {
+                // `long` alone says the first, and live the second: no hour.
+                let never = ["sound_gone", "stops_early"].contains(&new.as_str());
+                let value = format!(": \"{new}\"");
+                let kept = KEPT_AS.iter().any(|(ours, _)| ours.ends_with(&value));
+                assert!(never || kept, "v1.2.1 refuses {new}: add it to KEPT_AS");
+            }
+        }
+
+        let long = take_of(LONG_TAKE_S + 60.0, 0.0);
+        let mut r = from_long_take(&long, None, &[], &[], &["DU"], "", true).unwrap();
+        let faint = measure::UnlockTooFaint {
+            windows: 74,
+            two_sided: 1,
+            windows_in_span: 75,
+        };
+        r.hours[0].caveats = vec![
+            measure::Caveat::LiftUnknown,
+            measure::Caveat::UnlockTooFaint(faint),
+        ];
+        for (ending, name, then) in [
+            (Ending::PlanEnded, "plan_ended", "take_ended"),
+            (
+                Ending::TurnBackFailed,
+                "turn_back_failed",
+                "stop_not_confirmed",
+            ),
+        ] {
+            r.ending = ending;
+            let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
+            assert_eq!((&v["ending"], &v[name]), (&then.into(), &true.into()));
+            let kept = serde_json::json!({
+                "code": "reading_windows", "reading": "amplitude", "windows_used": 0,
+                "unlock_too_faint": true, "windows": 74, "two_sided": 1, "windows_in_span": 75,
+            });
+            assert_eq!(v["hours"][0]["caveats"][1], kept);
+            // Both read back, as does a file kept before, its values as they are.
+            for text in [r.to_json(), serde_json::to_string_pretty(&r).unwrap()] {
+                let back = Results::from_json(&text).unwrap();
+                assert_eq!(back.ending, ending);
+                assert_eq!(back.hours[0].caveats, r.hours[0].caveats);
+            }
+        }
     }
 
     /// A test's file is as it was, with no `source`; a long take's run
@@ -2531,6 +3269,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let pause = [crate::breaks::Break {
             audio_s: 1800.0,
@@ -2564,6 +3303,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2729,6 +3469,7 @@ mod tests {
         let h = Heard {
             first_s: Some(10.0),
             last_s: Some(10.0 + 166_320.0),
+            one_side: false,
             pauses: vec![],
             lost: Vec::new(),
         };
@@ -2755,6 +3496,7 @@ mod tests {
         let h = Heard {
             first_s: Some(10.0),
             last_s: Some(4000.0),
+            one_side: false,
             pauses: vec![],
             lost: Vec::new(),
         };

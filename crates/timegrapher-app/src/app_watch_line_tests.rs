@@ -215,6 +215,15 @@ fn find_in_watches_readies_the_search_and_open_goes_to_the_bench() {
     assert_eq!(app.watches_view.view, View::Bench);
 }
 
+impl TimegrapherApp {
+    /// The lift angle and the beat rate on the Calibre card saved to its
+    /// watch, as picking each there does.
+    pub(super) fn save_card_to_watch(&mut self) {
+        let (lift, bph) = (self.bench.take.lift_deg, self.bench.take.bph);
+        self.save_to_watch(|w| (w.lift, w.bph) = (Some(lift), bph));
+    }
+}
+
 /// A library in a folder of its own holding these watches, the first
 /// with `calibre`, for the Watch line's tests.
 fn line_app(tag: &str, names: &[&str], calibre: Option<&str>) -> (TimegrapherApp, PathBuf) {
@@ -601,8 +610,8 @@ fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
     // Its session file can't be read: the reason is on a line of its own
     // (Hugh 211 on PR #3607).
     std::fs::write(to.join(MANIFEST), "watch = ").unwrap();
-    let why = library::unname_take(&to).unwrap_err();
-    app.unfiled(&to);
+    let why = library::unname_take(&to, None, &app.cal.user).unwrap_err();
+    app.unfiled(&to, None);
     assert_eq!(
         app.message.as_ref().map(|(m, _)| m.clone()),
         Some(format!(
@@ -672,7 +681,7 @@ fn list_shows_is_kept_between_runs() {
 }
 
 /// What the Watch line's menu draws, in order.
-fn line_menu(app: &mut TimegrapherApp, rates_here: bool) -> Vec<String> {
+pub(super) fn line_menu(app: &mut TimegrapherApp, rates_here: bool) -> Vec<String> {
     let ctx = themed();
     let mut text = String::new();
     for _ in 0..2 {
@@ -700,6 +709,7 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
             duration_s: None,
             positions: Vec::new(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -1739,6 +1749,7 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
         duration_s: Some(1.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1767,6 +1778,92 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
     assert!(app.watches_view.take_readings.of(&dir).is_some());
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// The takes of the watch picked now are read ahead of those of one
+/// clicked before it, which wait, and go on once it has none waiting; a
+/// Dynamic Poise Test's row too (#4271).
+#[test]
+fn the_takes_of_the_watch_picked_now_are_read_first() {
+    let base = std::env::temp_dir().join(format!("tg-app-picked-first-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let take = |name: &str| library::Take {
+        name: name.into(),
+        bytes: 96_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(1.0),
+        positions: vec!["DU".into()],
+        by_position: false,
+        complication_test: None,
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    // The first's folder name starts with the picked one's.
+    let [first, picked] = ["Pepsi 2", "Pepsi"].map(|name| {
+        let e = library::WatchEntry {
+            dir: base.join(name),
+            watch: library::Watch::new(name),
+            takes: ["1", "2", "3", "poise 1", "poise 2"].map(take).to_vec(),
+            photos: Vec::new(),
+            plan_runs: Vec::new(),
+        };
+        for t in &e.takes[3..] {
+            let dir = e.take_dir(t);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(library::POISE_TEST_FILE),
+                timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+            )
+            .unwrap();
+        }
+        e
+    });
+    let dir = |e: &library::WatchEntry, i: usize| e.take_dir(&e.takes[i]);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = egui::Context::default();
+    // Hold the reading thread at the start of the first take.
+    let now = app.watches_view.take_readings.now();
+    let held = now.lock().unwrap();
+    let settle = |app: &TimegrapherApp, done: &dyn Fn(&watches::TakeReadings) -> bool| {
+        let began = Instant::now();
+        while !done(&app.watches_view.take_readings) {
+            assert!(began.elapsed().as_secs() < 30, "never queued");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    app.want_take_readings(&first, &ctx);
+    settle(&app, &|r| {
+        r.waits(&dir(&first, 2)) && !r.waits(&dir(&first, 0))
+    });
+    app.want_take_readings(&picked, &ctx);
+    settle(&app, &|r| r.waits(&dir(&picked, 2)));
+    // Each call starts one Dynamic Poise read, refused here at once, as
+    // the takes have no session file.
+    let poise = |app: &TimegrapherApp, e, i| {
+        let row = app.watches_view.take_readings.poise().of(&dir(e, i));
+        row == Some(&watches::PoiseRow::Reading)
+    };
+    assert!(poise(&app, &first, 4), "waits");
+    assert!(!poise(&app, &picked, 3), "read first");
+    let next = |app: &TimegrapherApp| app.watches_view.take_readings.take_next();
+    assert_eq!(next(&app), Some(dir(&picked, 0)));
+    // Back to the first, then the other again.
+    app.want_take_readings(&first, &ctx);
+    assert!(!poise(&app, &first, 4), "read first");
+    assert_eq!(next(&app), Some(dir(&first, 1)));
+    app.want_take_readings(&picked, &ctx);
+    let rest: Vec<_> = (0..3).map(|_| next(&app).unwrap()).collect();
+    let want = [dir(&picked, 1), dir(&picked, 2), dir(&first, 2)];
+    assert_eq!(rest, want);
+    drop(held);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A take's session file edited at the same size while the window stays
@@ -2019,6 +2116,45 @@ fn the_title_menu_takes_the_rates_by_the_rows_room() {
     assert!(at(&app, 150.0), "narrow");
     assert!(!at(&app, CALIBRE_ROOMY_W - 2.0 * 16.0), "the roomy row");
     assert!(!at(&app, 400.0), "wide");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// In a test with no watch picked, the Calibre card's title is No Watch,
+/// as the status bar says No watch picked: a test is no Quick Listen
+/// (#2127). Set up, running and waiting to be kept; then, the test left,
+/// Quick Listen's own title again.
+#[test]
+fn a_test_with_no_watch_is_not_titled_quick_listen() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    let title = |app: &mut TimegrapherApp| {
+        let mut text = String::new();
+        for _ in 0..2 {
+            text = painted_text(&ctx.run(screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.watch_line(ui, &[]));
+            }));
+        }
+        let line = text.lines().find(|l| l.ends_with('⏷'));
+        line.unwrap_or_default().to_string()
+    };
+    let quick = format!("{NO_WATCH} ⏷");
+    assert_eq!(title(&mut app), quick);
+    app.new_take(NewTake::Positions, true);
+    assert!(app.ready_test().is_some());
+    assert_eq!(title(&mut app), "No Watch ⏷", "set up");
+    app.leave_ready_test();
+    assert_eq!(title(&mut app), quick, "left");
+    let base = std::env::temp_dir().join(format!("otg-test-title-{}", std::process::id()));
+    app.reset_session(48000, "a test".into());
+    app.bench.session.listen();
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.bench.test.guided = Some(guided::Test::new());
+    assert!(app.test_listening());
+    assert_eq!(title(&mut app), "No Watch ⏷", "running");
+    let _ = app.bench.session.stop(0.0);
+    app.bench.test.test_keep = Some(TestKeep::Positions);
+    assert_eq!(title(&mut app), "No Watch ⏷", "asked to be kept");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

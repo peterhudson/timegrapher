@@ -152,6 +152,65 @@ fn an_opened_test_of_ten_keeps_its_stops_and_greys_a_drop_beat_error() {
     assert!(shown.notes.iter().any(left_out), "{:?}", shown.notes);
 }
 
+/// A test of positions picked, opened again, says under its table why a
+/// position has no figures, as it did while on the Bench: one masked to
+/// under 10 s, one silent, and a 45° stop masked whole. Those
+/// lines come before the stand's notes, and a position with a saved figure
+/// has none, not even masked to under 10 s since (#4235).
+#[test]
+fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 0), ("7H30", 28_800)];
+    let dir = take("why", &stops, true);
+    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let toml = (toml.replace("start_s = 25.0", "masked = [[25.0, 45.0]]\nstart_s = 25.0"))
+        .replace("start_s = 75.0", "masked = [[75.0, 100.0]]\nstart_s = 75.0");
+    std::fs::write(dir.join(MANIFEST), toml).unwrap();
+    let kept = |(position, rate, masked): (&str, _, &[_])| guided::KeptRow {
+        position: position.into(),
+        rate_s_per_day: rate,
+        masked: masked.to_vec(),
+        ..Default::default()
+    };
+    let rows = [
+        ("DU", Some(5.0), &[][..]),
+        ("DD", None, &[[25.0, 45.0]]),
+        ("CD", None, &[]),
+        ("7H30", None, &[[75.0, 100.0]]),
+    ];
+    let mut positions = rows.map(kept).to_vec();
+    positions[1].stand_notes = vec!["DD moved".into()];
+    let results = guided::FullWind {
+        bph: Some(28_800),
+        lift_angle_deg: Some(52.0),
+        positions,
+        stops: [P::CH, P::CB, P::H9, P::H7h30].map(Into::into).to_vec(),
+        ..plan_run::tests::full_wind(0.0)
+    };
+    std::fs::write(dir.join(guided::RESULTS_FILE), results.to_json()).unwrap();
+    let mut app = reopened(&dir);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let saved = app.positions_saved().expect("its own table").clone();
+    let notes = guided::saved_test_table(&saved, Some(&t)).notes;
+    let short = "The sound is under the 10 s needed to judge whether it has a regular beat.";
+    let half_hour = guided::Kind::Positions.row_label(P::H7h30);
+    let (stand, why) = notes.split_last().unwrap();
+    assert_eq!(stand, "DD moved");
+    assert_eq!(why[0], format!("Dial Down (DD): {short}"));
+    assert_eq!(why.last(), Some(&format!("{half_hour}: {short}")));
+    let silent = &why[1..why.len() - 1];
+    let crown_down = |n: &String| n.starts_with("Crown Down (CD, 9H): ");
+    assert!(!silent.is_empty(), "{notes:?}");
+    assert!(silent.iter().all(crown_down), "{notes:?}");
+    let drawn = draw(&mut app, Pane::PositionsTest);
+    assert!(drawn.contains(&notes[0]), "{drawn}");
+    app.bench.take.masked.push((0.0, 20.0));
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let unread = |r: &(String, f64, guided::FreeCell, _)| r.2 == guided::FreeCell::Short;
+    assert!(unread(&t.rows[0]), "{:?}", t.rows[0]);
+    assert_eq!(guided::saved_test_table(&saved, Some(&t)).notes, notes);
+}
+
 /// `dir`'s session file with each of its entries' Settle set, in turn.
 fn settle(dir: &Path, each: &[f64]) {
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
@@ -593,6 +652,100 @@ fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
     assert!(app.poise_kept(&egui::Context::default()).is_none());
 }
 
+/// An opened test's files are named by its take, whose name starts with
+/// when it began, not by when they are saved (#3908).
+#[test]
+fn an_opened_tests_files_are_named_by_its_take() {
+    let base = std::env::temp_dir().join(format!("otg-named-{}", std::process::id()));
+    let test = guided::Test::new().timed(5.0, 10.0);
+    let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
+    let app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    let name = app.test_take_name(guided::Kind::Positions);
+    assert_eq!(name.as_deref(), saved.file_name().and_then(|n| n.to_str()));
+}
+
+/// Save as CSV… and Save as Text… on an opened Positions Test offer the
+/// name with when its take began (#3908).
+#[test]
+fn an_opened_tests_save_buttons_offer_its_takes_name() {
+    let base = std::env::temp_dir().join(format!("otg-offered-{}", std::process::id()));
+    let test = guided::Test::new().timed(5.0, 10.0);
+    let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
+    let take = saved.with_file_name("2026-01-02 03.04 Dial Up");
+    // As the app renames: Windows may hold files just written for a moment.
+    timegrapher_core::recorder::rename_settled(&saved, &take).unwrap();
+    let app = reopened(&take);
+    // Read before it is drawn: the window reads it in the background.
+    app.free_table(&egui::Context::default()).expect("a table");
+    let app = std::sync::Mutex::new(app);
+    let ctx = super::tests::themed();
+    let run = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 820.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut app = app.lock().unwrap();
+                app.pane_tools(ui, Pane::PositionsTest);
+                app.positions_pane(ui);
+            });
+        });
+    };
+    for (button, ext) in [("/Save as CSV…", "csv"), ("/Save as Text…", "txt")] {
+        run(vec![]);
+        run(vec![]);
+        let tools = theme::tools_drawn_at(&ctx);
+        let at = tools.iter().find(|(k, _)| k.ends_with(button));
+        let pos = at.expect(button).1.center();
+        run(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            run(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let mut offered = String::new();
+        assert!(crate::pick::answer(&app, |dialog, _| {
+            offered = format!("{dialog:?}");
+            Vec::new()
+        }));
+        let name = format!("Positions Test 2026-01-02 03.04.{ext}");
+        assert!(offered.contains(&name), "{offered}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An opened Dynamic Poise Test's Each Position is its take's own, as
+/// words, not the time the app has for the next test (#3905).
+#[test]
+fn an_opened_poise_tests_each_position_is_its_own() {
+    let base = std::env::temp_dir().join(format!("otg-poise-each-{}", std::process::id()));
+    let test = guided::Test::poise().timed(5.0, 60.0);
+    let (_, saved) = stopped_and_saved(&base, test, 70, |_| {});
+    let mut app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    app.bench.test.guided_measure_s = 90.0;
+    // Read before it is drawn: the window reads it in the background.
+    app.free_table(&egui::Context::default()).expect("a table");
+    let drawn = draw(&mut app, Pane::DynamicPoise);
+    let shown = |of: &str| {
+        let mut lines = drawn.lines().skip_while(|l| *l != of);
+        lines
+            .nth(1)
+            .unwrap_or_else(|| panic!("{drawn}"))
+            .to_string()
+    };
+    assert_eq!([shown("Settle"), shown("Each Position")], ["5 s", "1 min"]);
+}
+
 /// An opened test's Settle is its own, as words with no field to change
 /// it: a new one would cut into what the test measured, and Save would
 /// keep that. A test's take that kept no marks has a dash; the same sound
@@ -644,6 +797,245 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
             assert_eq!(settle_shown(&mut app), "12 s", "set again");
         }
     }
+}
+
+/// With the app's Settle at 15 s for the next test, a plain take settled
+/// for 10 s says 10 s in the Positions Test's Info panel, in the cards'
+/// words while it settles and in the Current Position card's hover. A
+/// test's table has no Duration, whether opened and read again, as saved
+/// or running, so its Info panel has no line on it (#4369).
+#[test]
+fn an_opened_take_never_gives_the_next_tests_settle() {
+    let stops = [("DU", 28_800), ("DD", 28_800)];
+    let results = guided::FullWind {
+        bph: Some(28_800),
+        lift_angle_deg: Some(52.0),
+        stops: [P::CH, P::CB].map(Into::into).to_vec(),
+        ..plan_run::tests::full_wind(0.0)
+    };
+    for (name, test, saved) in [
+        ("info-plain", false, None),
+        ("info-test", true, None),
+        ("info-saved", true, Some(results.to_json())),
+    ] {
+        let dir = take(name, &stops, test);
+        settle(&dir, &[0.0, 10.0]);
+        if let Some(json) = &saved {
+            std::fs::write(dir.join(guided::RESULTS_FILE), json).unwrap();
+        }
+        let mut app = reopened(&dir);
+        app.bench.session.set_settle_s(15.0);
+        app.bench.panes_view.positions_info = true;
+        let _ = app.free_table(&egui::Context::default()).expect("a table");
+        let drawn = draw(&mut app, Pane::PositionsTest);
+        assert_eq!(app.positions_saved().is_some(), saved.is_some(), "{name}");
+        assert!(drawn.contains("once it has 10 s."), "{name}: {drawn}");
+        let line = "Duration leaves out the first 10 s after";
+        assert_eq!(drawn.contains(line), !test, "{name}: {drawn}");
+        assert_eq!(drawn.contains("Duration leaves"), !test, "{name}: {drawn}");
+        app.bench.panes_view.strip_end = Some(30.0);
+        let (title, text) = app.waiting(app.card_reading().as_ref()).expect("settling");
+        assert_eq!(title, "Settling, 5 s", "{name}");
+        assert!(text.contains("For the first 10 seconds"), "{name}: {text}");
+        let card = app.settle_note();
+        assert!(card.contains("settles for 10 s (Settle"), "{name}: {card}");
+        app.bench.test.guided = Some(guided::Test::of_positions(&[P::CH]));
+        let drawn = draw(&mut app, Pane::PositionsTest);
+        assert!(!drawn.contains("Duration leaves"), "{name}: {drawn}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// On an opened test turned by hand, whose session's settlings hold the
+/// wait before each Start too, the cards' words, the Current Position
+/// card's hover and a stop that ended in its Settle give the test's own
+/// 10 s, as its toolbar does, not the 14 s with the wait (#4369).
+#[test]
+fn an_opened_tests_settle_leaves_out_the_wait_before_start() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = ["DU", "DD", "CD"].map(|p| (p, 28_800));
+    let dir = take("waited", &stops, true);
+    settle(&dir, &[10.0, 14.0, 14.0]);
+    let mark = |start_s, end_s, mark| Marked {
+        start_s,
+        end_s,
+        mark,
+    };
+    let marks = vec![
+        mark(0.0, 10.0, Mark::Settling),
+        mark(25.0, 29.0, Mark::NotUsed),
+        mark(29.0, 39.0, Mark::Settling),
+        mark(50.0, 54.0, Mark::NotUsed),
+        mark(54.0, 64.0, Mark::Settling),
+    ];
+    let measured = vec![(10.0, 25.0), (39.0, 50.0), (64.0, 75.0)];
+    let m = TestMarks::new(Test::Positions, marks, measured);
+    std::fs::write(dir.join(FILE), m.to_json()).unwrap();
+    let mut app = reopened(&dir);
+    app.bench.session.set_settle_s(15.0);
+    assert_eq!(app.bench.session.settle_read(), 14.0, "with the wait");
+    assert_eq!(app.recorded_settle().as_deref(), Some("10 s"));
+    let card = app.settle_note();
+    assert!(card.contains("settles for 10 s (Settle"), "{card}");
+    app.bench.panes_view.strip_end = Some(33.0);
+    let (_, text) = app.waiting(app.card_reading().as_ref()).expect("settling");
+    assert!(text.contains("For the first 10 seconds"), "{text}");
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    assert_eq!(app.free_marks(&t).settle_s, 10.0);
+    // On the Bench, a test's Settle is the one set.
+    app.bench.test.guided = Some(guided::Test::of_positions(&[P::CH]));
+    app.bench.session.resettle(15.0);
+    assert_eq!(app.settle_shown(), 15.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An opened Dynamic Poise Test, turned by hand, shows as This Take on the
+/// Positions Test pane: its Info line and the row that ended in its Settle
+/// give the test's 10 s too, to the second, not the 14 s with the wait
+/// before each Start (#4369).
+#[test]
+fn an_opened_poise_tests_settle_leaves_out_the_wait_in_this_take() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = ["CD", "CL", "CU", "CR"].map(|p| (p, 28_800));
+    let dir = take("poise-waited", &stops, false);
+    settle(&dir, &[10.0, 14.4, 14.4, 25.0]);
+    let marks = [
+        (0.0, 10.0, Mark::Settling),
+        (25.0, 29.0, Mark::NotUsed),
+        (29.0, 39.4, Mark::Settling),
+        (50.0, 54.0, Mark::NotUsed),
+        (54.0, 64.4, Mark::Settling),
+        // Ended before its Settle ran out.
+        (75.0, 94.0, Mark::NotUsed),
+        (94.0, 100.0, Mark::Settling),
+    ]
+    .map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let measured = vec![(10.0, 25.0), (39.4, 50.0), (64.4, 75.0)];
+    let m = TestMarks::new(Test::DynamicPoise, marks.to_vec(), measured);
+    std::fs::write(dir.join(FILE), m.to_json()).unwrap();
+    let mut app = reopened(&dir);
+    app.bench.session.set_settle_s(15.0);
+    app.bench.panes_view.positions_info = true;
+    assert_eq!(app.bench.session.settle_read().round(), 14.0, "with it");
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let ended: Vec<f64> = (t.rows.iter())
+        .filter_map(|r| match r.2 {
+            guided::FreeCell::EndedInSettle(_, _, settle_s) => Some(settle_s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, [10.0]);
+    let drawn = draw(&mut app, Pane::PositionsTest);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(drawn.contains("This Take"), "{drawn}");
+    assert!(drawn.contains("leaves out the first 10 s after"), "{drawn}");
+}
+
+/// A change of position dragged on an opened test's take takes the test's own
+/// marks with it, at once and opened again: what the open take leaves out is
+/// what its session file leaves out, and nothing now read is shown as Not
+/// Used. The file the test wrote stays, so dragged back it is all as the
+/// test ran (#4326).
+#[test]
+fn a_dragged_change_takes_the_tests_marks_with_it() {
+    use guided::{NOT_USED, SETTLING};
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 28_800)];
+    let dir = take("dragged-marks", &stops, true);
+    settle(&dir, &[10.0, 10.0, 8.0]);
+    let marks = [
+        (0.0, 10.0, Mark::Settling),
+        (25.0, 28.0, Mark::NotUsed),
+        (28.0, 35.0, Mark::Settling),
+        (50.0, 52.0, Mark::NotUsed),
+        (52.0, 58.0, Mark::Settling),
+    ]
+    .map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let measured = vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)];
+    let ran = TestMarks::new(Test::Positions, marks.to_vec(), measured).to_json();
+    std::fs::write(dir.join(FILE), &ran).unwrap();
+    let shown = |app: &TimegrapherApp| {
+        let test = &app.bench.test;
+        (
+            app.strip_settles(),
+            test.guided_measured.clone(),
+            app.engine_masked(),
+        )
+    };
+    let as_ran = (
+        vec![
+            (0.0, 10.0, SETTLING),
+            (25.0, 28.0, NOT_USED),
+            (28.0, 35.0, SETTLING),
+            (50.0, 52.0, NOT_USED),
+            (52.0, 58.0, SETTLING),
+        ],
+        vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)],
+        vec![(0.0, 10.0), (25.0, 35.0), (50.0, 58.0)],
+    );
+    let dragged = (
+        vec![
+            (0.0, 10.0, SETTLING),
+            (31.0, 34.0, NOT_USED),
+            (34.0, 41.0, SETTLING),
+            (50.0, 52.0, NOT_USED),
+            (52.0, 58.0, SETTLING),
+        ],
+        vec![(10.0, 31.0), (41.0, 50.0), (58.0, 75.0)],
+        vec![(0.0, 10.0), (31.0, 41.0), (50.0, 58.0)],
+    );
+    let mut app = reopened(&dir);
+    assert_eq!(shown(&app), as_ran, "opened");
+    app.move_position_change(25.0, 31.0);
+    assert_eq!(shown(&app), dragged, "at once");
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(shown(&app), dragged, "opened again");
+    assert!(!app.marks_unsaved(), "opened, not changed");
+    app.move_position_change(31.0, 25.0);
+    assert_eq!(shown(&app), as_ran, "dragged back");
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(shown(&app), as_ran, "and opened again");
+    // Into the settling before it, which it cuts, as the session has it.
+    app.move_position_change(50.0, 32.0);
+    let cut = [
+        (0.0, 10.0, SETTLING),
+        (25.0, 28.0, NOT_USED),
+        (28.0, 32.0, SETTLING),
+        (32.0, 34.0, NOT_USED),
+        (34.0, 40.0, SETTLING),
+    ];
+    assert_eq!(app.strip_settles(), cut);
+    assert_eq!(app.engine_masked(), [(0.0, 10.0), (25.0, 40.0)]);
+    // Saved and dragged back, that settling stays 7 s long, and the sound
+    // after it is read.
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(app.strip_settles(), cut, "cut, opened again");
+    app.move_position_change(32.0, 50.0);
+    let read = [(0.0, 10.0), (25.0, 32.0), (50.0, 58.0)];
+    assert_eq!(app.engine_masked(), read, "cut for good");
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(app.engine_masked(), read);
+    assert_eq!(app.bench.test.guided_measured[1], (32.0, 50.0));
+    // A stand's turn, masked, stays left out where it was.
+    app.set_masked(vec![(25.0, 28.0)]);
+    app.move_position_change(25.0, 30.0);
+    let turned = [(0.0, 10.0), (25.0, 28.0), (30.0, 37.0), (50.0, 58.0)];
+    assert_eq!(app.engine_masked(), turned);
+    let kept = std::fs::read_to_string(dir.join(FILE)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(kept, ran, "the test's own file");
 }
 
 /// On a plain take whose stand turned the watch, Settle is the time after

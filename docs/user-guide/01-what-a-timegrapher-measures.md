@@ -125,8 +125,10 @@ is half the difference, **0.30 ms**.
 centred in the escapement.
 
 **How it is heard:** from the unlock of each beat. The Beat Error card's
-hover also gives a figure timed from the drop. When the two differ, the sound of the two
-sides differs; that alone says nothing about the escapement.
+hover also gives one from the drop, timed on the whole sound of each
+beat. A loud impulse that falls at a different place in the Tick and the
+Tock can move that one by up to about 0.3 ms, so go by the one from the
+unlock.
 
 **Its sign:** the cards show the size only, because which side is "Tick"
 is the app's label, not the watch's.

@@ -295,8 +295,9 @@ impl LiveAnalyzer {
             return true;
         }
         self.as_file.heard.extend_from_slice(samples);
+        // The newest push's feed decides.
+        self.as_file.on_ask = wait;
         if wait {
-            self.as_file.on_ask = true;
             let heard = self.as_file.heard.len() as f64;
             if (self.as_file.fresh.get())
                 .is_some_and(|f| heard - f.total as f64 > READ_LAG_CAP_S * self.fs)
@@ -305,17 +306,11 @@ impl LiveAnalyzer {
             }
             return false;
         }
-        // The newest push's feed decides: one that doesn't wait reads in
-        // the background from here on.
-        self.as_file.on_ask = false;
-        self.as_file.fresh = std::sync::OnceLock::new();
         if self.as_file.held {
             return false;
         }
-        let mut changed = false;
-        if self.as_file.job.as_ref().is_some_and(|j| j.0.is_finished()) {
-            changed |= self.take_read();
-        }
+        let landed = self.as_file.job.as_ref().is_some_and(|j| j.0.is_finished());
+        let changed = landed && self.take_read();
         if self.as_file.job.is_none() && self.as_file.heard.len() > self.view_len() {
             self.start_read();
         }
@@ -374,7 +369,6 @@ impl LiveAnalyzer {
     fn set_view(&mut self, log: BeatLog) {
         self.newest = Default::default();
         self.as_file.view = Some(Box::new(self.view_of(log)));
-        self.as_file.fresh = std::sync::OnceLock::new();
     }
 
     /// `log` as the figures' analyzer, set as live is.
@@ -385,13 +379,14 @@ impl LiveAnalyzer {
             log.take_nearest_standard();
         }
         let mut v = LiveAnalyzer::from_log(log, self.cfg.clone());
+        // A setting changed while the read ran: the log has the one before.
+        v.set_lift(self.cfg.analysis.amplitude.lift_deg);
+        v.set_escapement(self.cfg.analysis.amplitude.escapement);
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
-        let caller: Vec<f64> = self.given_breaks().collect();
-        if !caller.is_empty() {
-            v.set_breaks(caller);
-        }
+        v.by_hand = self.by_hand.clone();
+        v.set_breaks(self.given_breaks().collect());
         v
     }
 
@@ -448,12 +443,11 @@ impl LiveAnalyzer {
         let to = v.settled_to;
         let beat = 3600.0 / bph as f64;
         let from = to - self.profile_span();
-        // Only the span's sound, with a little either side for the
-        // beats' windows, as a profile worked out from a recording is.
+        // Only the span's sound, to the end of the sound heard, with a
+        // little before it for the first beat's window.
         let a = ((from - 0.05).max(0.0) * self.fs) as usize;
-        let b = (((to + 0.05) * self.fs) as usize).min(self.as_file.heard.len());
         let beats: Vec<_> = (v.beats().iter())
-            .filter(|b| b.time >= from && b.time < to)
+            .filter(|b| b.time >= from)
             .map(|x| Beat {
                 time: x.time - a as f64 / self.fs,
                 ..*x
@@ -463,7 +457,7 @@ impl LiveAnalyzer {
         let guides = v.profile_guides_at(to);
         let win = v.profile_window_at(to, beat);
         let profiles = crate::profile::profiles_from_audio(
-            &self.as_file.heard[a.min(b)..b],
+            &self.as_file.heard[a..],
             self.fs,
             &beats,
             2.0 * own,
@@ -490,6 +484,10 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
     for c in own.caveats.into_iter().filter(listening_caveat) {
         measure::add(&mut caveats, c);
     }
+    let finding_beat = own.finding_beat || read.finding_beat;
+    if finding_beat {
+        heard::drop_no_watch_verdict(&mut caveats);
+    }
     LiveReading {
         bph: own.bph,
         bph_set: own.bph_set,
@@ -497,7 +495,7 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
         clipped_beats: own.clipped_beats,
         clipped_fraction: own.clipped_fraction,
         watch_heard: own.watch_heard && !read.finding_beat,
-        finding_beat: own.finding_beat || read.finding_beat,
+        finding_beat,
         caveats,
         ..read
     }
@@ -506,8 +504,10 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
 /// Live's listening state with no figures, while no read has figures of
 /// the watch live hears: the beat is still being found, as when live
 /// itself first hears a regular run, its beats heard still counted
-/// (Norm on #2133).
+/// (Norm on #2133), and never said to be no watch (Norm 262 on #3380).
 pub(super) fn without_figures(own: LiveReading) -> LiveReading {
+    let mut caveats: Vec<Caveat> = own.caveats.into_iter().filter(listening_caveat).collect();
+    heard::drop_no_watch_verdict(&mut caveats);
     LiveReading {
         rate_s_per_day: None,
         beat_error_ms: None,
@@ -528,7 +528,10 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
         amplitude_values: 0,
         amplitude_noise_values: 0,
         beat_error_unlock_error_ms: None,
-        caveats: own.caveats.into_iter().filter(listening_caveat).collect(),
+        amplitude_over_s: None,
+        unlock_over_s: None,
+        amplitude_not_found: None,
+        caveats,
         whole_take: false,
         watch_heard: false,
         finding_beat: true,
@@ -671,6 +674,11 @@ mod tests {
         let r = live.whine_ratio().expect("found");
         assert!((r - 1.0).abs() < 1e-6, "r {r}");
         assert_eq!(plain.whine_ratio(), None);
+        // The filter names them itself: nothing is looked for twice.
+        let mut on = LiveConfig::default();
+        on.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let on = LiveAnalyzer::new(48_000, on).finding_whine();
+        assert!(on.whine_finder.is_none());
         assert_eq!(format!("{:?}", live.read_heard()), off);
     }
 
@@ -1209,6 +1217,96 @@ mod tests {
         }
     }
 
+    /// What is known said again, as the app says it every frame, drops no
+    /// read: a stop reads on from where the last one left the first chunk.
+    #[test]
+    fn what_is_known_said_again_keeps_the_read() {
+        let mut asked = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        asked.push(&watch(28_800));
+        asked.set_known(true, true);
+        let _ = asked.reading(10.0);
+        asked.set_known(true, true);
+        assert!(asked.as_file.fresh.get().is_some(), "kept");
+        asked.set_known(true, false);
+        assert!(asked.as_file.fresh.get().is_none(), "dropped");
+    }
+
+    /// A feed that doesn't wait reads in the background, though the one
+    /// before it waited, and says so when a read lands with no pass due.
+    #[test]
+    fn a_read_landing_between_passes_is_said() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&watch(28_800));
+        live.push_without_waiting(&[0.0]);
+        assert!(live.figures().is_none(), "none has landed");
+        while !live.as_file.job.as_ref().expect("a read").0.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(live.push_without_waiting(&[0.0]), "the read landed");
+        assert!(live.figures().is_some());
+    }
+
+    /// Past [`AS_FILE_MAX_S`] the figures are live's own, though the
+    /// template was never built again.
+    #[test]
+    fn reads_as_a_file_end_past_the_most_read() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&vec![0.0; (AS_FILE_MAX_S * 48_000.0) as usize]);
+        assert!(live.reads_as_file());
+        live.push(&[0.0]);
+        assert!(!live.reads_as_file() && live.figures().is_none());
+    }
+
+    /// A trend from a time on holds none before it while the figures are a
+    /// read as a file's, and all from it.
+    #[test]
+    fn a_trend_read_as_a_file_starts_where_asked() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&watch(28_800));
+        let (all, late) = (live.trend(10.0), live.trend_from(15.0, 10.0));
+        assert_eq!((all[0].t, late[0].t), (0.5, 15.0));
+        assert_eq!(late[..], all[all.len() - late.len()..]);
+    }
+
+    /// At a stop the Tick Tock Profile is cut from the read's beats of the
+    /// profile span alone, as from the whole sound, at a low amplitude too,
+    /// whose longer template is cut (#1924).
+    #[test]
+    fn a_stops_profile_is_the_reads_over_its_span() {
+        for amplitude in [280.0, 150.0] {
+            let cfg = SynthConfig {
+                duration_s: 20.0,
+                ..Default::default()
+            };
+            let sound = generate(&cfg, |_| amplitude, |_| 0.0).samples;
+            let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+            live.push(&sound);
+            // The span's start falls all round the beat, 125 ms.
+            for span in [5.0, 5.03, 5.06, 5.09] {
+                live.set_profile_span(span);
+                live.settle();
+                let v = live.figures().expect("read");
+                let beats: Vec<Beat> = (v.beats().iter())
+                    .filter(|b| b.time >= 20.0 - span)
+                    .copied()
+                    .collect();
+                let how = (v.profile_guides_at(20.0), v.profile_window_at(20.0, 0.125));
+                let period = 2.0 * crate::timing::own_beat_period_s(v.beats(), 28_800);
+                let a = &live.cfg.analysis;
+                let whole =
+                    crate::profile::profiles_from_audio(&sound, 48_000.0, &beats, period, a, how);
+                for (got, want) in live.tick_profiles().iter().zip(&whole) {
+                    let (got, want) = (got.as_ref().unwrap(), want.as_ref().unwrap());
+                    let at = format!("{amplitude}°, {span} s");
+                    assert_eq!(got.beats, want.beats, "{at}");
+                    assert_eq!(got.t0_ms, want.t0_ms, "{at}: the template");
+                    let (a, b) = (got.amplitude_deg.unwrap(), want.amplitude_deg.unwrap());
+                    assert!((a - b).abs() < 0.1, "{at}: {a} for {b}");
+                }
+            }
+        }
+    }
+
     /// A setting changed while the newest read is within the cap of all
     /// heard drops it: the next ask reads everything heard again, with the
     /// change, to the bit (Norm on #2133).
@@ -1242,6 +1340,46 @@ mod tests {
         );
     }
 
+    /// A lift or an escapement set while a read runs in the background is
+    /// the read's too once it lands, as one set just after it landed
+    /// (#4006).
+    #[test]
+    fn a_setting_changed_while_a_read_runs_is_the_reads_too() {
+        let sound = watch(28_800);
+        let coaxial = crate::escapement::Escapement::CoAxial;
+        let sets: [fn(&mut LiveAnalyzer); 2] = [
+            |l| l.set_lift(44.0),
+            |l| l.set_escapement(crate::escapement::Escapement::CoAxial),
+        ];
+        for set in sets {
+            let read = |while_it_runs: bool| {
+                let mut l = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+                l.push_without_waiting(&sound);
+                assert_eq!(l.read_state(), (true, false));
+                if while_it_runs {
+                    set(&mut l);
+                }
+                while !l.read_finished() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert!(l.take_read());
+                if !while_it_runs {
+                    set(&mut l);
+                }
+                l
+            };
+            let (during, after) = (read(true), read(false));
+            let amplitude = |l: &LiveAnalyzer| l.reading(10.0).amplitude_deg.map(f64::to_bits);
+            assert!(amplitude(&during).is_some());
+            assert_eq!(amplitude(&during), amplitude(&after));
+            let of = |l: &LiveAnalyzer| {
+                let a = &l.figures().expect("landed").cfg.analysis.amplitude;
+                (a.lift_deg, a.escapement == coaxial)
+            };
+            assert_eq!(of(&during), of(&after));
+        }
+    }
+
     /// A read heard at another beat rate than live's gives no figures, nor
     /// live's own: the beat is still being found (#1987, Norm on #2133).
     #[test]
@@ -1265,6 +1403,36 @@ mod tests {
         assert!(r.beats_used > 0, "its beats are heard");
     }
 
+    /// A read still finding the beat takes live's verdict of no watch off
+    /// the reading, but for a run too short, or places skipped beside the
+    /// rate it is heard at; a read with figures leaves it (Norm 262 on
+    /// #3380).
+    #[test]
+    fn a_read_finding_the_beat_drops_lives_no_watch_verdict() {
+        use measure::NoWatchReason::{Scatter, SkipsPlaces, TooShort};
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
+        live.push(&watch(28_800));
+        let heard = live.reading(10.0);
+        assert!(heard.watch_heard && !heard.finding_beat, "{heard:?}");
+        let said = |reason, finding_beat, other: Option<u32>| {
+            let mut own = heard.clone();
+            (own.caveats).extend(other.map(|heard| Caveat::SetRateDisagrees { heard }));
+            measure::add(&mut own.caveats, Caveat::NoWatch { reason });
+            let mut read = heard.clone();
+            read.finding_beat = finding_beat;
+            let r = with_read_figures(own, read);
+            assert_eq!(r.finding_beat, finding_beat);
+            measure::no_watch_reason_in(&r.caveats)
+        };
+        assert_eq!(said(Scatter, true, None), None);
+        assert_eq!(said(SkipsPlaces, true, None), None);
+        assert_eq!(said(TooShort, true, None), Some(TooShort));
+        assert_eq!(said(Scatter, false, None), Some(Scatter));
+        let other = Some(21_600);
+        assert_eq!(said(Scatter, true, other), None);
+        assert_eq!(said(SkipsPlaces, true, other), Some(SkipsPlaces));
+    }
+
     /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital
     /// silence after it.
     fn stopping(bph: u32) -> Vec<f32> {
@@ -1276,7 +1444,7 @@ mod tests {
     /// Vernon 406's mutants M5 to M7 on #3397 (Norm 261 on #3375): read as
     /// a file, once the read has landed, a watch that stopped 6 s before
     /// the reading's end is no watch over its 10 s window, with the reason
-    /// `stops_early`: not heard, not being found, still withheld by the
+    /// `StopsEarly`: not heard, not being found, still withheld by the
     /// fit-span rule. A read at another beat rate than live's is not that
     /// verdict: the beat is still being found.
     #[test]

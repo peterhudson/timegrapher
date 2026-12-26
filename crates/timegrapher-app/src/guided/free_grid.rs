@@ -49,7 +49,7 @@ pub(super) fn free_grid_marked(ui: &mut egui::Ui, t: &FreeTable, m: &FreeMarks) 
             ui.end_row();
             for (label, duration, cell, pm) in &t.rows {
                 tops.push(ui.cursor().top());
-                let left = m.left_in(Kind::Positions, label);
+                let left = settle_in(m, label);
                 free_row(ui, (label, *duration, cell, *pm), (&ws, None, left));
             }
             tops.push(ui.cursor().top());
@@ -60,7 +60,7 @@ pub(super) fn free_grid_marked(ui: &mut egui::Ui, t: &FreeTable, m: &FreeMarks) 
             // Difference, set apart by a rule: in neither (Hugh on #1964).
             for (label, _, duration, cell, pm) in &extra {
                 extra_tops.push(ui.cursor().top());
-                let left = m.left_in(Kind::Positions, label);
+                let left = settle_in(m, label);
                 free_row(
                     ui,
                     (label, *duration, cell, *pm),
@@ -136,6 +136,11 @@ pub fn free_table(
             (l, r.position.common(), d, cell_of(r), pms_of(r))
         })
         .collect();
+    // Over the rows shown, the 45° stops' among them.
+    let shown = (t.rows.iter()).chain(upright_rows.iter().filter(marked));
+    let caveats = shown.filter_map(|r| r.measurement.as_ref());
+    let estimate_note =
+        timegrapher_core::measure::coaxial_estimate_note(caveats.flat_map(|m| &m.caveats));
     let short = upright_rows
         .iter()
         .filter(marked)
@@ -162,6 +167,7 @@ pub fn free_table(
         beat_error_max: t.indices.beat_error_max_sentence(Default::default()),
         dvh: [t.indices.dvh_rate, t.indices.dvh_amplitude],
         beat_error_note: t.indices.beat_error_note(position_label),
+        estimate_note,
     }
 }
 
@@ -336,13 +342,20 @@ fn means_cells(t: &FreeTable) -> Vec<[String; 4]> {
     ]
 }
 
+/// The seconds left in the row named `label` while its position settles,
+/// and its countdown's hover.
+fn settle_in(m: &FreeMarks, label: &str) -> Option<(f64, String)> {
+    let left = m.left_in(Kind::Positions, label)?;
+    Some((left, m.settling_hover(left)))
+}
+
 /// One stop's row: its name (with `hint` on hover), Duration, Rate,
 /// Amplitude and Beat Error, each with its ± (`pm`), as far as read, in
 /// columns `ws` wide.
 fn free_row(
     ui: &mut egui::Ui,
     (label, duration, cell, pm): (&str, f64, &FreeCell, FigureSes),
-    (ws, hint, left): (&[f32; 4], Option<&str>, Option<f64>),
+    (ws, hint, left): (&[f32; 4], Option<&str>, Option<(f64, String)>),
 ) {
     let pal = theme::pal(ui);
     // A position settling is marked, though it has no time yet (#2966).
@@ -369,15 +382,16 @@ fn free_row(
         }
         (None, true) => {}
     }
-    let [d, rate, amp, be] = free_cells(duration, cell, pm, left);
-    let d_ink = match (left, cell) {
+    let left_s = left.as_ref().map(|l| l.0);
+    let [d, rate, amp, be] = free_cells(duration, cell, pm, left_s);
+    let d_ink = match (left_s, cell) {
         (Some(_), _) | (None, FreeCell::EndedInSettle(..)) => pal.text_secondary,
         (None, FreeCell::NotMarked) => pal.text_tertiary,
         _ => pal.text,
     };
     let d = right_in(ui, ws[0], d, false, d_ink);
-    if let Some(left) = left {
-        d.on_hover_text(settling_cell(left).1);
+    if let Some((_, hover)) = left {
+        d.on_hover_text(hover);
     }
     match cell {
         FreeCell::EndedInSettle(..) | FreeCell::NotMarked => empty_figures(ui),

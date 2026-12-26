@@ -135,7 +135,7 @@ fn reading_name(r: &Value) -> String {
     }
 }
 
-/// What limits the readings in an `analyze` or `session` document, as
+/// What limits the readings in an `analyze`, `record` or `session` document, as
 /// `[{where, text}]`: `where` names the session positions a sentence is
 /// about, or is null for a single recording (or every position). Empty for
 /// any other document. A recording its take's session file lists is read as
@@ -157,6 +157,11 @@ pub fn limits(doc: &Value) -> Vec<Value> {
                 "{}.",
                 timegrapher_core::measure::not_assessed_text(s)
             )),
+            // A take's reading says neither its length nor that it waits
+            // but by counting no beats of a watch not judged unheard.
+            None if m["watch_heard"] == true && m["beats"] == 0 => {
+                Some(timegrapher_core::measure::waiting_text())
+            }
             None => fact(c, lift),
         },
         _ => fact(c, lift),
@@ -200,6 +205,16 @@ pub fn limits(doc: &Value) -> Vec<Value> {
             .and_then(|fraction| timegrapher_core::measure::Caveat::Clipped { fraction }.long(None))
             .map(|text| json!({ "where": null, "text": text }))
             .into_iter()
+            .collect();
+    }
+    // `record`'s check with a watch heard says which other watch its beats
+    // leave out (#4007); with none heard, its lead says why.
+    let check = &doc["check"];
+    if schema.starts_with("timegrapher.record/") && check["watch_heard"] == true {
+        let caveats = check["caveats"].as_array().into_iter().flatten();
+        return caveats
+            .filter_map(|c| fact(c, lift))
+            .map(|text| json!({ "where": null, "text": text }))
             .collect();
     }
     if !schema.starts_with("timegrapher.session/") {
@@ -385,6 +400,21 @@ mod tests {
         );
         assert!(notes(&doc(10.0))[0].starts_with("The beats span 8 s"));
         assert_eq!(beats_not_counted(&doc(10.0)), None);
+    }
+
+    /// A take's reading whose verdict still waits counts no beats, so no
+    /// beats span anything there either (#3837).
+    #[test]
+    fn a_sessions_reading_too_short_to_judge_says_nothing_of_its_beats() {
+        let doc = |beats: u32| {
+            json!({ "schema": "timegrapher.session/1", "readings": [
+                { "position": "DU", "measurement": { "watch_heard": true, "beats": beats,
+                    "caveats": [{ "code": "short_span", "span_s": 7.7 }] } },
+            ] })
+        };
+        let waits = timegrapher_core::measure::waiting_text();
+        assert_eq!(notes(&doc(0)), [format!("Dial Up (DU): {waits}")]);
+        assert!(notes(&doc(60))[0].contains("The beats span 8 s"));
     }
 
     #[test]

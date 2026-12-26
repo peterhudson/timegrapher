@@ -73,6 +73,13 @@ fn watches(doc: &Value) -> String {
             )
         }
     }
+    // The app's library may have been moved elsewhere (#3907).
+    if let (true, Some(at)) = (list.is_empty(), doc["library"].as_str()) {
+        s += &format!(
+            " The folder read was {at}. A library moved elsewhere in the app's Settings \
+             has to be named with `library`."
+        );
+    }
     s + &unreadable(doc)
 }
 
@@ -90,8 +97,11 @@ fn watch(doc: &Value) -> String {
     if only > 0 {
         s += &format!(", {only} kept as their analysis only");
     }
-    if let Some(t) = takes.first().and_then(|t| t["started_utc"].as_str()) {
+    let newest = takes.first().unwrap_or(&Value::Null);
+    if let Some(t) = newest["started_utc"].as_str() {
         s += &format!("; the newest started {t}");
+    } else if let Some(t) = newest["named_start"].as_str() {
+        s += &format!("; the newest started {t} by its folder's name");
     }
     s += ".";
     s + &unreadable(doc)
@@ -208,6 +218,9 @@ fn position_lines(list: &Value) -> Vec<String> {
             } else if let Some(run) = r["run"]["text"].as_str() {
                 name += &format!(" {run}");
             }
+            use timegrapher_core::complication::{named, Stretch};
+            let stretch = Stretch::from_saved(r["complication"].as_str());
+            let name = named(name, stretch);
             let said = timegrapher_core::reading_text::measurement(m);
             format!("- {name}: {said}")
         })
@@ -375,6 +388,7 @@ fn take(doc: &Value) -> String {
     if let (Some(f), Some(e)) = (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
         lines.push(format!("{f} of {e} expected beats were found."));
     }
+    lines.extend(crate::caveats::notes(doc));
     if let Some(n) = c["clipping"]["beats"].as_u64() {
         let pct = c["clipping"]["beat_fraction"].as_f64().unwrap_or(0.0) * 100.0;
         lines.push(if n == 0 {
@@ -1105,6 +1119,27 @@ mod tests {
         );
     }
 
+    /// A Complication Test's take: its results first, then each reading by
+    /// its stretch, and no averages (#3945).
+    #[test]
+    fn a_complication_tests_readings_are_named_off_and_on() {
+        let r = |of: &str| json!({ "position": "DU", "complication": of, "measurement": {} });
+        let doc = json!({
+            "schema": "timegrapher.session/6", "readings": [r("off"), r("on"), r("off")],
+            "report": { "states": [], "test_note": "Complication Test, On less Off: x." },
+        });
+        let s = lead(&doc).unwrap();
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(lines[0], "Complication Test, On less Off: x.", "{s}");
+        assert_eq!(lines.len(), 5, "{s}");
+        for (line, name) in lines[2..].iter().zip(["Off", "On", "Off"]) {
+            assert!(
+                line.starts_with(&format!("- Dial Up (DU), {name}: ")),
+                "{s}"
+            );
+        }
+    }
+
     #[test]
     fn a_take_states_its_facts_and_its_lift_angle() {
         let doc = json!({
@@ -1205,6 +1240,25 @@ mod tests {
         assert_eq!(
             lead(&doc).unwrap(),
             "Recorded Dial Up (DU) for 40 s. Heard at 21600 bph, not at the beat rate set."
+        );
+    }
+
+    /// Another watch heard in the take is named beside the beats, which
+    /// leave it out (#4007).
+    #[test]
+    fn a_check_names_another_watch_left_out() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 300.0,
+            "check": { "from_s": 20.0, "to_s": 300.0, "watch_heard": true,
+                "bph": 28800, "beats_found": 801, "beats_expected": 883,
+                "caveats": [{ "code": "other_rate_heard", "heard": 21600,
+                    "from_s": 130.0, "to_s": 300.0 }] },
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.contains("801 of 883 expected beats were found. From 2:10 to 5 min beats were heard at 21600 bph"),
+            "{s}"
         );
     }
 
@@ -1460,6 +1514,7 @@ mod tests {
     #[test]
     fn the_watches_leads_count_takes_and_say_what_is_missing() {
         let list = json!({"schema": "timegrapher.watches/1",
+            "library": "/home/me/Timegrapher Data",
             "watches": [{"takes": 3}, {"takes": 1}], "unsorted": 1, "unreadable": ["x"]});
         assert_eq!(
             lead(&list).unwrap(),
@@ -1468,6 +1523,13 @@ mod tests {
         );
         let empty = json!({"schema": "timegrapher.watches/1", "watches": [], "unsorted": 0});
         assert_eq!(lead(&empty).unwrap(), "0 watches, 0 takes.");
+        let moved = json!({"schema": "timegrapher.watches/1", "watches": [], "unsorted": 0,
+            "library": "/home/me/Timegrapher Data"});
+        assert_eq!(
+            lead(&moved).unwrap(),
+            "0 watches, 0 takes. The folder read was /home/me/Timegrapher Data. A library \
+             moved elsewhere in the app's Settings has to be named with `library`."
+        );
         let one = json!({"schema": "timegrapher.watch/1", "name": "Pepsi", "unsorted": false,
             "archived": true, "takes": [
                 {"audio": true, "started_utc": "2026-10-20T21:32:00Z"},
@@ -1477,6 +1539,13 @@ mod tests {
             "Pepsi: 2 takes, 1 kept as their analysis only; the newest started \
              2026-10-20T21:32:00Z.",
             "an older app's archived mark is not stated"
+        );
+        let copied = json!({"schema": "timegrapher.watch/1", "name": "Pepsi", "unsorted": false,
+            "takes": [{"audio": true, "started_utc": null, "named_start": "2026-12-20T09:00"},
+                {"audio": true, "started_utc": "2026-10-20T21:32:00Z"}]});
+        assert_eq!(
+            lead(&copied).unwrap(),
+            "Pepsi: 2 takes; the newest started 2026-12-20T09:00 by its folder's name."
         );
         let unsorted = json!({"schema": "timegrapher.watch/1", "name": "Unsorted",
             "unsorted": true, "takes": []});

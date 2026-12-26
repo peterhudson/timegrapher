@@ -182,6 +182,9 @@ pub(crate) enum ControlError {
     PastSeam,
     /// After recentring, the seam still isn't in the gap.
     SeamNotInGap { id: u8 },
+    /// Its turns forgotten, the servo doesn't hold the correction written
+    /// back or doesn't read as it did before (#4009): it wasn't moved.
+    FrameLost { id: u8 },
     /// The move was stopped part way ([`Controller::stop_on`]): the
     /// servo's torque is off where it stood.
     Stopped { id: u8 },
@@ -225,6 +228,11 @@ impl std::fmt::Display for ControlError {
             ControlError::SeamNotInGap { id } => write!(
                 f,
                 "servo on bus ID {id}: recentring didn't put its encoder's seam in the gap"
+            ),
+            ControlError::FrameLost { id } => write!(
+                f,
+                "servo on bus ID {id} read another position once it was made ready to move, so \
+                 it wasn't moved. Try again. If the stand isn't where the app shows it, run Set Up again"
             ),
             ControlError::Stopped { id } => {
                 write!(f, "servo on bus ID {id} was stopped before it arrived")
@@ -671,7 +679,8 @@ impl Controller {
     /// ([`ControlError::Missed`]). While the window can't hear Esc
     /// ([`Window::unanswered`]) the servo holds where it is, its torque on,
     /// and then goes on: that time counts for neither a stall nor
-    /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move.
+    /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move. Past
+    /// either it looks once more ([`Controller::rests_there`]).
     fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
         let mut started = Instant::now();
         self.heaviest_pct = 0.0;
@@ -706,7 +715,8 @@ impl Controller {
                     (held, last, got_on) = (None, None, None);
                 }
                 (_, since) if since.unwrap_or(started).elapsed() > self.limit => {
-                    return Err(ControlError::NotArrived { id });
+                    let there = self.rests_there(id, goal)?;
+                    return there.ok_or(ControlError::NotArrived { id });
                 }
                 (true, Some(since)) => self.window.note_held(since.elapsed()),
                 (false, None) => {
@@ -740,6 +750,22 @@ impl Controller {
         }
     }
 
+    /// The last look before a move to `goal` is given up as too long: the
+    /// app may have been frozen while the servo on `id` went on and got
+    /// there (#3898). The count it rests on, read twice from now, where it
+    /// has stopped, as [`Controller::arrive`] tells it, within
+    /// [`ARRIVE_DEG`] of the goal; else none. It only reads.
+    fn rests_there(&mut self, id: u8, goal: u16) -> Result<Option<u16>> {
+        let first = self.again(|b| b.present(id))?.value;
+        std::thread::sleep(ARRIVAL_POLL);
+        let read = self.again(|b| b.present(id))?.value;
+        let at = one_turn(id, read.position)?;
+        // In plain counts, as a move never crosses the seam.
+        let left = geometry::deg_of(f64::from(at.abs_diff(goal)));
+        let rests = !read.moving && first.position == read.position;
+        Ok((rests && left <= ARRIVE_DEG).then_some(at))
+    }
+
     /// Show the feed, where there is one, the servo resting while the one
     /// on `moving` moves. Only shown, so nothing here fails or slows the
     /// move: a lost reply isn't asked for again, and is waited for no
@@ -770,6 +796,10 @@ impl Controller {
     /// before it, and the servo isn't driven until one has. Not caught: a
     /// hand turn of whole turns that ends within [`LEFT_COUNTS`] of where
     /// it was left.
+    ///
+    /// The correction is read with the position in one reply that no
+    /// other's can pass for. After, the servo must hold it and read as
+    /// before, or it isn't driven (#4009).
     fn turns_known(&mut self, id: u8) -> Result<u16> {
         let present = self.read(id)?;
         let left = self.left.iter().find(|l| l.0 == id).map(|l| l.1);
@@ -777,28 +807,38 @@ impl Controller {
         if !unfinished && left.is_some_and(|l| untouched(present, l)) {
             return Ok(present);
         }
+        let mut before = self.again(|b| b.frame(id))?.value;
         let correction = match self.kept.iter().find(|k| k.0 == id) {
             Some(k) => k.1,
             None => {
-                let c = self.again(|b| b.position_correction(id))?;
-                self.kept.push((id, c));
-                c
+                self.kept.push((id, before.correction));
+                before.correction
             }
         };
         // Each try is safe ([`Bus::forget_turns`]): one lost reply
         // doesn't end it, as the correction kept here is lost with this
         // controller (Vernon 244 on #3052).
         let mut tries = 1;
-        while let Err(e) = self.bus.forget_turns(id, correction) {
+        loop {
+            let failed = match self.bus.forget_turns(id, correction) {
+                Ok(()) => {
+                    let after = self.again(|b| b.frame(id))?.value;
+                    if after.correction == correction && same_place(before, after) {
+                        self.kept.retain(|k| k.0 != id);
+                        let present = one_turn(id, after.position)?;
+                        self.leave(id, present);
+                        return Ok(present);
+                    }
+                    before = after;
+                    ControlError::FrameLost { id }
+                }
+                Err(e) => e.into(),
+            };
             if tries == FORGET_TRIES {
-                return Err(e.into());
+                return Err(failed);
             }
             tries += 1;
         }
-        self.kept.retain(|k| k.0 != id);
-        let present = self.read(id)?;
-        self.leave(id, present);
-        Ok(present)
     }
 
     /// Note that the servo on `id` was left reading `raw`, its turns known.
@@ -905,6 +945,19 @@ fn one_turn(id: u8, value: i16) -> Result<u16> {
         .ok()
         .filter(|v| *v <= MAX_POSITION)
         .ok_or(ControlError::BadReading { id, value })
+}
+
+/// Whether a servo's shaft stands where it did, whatever correction it
+/// held then and holds now: its reading and its correction give the
+/// shaft's own count (bench, #3056). A servo just let go may sag as its
+/// turns are forgotten, so within [`REST_DEG`].
+fn same_place(before: feetech::Frame, now: feetech::Frame) -> bool {
+    let shaft = |f: feetech::Frame| {
+        let turn = i32::from(geometry::COUNTS_PER_TURN);
+        let count = i32::from(f.position) + feetech::shift_of(f.correction);
+        u16::try_from(count.rem_euclid(turn)).expect("within a turn")
+    };
+    off_deg(shaft(now), shaft(before)) <= REST_DEG
 }
 
 /// How far raw count `at` is from `goal`, degrees, the short way round

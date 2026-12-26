@@ -116,11 +116,15 @@ struct Check {
     measured: Option<timegrapher_core::timing::MeasuredRate>,
     amplitude_deg: Option<f64>,
     beat_error_ms: Option<f64>,
+    /// Where `beat_error_ms` was read, the unlock or the drop; null with none.
+    beat_error_source: Option<session::BeatErrorSource>,
     clipping: Clipping,
     /// Why no regular beat is heard: `no_watch` with its reason, and the
-    /// beat rate heard where the one set disagrees with it (#3472). Empty
-    /// where one is heard, and where the reason is the beats' own sound
-    /// (`no_beat_sound`), for which the check states its scatter.
+    /// beat rate heard where the one set disagrees with it (#3472). None of
+    /// them where one is heard, nor where the reason is the beats' own sound
+    /// (`no_beat_sound`), for which the check states its scatter. And, a
+    /// watch heard or not, another watch left out of the beats
+    /// (`other_rate_heard`, #4007).
     caveats: Vec<Caveat>,
 }
 
@@ -185,6 +189,13 @@ impl Settings {
         stream.analysis.amplitude.escapement = self.escapement;
         stream
     }
+
+    /// The escapement the take's files keep beside its calibre's name
+    /// ([`Escapement::kept`], #4263), where it is the one it is read for.
+    fn escapement_kept(&self) -> Option<Escapement> {
+        let row = self.calibre_row.as_ref()?;
+        Escapement::kept(&row.name, row.escapement).filter(|e| *e == self.escapement)
+    }
 }
 
 impl Options {
@@ -201,6 +212,9 @@ struct Placed {
     _library: Option<Library>,
     /// The watch it was made under, without a FOLDER.
     watch: Option<String>,
+    /// That watch's own calibre as its file names it, where it is not a
+    /// known one: only a label, as in a session file (#4304).
+    calibre_label: Option<String>,
     /// Why that watch's own beat rate is set aside, if it is.
     bph_set_aside: Option<String>,
     /// A Power Reserve Test filed into a library: the local minute it
@@ -243,6 +257,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         return Ok(Placed {
             _library: held,
             watch: None,
+            calibre_label: None,
             bph_set_aside: None,
             reserve_take: None,
         });
@@ -262,25 +277,27 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         ));
     }
     let lib = hold(&root)?;
-    let e = lib.find(&name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in {}: add it in the app, or give the session \
-             FOLDER",
-            name.trim(),
-            root.display()
-        )
+    let e = lib.named(&name).map_err(|e| {
+        format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
-    let w = &e.watch;
+    let mut w = e.watch.clone();
     o.watch = Some(w.name.clone());
+    let mut calibre_label = None;
     if o.calibre.is_none() {
-        o.calibre = w.calibre.clone().filter(|c| !c.trim().is_empty());
+        if let Some(c) = w.calibre.take().filter(|c| !c.trim().is_empty()) {
+            o.calibre = watch_calibre(&c)?;
+            calibre_label = o.calibre.is_none().then_some(c);
+        }
     }
+    w.calibre = o.calibre.clone();
+    let user = calibres_for(w.calibre.as_deref())?;
     let aside = w
         .bph_set_aside()
         .filter(|_| o.bph.is_none())
         .map(|b| timegrapher_core::input_domain::bph_set_aside_text(&format!("{}'s", w.name), b));
-    o.bph = o.bph.or(w.beat_rate());
-    o.lift = o.lift.or(w.lift);
+    // The calibre's as it is now, not the watch's copy of it (#4203).
+    o.bph = o.bph.or(w.take_bph(&user));
+    o.lift = o.lift.or(w.take_lift(&user));
     let started = chrono::Local::now()
         .format(library::TAKE_NAME_TIME)
         .to_string();
@@ -298,10 +315,24 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     });
     Ok(Placed {
         watch: Some(w.name.clone()),
+        calibre_label,
         bph_set_aside: aside,
         _library: Some(lib),
         reserve_take,
     })
+}
+
+/// The calibre a watch's file names, by its full name: read as a session
+/// file's is ([`Train::resolve_label_with`]), since the app keeps the name
+/// a take's file gave when it makes a watch from the take. `None` when it
+/// is not known.
+fn watch_calibre(name: &str) -> Result<Option<String>, String> {
+    let train = Train {
+        calibre: Some(name),
+        escape_teeth: None,
+    };
+    let read = train.resolve_label_with(&crate::watches_edit::user_calibres()?);
+    Ok(read.calibre.map(|c| c.name))
 }
 
 /// Every take is kept and added to the session, unless the session file
@@ -362,8 +393,7 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     // made with its first take, once the input has opened (#2840).
     let made = o.folder.is_none() && !o.power_reserve;
     let placed = place(&mut o)?;
-    let aside = placed.bph_set_aside.as_deref();
-    let recorded = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside);
+    let recorded = record_in(&o, &placed);
     if recorded.is_err() && made {
         // Only an empty folder goes: one holding a take is kept.
         let _ = fs::remove_dir(o.dir());
@@ -414,15 +444,12 @@ pub(crate) fn recorded_position(text: &str) -> Result<Position, String> {
     }
 }
 
-fn record_in(
-    o: &Options,
-    library_watch: Option<String>,
-    reserve_take: Option<&str>,
-    watch_aside: Option<&str>,
-) -> Result<(Report, serde_json::Value), String> {
+fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value), String> {
     let pos = recorded_position(&o.position)?;
-    let set = settings(o)?;
-    say_watch_set_aside(&set, watch_aside);
+    let mut set = settings(o)?;
+    set.calibre = set.calibre.or_else(|| placed.calibre_label.clone());
+    say_watch_set_aside(&set, placed.bph_set_aside.as_deref());
+    let reserve_take = placed.reserve_take.as_deref();
 
     let started = recorder::utc(SystemTime::now());
     let (mut station, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
@@ -437,7 +464,7 @@ fn record_in(
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = if o.power_reserve {
-        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, set.bph));
+        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, [set.bph; 2]));
         Some(reserve_results(
             &dir,
             &started,
@@ -477,7 +504,7 @@ fn record_in(
 
     let rep = Report {
         take: dir.display().to_string(),
-        library_watch,
+        library_watch: placed.watch.clone(),
         session_file: session_file.display().to_string(),
         position: pos.common(),
         wind_h: o.wind_h,
@@ -520,15 +547,16 @@ fn session_file(o: &Options) -> Result<(Option<Manifest>, UserCalibres), String>
         .calibre
         .as_deref()
         .or(m.as_ref().and_then(|m| m.calibre.as_deref()));
-    let user = if named.is_some() {
-        match calibre_store::default_path() {
-            Some(path) => UserCalibres::load(&path)?,
-            None => UserCalibres::default(),
-        }
-    } else {
-        UserCalibres::default()
-    };
+    let user = calibres_for(named)?;
     Ok((m, user))
+}
+
+/// The user's calibres, read only when a calibre is `named`.
+pub(crate) fn calibres_for(named: Option<&str>) -> Result<UserCalibres, String> {
+    match calibre_store::default_path().filter(|_| named.is_some()) {
+        Some(path) => UserCalibres::load(&path),
+        None => Ok(UserCalibres::default()),
+    }
 }
 
 /// The settings [`resolved`] gives, saying first when the calibre's beat
@@ -565,7 +593,7 @@ fn resolved(
     let selected = if o.calibre.is_some() {
         train.resolve_with(user)?
     } else {
-        train.resolve_label_with(user)?
+        train.resolve_label_with(user)
     };
     let table = selected.calibre.as_ref();
     let table_bph = table.and_then(timegrapher_core::set_rate::calibre_rate);
@@ -645,14 +673,13 @@ fn resolved(
 }
 
 /// The take's station, its source, its sample rate, how a Power Reserve
-/// Test ended and the rate it read its beats at ([`StopWatch::ended`]),
+/// Test ended and the rates it read its beats at ([`StopWatch::ended`]),
 /// and whether `--stop-file` ended it early.
 type Captured = (Station, String, u32, Option<TestEnd>, bool);
 
-/// How a Power Reserve Test ended, and the rate it read its beats at:
-/// the rate given, else the one the watch was heard at last
-/// ([`power_reserve::TestRate`]).
-type TestEnd = (power_reserve::Ending, Option<u32>);
+/// How a Power Reserve Test ended, and the rates it read its hours and its
+/// runs at ([`power_reserve::TestRate`]).
+type TestEnd = (power_reserve::Ending, [Option<u32>; 2]);
 
 /// The take recorded through a station of core's ([`Station`]), as the
 /// app's benches will record: the input, the take's writer and clock log,
@@ -669,7 +696,7 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
         bits: 0,
         software: format!("timegrapher {}", env!("CARGO_PKG_VERSION")),
         calibre: set.calibre.clone().unwrap_or_default(),
-        escapement: None,
+        escapement: set.escapement_kept(),
     };
     if let Some(f) = &o.file {
         // A file stands in for the microphone, read at once rather than
@@ -778,10 +805,10 @@ impl<'a> StopFile<'a> {
 struct StopWatch {
     live: LiveAnalyzer,
     next_s: f64,
-    /// Reads the beats at the test's one rate, each only once (#1892,
+    /// Reads the beats at the test's own rates, each only once (#1892,
     /// #2496).
     rate: power_reserve::TestRate,
-    /// The rate the test reads its beats at: the rate given, else as
+    /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
 }
@@ -820,20 +847,20 @@ impl StopWatch {
     }
 
     /// How the test ended when the recording did (by hand unless the
-    /// watch had stopped or the limit was reached), and the rate it read
-    /// its beats at: what its results are read at (#2543).
+    /// watch had stopped or the limit was reached), and the rates it read
+    /// its hours and its runs at: what its results are read at (#2543).
     fn ended(&mut self) -> TestEnd {
         let ending = self.ending().unwrap_or(power_reserve::Ending::ByHand);
-        (ending, self.bph)
+        (ending, [self.bph, self.rate.run_bph()])
     }
 }
 
 /// A Power Reserve Test's results from its take `dir`, read from the
 /// sound as `session` reads it, on the take's clock log: the stop, the run
 /// time and each hour. `bph` is the rate given (`None` on Auto) and
-/// `test_bph` the rate the test read its beats at
-/// ([`power_reserve::TestRate`]): the run and its hours are read at it,
-/// as the live check and the app read them (#2543). It ended as `ending`
+/// `test_bph` and `run_bph` the rates the test read its hours and its runs
+/// at ([`power_reserve::TestRate`]): both are read at them again, as the
+/// live check and the app read them (#2543). It ended as `ending`
 /// says, as decided while it listened, unless the take read at its own
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
@@ -842,7 +869,7 @@ fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
-    (set, test_bph): (&Settings, Option<u32>),
+    (set, [test_bph, run_bph]): (&Settings, [Option<u32>; 2]),
     ending: power_reserve::Ending,
 ) -> Result<power_reserve::Results, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
@@ -886,6 +913,7 @@ fn reserve_results(
     };
     power_reserve::of_test(
         at_rate,
+        run_bph,
         &own,
         ctx.clock.as_ref(),
         &ctx.breaks,
@@ -1237,13 +1265,12 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
         // Why no watch is heard, from the stretch read. Where it is the
-        // beats' own sound, the check states its scatter instead.
-        let why = |c: &&Caveat| {
-            !watch_heard
-                && match c {
-                    Caveat::NoWatch { reason } => *reason != NoWatchReason::NoBeatSound,
-                    c => matches!(c, Caveat::SetRateDisagrees { .. }),
-                }
+        // beats' own sound, the check states its scatter instead. Another
+        // watch heard is always named: the beats leave it out (#4007).
+        let why = |c: &&Caveat| match c {
+            Caveat::OtherRateHeard { .. } => true,
+            Caveat::NoWatch { reason } => !watch_heard && *reason != NoWatchReason::NoBeatSound,
+            c => !watch_heard && matches!(c, Caveat::SetRateDisagrees { .. }),
         };
         let caveats = r.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
@@ -1259,14 +1286,16 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             bph: given,
             beats_found,
             // At the rate given: none where it would be a rate guessed
-            // from noise (Norm 148 on #2943).
+            // from noise (Norm 148 on #2943). Over the seconds measured,
+            // as the beats found are (#4007).
             beats_expected: given
-                .filter(|_| counted)
-                .map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
+                .zip(m.filter(|_| counted))
+                .map(|(b, m)| beats::expected_beats(m.measured_s(), b).round() as usize),
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
             beat_error_ms: m.and_then(|m| m.beat_error_signed()),
+            beat_error_source: m.and_then(|m| m.beat_error_source),
             clipping,
         }
     };
@@ -1297,6 +1326,9 @@ fn header(set: &Settings) -> String {
     }
     if let Some(c) = &set.calibre {
         t += &format!("calibre = {}\n", q(c));
+    }
+    if let Some(x) = set.escapement_kept() {
+        t += &format!("escapement = {}\n", q(x.key()));
     }
     if let Some(b) = set.bph {
         t += &format!("bph = {b}\n");
@@ -1523,6 +1555,9 @@ fn facts(c: &Check) -> Vec<String> {
             c.timing_scatter_ms.map(|ms| ms * 1000.0),
             c.bph_set,
         ));
+    } else {
+        let other = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+        f.extend(c.caveats.iter().filter(other).filter_map(|c| c.long(None)));
     }
     if c.clipping.beats > 0 {
         f.push(format!(
@@ -1648,8 +1683,8 @@ fn say_break(lost: &breaks::Live) {
         breaks::Live::Glitch => {
             eprintln!("  {}", timegrapher_core::breaks::GLITCH_TEXT);
         }
-        // The end of a backlog culled after a break: said with the break.
-        breaks::Live::Block(_) | breaks::Live::Cut => {}
+        // The start of the sound that came late before a break: said with it.
+        breaks::Live::Block(_) | breaks::Live::Late | breaks::Live::Cut => {}
     }
 }
 
@@ -2122,7 +2157,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (&reserve_set(Some(28800)), Some(28800)),
+            (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2145,7 +2180,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (&reserve_set(Some(28800)), Some(28800)),
+            (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2266,6 +2301,7 @@ mod tests {
         assert_eq!(m.beat_error_unlock_ms, None, "the unlock is never found");
         assert!(m.beat_error_ms.is_some());
         assert_eq!(c.beat_error_ms, m.beat_error_ms);
+        assert_eq!(c.beat_error_source, Some(session::BeatErrorSource::Drop));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2307,6 +2343,7 @@ mod tests {
             measured: None,
             amplitude_deg: None,
             beat_error_ms: None,
+            beat_error_source: None,
             clipping: Clipping {
                 samples: 0,
                 beats: 0,
@@ -2342,6 +2379,40 @@ mod tests {
         // And nothing else is left in the folder.
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// The results are read at both of the test's rates, its hours' and
+    /// its runs' (#4081): apart after another watch, and both the watch's
+    /// own when it only loses a side (#4134).
+    #[test]
+    fn a_test_whose_watch_loses_a_side_ends_with_both_rates() {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let ended = |then: SynthConfig| {
+            let mut stop = StopWatch::new(48_000, &reserve_set(None));
+            let first = SynthConfig {
+                duration_s: 60.0,
+                ..Default::default()
+            };
+            for cfg in [first, then] {
+                for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
+                    assert_eq!(stop.push(s), None);
+                }
+            }
+            stop.ended()
+        };
+        let by_hand = |rates: [Option<u32>; 2]| (power_reserve::Ending::ByHand, rates);
+        let one_side = SynthConfig {
+            duration_s: 30.0,
+            odd_gains: Some([0.0; 3]),
+            ..Default::default()
+        };
+        assert_eq!(ended(one_side), by_hand([Some(28_800); 2]));
+        let slower = SynthConfig {
+            duration_s: 30.0,
+            bph: 18_000,
+            ..Default::default()
+        };
+        assert_eq!(ended(slower), by_hand([Some(28_800), Some(18_000)]));
     }
 
     /// The settings a Power Reserve Test is read with here: rate `bph`,
@@ -2409,6 +2480,30 @@ mod tests {
         let stream = set.take_stream(&m, take::Given::default());
         assert_eq!(stream.analysis.escape_teeth, 20);
         assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
+    }
+
+    /// A take of a co-axial calibre of the user's own keeps its escapement
+    /// (#4263), unless the folder's file names another; one of a table row
+    /// leaves it to the table.
+    #[test]
+    fn a_take_of_your_own_co_axial_calibre_keeps_its_escapement() {
+        let user: UserCalibres = serde_json::from_value(json!({
+            "schema": calibre_store::SCHEMA,
+            "custom": [{"name": "Mine", "escapement": {"kind": "co-axial", "source": "You"}}],
+        }))
+        .unwrap();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        for (calibre, kept) in [("Mine", Some(Escapement::CoAxial)), ("Omega 3861", None)] {
+            o.calibre = Some(calibre.into());
+            let set = settings_with(&o, None, &user).unwrap();
+            assert_eq!(set.escapement, Escapement::CoAxial, "{calibre}");
+            let saved: Manifest = toml::from_str(&header(&set)).unwrap();
+            assert_eq!(saved.escapement, kept, "{calibre}");
+        }
+        o.calibre = Some("Mine".into());
+        let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
+        let set = settings_with(&o, Some(folder), &user).unwrap();
+        assert_eq!(set.escapement_kept(), None);
     }
 
     fn options(folder: PathBuf) -> Options {
@@ -2797,7 +2892,7 @@ mod tests {
             dir,
             "2026-11-28T09:00:00Z",
             du,
-            (&reserve_set(None), None),
+            (&reserve_set(None), [None; 2]),
             ending,
         )
         .unwrap()

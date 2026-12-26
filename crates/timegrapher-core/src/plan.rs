@@ -674,7 +674,8 @@ pub struct StepRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_deg: Option<f64>,
     /// The visits a Cycle left out, in order: each position's common code
-    /// and why (#3415).
+    /// and why (#3415). In a test, the measurements not used because the
+    /// stand moved, each position measured again (#3855).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<(String, crate::power_reserve::LeftOut)>,
 }
@@ -860,8 +861,9 @@ impl Run {
         Ok(())
     }
 
-    /// Step `i`, a Cycle under way, left out its visit in `position` (a
-    /// common code) for `why` (#3415).
+    /// Step `i` under way left out its visit in `position` (a common
+    /// code) for `why`: a Cycle's (#3415), or a test's first measurement
+    /// there (#3855).
     pub fn leave_out(
         &mut self,
         i: usize,
@@ -985,6 +987,12 @@ impl Run {
         Ok(())
     }
 
+    /// The step under way, from 0: begun and not ended. One the plan was
+    /// stopped in stays it.
+    pub fn under_way(&self) -> Option<usize> {
+        (self.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())
+    }
+
     /// Stop Plan at `at` (UTC): nothing more starts. The step running, if
     /// any, keeps the take it was making (`take`, its folder name), and
     /// reads as stopped, not done (Hugh 152 on #3068).
@@ -993,12 +1001,8 @@ impl Run {
             return Err("the plan was stopped".into());
         }
         unix_of_utc(at).ok_or_else(|| format!("\"{at}\" is not a UTC time"))?;
-        if let Some(s) = self
-            .steps
-            .iter_mut()
-            .find(|s| s.began.is_some() && s.ended.is_none())
-        {
-            s.take = take.map(str::to_string);
+        if let Some(i) = self.under_way() {
+            self.steps[i].take = take.map(str::to_string);
         }
         self.stopped = Some(at.to_string());
         self.check()
@@ -1010,6 +1014,25 @@ impl Run {
             run: self.id.clone(),
             step: u32::try_from(i + 1).unwrap_or(u32::MAX),
         }
+    }
+
+    /// Whether a step to come needs the take `made` by one of its steps: a
+    /// 24 Hours After not yet ended, a Full Wind test's before it (#4242).
+    pub fn needs(&self, made: &PlanLink) -> bool {
+        let steps = self.plan.steps.iter().zip(&self.steps);
+        let mut from_it = steps.skip((made.step as usize).saturating_sub(1));
+        made.run == self.id
+            && from_it.next().is_some_and(|(s, _)| s.is_full_wind_test())
+            && from_it.any(|(s, ran)| s.waits_for_wind() && ran.ended.is_none())
+    }
+
+    /// Whether the take in the folder `dir` is step `i`'s: its session file
+    /// names the run and the step ([`Self::link`]). Its folder's name alone
+    /// may be another watch's take, begun in the same minute and filed here
+    /// since (#3932).
+    pub fn made(&self, i: usize, dir: &std::path::Path) -> Result<bool, String> {
+        let take = crate::take_path::take_of(dir)?;
+        Ok(take.is_some_and(|(m, _)| m.plan_run == Some(self.link(i))))
     }
 
     fn step_mut(&mut self, i: usize) -> Result<&mut StepRun, String> {
@@ -1231,6 +1254,8 @@ pub enum RowState {
     NeedsFullWind,
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
+    /// Would start now, but the E-STOP holds the stand (#3871).
+    AfterAllClear,
     /// Comes after a Cycle until it stops, or the watch stopped first:
     /// never starts.
     NeverStarts,
@@ -1239,10 +1264,10 @@ pub enum RowState {
 }
 
 /// Step `i`'s [`RowState`] in `run` at `now_unix`; none for a first step
-/// not yet begun (the runner starts it at once). After Stop Plan nothing
-/// counts on: the running step reads stopped, the rest not run (Hugh 152
-/// on #3068). A due time already past reads as after the step before,
-/// which is when it starts.
+/// not yet begun (the runner starts it at once, unless the E-STOP holds
+/// the stand). After Stop Plan nothing counts on: the running step reads
+/// stopped, the rest not run (Hugh 152 on #3068). A due time already past
+/// reads as after the step before, which is when it starts.
 pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let (step, rec) = (run.plan.steps.get(i)?, run.steps.get(i)?);
     let began = rec.began.as_deref().and_then(unix_of_utc);
@@ -1279,6 +1304,9 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
         _ if set_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
+            _ if run.holding() && run.steps[..i].iter().all(|s| s.ended.is_some()) => {
+                Some(RowState::AfterAllClear)
+            }
             _ => i.checked_sub(1).map(|_| RowState::After(i)),
         },
     }

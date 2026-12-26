@@ -9,6 +9,7 @@
 
 use crate::marks::{self, Rank};
 use crate::strength::{self, Strength, DATA_W};
+use crate::strip::lines;
 use crate::theme;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_plot::{
@@ -16,6 +17,7 @@ use egui_plot::{
     Text, VLine,
 };
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use timegrapher_core::figure_text::{figure_minus, true_minus};
 use timegrapher_core::library::length_text;
 use timegrapher_core::live::LiveAnalyzer;
@@ -240,6 +242,8 @@ pub struct Steadiness {
     /// The periods every series' search covers between them, log10 seconds,
     /// so the three Periods plots share one time axis.
     period_span: Option<(f64, f64)>,
+    /// Each long search's scores as last drawn ([`scores_shown`]).
+    scores_shown: [RefCell<Option<Scores>>; 3],
     /// The STFT and wavelet maps of each series (core `timefreq`): none
     /// read while no STFT or Wavelet pane is shown, a third of a run (#1830).
     pub maps: Option<Vec<timegrapher_core::timefreq::TimeFrequency>>,
@@ -256,14 +260,17 @@ pub struct Steadiness {
     pub by_position: Option<ByPosition>,
 }
 
-/// A run-down's take as each position is read from it: the whole take on
-/// its own time, cut only where no watch is heard, its clock and the
-/// run's visits (audio seconds).
-pub struct PositionsRead {
+/// What a run of the tests reads: the log, its cuts and the clock it is on.
+pub struct Input {
     pub log: BeatLog,
     pub breaks: Vec<timegrapher_core::breaks::Break>,
     pub clock: Option<timegrapher_core::clock::ClockFit>,
-    pub visits: Vec<Visit>,
+    /// What to add to the time read to be the take's
+    /// ([`timegrapher_core::heard_read::HeardRead::time_out`]).
+    pub time_out: Vec<(f64, f64)>,
+    /// A run-down's visits (audio seconds), its take read whole on its own
+    /// time for them; none for any other take.
+    pub visits: Option<Vec<Visit>>,
 }
 
 /// Each position's isochronism and the visits it was read for.
@@ -306,18 +313,34 @@ pub fn log_of(live: &LiveAnalyzer) -> Option<BeatLog> {
 /// heard at another beat rate, another watch's (core
 /// `LiveAnalyzer::other_rate_spans`, #3450): a long
 /// take's run reads its log with the masks by hand alone, so a settling
-/// culled from its hours never moves where it starts (#1233).
+/// culled from its hours never moves where it starts (#1233). Read at the
+/// rate of the watch heard last, whose spans those are, also once Auto has
+/// let it go (#3919).
 pub fn log_masked(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Option<BeatLog> {
     let out = timegrapher_core::session::with_holes(masked, &live.other_rate_spans());
-    log_masked_at(live, &out, live.bph())
+    log_masked_at(live, &out, live.bph_at(live.duration_s()))
 }
 
-/// [`log_of`] at `bph`, when the session's rate is no longer locked: a
-/// Power Reserve Test reads its hours at the rate it ran at, though the
-/// silence after the watch stopped let an automatic rate go (#1394). Every
-/// beat is read at that rate, whatever was locked on to on the way.
+/// [`log_of`] at `bph`, when the session's rate is no longer locked. Every
+/// beat is read at that rate, whatever was locked on to on the way, so a
+/// guided test's position heard at another names it (#2448).
 pub fn log_of_at(live: &LiveAnalyzer, bph: Option<u32>) -> Option<BeatLog> {
     log_masked_at(live, live.masked(), bph)
+}
+
+/// The log a Power Reserve Test's hours are read on, at `bph`, the rate it
+/// ran at, though the silence after the watch stopped let an automatic rate
+/// go (#1394). What was heard with another rate locked on to is left out:
+/// knocks, or a watch that lost one side, whose beats are numbered at half
+/// its rate (#4081).
+pub fn hours_log(live: &LiveAnalyzer, bph: Option<u32>) -> Option<BeatLog> {
+    log_masked_at(live, &left_out(live, bph?), bph)
+}
+
+/// What [`hours_log`] at `bph` leaves out: the stretches masked, and those
+/// heard with another rate locked on to.
+fn left_out(live: &LiveAnalyzer, bph: u32) -> Vec<(f64, f64)> {
+    timegrapher_core::session::with_holes(live.masked(), &live.spans_not_at(bph))
 }
 
 fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -> Option<BeatLog> {
@@ -351,6 +374,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         // The sound live still keeps, so the whole take judges a stretch
         // in timing's doubt zone by its beat sound as session does.
         snippets: live.snippets(),
+        sound_answers: live.sound_answers().to_vec(),
     };
     // Stretches masked by hand are left out, cut at both ends: no reading
     // reaches across one, and none takes in a ragged edge of beats beside
@@ -370,13 +394,14 @@ fn cuts(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Vec<f64> {
     at
 }
 
-/// The breaks a reading of [`log_of_at`]'s log is cut at
+/// The breaks a reading of [`hours_log`]'s log at `bph` is cut at
 /// ([`reading_breaks`]), without making the log.
 pub fn live_breaks(
     listed: Vec<timegrapher_core::breaks::Break>,
     live: &LiveAnalyzer,
+    bph: u32,
 ) -> Vec<timegrapher_core::breaks::Break> {
-    with_cuts(listed, &cuts(live, live.masked()))
+    with_cuts(listed, &cuts(live, &left_out(live, bph)))
 }
 
 /// Run the tests over a session. Slow for long sessions (a 2 h take takes
@@ -391,6 +416,7 @@ pub fn compute(log: &BeatLog, wheels: Option<Vec<Wheel>>) -> Steadiness {
         wheels,
         None,
         true,
+        &Config::default(),
         &std::sync::atomic::AtomicU8::new(0),
     )
 }
@@ -423,40 +449,36 @@ pub enum Answer {
     Isochronism(Box<IsochronismAlone>),
 }
 
-/// What `need` wants of `log`, as [`compute_with`] reads it; the
-/// isochronism alone without the long-run analysis or the tests. Given a
-/// run-down turned through positions (`positions`), each position's
-/// isochronism is read beside it from that read of the take
-/// ([`steadiness::isochronism_by_position`]).
+/// What `need` wants of `input`, as [`compute_with`] reads it, its hours
+/// from the take's first sound; the isochronism alone without the long-run
+/// analysis or the tests. Given a run-down turned through positions
+/// ([`Input::visits`]), each position's isochronism is read beside it from
+/// the same read of the take ([`steadiness::isochronism_by_position`]).
 pub fn compute_for(
     need: Need,
-    log: &BeatLog,
-    breaks: &[timegrapher_core::breaks::Break],
+    input: &Input,
     wheels: Option<Vec<Wheel>>,
-    clock: Option<&timegrapher_core::clock::ClockFit>,
-    positions: Option<&PositionsRead>,
     stage: &std::sync::atomic::AtomicU8,
 ) -> Answer {
+    let (log, breaks, clock) = (&input.log, &input.breaks[..], input.clock.as_ref());
+    let cfg = Config {
+        time_out: input.time_out.clone(),
+        ..Default::default()
+    };
     let by_position = || {
-        positions.map(|p| ByPosition {
-            visits: p.visits.clone(),
-            read: steadiness::isochronism_by_position(
-                &p.log,
-                p.clock.as_ref(),
-                &p.breaks,
-                &p.visits,
-                &Config::default(),
-            ),
+        input.visits.as_ref().map(|visits| ByPosition {
+            visits: visits.clone(),
+            read: steadiness::isochronism_by_position(log, clock, breaks, visits, &cfg),
         })
     };
     if need > Need::Isochronism {
         let maps = need == Need::Maps;
-        let mut tests = compute_with(log, breaks, wheels, clock, maps, stage);
+        let mut tests = compute_with(log, breaks, wheels, clock, maps, &cfg, stage);
         tests.by_position = by_position();
         return Answer::Tests(Box::new(tests));
     }
     stage.store(2, std::sync::atomic::Ordering::Relaxed);
-    let (isochronism, walk) = steadiness::isochronism_alone(log, clock, breaks, &Config::default());
+    let (isochronism, walk) = steadiness::isochronism_alone(log, clock, breaks, &cfg);
     Answer::Isochronism(Box::new(IsochronismAlone {
         isochronism,
         walk,
@@ -481,13 +503,15 @@ pub fn stage_text(stage: u8) -> &'static str {
 /// lines) is read on it throughout, its readings drawn as the cards and
 /// `timegrapher series` give them. `breaks` are the cuts the readings
 /// stop at, with the time each gap held ([`reading_breaks`]), as
-/// `series` passes core's. The time-frequency maps are read only `with_maps`.
+/// `series` passes core's, and `cfg` the tests' settings. The time-frequency
+/// maps are read only `with_maps`.
 pub fn compute_with(
     log: &BeatLog,
     breaks: &[timegrapher_core::breaks::Break],
     wheels: Option<Vec<Wheel>>,
     clock: Option<&timegrapher_core::clock::ClockFit>,
     with_maps: bool,
+    cfg: &Config,
     stage: &std::sync::atomic::AtomicU8,
 ) -> Steadiness {
     use std::sync::atomic::Ordering::Relaxed;
@@ -496,14 +520,13 @@ pub fn compute_with(
         wheels: wheels.unwrap_or_else(|| default_wheels(log.bph)),
         ..Default::default()
     };
-    let cfg = Config::default();
     let long = longrun::analyse_with_breaks(log, clock, breaks, &lc);
     stage.store(2, Relaxed);
     // The maps, with the same clock the long-run analysis above was given,
     // need nothing of the tests: they are read beside them (#1839).
     let (maps, report) = timegrapher_core::cores::both(
         || with_maps.then(|| timegrapher_core::timefreq::for_take(log, clock, &long, &lc)),
-        || steadiness::check(log, clock, &long, &lc, &cfg),
+        || steadiness::check(log, clock, &long, &lc, cfg),
     );
     stage.store(3, Relaxed);
     // The tests' own grids: a rate reading over a dropout or a jump is left
@@ -535,6 +558,7 @@ pub fn compute_with(
         folds,
         fold_from,
         period_span,
+        scores_shown: Default::default(),
         wheels: lc.wheels,
         meshes: Vec::new(),
         maps,
@@ -1435,7 +1459,6 @@ fn period_found(c: &SeriesCheck, pts: &[[f64; 2]]) -> Option<([f64; 2], String)>
     })
 }
 
-/// The period search's scores, with the threshold, the wheels' periods and the period found.
 /// The Periods plot's mark for the headline's cycle where the search's
 /// top is another line (#1984): on the score line at its period, named as
 /// the headline's.
@@ -1455,12 +1478,68 @@ fn headline_mark(cy: &timegrapher_core::steadiness::Cycle, pts: &[[f64; 2]]) -> 
     )
 }
 
+/// A period search's scores as its plot draws them, [log10 of the period,
+/// score], shortest period first, and the marks on them.
+#[derive(Clone)]
+struct Scores {
+    pts: Vec<[f64; 2]>,
+    /// The period found.
+    found: Option<([f64; 2], String)>,
+    /// The headline's cycle, where the fold chose another line than the
+    /// search's top (#1984): marked as the headline's.
+    headline: Option<([f64; 2], String)>,
+    /// How much of the axis a column they were thinned to takes.
+    column: f64,
+}
+
+/// Series `i`'s [`Scores`] for a plot `along` pixels wide. A long take's
+/// search has hundreds to a pixel, so past what the plot can show they are
+/// thinned as the strip's lines are ([`lines::thinned`]), and kept while
+/// the plot is as wide (#4275). The marks sit on the search's own scores,
+/// found before any is left out.
+fn scores_shown(
+    s: &Steadiness,
+    i: usize,
+    search: &Search,
+    (x_lo, x_hi): (f64, f64),
+    along: f64,
+) -> Scores {
+    let column = 0.5 * (x_hi - x_lo) / along.max(1.0);
+    let kept = &s.scores_shown[i];
+    if let Some(k) = kept.borrow().as_ref().filter(|k| k.column == column) {
+        return k.clone();
+    }
+    let pts: Vec<[f64; 2]> = search
+        .period_s
+        .iter()
+        .zip(&search.score)
+        .filter(|(p, v)| **p > 0.0 && v.is_finite())
+        // The search runs from long periods to short.
+        .rev()
+        .map(|(p, v)| [p.log10(), *v])
+        .collect();
+    let c = &s.report.series[i];
+    let mut shown = Scores {
+        found: period_found(c, &pts),
+        headline: c.cycle_off_search().map(|cy| headline_mark(cy, &pts)),
+        pts,
+        column,
+    };
+    if shown.pts.len() as f64 > lines::most_whole(along) {
+        shown.pts = lines::thinned(&shown.pts, column);
+        // The line runs on through a period with no score, as drawn whole.
+        shown.pts.retain(|p| p[1].is_finite());
+        *kept.borrow_mut() = Some(shown.clone());
+    }
+    shown
+}
+
+/// The period search's scores, with the threshold, the wheels' periods and the period found.
 fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
     let db = r.opts.periods_db;
     let Row {
         s,
         i,
-        c,
         view,
         opts,
         colour,
@@ -1473,25 +1552,15 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
     let Some(search) = s.searches[i].as_ref().filter(|x| !x.period_s.is_empty()) else {
         return note(ui, "The period search needs a longer session.");
     };
-    let pts: Vec<[f64; 2]> = search
-        .period_s
-        .iter()
-        .zip(&search.score)
-        .filter(|(p, v)| **p > 0.0 && v.is_finite())
-        .map(|(p, v)| [p.log10(), *v])
-        .collect();
-    // The search runs from long periods to short.
-    let (x_lo, x_hi) = s.period_span.unwrap_or((
-        pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
-        pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
-    ));
-    if x_lo.partial_cmp(&x_hi) != Some(std::cmp::Ordering::Less) {
+    let Some((x_lo, x_hi)) = s.period_span else {
         return note(ui, "The period search needs a longer session.");
-    }
+    };
+    let along = plot_w * f64::from(ui.pixels_per_point());
+    let shown = scores_shown(s, i, search, (x_lo, x_hi), along);
     // In dB the scores are drawn below the tallest, 0 dB, down to
     // a thousandth of it, −30 dB (a score of 0 sits on that floor):
     // a score is a power, so ten times its log.
-    let tallest = pts.iter().map(|p| p[1]).fold(search.threshold, f64::max);
+    let tallest = (shown.pts.iter()).fold(search.threshold, |t, p| t.max(p[1]));
     let floor = tallest * 1e-3;
     let y_of = move |v: f64| {
         if db {
@@ -1500,7 +1569,10 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
             v
         }
     };
-    let pts: Vec<[f64; 2]> = pts.iter().map(|q| [q[0], y_of(q[1])]).collect();
+    let place = |q: [f64; 2]| [q[0], y_of(q[1])];
+    let pts: Vec<[f64; 2]> = shown.pts.into_iter().map(place).collect();
+    let found = shown.found.map(|(at, t)| (place(at), t));
+    let headline = shown.headline.map(|(at, t)| (place(at), t));
     let (y_lo, top) = if db {
         (-30.0, 0.5)
     } else {
@@ -1514,12 +1586,8 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
         opts.wheels,
         opts.meshes && !s.meshes.is_empty(),
     );
-    // The period found, its dot and note; the note is hover only on
-    // a short plot, where the names are inside it on its top.
-    let found = period_found(c, &pts);
-    // The headline's cycle, where the fold chose another line than the
-    // search's top (#1984): marked as the headline's.
-    let headline = c.cycle_off_search().map(|cy| headline_mark(cy, &pts));
+    // The found period's note is hover only on a short plot, where the
+    // names are inside it on its top.
     let short = note_short(ui, &names, (i, view));
     let top = if found.is_some() && !short {
         let hi = pts.iter().map(|q| q[1]).fold(y_lo, f64::max);

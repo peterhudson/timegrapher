@@ -91,6 +91,10 @@ pub struct BeatLog {
     /// in it can be looked at by its sound ([`BeatLog::beat_sound`]).
     #[serde(skip)]
     pub snippets: Vec<(f64, Vec<f32>)>,
+    /// Whether the beats' sound was a watch's, asked at each half second
+    /// ([`crate::sound_answers`]); none for a log kept before it was.
+    #[serde(skip)]
+    pub sound_answers: Vec<crate::sound_answers::Answer>,
     /// Whether the chunk the watch was first heard in was read with the
     /// template a short window gave, as live locks on with, because the
     /// chunk's own read both sides in fewer amplitude windows by more than
@@ -145,12 +149,60 @@ impl BeatLog {
             v.retain(|&t| t > from_s);
         }
         self.snippets.retain(|s| s.0 >= from_s);
+        crate::sound_answers::forget(&mut self.sound_answers, f64::NEG_INFINITY, from_s);
+    }
+
+    /// Move everything `from_s` later, a whole number of
+    /// [`crate::sound_answers::ANSWER_EVERY_S`]: the log of a recording read
+    /// from there on.
+    pub(crate) fn start_at(&mut self, from_s: f64) {
+        self.beats.iter_mut().for_each(|b| b.time += from_s);
+        for w in &mut self.amplitude_windows {
+            w.start_s += from_s;
+            w.end_s += from_s;
+        }
+        for v in [
+            &mut self.clipped_beats,
+            &mut self.jumps,
+            &mut self.sided,
+            &mut self.by_count,
+        ] {
+            v.iter_mut().for_each(|t| *t += from_s);
+        }
+        self.snippets.iter_mut().for_each(|s| s.0 += from_s);
+        let before = (from_s / crate::sound_answers::ANSWER_EVERY_S).round() as usize;
+        let before = std::iter::repeat_n(crate::sound_answers::Answer::NotKnown, before);
+        self.sound_answers.splice(0..0, before);
+    }
+
+    /// Whether the beats' sound from `from_s` to `end_s` (audio seconds) is
+    /// a watch's: as answered while the take was read
+    /// ([`crate::sound_answers::verdict`]), or, where none of those answers
+    /// can be used, from the take's sample of it
+    /// ([`Self::sample_sound`]). `cuts` are the breaks in the sound.
+    pub fn beat_sound(
+        &self,
+        (from_s, end_s): (f64, f64),
+        cuts: &[f64],
+        masked: &[(f64, f64)],
+        cfg: &crate::amplitude::AmplitudeConfig,
+    ) -> Option<bool> {
+        crate::sound_answers::verdict(&self.sound_answers, (from_s, end_s), cuts, masked).or_else(
+            || {
+                let run = crate::session::stretch_beats(&self.beats, from_s, end_s);
+                let beats: Vec<Beat> = (self.beats[run].iter())
+                    .filter(|b| !crate::session::in_mask(masked, b.time))
+                    .copied()
+                    .collect();
+                self.sample_sound(&beats, cfg)
+            },
+        )
     }
 
     /// [`crate::measure::stretch_beat_sound`] for `beats`, a stretch's
     /// beats as this log holds them (audio time): the profiles of their
     /// kept envelope windows, Tick from the even beats.
-    pub fn beat_sound(
+    pub fn sample_sound(
         &self,
         beats: &[Beat],
         cfg: &crate::amplitude::AmplitudeConfig,
@@ -186,6 +238,9 @@ struct State {
     /// The template a short window gave, to read the chunk the watch is
     /// first heard in with in place of that chunk's own ([`State::chunk`]).
     lock_try: Option<Template>,
+    /// The rate listening holds as the chunk's sound is in ([`HeldRates`]),
+    /// read at on Auto until a watch is heard, in place of a guess.
+    held: Option<u32>,
     /// Whether the chunk the watch was first heard in is read with the
     /// template a short window gave ([`BeatLog::lock_template_kept`]).
     lock_template_kept: bool,
@@ -233,6 +288,7 @@ struct State {
     clipped_beats: Vec<f64>,
     clipped_samples: usize,
     snippets: crate::sound_sample::SoundSample<Vec<f32>>,
+    sound_answers: crate::sound_answers::SoundAnswers,
     /// This state as the first chunk left it, kept for a read that can be
     /// resumed from there ([`resume`]).
     first: resume::First,
@@ -291,6 +347,18 @@ impl State {
         alt_job
     }
 
+    /// Answer whether the beats' sound is a watch's up to `to_s`, the
+    /// beats before it all in ([`crate::sound_answers`]).
+    fn answer_to(&mut self, to_s: f64) {
+        let how = crate::sound_answers::Asked {
+            fs: self.fs,
+            bph: self.bph,
+            part_s: self.cfg.analysis.amplitude_window_s,
+            cfg: &self.cfg.analysis.amplitude,
+        };
+        self.sound_answers.settle(to_s, &self.beats, how);
+    }
+
     /// [`State::chunk`] read with the template it has, or else the one
     /// its own sound gives ([`State::first_beats`]).
     fn read_chunk(&mut self, c: &Prepared) -> Option<AmpJob> {
@@ -320,11 +388,12 @@ impl State {
 
         // Number the chunk's beats on from the last beat kept so far.
         let anchor = beats::anchor_of(&local, off, core_a, core_b, self.beats.last(), beat)?;
-        let (mut numbered, _) = beats::number_on(
+        let (mut numbered, _) = beats::number_after(
             &local,
+            off,
             anchor,
-            local[anchor].time + off,
-            self.beats.last(),
+            &self.beats,
+            self.jumps.last().copied(),
             beat,
         );
         // Jumps in the timing, with the beats just before the chunk so one
@@ -369,10 +438,12 @@ impl State {
                     continue;
                 }
             }
+            self.answer_to(t);
             self.beats.push(Beat { time: t, ..b });
             if let Some(w) = beat_window(env, fs, &b) {
                 if let Some((tick, w)) = sound_snippet(&b, w) {
                     self.snippets.push(t, tick, w.to_vec());
+                    self.sound_answers.push(t, tick, w);
                 }
                 self.sides.beat(t, b.index, b.quality, w);
             }
@@ -412,7 +483,7 @@ impl State {
     /// where the chunk holds no sound.
     fn first_beats(&mut self, env: &[f32]) -> Option<(Vec<Beat>, bool, Option<beats::Carried>)> {
         let a = &self.cfg.analysis;
-        let f = first_beats_in(env, self.fs, a.bph.or(a.bph_heard_longest), a)?;
+        let f = first_beats_in(env, self.fs, a.bph.or(a.bph_heard_longest).or(self.held), a)?;
         self.bph = f.bph;
         let mut heard_first = false;
         let mut found = f.beats;
@@ -672,10 +743,33 @@ pub fn analyze_files_peak(
         progress,
     )?;
     let whine = cfg.analysis.usb_whine;
-    crate::other_rate::find_and_leave_out(&mut log, cfg, &|spans, take| {
-        feed_spans(paths, spans, whine, take)
+    let feed: crate::other_rate::Feed = &|spans, take| feed_spans(paths, spans, whine, take);
+    crate::other_rate::find_and_leave_out(&mut log, cfg, feed, &|from, cfg| {
+        analyze_files_from(paths, info.sample_rate, from, cfg)
     })?;
     Ok((log, peak))
+}
+
+/// The recording `paths` from sample `from` on, cut at the breaks it lists,
+/// read as a recording of its own.
+fn analyze_files_from(
+    paths: &[&Path],
+    sample_rate: u32,
+    from: usize,
+    cfg: &StreamConfig,
+) -> Result<BeatLog, AudioError> {
+    let fed = |push: &mut dyn FnMut(&[f32]) -> bool| {
+        let mut before = from;
+        let mut later = |block: &[f32]| {
+            let skip = before.min(block.len());
+            before -= skip;
+            // An empty block is a break.
+            let wanted = before == 0 && (skip == 0 || skip < block.len());
+            !wanted || push(&block[skip..])
+        };
+        feed_parts(paths, &mut later).map(|_| ())
+    };
+    analyze_fed(sample_rate, cfg, prepare_threads(), fed, |_| {})
 }
 
 /// The sound of `paths`, a take's files in order, passed to `push` block
@@ -771,7 +865,46 @@ fn analyze_fed(
     feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> + Send,
     progress: impl FnMut(f64),
 ) -> Result<BeatLog, AudioError> {
-    analyze_fed_seen(sample_rate, cfg, threads, feed, progress, |_| {}, false)
+    analyze_fed_seen(
+        sample_rate,
+        cfg,
+        threads,
+        feed,
+        progress,
+        |_| {},
+        Default::default(),
+    )
+}
+
+/// The samples fed before a beat rate, or none, was held ([`HeldRates`]).
+type HeldFrom = (usize, Option<u32>);
+
+/// The beat rate listening held as the sound was fed, for a take kept
+/// while it is recorded (Norm on #4048): each rate, or none, with the
+/// samples fed before it, noted before the sound it was held at the start
+/// of is fed, so a chunk finds the same one however fast it is read.
+#[derive(Clone, Default)]
+pub(crate) struct HeldRates(std::sync::Arc<std::sync::Mutex<Vec<HeldFrom>>>);
+
+impl HeldRates {
+    /// `bph` is held after `fed` samples.
+    pub(crate) fn note(&self, fed: usize, bph: Option<u32>) {
+        (self.0.lock().unwrap_or_else(|e| e.into_inner())).push((fed, bph));
+    }
+
+    /// The rate held as the sound up to sample `end` came in.
+    fn at(&self, end: usize) -> Option<u32> {
+        let held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        held.iter().rev().find(|h| h.0 < end)?.1
+    }
+}
+
+/// How a take is read as it is listened to: nothing of it for a file.
+#[derive(Default)]
+pub(crate) struct Listened {
+    pub held: HeldRates,
+    /// Each chunk's amplitude windows found before the next chunk is read.
+    pub in_step: bool,
 }
 
 /// A chunk just analysed, in order, as [`analyze_fed_seen`] shows it: its
@@ -827,11 +960,11 @@ pub(crate) fn analyze_fed_seen(
     feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> + Send,
     progress: impl FnMut(f64),
     seen: impl FnMut(Seen),
-    in_step: bool,
+    how: Listened,
 ) -> Result<BeatLog, AudioError> {
     let fs = sample_rate as f64;
     let from = (State::new(sample_rate, cfg), Cutter::new(fs, cfg));
-    let (st, total) = read_fed(from, threads, feed, progress, seen, in_step)?;
+    let (st, total) = read_fed(from, threads, feed, progress, seen, how)?;
     Ok(st.finish(sample_rate, total))
 }
 
@@ -846,7 +979,7 @@ fn read_fed(
     feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> + Send,
     mut progress: impl FnMut(f64),
     mut seen: impl FnMut(Seen),
-    in_step: bool,
+    how: Listened,
 ) -> Result<(State, usize), AudioError> {
     use std::sync::mpsc::sync_channel;
     let threads = threads.max(1);
@@ -884,7 +1017,7 @@ fn read_fed(
             &job_tx,
             &mut progress,
             &mut seen,
-            in_step,
+            &how,
         );
         drop(job_tx);
         cutter.join().expect("the cutting thread panicked")
@@ -982,13 +1115,14 @@ fn in_order(
     jobs: &std::sync::mpsc::SyncSender<(AmpJob, Prepared)>,
     progress: &mut impl FnMut(f64),
     seen: &mut impl FnMut(Seen),
-    in_step: bool,
+    how: &Listened,
 ) {
     let mut ready = std::collections::BTreeMap::new();
     let mut next = st.chunks;
     for (i, c) in rx {
         ready.insert(i, c);
         while let Some(c) = ready.remove(&next) {
+            st.held = how.held.at(c.x0 + c.x.len());
             let job = st.chunk(&c);
             next += 1;
             st.keep_first(c.core_b);
@@ -1022,7 +1156,7 @@ fn in_order(
             if job.is_some_and(|job| jobs.send((job, c)).is_err()) {
                 return;
             }
-            while in_step && !st.amp_out.is_empty() {
+            while how.in_step && !st.amp_out.is_empty() {
                 let Ok(found) = wins.recv() else { return };
                 st.windows_found(found);
             }
@@ -1171,6 +1305,7 @@ impl State {
             cfg: cfg.clone(),
             template: None,
             lock_try: None,
+            held: None,
             lock_template_kept: false,
             locks: LockWatch::default(),
             level: None,
@@ -1193,6 +1328,7 @@ impl State {
             clipped_beats: Vec::new(),
             clipped_samples: 0,
             snippets: Default::default(),
+            sound_answers: Default::default(),
             first: Default::default(),
         }
     }
@@ -1203,7 +1339,8 @@ impl State {
     }
 
     /// The log of a recording of `total` samples, every chunk analysed.
-    fn finish(self, sample_rate: u32, total: usize) -> BeatLog {
+    fn finish(mut self, sample_rate: u32, total: usize) -> BeatLog {
+        self.answer_to(crate::take_length::length_s(total as u64, sample_rate));
         let rate_guessed = self.rate_guessed();
         BeatLog {
             sample_rate,
@@ -1229,6 +1366,7 @@ impl State {
             jumps: self.jumps,
             sided: self.sides.sided().to_vec(),
             snippets: self.snippets.into_items(),
+            sound_answers: self.sound_answers.into_answers(),
             lock_template_kept: self.lock_template_kept,
             rate_guessed,
             other_rates: Vec::new(),
@@ -1276,7 +1414,7 @@ fn watch_heard_in(
     let sound = crate::measure::beat_sound_needed(jitter_us, bph, true)
         .then(sound)
         .flatten();
-    crate::measure::no_watch_reason(jitter_us, bph, true, sound).is_none()
+    crate::measure::no_watch_reason(jitter_us, (bph, false), true, sound).is_none()
 }
 
 /// The template live locks on with, from the envelope `env` of the chunk
@@ -2687,7 +2825,7 @@ mod tests {
                 fed,
                 |_| {},
                 |s| last = Some(s.rate_guessed),
-                false,
+                Default::default(),
             )
             .unwrap();
             assert_eq!(log.rate_guessed, guessed, "{what}");

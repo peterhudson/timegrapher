@@ -14,9 +14,9 @@ look past.
 | --- | --- | --- |
 | 1 | A reading | One dot. For the rate, a 10 s reading; for the amplitude and the beat error, a 2 s window. On a long take, as here, a pale band from the lowest to the highest of a few readings, with a dot at their mean (below). |
 | 2 | A stretch's level | A solid line at the mean of a stretch of constant level, from the change finder (chapter 15). Drawn when the tests name a level change, or a slide, which is drawn as its steps. |
-| 3 | A change | Where one stretch ends and the next begins. In the picture the headline names one change: "Rate shifts level 1 time: -46.0 s/d, then -68.0 s/d." |
+| 3 | A change | Where one stretch ends and the next begins. Info (chapter 9) puts this one in words: "The rate's level also moves over the take, between −68.0 s/d and −45.9 s/d." |
 | 4 | The key | What a dot is, and how many readings there are: "10 s readings (4317)". |
-| 5 | The time axis | Time from the take's start. With positions marked, it is time in the position on show, its stretches joined end to end, and the axis says so ("Time in DU"). |
+| 5 | The time axis | Time from the take's start. With positions marked, it is time in the position on show, its stretches joined end to end, and the axis says so ("Time in DU"). A pause in the recording stays in as an empty stretch, as the watch ran on through it. The Paper Strip counts only the sound recorded, so after a pause the same moment has an earlier time there. |
 
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
 from chapter 8: 4317 rate readings. For the first 47 minutes after

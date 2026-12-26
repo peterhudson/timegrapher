@@ -8,23 +8,22 @@
 //! while it ran (#1957).
 
 use super::*;
-use timegrapher_core::session::Measurement;
 use timegrapher_core::stop::Stop;
-use timegrapher_core::take;
+use timegrapher_core::take::{self, EntryError};
 use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
-/// What a test's read again gives: for each position measured, in order,
-/// its seconds measured, beat rate and measurement; or why it failed.
-pub(super) type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
+/// What a test's read again gives: each position measured, in order; or
+/// why it failed.
+pub(super) type Saved = Result<Vec<guided::SavedEntry>, String>;
 
 /// The status bar once a finished test's saved take is analysed again
 /// (Hugh 5 on #2067).
 pub(super) const SAVED_READ_DONE: &str =
     "Analysed the saved take again: the test's figures are updated.";
 
-/// The test a take opened was made by, and its marks as the strip shows
-/// them.
-pub(super) type OpenedMarks = (test_marks::Test, Vec<(f64, f64, &'static str)>);
+/// The marks a take opened keeps of its test, as its file has them, and as
+/// the strip shows them where its positions lie now.
+pub(super) type OpenedMarks = (TestMarks, Vec<(f64, f64, &'static str)>);
 
 /// A finished test's read again from its saved take, under way off the
 /// window's thread.
@@ -33,12 +32,19 @@ pub(super) struct TestRead {
     began_unix: f64,
     /// The take it reads, where its results are written again.
     dir: PathBuf,
+    /// As the take is saved, so its results are written into it: not on a
+    /// lift or masks changed since, which the next save writes.
+    as_saved: bool,
     rx: std::sync::mpsc::Receiver<Saved>,
 }
 
 /// Each entry of the take saved in `dir`, read as `timegrapher session`
 /// reads it on `settings`.
-pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+pub(super) fn read_entries(
+    dir: &Path,
+    m: &Manifest,
+    settings: &take::EntrySettings,
+) -> Vec<Result<take::EntryRead, EntryError>> {
     timegrapher_core::take_context::measure_entries(
         dir,
         m,
@@ -47,21 +53,39 @@ pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySetting
         |first| take::correction_for(m, first, None, None),
         |_, _| {},
     )
-    .into_iter()
-    .map(|r| {
-        let r = r.map_err(|e| e.to_string())?;
-        Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))
+}
+
+/// [`read_entries`] for a finished test: one with no reading, as one too
+/// short with its masks, says why in its place, and the others are read all
+/// the same (#4209).
+pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+    let read = read_entries(dir, m, settings).into_iter();
+    read.map(|r| match r {
+        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Err(EntryError::NoReading(why)) => Ok(Err(why.to_string())),
+        Err(EntryError::Failed(why)) => Err(why),
     })
     .collect()
+}
+
+/// [`read_test`] of a take whose every entry has a reading.
+#[cfg(test)]
+pub(super) fn read_saved(
+    dir: &Path,
+    m: &Manifest,
+    settings: &take::EntrySettings,
+) -> Result<Vec<(f64, u32, timegrapher_core::session::Measurement)>, String> {
+    read_test(dir, m, settings)?.into_iter().collect()
 }
 
 impl TimegrapherApp {
     /// Once a take is saved into `dir`, not streamed there: a finished
     /// test whose figures are still the listening's is read again from
-    /// that sound as saved, in the background. A save again while it is
-    /// read starts the reading over on what that save wrote (Vernon on
-    /// #2067), and a full save after Save Analysis Only reads it from the
-    /// sound that one keeps (Hugh 5 on #2080).
+    /// that take as saved, its sound or its analysis alone (#2070), in the
+    /// background. A save again while it is read starts the reading over on
+    /// what that save wrote (Vernon on #2067), and a full save after Save
+    /// Analysis Only reads it from the sound that one keeps (Hugh 5 on
+    /// #2080).
     pub(super) fn read_test_again(&mut self, dir: &Path, streamed: super::Streamed) {
         if streamed != super::Streamed::No {
             return;
@@ -69,24 +93,91 @@ impl TimegrapherApp {
         let Ok(Some((m, _))) = read_manifest(dir) else {
             return;
         };
+        // Masked while it was being saved: it is read once a save has the
+        // masks on show (#4023).
+        let masks =
+            |m: &Manifest| -> Vec<_> { m.recordings.iter().map(|r| r.masked.clone()).collect() };
+        if masks(&m) != masks(&self.take_manifest()) {
+            return;
+        }
+        let reads = (self.bench.test.guided.as_ref()).is_some_and(|t| match t.saved_read {
+            guided::SavedRead::Pending
+            | guided::SavedRead::Reading
+            | guided::SavedRead::Failed(_) => true,
+            guided::SavedRead::Read => t.from_kept,
+            guided::SavedRead::NotRead => false,
+        });
+        if reads {
+            self.start_test_read(dir, m, true);
+        }
+    }
+
+    /// A finished test read from its saved take whose lift or masks have
+    /// changed since: read from that take again on those now on show, as
+    /// reopening it would, one reading at a time (#4166). Where that take
+    /// can't be read, its figures are the listening's, and its table says
+    /// so, until the next save (#4196).
+    fn read_changed_test(&mut self) {
+        let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| t.saved_read_due) else {
+            return;
+        };
+        t.saved_read_due = false;
+        // Another save's reading is on its way, or none to read from.
+        if t.saved_read != guided::SavedRead::Pending {
+            return;
+        }
+        if let Err(why) = self.read_saved_as_shown() {
+            if let Some(t) = self.bench.test.guided.as_mut() {
+                t.saved_read = guided::SavedRead::Failed(why);
+            }
+        }
+    }
+
+    /// Start reading the finished test again from its saved take on what is
+    /// now on show, or why that can't be.
+    fn read_saved_as_shown(&mut self) -> Result<(), String> {
+        const GONE: &str = "it isn't where it was saved";
+        let kept = (self.bench.test.guided.as_ref()).is_some_and(|t| t.from_kept);
+        let keeping = &self.bench.keeping;
+        let dir = match keeping.analysis_kept_to.as_ref().filter(|_| kept) {
+            Some((dir, _)) => dir.clone(),
+            None => (self.bench.session.saved_to()).ok_or(GONE)?.to_path_buf(),
+        };
+        let (mut m, _) = read_manifest(&dir)?.ok_or(GONE)?;
+        // The calibre, its escapement and the masks as the next save has them.
+        let shown = self.take_manifest();
+        if shown.recordings.len() != m.recordings.len() {
+            return Err("it doesn't hold all that was heard".into());
+        }
+        for (e, now) in m.recordings.iter_mut().zip(&shown.recordings) {
+            e.masked.clone_from(&now.masked);
+        }
+        let m = Manifest {
+            recordings: m.recordings,
+            audio: m.audio,
+            ..shown
+        };
+        self.start_test_read(&dir, m, false);
+        Ok(())
+    }
+
+    /// Read the finished test on the Bench from the take in `dir`, as
+    /// session file `m` lists it, in the background; `as_saved` as
+    /// [`TestRead::as_saved`].
+    fn start_test_read(&mut self, dir: &Path, m: Manifest, as_saved: bool) {
         let settings = self.entry_settings(&m);
-        let Some(t) = self.bench.test.guided.as_mut().filter(|t| {
-            matches!(
-                t.saved_read,
-                guided::SavedRead::Pending
-                    | guided::SavedRead::Reading
-                    | guided::SavedRead::NoSound
-            )
-        }) else {
+        let Some(t) = self.bench.test.guided.as_mut() else {
             return;
         };
         t.saved_read = guided::SavedRead::Reading;
+        t.saved_read_due = false;
+        t.from_kept = timegrapher_core::analysis_take::is_analysis_only(dir);
         let (tx, rx) = std::sync::mpsc::channel();
         let read_dir = dir.to_path_buf();
         let spawned = std::thread::Builder::new()
             .name("test read again".into())
             .spawn(move || {
-                let _ = tx.send(read_saved(&read_dir, &m, &settings));
+                let _ = tx.send(read_test(&read_dir, &m, &settings));
             });
         if let Err(e) = spawned {
             t.saved_read = guided::SavedRead::Failed(e.to_string());
@@ -95,6 +186,7 @@ impl TimegrapherApp {
         self.bench.results.bg.test_read = Some(TestRead {
             began_unix: t.began_unix,
             dir: dir.to_path_buf(),
+            as_saved,
             rx,
         });
     }
@@ -112,6 +204,7 @@ impl TimegrapherApp {
         self.bench.results.bg.test_read = Some(TestRead {
             began_unix: 0.0,
             dir: dir.to_path_buf(),
+            as_saved: true,
             rx: std::sync::mpsc::channel().1,
         });
     }
@@ -124,15 +217,11 @@ impl TimegrapherApp {
         use std::sync::mpsc::TryRecvError;
         // Nothing lands while a save is written: one of the same take
         // starts the reading over once it is done.
-        let Some(job) = self
-            .bench
-            .results
-            .bg
-            .test_read
-            .as_ref()
-            .filter(|_| self.bench.keeping.saving.is_none())
-        else {
+        if self.bench.keeping.saving.is_some() {
             return;
+        }
+        let Some(job) = self.bench.results.bg.test_read.as_ref() else {
+            return self.read_changed_test();
         };
         let saved = match job.rx.try_recv() {
             Ok(s) => s,
@@ -140,7 +229,10 @@ impl TimegrapherApp {
             Err(TryRecvError::Disconnected) => Err("it stopped part way".to_string()),
         };
         let Some(TestRead {
-            began_unix, dir, ..
+            began_unix,
+            dir,
+            as_saved,
+            ..
         }) = self.bench.results.bg.test_read.take()
         else {
             return;
@@ -152,38 +244,25 @@ impl TimegrapherApp {
         else {
             return;
         };
-        let read = saved.and_then(|s| {
-            t.finish_saved(s).then_some(()).ok_or_else(|| {
-                "its session file lists other stretches than the test measured".into()
-            })
-        });
-        match read {
-            Ok(()) => self.done_msg(SAVED_READ_DONE.into()),
+        match saved.and_then(|s| t.take_saved(s)) {
+            Ok(()) if as_saved => self.done_msg(SAVED_READ_DONE.into()),
+            Ok(()) => {}
             Err(why) => t.saved_read = guided::SavedRead::Failed(why),
+        }
+        if !as_saved {
+            return;
         }
         let dir = self.results_dir(dir);
         self.write_results_into(&dir);
     }
 
-    /// A finished test's take kept by Save Analysis Only: with no sound to
-    /// read it again from, its table says its figures are the listening's
-    /// (#2070). One read again already, or under way, is left as it is.
-    pub(super) fn test_kept_without_sound(&mut self) {
-        if let Some(t) = self
-            .bench
-            .test
-            .guided
-            .as_mut()
-            .filter(|t| t.saved_read == guided::SavedRead::Pending)
-        {
-            t.saved_read = guided::SavedRead::NoSound;
-        }
-    }
-
     /// Where a test read again from the take saved in `read` writes its
     /// results: where the take is now, which may have moved while it was
-    /// read (Desmond on #2067).
+    /// read (Desmond on #2067); its analysis alone is a take of its own.
     pub(super) fn results_dir(&self, read: PathBuf) -> PathBuf {
+        if (self.bench.test.guided.as_ref()).is_some_and(|t| t.from_kept) {
+            return read;
+        }
         self.bench
             .session
             .saved_to()
@@ -314,12 +393,30 @@ impl TimegrapherApp {
         match TestMarks::read(dir) {
             Ok(Some(m)) => {
                 self.bench.test.guided_unused = unused_of(&m);
-                self.bench.test.guided_measured = m.measured;
+                self.bench.test.guided_measured.clone_from(&m.measured);
                 self.bench.results.bg.opened_marks =
-                    Some((m.test, self.bench.test.guided_unused.clone()));
+                    Some((m, self.bench.test.guided_unused.clone()));
             }
             Ok(None) => {}
             Err(e) => self.info_msg(format!("The test's marks weren't read: {e}")),
+        }
+    }
+
+    /// An opened test's marks put where the take's positions lie now, a
+    /// change dragged since, saved or not, taking them with it
+    /// ([`TestMarks::placed`], #4326).
+    pub(super) fn place_test_marks(&mut self) {
+        if !self.marks_opened() {
+            return;
+        }
+        let entries: Vec<_> = (self.opened_entries().into_iter())
+            .map(|(start, end, _)| (start.unwrap_or(0.0), end))
+            .collect();
+        if let Some((kept, shown)) = self.bench.results.bg.opened_marks.as_mut() {
+            let now = kept.placed(&entries);
+            *shown = unused_of(&now);
+            self.bench.test.guided_unused.clone_from(shown);
+            self.bench.test.guided_measured = now.measured;
         }
     }
 
@@ -353,9 +450,9 @@ impl TimegrapherApp {
     /// The test whose take is on show, opened with its marks, while no
     /// position is painted on it.
     fn opened_as_ran(&self) -> Option<test_marks::Test> {
-        let (test, _) = self.bench.results.bg.opened_marks.as_ref()?;
+        let (marks, _) = self.bench.results.bg.opened_marks.as_ref()?;
         let ran = self.marks_opened() && self.bench.session.recorded().is_none();
-        ran.then_some(*test)
+        ran.then_some(marks.test)
     }
 
     /// Every settling the engine culls ([`Self::settlings`]). On a

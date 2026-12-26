@@ -8,18 +8,21 @@ pub(super) enum UpdateDialog {
     Available,
 }
 
+/// Why a take just stopped has no run to save yet.
+pub(super) const RUN_WAITS: &str = "The take is being read again at its new beat rate.";
+
 impl TimegrapherApp {
     /// The question before throwing away unsaved sound.
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(what) = self.confirm.clone() else {
-            return;
+            return self.bench.keeping.no_wait = false;
         };
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
         // (it failed, and the status bar says why, or there is sound since)
         // ask as before.
-        if self.bench.keeping.saving.is_some() {
-            return self.confirm_saving_dialog(ctx);
+        if self.confirm_waits(ctx) {
+            return;
         }
         if !self.confirm_asks(&what) {
             self.confirm = None;
@@ -49,7 +52,7 @@ impl TimegrapherApp {
             ui.label(text);
             ui.add_space(8.0);
             {
-                let save = if masks { "Save" } else { "Save…" };
+                let save = self.save_button(masks);
                 let go = match (&fault, &what) {
                     (Some(_), Confirm::Quit) => "Leave Files and Quit",
                     (Some(_), _) => "Leave Files and Continue",
@@ -96,8 +99,12 @@ impl TimegrapherApp {
                 }
             }
             Some(0) => {
-                // Saved before: the rest goes to the same copy.
-                self.save_again();
+                // Saved before: the rest goes to the same copy. A run that
+                // keeps no sound is saved by ending it.
+                if !self.kept_run_ends() {
+                    self.save_again();
+                }
+                self.wait_for_kept();
                 if self.bench.keeping.saving.is_some() {
                     return; // asked again, or carried on, once it is written
                 }
@@ -107,7 +114,7 @@ impl TimegrapherApp {
                     return; // the folder dialog is open or was cancelled, or saving failed
                 }
             }
-            Some(1) => {}
+            Some(1) => self.may_let_go(),
             Some(_) => {
                 self.confirm = None;
                 self.station_removing = None;
@@ -118,6 +125,14 @@ impl TimegrapherApp {
         }
         self.confirm = None;
         self.confirmed(what, ctx);
+    }
+
+    /// The question's first button: "Save…" where it may ask for a folder.
+    fn save_button(&self, masks: bool) -> &'static str {
+        match masks || self.kept_running() || self.kept_waits() {
+            true => "Save",
+            false => "Save…",
+        }
     }
 
     /// Whether `what` still asks before throwing away unsaved sound: one
@@ -137,29 +152,38 @@ impl TimegrapherApp {
     /// The question's title and words. Remove Station has its own title
     /// while it closes the station's tab (Hugh 198), and names the station
     /// for a stopped Quick Listen, which goes with it (Hugh 211 on #3624).
-    fn confirm_says(
+    pub(super) fn confirm_says(
         &self,
         what: &Confirm,
         fault: Option<&str>,
         masks: bool,
         metadata: bool,
-    ) -> (&'static str, String) {
+    ) -> (String, String) {
         let text = || self.confirm_text(fault, masks, metadata);
+        // The recording failed with its take saved, but for the seconds let
+        // go unasked: there is nothing left to save, and the title doesn't
+        // say so (#3868).
+        let kept = (self.bench.session.recording_fault()).is_some_and(|f| f.saved.is_some())
+            && !self.more_than_seconds_unsaved();
+        let title = |t: &str| match kept {
+            true => t.replace(" without saving", ""),
+            false => t.to_string(),
+        };
         // A take tab's × keeps the close words. Only Remove Station
         // closes a station's tab.
         if *what != Confirm::CloseBench || self.bench.take_only {
-            return (confirm_title(what), text());
+            return (title(confirm_title(what)), text());
         }
         match self.station_removing.and_then(|i| self.stations.get(i)) {
             Some(s) if fault.is_none() && !masks && self.quick_unsaved() => (
-                REMOVE_QUICK_TITLE,
+                REMOVE_QUICK_TITLE.to_string(),
                 format!(
                     "{}'s Quick Listen of {} hasn't been saved and will be thrown away.",
                     s.name,
                     length_text(self.unsaved_s())
                 ),
             ),
-            _ => (REMOVE_UNSAVED.0, text() + self.remove_ends_plan()),
+            _ => (title(REMOVE_UNSAVED.0), text() + self.remove_ends_plan()),
         }
     }
 
@@ -167,6 +191,7 @@ impl TimegrapherApp {
     /// lost: the files' fault, the unsaved masks, or the sound and settings.
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
+        let what = self.holds_word();
         let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
         let into_unsorted = self.unsaved_held()
             && self.open_watch().is_none()
@@ -174,21 +199,25 @@ impl TimegrapherApp {
             && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
+        } else if let Some(left) = self.rest_left_text() {
+            left
         } else if masks {
             "Changes to the masked stretches or positions haven't been saved to the \
              recording's session file and will be thrown away."
                 .to_string()
+        } else if self.kept_waits() {
+            format!("This test's {unsaved} of analysis hasn't been saved and will be thrown away.")
         } else if metadata && self.unsaved_s() <= 0.0 {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {
-            format!("This session's {unsaved} of sound and changes to its settings or position history haven't been saved and will be thrown away.")
+            format!("This session's {unsaved} of {what} and changes to its settings or position history haven't been saved and will be thrown away.")
         } else if into_unsorted {
             format!(
                 "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
                  Unsorted Takes; otherwise it is thrown away."
             )
         } else {
-            format!("This session's {unsaved} of sound hasn't been saved and will be thrown away.")
+            format!("This session's {unsaved} of {what} hasn't been saved and will be thrown away.")
         }
     }
 
@@ -270,10 +299,17 @@ impl TimegrapherApp {
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
-        let kept = if self.streams() {
+        let kept = if self.kept_running() {
+            let place = (self.open_watch()).map_or("Unsorted Takes", |e| e.watch.name.as_str());
+            format!(" Its Power Reserve Test ends, and its analysis is kept in {place}.")
+        } else if self.streams() && self.take_lags() {
+            TAKE_NOT_SAVING.to_string()
+        } else if self.streams() {
             " The take keeps all it has recorded.".to_string()
         } else if self.quick_unsaved() {
             " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
+        } else if let Some(left) = self.rest_left_text() {
+            format!(" {left}")
         } else if self.exit_keeps(false) {
             format!(" The {unsaved} of sound not saved is offered again at the next start.")
         } else if self.unsaved_s() > 0.0 {
@@ -316,6 +352,19 @@ impl TimegrapherApp {
         format!("“{name}” closes unchanged, and {next} starts on the microphone.")
     }
 
+    /// Whether the question waits before it asks, drawn so: for a save being
+    /// written, or for a run still being read again (#4087).
+    fn confirm_waits(&mut self, ctx: &egui::Context) -> bool {
+        if self.bench.keeping.saving.is_some() {
+            self.confirm_saving_dialog(ctx);
+        } else if self.saved_run_waits() {
+            self.confirm_run_dialog(ctx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// The question before throwing away unsaved sound, while a save is
     /// written.
     fn confirm_saving_dialog(&mut self, ctx: &egui::Context) {
@@ -346,6 +395,45 @@ impl TimegrapherApp {
             self.confirm = None;
             self.station_removing = None;
             self.bench.test.guided_after_ask = None;
+        }
+    }
+
+    /// The same, while a saved take's run is read again at the beat rate
+    /// set after Stop ([`Self::saved_run_waits`]).
+    fn confirm_run_dialog(&mut self, ctx: &egui::Context) {
+        let mut choice = None;
+        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0));
+                ui.label(RichText::new("Reading the Run…").font(theme::semibold(15.0)));
+            });
+            ui.add_space(4.0);
+            ui.label(format!(
+                "{RUN_WAITS} This carries on once its run is saved."
+            ));
+            ui.add_space(8.0);
+            let buttons = [
+                DialogButton::new(
+                    Role::Destructive,
+                    "Don't Wait",
+                    "Go on without this run in its take",
+                ),
+                DialogButton::new(Role::Cancel, "Cancel", "Stay here; the read carries on"),
+            ];
+            choice = theme::dialog_buttons(ui, &buttons);
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        match choice {
+            // The question goes on: to ask about any other change, or by
+            // itself.
+            Some(0) => self.bench.keeping.no_wait = true,
+            Some(_) => {
+                self.confirm = None;
+                self.station_removing = None;
+                self.bench.test.guided_after_ask = None;
+            }
+            None => {}
         }
     }
 
@@ -382,8 +470,11 @@ impl TimegrapherApp {
             Confirm::CloseToListen(true) => self.new_take(NewTake::Listen, false),
             Confirm::CloseToListen(false) => self.quick_listen(false),
             Confirm::Quit => {
-                self.may_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.bench.keeping.quit_answered = Some(self.needs_save_confirmation());
+                if !self.quit_asks_next() {
+                    self.may_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             Confirm::CloseBench => self.close_bench_now(true),
         }
@@ -433,6 +524,29 @@ impl TimegrapherApp {
                 && (!need.started || parse_local_minute(&a.started).is_some()))
     }
 
+    /// The settings couldn't be read as the app opened (#4001): what it
+    /// opened on, and where the old file is. A sheet, since listening
+    /// clears the status bar's message, and before Set Up the Microphone,
+    /// which settings started afresh would ask for.
+    pub(super) fn settings_unread_dialog(&mut self, ctx: &egui::Context) {
+        let Some(said) = &self.settings_unread else {
+            return;
+        };
+        let mut ok = None;
+        theme::sheet(egui::Id::new("settings unread")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = "Your settings couldn't be read";
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(said);
+            ui.add_space(8.0);
+            ok = theme::dialog_buttons(ui, &[DialogButton::new(Role::Default, "OK", "")]);
+        });
+        if ok.is_some() {
+            self.settings_unread = None;
+        }
+    }
+
     /// The window Open asks in, while it is open.
     /// Set Up the Microphone, at the first launch: which microphone, and
     /// its level set against the watch on the stand, in three numbered
@@ -443,6 +557,7 @@ impl TimegrapherApp {
         if !self.setup_sheet
             || self.bench.keeping.open_ask.is_some()
             || self.confirm.is_some()
+            || self.settings_unread.is_some()
             || self.mic_refused().is_some()
         {
             return;
@@ -516,7 +631,7 @@ impl TimegrapherApp {
         } else if later {
             self.setup_sheet = false;
             self.station_mut().setup_declined = true;
-            self.message = None;
+            self.message_past();
             if self.running() && self.bench.session.mic() {
                 self.stop_listening();
             }
@@ -531,8 +646,8 @@ impl TimegrapherApp {
     /// a longer reason from the system grows it.
     fn sheet_status(&self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        let failure = match &self.message {
-            Some((m, true)) => Some(m.clone()),
+        let failure = match self.message_here() {
+            Some((m, true)) => Some(m),
             _ => self.bench.recording.meter.gain_error.clone(),
         };
         let listening = self.running() && self.bench.session.mic();
@@ -668,6 +783,7 @@ impl TimegrapherApp {
             }
             Some(None) => {
                 self.bench.test.test_keep = None;
+                self.may_let_go();
                 self.new_session();
             }
             None => {}
@@ -859,11 +975,9 @@ impl TimegrapherApp {
             started_utc: started,
             duration_s: files.iter().filter_map(|f| audio_length(f)).sum(),
         };
-        let Ok(Some(lib)) = &mut self.library else {
-            return Err("There is no Watches folder.".into());
-        };
-        let id = if a.new_watch {
-            let w = watch_of_take(a, &fill, &self.cal);
+        let new = a.new_watch.then(|| watch_of_take(a, &fill, &self.cal));
+        let lib = self.library_to_add_to()?;
+        let id = if let Some(w) = new {
             lib.add(&w)?;
             w.id
         } else {
@@ -963,6 +1077,8 @@ impl TimegrapherApp {
         }
         match move_kept(dir, parent) {
             Ok(to) => {
+                // Moved, it is a take of its own, a copy of none.
+                let _ = std::fs::remove_file(to.join(timegrapher_core::recorder::STREAMED_TO));
                 self.last_run.kept.retain(|k| k.dir != dir);
                 self.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
             }
@@ -976,7 +1092,7 @@ impl TimegrapherApp {
         let Some(k) = self.last_run.kept.first().cloned() else {
             return;
         };
-        if let Some(to) = k.streamed_to.clone() {
+        if let Some(to) = k.streamed_to.clone().filter(|_| k.take_lacks.is_none()) {
             return self.streamed_notice(ui, &k, &to);
         }
         let (mut open, mut move_to, mut delete, mut later) = (false, false, false, false);
@@ -1028,12 +1144,10 @@ impl TimegrapherApp {
     /// copy.
     fn streamed_notice(&mut self, ui: &mut egui::Ui, k: &KeptSound, to: &Path) {
         let (mut open, mut delete, mut later) = (false, false, false);
-        let name = to
-            .file_name()
-            .map_or_else(|| to.display().to_string(), |n| n.to_string_lossy().into());
+        let name = take_name(to);
         let lead = self.kept_lead(k);
         let what = format!(
-            "{lead}Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
+            "{lead}The recording of \"{name}\" into its folder was cut off: the take \
              there holds all but its last few seconds. A copy with those seconds is \
              kept too, {}. Open the take, or delete the copy?",
             size_text(k.bytes),
@@ -1082,13 +1196,16 @@ impl TimegrapherApp {
             // all but its last few seconds. One rule, the notice's.
             let kept = self.last_run.kept.iter().find(|k| k.dir == dir);
             let copy = kept.is_some_and(|k| k.streamed_to.is_some());
+            let lacks = kept.and_then(|k| k.take_lacks.as_ref());
             let partial = kept.is_some_and(|k| k.partial);
-            ui.label(if copy {
-                "Its take keeps all of it but the last few seconds, which can't be got back."
+            ui.label(if let Some(lacks) = lacks {
+                format!("Its take {lacks}. This is the only copy of it, so it can't be got back.")
+            } else if copy {
+                "Its take keeps all of it but the last few seconds, which can't be got back.".into()
             } else if partial {
-                "This last part was never saved anywhere else, so it can't be got back."
+                "This last part was never saved anywhere else, so it can't be got back.".into()
             } else {
-                "It was never saved anywhere else, so it can't be got back."
+                "It was never saved anywhere else, so it can't be got back.".into()
             });
             ui.add_space(8.0);
             // Nothing that can't be got back is the default: Return does
@@ -1198,7 +1315,7 @@ impl TimegrapherApp {
             .session
             .recording_fault()
             .map(|f| f.description());
-        let m = match (&fault, &self.message) {
+        let m = match (&fault, &self.message_here()) {
             (Some(fault), Some((message, true))) => {
                 let fault = plain_error(fault);
                 if message.starts_with(&fault) {
@@ -1220,7 +1337,7 @@ impl TimegrapherApp {
                     .clicked();
         });
         if dismiss {
-            self.message = None;
+            self.message_past();
         }
     }
 }
@@ -1239,6 +1356,10 @@ const LATER_HINT: &str = "Leave it where it is: it is offered again at the next 
 pub(super) const CLOSE_BENCH_TITLE: &str = "Stop listening and remove this station?";
 /// Its title for a station whose test plan runs, listening to nothing now.
 const REMOVE_PLAN_TITLE: &str = "Stop the test plan and remove this station?";
+/// What it says of a take whose folder is gone or whose last save failed
+/// (#3897).
+pub(super) const TAKE_NOT_SAVING: &str = " The take's folder doesn't hold all its sound. If it \
+     can't be saved there now, it is offered again at the next start.";
 /// What the question says a running plan loses.
 const REMOVE_ENDS_PLAN: &str =
     " Its test plan ends: no more steps start, and every take made so far is kept.";
@@ -1345,13 +1466,13 @@ fn setup_sheet_buttons(ui: &mut egui::Ui) -> (bool, bool) {
 
 /// The answer to Keep This Test?: `Some(Some(watch))` to keep it, in
 /// Unsorted when `watch` is `None`; `Some(None)` to throw it away.
-type TestKeepAnswer = Option<Option<Option<String>>>;
+pub(super) type TestKeepAnswer = Option<Option<Option<String>>>;
 
 /// Keep This Test?'s button row, as a dialog's (see
 /// theme::dialog_buttons), with a menu of `watches` on Keep in a Watch…:
 /// the default at the right, Throw Away at the far left. Sets `answer`,
 /// or `new` when New Watch… is picked.
-fn test_keep_buttons(
+pub(super) fn test_keep_buttons(
     ui: &mut egui::Ui,
     watches: &[(String, String)],
     answer: &mut TestKeepAnswer,
@@ -1379,21 +1500,23 @@ fn test_keep_buttons(
                      ran with; the watch's own apply to its next take.",
                 );
             egui::Popup::menu(&keep).show(|ui| {
-                for (id, name) in watches {
-                    if ui.button(name).clicked() {
-                        *answer = Some(Some(Some(id.clone())));
+                theme::long_menu(ui, |ui| {
+                    for (id, name) in watches {
+                        if ui.button(name).clicked() {
+                            *answer = Some(Some(Some(id.clone())));
+                        }
                     }
-                }
-                if !watches.is_empty() {
-                    ui.separator();
-                }
-                if ui
-                    .button("New Watch…")
-                    .on_hover_text("Add a watch, and keep the take in it when you add it")
-                    .clicked()
-                {
-                    *new = true;
-                }
+                    if !watches.is_empty() {
+                        ui.separator();
+                    }
+                    if ui
+                        .button("New Watch…")
+                        .on_hover_text("Add a watch, and keep the take in it when you add it")
+                        .clicked()
+                    {
+                        *new = true;
+                    }
+                });
             });
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if ui

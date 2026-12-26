@@ -2,6 +2,7 @@
 //! bench that shows the take and belongs to no station. Every way to
 //! listen refuses on it, and closing it keeps nothing for a station.
 
+use super::benches_tests::{closes, quit_answer};
 use super::tests::{painted_text, themed};
 use super::*;
 use crate::app::menus::MenuCommand;
@@ -56,7 +57,7 @@ fn a_take(test: &str, name: &str) -> PathBuf {
 }
 
 /// Read the take on show whole.
-fn read_whole(app: &mut TimegrapherApp) {
+pub(super) fn read_whole(app: &mut TimegrapherApp) {
     let t = Instant::now();
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
         app.poll();
@@ -302,6 +303,25 @@ fn a_take_tab_that_opened_stays() {
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
 }
 
+/// It stays too where a later read of its take fails, for a beat rate that
+/// reads it again (#4061).
+#[test]
+fn a_take_tab_whose_take_is_not_read_again_stays() {
+    let mut app = two();
+    let take = a_take("again", "Again");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.take_tab_settled();
+    app.change_bph(Some(21_600));
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.change_bph(Some(28_800));
+    read_whole(&mut app);
+    assert_eq!(app.take_on_show(), Some(take));
+}
+
 /// A take tab's refusal goes when another tab shows: it isn't true of a
 /// station's tab (Walter 192 on #3083).
 #[test]
@@ -355,7 +375,7 @@ fn take_in_watches(test: &str) -> (TimegrapherApp, PathBuf) {
         .unwrap();
     std::fs::create_dir_all(&unsorted).unwrap();
     let take = unsorted.join("In Watches");
-    std::fs::rename(&outside, &take).unwrap();
+    timegrapher_core::recorder::rename_settled(&outside, &take).unwrap();
     app.use_library(Some(root));
     app.open_take_tab(take.clone());
     read_whole(&mut app);
@@ -526,6 +546,7 @@ fn listen_is_greyed_on_a_take_tab() {
     assert!(app.message.is_none() && !app.opening_input());
     // The same press with the take as a station's would ask first.
     app.bench.take_only = false;
+    app.bench.recording.device = Some("coreaudio:a".into());
     frame(&mut app, 3.0, Vec::new());
     frame(&mut app, 4.0, press);
     assert_eq!(app.confirm, Some(Confirm::CloseToListen(false)));
@@ -656,4 +677,402 @@ fn a_take_tab_has_no_station_icon_or_tint() {
     }
     assert!(fills.contains(&raised), "the take's tab isn't raised");
     assert!(!fills.iter().any(|f| tints.contains(f)), "a tab is tinted");
+}
+
+/// The masks and positions saved in the session file of the take in `dir`.
+fn saved_marks(dir: &Path) -> (Vec<[f64; 2]>, Vec<Option<String>>) {
+    let (m, _) = read_manifest(dir).unwrap().unwrap();
+    let masks = m.recordings.iter().flat_map(|e| e.masked.clone()).collect();
+    let positions = m.recordings.iter().map(|e| e.position.clone()).collect();
+    (masks, positions)
+}
+
+/// The ways a take is opened, but "+" and Open in a New Tab.
+const OPENS: [fn(&mut TimegrapherApp, PathBuf); 3] = [
+    // File › Open Folder… and Open Recording….
+    TimegrapherApp::open_picked,
+    // Dropped on the window.
+    |app, p| app.open_recording(&p, true),
+    // Open in Watches.
+    |app, p| {
+        app.watches_view.view = View::Watches;
+        app.take_action(Some(watches::TakeAction::Open(p)));
+    },
+];
+
+/// A take can't be open in two tabs, or each would save its marks over the
+/// other's (#3943): every way to open one goes to the tab that has it, and
+/// a mask saved there stays when a position is painted and saved after. A
+/// mask taken out there on purpose goes from the file.
+#[test]
+fn a_take_another_tab_has_is_not_opened_twice() {
+    for (n, open) in OPENS.iter().enumerate() {
+        let mut app = two();
+        let take = a_take(&format!("twice-{n}"), "Twice");
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        app.mask(5.0, 12.0);
+        app.save_marks();
+        app.tab_pressed(tabs::TabPress::Bench(0));
+        open(&mut app, take.clone());
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1), "way {n}");
+        assert_eq!(app.watches_view.view, View::Bench);
+        assert_eq!(app.bench_at(0).take_on_show(), None, "way {n}");
+        app.bench.take.brush = Some(Position::CrownLeft);
+        app.paint_position(14.0, 18.0);
+        app.save_marks();
+        let (masks, positions) = saved_marks(&take);
+        assert!(!masks.is_empty(), "way {n}: the mask went");
+        assert!(positions.contains(&Some("CL".into())), "{positions:?}");
+        app.put_masked(Vec::new());
+        app.save_marks();
+        assert!(saved_marks(&take).0.is_empty(), "way {n}");
+    }
+}
+
+/// The other way about: a take open on a station's tab goes to it from "+"
+/// and from another station's tab, its unsaved mask kept.
+#[test]
+fn a_take_a_station_shows_is_not_opened_on_another() {
+    let mut app = two();
+    let take = a_take("station", "Station");
+    app.open_picked(take.clone());
+    read_whole(&mut app);
+    app.mask(5.0, 12.0);
+    app.station_tabs_settled();
+    for open in OPENS
+        .iter()
+        .chain(&[TimegrapherApp::open_take_tab as fn(&mut _, _)])
+    {
+        app.tab_pressed(tabs::TabPress::Bench(1));
+        open(&mut app, take.clone());
+        assert_eq!((app.bench_count(), app.shown_at), (2, 0));
+        assert_eq!(app.bench_at(1).take_on_show(), None);
+        assert!(app.marks_unsaved());
+    }
+}
+
+/// A recording in a take and the take's folder save the same entries, so
+/// one goes to the tab of the other, which says which it has. Another take
+/// opens as ever, and so does the take a tab shows, there again.
+#[test]
+fn a_recording_in_a_take_goes_to_the_tab_of_the_take() {
+    let take = a_take("file", "Folder");
+    let file = take.join("du.wav");
+    for (first, then, says) in [
+        (
+            &take,
+            &file,
+            "\"du.wav\" is part of \"Folder\", which is already open.",
+        ),
+        (
+            &file,
+            &take,
+            "\"du.wav\", a recording in \"Folder\", is already open.",
+        ),
+    ] {
+        let mut app = two();
+        app.open_take_tab(first.clone());
+        read_whole(&mut app);
+        app.tab_pressed(tabs::TabPress::Bench(0));
+        app.open_picked(then.clone());
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+        assert_eq!(app.bench_at(0).take_on_show(), None);
+        assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(says));
+    }
+    let mut app = two();
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let other = a_take("other", "Other");
+    for _ in 0..2 {
+        app.open_picked(other.clone());
+        assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+        read_whole(&mut app);
+        assert_eq!((app.shown_at, app.take_on_show()), (0, Some(other.clone())));
+    }
+}
+
+/// An open that waited on a save, its tab no longer on show, opens nothing
+/// when another tab has the take by then, and turns no tab: so too when it
+/// was asked for by the folder above the take, which put each tab in
+/// another's place (Vernon 412).
+#[test]
+fn an_open_after_a_save_leaves_a_take_another_tab_has() {
+    for above in [false, true] {
+        let mut app = two();
+        app.station_tabs_settled();
+        let take = a_take(&format!("waits-{above}"), "Waits");
+        let asked = match above {
+            true => take.parent().unwrap().to_path_buf(),
+            false => take.clone(),
+        };
+        app.bench.keeping.after_save.push(Box::new(|_| {}));
+        app.open_recording(&asked, true);
+        let mut waiting = std::mem::take(&mut app.bench.keeping.after_save);
+        let then = waiting.pop().unwrap();
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+        let stations = [0, 1].map(|i| app.bench_at(i).station);
+        app.with_bench(0, then);
+        assert_eq!((app.bench_count(), app.shown_at), (3, 2), "{above}");
+        assert_eq!(app.take_on_show(), Some(take));
+        let says = format!("\"{}\" is already open.", capture_label(&asked));
+        assert_eq!(app.message, Some((says, false)));
+        assert_eq!([0, 1].map(|i| app.bench_at(i).station), stations);
+        assert!([0, 1]
+            .iter()
+            .all(|&i| app.bench_at(i).take_on_show().is_none()));
+    }
+}
+
+/// The folder a take is alone in opens the take, so it goes to its tab.
+#[test]
+fn the_folder_above_a_take_goes_to_its_tab() {
+    let mut app = two();
+    let take = a_take("above", "Above");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.open_picked(take.parent().unwrap().to_path_buf());
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.bench_at(0).take_on_show(), None);
+}
+
+/// Open in Watches on a take another tab has leaves the tab it was pressed
+/// on with the watch it had picked, not the one whose page was looked at:
+/// its next take is that watch's.
+#[test]
+fn open_in_watches_leaves_the_watch_picked_on_the_tab_left() {
+    let (mut app, take) = take_in_watches("picked");
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.pick(watches_view::Picked::NOTHING);
+    app.watches_view.look_at(watches_view::Picked::UNSORTED);
+    app.take_action(Some(watches::TakeAction::Open(take)));
+    assert_eq!(app.shown_at, 1);
+    let left = &app.bench_at(0).picked;
+    assert!(!left.unsorted && left.watch.is_none(), "it picked the page");
+}
+
+/// A recording outside the watches, open in a tab by Just Open It, goes to
+/// that tab with no question about adding it to a watch.
+#[test]
+fn a_recording_a_tab_has_is_not_asked_about_again() {
+    let (mut app, _) = take_in_watches("asked");
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let outside = a_take("asked-outside", "Outside");
+    app.open_recording_as(&outside, true, true);
+    read_whole(&mut app);
+    app.station_tabs_settled();
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert!(app.open_ask_for(&outside).is_some(), "it would be asked");
+    app.open_picked(outside.clone());
+    assert_eq!(app.shown_at, 0);
+    assert_eq!(app.take_on_show(), Some(outside));
+    assert!((0..app.bench_count()).all(|i| app.bench_at(i).keeping.open_ask.is_none()));
+}
+
+/// A watch, or Unsorted Takes, clicked in Watches with a take's own tab on
+/// show opens its page at once and leaves the tab and its take (#3454). A
+/// take opened from that page then shows in the tab.
+#[test]
+fn a_click_in_watches_leaves_a_take_tab_open() {
+    let (mut app, take) = take_in_watches("watch-click");
+    let id = |app: &mut TimegrapherApp, name: &str| {
+        let Ok(Some(l)) = &mut app.library else {
+            panic!("a library")
+        };
+        l.add(&library::Watch::new(name)).unwrap();
+        l.find(name).unwrap().watch.id.clone()
+    };
+    let (own, other) = (id(&mut app, "Own"), id(&mut app, "Other"));
+    let Ok(Some(l)) = &mut app.library else {
+        panic!("a library")
+    };
+    // The take on show in a tab of its own, a watch's.
+    let moved = l.move_take(&take, &own).unwrap();
+    app.close_bench_now(true);
+    app.open_take_tab(moved.clone());
+    read_whole(&mut app);
+    app.watches_view.view = View::Watches;
+    let still = |app: &mut TimegrapherApp, what: &str| {
+        app.take_tab_settled();
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1), "{what}");
+        assert_eq!(app.take_on_show(), Some(moved.clone()), "{what}");
+        assert!(app.watches_view.view == View::Watches);
+    };
+    app.list_pick(other.clone());
+    let page = watches_view::Picked::watch(other.clone());
+    assert_eq!(app.watches_view.shown(), page, "one click shows its page");
+    still(&mut app, "another watch");
+    app.unsorted_clicked();
+    let unsorted = watches_view::Picked::UNSORTED;
+    assert_eq!(app.watches_view.shown(), unsorted);
+    still(&mut app, "Unsorted Takes");
+    app.list_pick(own.clone());
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::watch(own));
+    still(&mut app, "its own watch");
+
+    // A take opened from the other watch's page.
+    let Ok(Some(l)) = &mut app.library else {
+        panic!("a library")
+    };
+    let new = l
+        .find("Other")
+        .unwrap()
+        .dir
+        .join(library::TAKES)
+        .join("New");
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    timegrapher_core::recorder::rename_settled(&a_take("watch-click-other", "New"), &new).unwrap();
+    l.scan();
+    app.list_pick(other.clone());
+    app.take_action(Some(watches::TakeAction::Open(new.clone())));
+    read_whole(&mut app);
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.take_on_show(), Some(new));
+    assert_eq!(app.watches_view.watch_open, Some(other));
+}
+
+/// A take from outside the Watches folder stays on show in its tab as the
+/// watch clicked is picked for it, to be kept there (#1966), and as
+/// Unsorted Takes is clicked after it (#3454).
+#[test]
+fn a_take_tab_from_outside_takes_the_watch_clicked() {
+    let mut app = two();
+    let take = a_take("outside-click", "Outside");
+    let root = take.parent().unwrap().join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.use_library(Some(root));
+    app.list_pick(pepsi.clone());
+    app.take_tab_settled();
+    assert_eq!(app.watches_view.watch_open, Some(pepsi.clone()));
+    assert_eq!(app.take_on_show(), Some(take.clone()), "its tab stays");
+
+    // Unsorted Takes then only shows its page: the take, and the watch
+    // picked for it, stay.
+    app.unsorted_clicked();
+    app.take_tab_settled();
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    assert_eq!(app.take_on_show(), Some(take), "its tab stays");
+}
+
+/// Two takes masked and not saved, each in a tab of its own, with
+/// the station's tab on show.
+fn two_changed(test: &str) -> (TimegrapherApp, [PathBuf; 2]) {
+    let mut app = two();
+    let takes = ["a", "b"].map(|t| a_take(&format!("{test}-{t}"), t));
+    for take in &takes {
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        app.mask(2.0, 4.0);
+    }
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.view = View::Watches;
+    (app, takes)
+}
+
+fn has_mask(take: &Path) -> bool {
+    let text = std::fs::read_to_string(take.join("session.toml")).unwrap();
+    text.contains("masked")
+}
+
+/// #4091: Quit asks about each tab with changes in turn, showing it. Each
+/// answer is that tab's own.
+#[test]
+fn quit_asks_about_every_changed_take_in_turn() {
+    for (first, second) in [(true, false), (false, true)] {
+        let (mut app, [a, b]) = two_changed(&format!("quit-{first}"));
+        let press = |save| match save {
+            true => "Save",
+            false => "Quit Without Saving",
+        };
+        assert!(!closes(&mut app));
+        assert_eq!((app.shown_at, app.watches_view.view), (1, View::Bench));
+        assert!(!quit_answer(&mut app, press(first)), "B isn't asked yet");
+        assert_eq!(app.shown_at, 2);
+        assert!(quit_answer(&mut app, press(second)), "both answered");
+        assert!(closes(&mut app), "not asked again");
+        eframe::App::on_exit(&mut app, None);
+        assert_eq!([has_mask(&a), has_mask(&b)], [first, second]);
+    }
+}
+
+/// #4091: Cancel at the second question calls the Quit off: the first tab
+/// keeps its changes, and the next Quit asks about both again.
+#[test]
+fn cancel_at_the_second_question_forgets_the_first_answer() {
+    let (mut app, _) = two_changed("quit-cancel");
+    assert!(!closes(&mut app));
+    assert!(!quit_answer(&mut app, "Quit Without Saving"));
+    assert!(!quit_answer(&mut app, "Cancel"));
+    assert_eq!((app.confirm.clone(), app.may_close), (None, false));
+    for i in [1, 2] {
+        assert_eq!(app.with_bench(i, |a| a.marks_unsaved()), Some(true));
+    }
+    // The tab last shown is shown too when Watches is over it (Walter 297),
+    // and asked about again, answered before or not (Vernon 418).
+    for last in ["Cancel", "Quit Without Saving"] {
+        app.watches_view.view = View::Watches;
+        app.show_bench(2);
+        assert!(!closes(&mut app));
+        assert_eq!((app.shown_at, app.watches_view.view), (2, View::Bench));
+        assert!(!quit_answer(&mut app, "Quit Without Saving"), "asks again");
+        let quits = quit_answer(&mut app, last);
+        assert_eq!(quits, last != "Cancel", "asks again");
+    }
+}
+
+/// #4091: a position painted on a take not on show is asked about at Quit.
+#[test]
+fn quit_asks_about_a_position_painted_on_another_tab() {
+    let mut app = two();
+    app.open_take_tab(a_take("quit-paint", "Painted"));
+    read_whole(&mut app);
+    app.bench.take.brush = Some(Position::CrownLeft);
+    app.paint_position(6.0, 12.0);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 1);
+}
+
+/// A take whose read failed, opened in another tab since, is that tab's: a
+/// beat rate set in the first reads it in no second one (#4152), nor do
+/// positions another copy of the app saved (Felix 88 on #4159).
+#[test]
+fn a_take_not_read_is_left_to_the_tab_that_has_it_since() {
+    let mut app = two();
+    let take = a_take("since", "Since");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.take_tab_settled();
+    app.change_bph(Some(21_600));
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    app.change_bph(Some(28_800));
+    assert!(app.bench.recording.batch.is_none(), "not read here");
+    assert_eq!(app.take_on_show(), None);
+    assert_eq!(app.bench_at(2).take_on_show(), Some(take.clone()));
+    let file = take.join(MANIFEST);
+    let turned = std::fs::read_to_string(&file).unwrap().replace("DU", "DD");
+    std::fs::write(&file, turned).unwrap();
+    app.show_marks_saved_elsewhere();
+    assert!(app.bench.recording.batch.is_none(), "not read here");
+    app.with_bench(2, |app| {
+        app.show_marks_saved_elsewhere();
+        assert!(app.bench.recording.batch.is_some(), "read where it shows");
+    });
 }

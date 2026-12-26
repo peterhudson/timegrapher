@@ -1,7 +1,5 @@
 # 23. Takes and Sound Files
 
-![A take's menu in the Watches view, marks 1 to 5](images/take-menu.png)
-
 **What it covers:** what a take is on disk, how it is kept as it is
 heard, how to open a recording made elsewhere, and how to keep a long
 take's readings without its sound.
@@ -51,35 +49,22 @@ shows **Unsaved Take Found…**:
 
 For a take that was saving itself, all but its last few seconds are
 already in the take, so the message offers **Open Take** and **Delete
-Copy…** instead.
+Copy…** instead. If the take couldn't be written for a while, as on a
+full drive, the message says how much sound it lacks, and offers the copy
+with the buttons above. Nothing adds that sound to the take, so keep the
+copy.
 
 With more than one, as after a crash with several stations listening,
 the status bar gives their number, and each answer, **Later** included,
 goes on to the next. The message says which station recorded it, and
 **Open** and **Open Take** open it on that station's tab.
 
-## The Take's Menu
-
-In the Watches view, right-click a take or press **…** over the table.
-
-| Mark | Item | What it does | Why you'd use it |
-| --- | --- | --- | --- |
-| 1 | **Open** | Opens the take on the Bench, analysed whole. Greyed out while a take runs on the Bench. | To look back through it. |
-| 2 | **Show in File Manager** | Its folder, in the computer's own file manager (Finder on a Mac, Explorer on Windows). | To copy, back up or send it. |
-| 3 | **Keep Analysis Only…** | Deletes the take's sound and keeps its readings (below). | A long take whose sound fills the disk. |
-| 4 | **Move To** | Moves it to the watch picked, or back to **Unsorted Takes**. From Unsorted Takes it reads **File Under a Watch**. | A take made under the wrong watch, or before the watch was added. |
-| 5 | **Delete…** | Deletes it, after asking, with its size. It can't be undone. | |
-
-A take moved or filed takes the new watch's name, and the calibre, lift
-angle and beat rate it sets, and is read again with them. A take kept as
-its analysis alone keeps what it was measured with.
-
 ## Keeping the Analysis Only
 
 A long take's sound is large: 0.35 GB an hour at 48 kHz, 16-bit, before
 it is kept as FLAC. Two ways keep the readings without it:
 
-- **Keep Analysis Only…**, in a take's menu, reads the take once more,
+- **Keep Analysis Only…**, in a take's menu ([chapter 22](22-watches-view.md#a-takes-menu)), reads the take once more,
   writes its analysis beside it, checks it reads back, and only then
   deletes the sound, keeping every other file in the take. It asks
   first, giving the take's size and its sound's. It is greyed out for a
@@ -148,7 +133,7 @@ renamed. A recording added as a take has its one position in its name
 | --- | --- |
 | `audio-001.flac`, … | The sound as captured: mono, 16-bit, in files of at most an hour. The hour being recorded is a WAV, kept as FLAC once it closes, checked sample for sample. |
 | `clock.csv` | The computer's time against the sound card's samples, every 10 s, for the true clock (M3). |
-| `session.json` | The watch, position, lift angle, beat rate, input, start and end, position changes, and any break, such as the computer sleeping. |
+| `session.json` | The watch the take was begun on, position, lift angle, beat rate, input, start and end, position changes, and any break, such as the computer sleeping. |
 | `session.toml` | What `timegrapher session` reads: the watch, calibre, lift angle, beat rate, and each stretch in one position with its start and end. |
 | `poise-test.json` | Only after a Dynamic Poise Test: marks the take as one, so the Watches list names the test. |
 | `positions-test.json` | Only after a Positions Test: its results, for the test 24 hours later, or, for that test, its results with the full-wind ones it was set against (chapter 20). |

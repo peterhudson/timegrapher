@@ -1,6 +1,6 @@
 # 17. STFT Map (Short-Time Fourier Transform)
 
-![STFT Map of the rate's beat timing on the dB scale, over the first 12 hours of a run-down, marks 1 to 8](images/steady-stft.png)
+![STFT Map of the rate's beat timing on the dB scale, over the first 12 hours of a run-down, marks 1 to 9](images/steady-stft.png)
 
 **What it shows:** the size of each period's swing at each time of the
 take. Up the side is the period, on a log scale, the longest at the top;
@@ -27,11 +27,7 @@ chapter 8, with **dB Scale** on.
 | 1 | **Rate**, **Amplitude**, **Beat Error** | Joined into one control: the map shows one series at a time, Rate first. The Wavelet Map shares the choice. | The map needs the pane's room. Switching between the two maps keeps the same series. |
 | 2 | **dB Scale** | Colours the sizes in decibels below the brightest, over the map's own range of up to 300 to 1, so the key reads from 0 dB down to about −50 dB at most. The key's title then ends "(dB)", and its top end gives the size 0 dB stands for. This map only. | A weak line beside a strong one still shows. |
 | 3 | **Wheel Periods** | Marks the calibre's wheels' periods across the map. On at first; this pane only. | To match a line to a wheel. |
-
-**Mesh**, beside Wheel Periods (not yet in the picture), marks each
-pinion's mesh where the calibre's tooth and leaf counts give it, as a
-faint dashed line across the map, named in the lane beside it, one word
-to a line: **Fourth Pinion Mesh**. On at first; this pane only. Chapter 11 explains the mesh lines.
+| 4 | **Mesh** | Marks each pinion's mesh, where the calibre's tooth and leaf counts give it, as a faint dashed line. On at first; this pane only. | To match a line to a mesh ([chapter 11](11-periods.md)). |
 
 **Export…** and **Info** are as in every Steadiness view (chapter 9).
 
@@ -39,11 +35,11 @@ to a line: **Fourth Pinion Mesh**. On at first; this pane only. Chapter 11 expla
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 4 | A line across | A swing at one period that holds through the take. Here the escape wheel's 5 s, in every window. |
-| 5 | A bright patch | A swing that comes and goes. Here at periods of about 3 to 7 minutes: the beat timing wandering slowly, more in some hours than others. |
-| 6 | The key | What the colour measures and its unit: **Timing Swing (ms)** for the rate's map, **Amplitude Swing (°)**, **Beat Error Swing (ms)**. From 0 up to the size 99.5% of the cells read stay under, which the brightest colour shares with every size above it. With **dB Scale** on, as here, "Timing Swing (dB)", from −50 dB to 0 dB, and the size 0 dB stands for: "0 dB, 2.8 ms and above". |
-| 7 | A wheel's name | Short names in a lane right of the map, level with their lines: **4th Wheel**, **Esc Wheel**. |
-| 8 | The pointer on a wheel's line | The wheel's full name and period: "Escape Wheel: 5 s". On a cell, the pointer gives the cell's size with its unit, its period and its time: "Timing Swing 0.003 ms · period 4 s · at 20:00". |
+| 5 | A line across | A swing at one period that holds through the take. Here the escape wheel's 5 s, in every window. |
+| 6 | A bright patch | A swing that comes and goes. Here at periods of about 3 to 7 minutes: the beat timing wandering slowly, more in some hours than others. |
+| 7 | The key | What the colour measures and its unit: **Timing Swing (ms)** for the rate's map, **Amplitude Swing (°)**, **Beat Error Swing (ms)**. From 0 up to the size 99.5% of the cells read stay under, which the brightest colour shares with every size above it. With **dB Scale** on, as here, "Timing Swing (dB)", from −50 dB to 0 dB, and the size 0 dB stands for: "0 dB, 2.9 ms and above". |
+| 8 | A wheel's name | The wheels and meshes are named in a lane right of the map, level with their lines: **Fourth Wheel**, **Fourth Pinion Mesh**. In a short pane some are left out, the meshes first; point at a line for its name. |
+| 9 | The pointer on a wheel's line | The wheel's full name and period: "Escape Wheel: 5 s". On a cell, the pointer gives the cell's size with its unit, its period and its time: "Timing Swing 0.003 ms · period 4 s · at 20:00". |
 
 **An empty area** is not read. Each column is one 20-minute window,
 drawn 5 minutes wide at its middle; a window with any reading missing is
@@ -58,7 +54,7 @@ times bigger, and takes every bright colour. The dB scale gives each
 size its own step, so the small, steady line shows beside the large,
 restless top of the map. A fainter band near 20 s also runs right
 across. Periods (chapter 11) scores the 5 s line tallest over the take
-as a whole, though too small a share to name; the map adds that it held
+as a whole; the map adds that it held
 hour after hour, rather than coming from one stretch of the take.
 
 **The rate's map is of the beat timing,** in ms, not of the rate in s/d:

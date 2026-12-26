@@ -18,59 +18,73 @@ fn two_lines() -> String {
     "unix_s,frames\n1790000000.0,0\n1790000001.0,48000\n".to_string()
 }
 
-/// A take Stopped within a second or two has two clock lines, too few to
-/// fit: it reads on the card's clock, as one with no log, and opens with
-/// no fault. Over a longer take, two lines are a fault.
+/// One line, as a take has that is Stopped after its first block of sound
+/// (#3958).
+fn one_line() -> String {
+    "unix_s,frames\n1790000000.0,4800\n".to_string()
+}
+
+/// A take Stopped within a second or two has one or two clock lines, too
+/// few to fit: it reads on the card's clock, as one with no log, and opens
+/// with no fault. Over a longer take, they are a fault.
 #[test]
 fn a_take_too_short_for_its_clock_log_reads_on_the_card_clock() {
-    let two = two_lines();
-    let pairs = clock::parse_log(&two, 48_000, 2).unwrap();
-    assert!(matches!(
-        ClockFit::for_rates(&pairs),
-        Err(ClockError::TooFewPoints(2))
-    ));
-    for usb in [None, Some(12.0)] {
-        for short in [0.3, 1.0, CLOCK_EARLY_S] {
-            let fit = clock(Some(&two), 48_000, 2, usb, None, short);
-            assert!(fit.unwrap().is_none(), "{usb:?} at {short} s");
+    for (lines, has, log) in [
+        (1, "1 usable entry", one_line()),
+        (2, "2 usable entries", two_lines()),
+    ] {
+        let pairs = clock::parse_log(&log, 48_000, 2).unwrap();
+        assert!(matches!(
+            ClockFit::for_rates(&pairs),
+            Err(ClockError::TooFewPoints(n)) if n == lines
+        ));
+        for usb in [None, Some(12.0)] {
+            for short in [0.3, 1.0, CLOCK_EARLY_S] {
+                let fit = clock(Some(&log), 48_000, 2, usb, None, short);
+                assert!(
+                    fit.unwrap().is_none(),
+                    "{lines} lines, {usb:?} at {short} s"
+                );
+            }
+            let long = clock(Some(&log), 48_000, 2, usb, None, CLOCK_EARLY_S + 0.5);
+            assert_eq!(
+                long.unwrap_err(),
+                format!("clock log has {has}; need 3"),
+                "{usb:?}"
+            );
         }
-        let long = clock(Some(&two), 48_000, 2, usb, None, CLOCK_EARLY_S + 0.5);
-        assert_eq!(
-            long.unwrap_err(),
-            "clock log has 2 usable entries; need 3",
-            "{usb:?}"
-        );
+        let read = read_clock(
+            (Some(&log), Some(Path::new("/somewhere/clock.csv"))),
+            (48_000, 2),
+            1.0,
+            || Ok(None),
+            || Ok(None),
+        )
+        .unwrap();
+        assert!(read.fit.is_none() && read.from.is_none() && read.source.is_none());
     }
-    let read = read_clock(
-        (Some(&two), Some(Path::new("/somewhere/clock.csv"))),
-        (48_000, 2),
-        1.0,
-        || Ok(None),
-        || Ok(None),
-    )
-    .unwrap();
-    assert!(read.fit.is_none() && read.from.is_none() && read.source.is_none());
 }
 
 /// Such a take from an input with a known correction reads on that, as one
 /// with no log does, and its source names no log (#3623).
 #[test]
 fn a_take_too_short_for_its_clock_log_takes_a_known_correction() {
-    let two = two_lines();
-    let read = read_clock(
-        (Some(&two), Some(Path::new("take/clock.csv"))),
-        (48_000, 2),
-        1.0,
-        || Ok(None),
-        || Ok(Some((-20.0, "stored".into()))),
-    )
-    .unwrap();
-    assert!(read.fit.unwrap().corrects());
-    assert_eq!(read.from, Some(ClockFrom::Correction));
-    assert_eq!(read.ppm, Some(-20.0));
-    assert_eq!(read.source.as_deref(), Some("stored"));
-    let fit = clock(Some(&two), 48_000, 2, None, Some(-20.0), 1.0).unwrap();
-    assert_eq!(fit.unwrap().ppm, -20.0);
+    for log in [one_line(), two_lines()] {
+        let read = read_clock(
+            (Some(&log), Some(Path::new("take/clock.csv"))),
+            (48_000, 2),
+            1.0,
+            || Ok(None),
+            || Ok(Some((-20.0, "stored".into()))),
+        )
+        .unwrap();
+        assert!(read.fit.unwrap().corrects());
+        assert_eq!(read.from, Some(ClockFrom::Correction));
+        assert_eq!(read.ppm, Some(-20.0));
+        assert_eq!(read.source.as_deref(), Some("stored"));
+        let fit = clock(Some(&log), 48_000, 2, None, Some(-20.0), 1.0).unwrap();
+        assert_eq!(fit.unwrap().ppm, -20.0);
+    }
 }
 
 /// Whether a known correction is wanted is judged once the take's own
@@ -138,8 +152,10 @@ fn an_opened_take_judges_its_clock_log_after_its_listed_breaks() {
     assert_eq!(fit.ppm, -20.0);
     assert_eq!(fit.withheld.unwrap().reason, "unsure");
 
-    // A step of 0.2 s there: unsure as one line, sure once it is cut.
-    let stepped = lines(&|i| if i < 10 { 0.0 } else { 0.2 });
+    // A step of 0.2 s with 3 lines after it, too few to show it: unsure as
+    // one line, sure once it is cut.
+    let short_break = r#"{"audio_s": 165.0, "gap_s": 0.0}"#;
+    let stepped = lines(&|i| if i < 17 { 0.0 } else { 0.2 });
     assert!(!corrects(&stepped));
     let whole = open(&stepped, "");
     assert_eq!(whole.clock_from, Some(ClockFrom::LogRatedByCorrection));

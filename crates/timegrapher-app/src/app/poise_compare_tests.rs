@@ -785,3 +785,99 @@ fn a_plans_dynamic_poise_takes_no_wind_from_its_pane() {
     let st = &b.app.bench.test.poise_compare;
     assert!(st.let_down && st.picked.is_some(), "the pane's own stay");
 }
+
+/// A mask saved in the take compared with, once it is read or while it is,
+/// and another lift on show, are in the next comparison (#4028, #2915).
+#[test]
+fn a_take_compared_with_is_read_again_once_changed() {
+    let stops = &guided::Kind::Poise.order()[..3];
+    let (mut app, base) = crate::app::poise_tests::saved_and_opened("read-again", stops);
+    let take = app.take_on_show().expect("opened");
+    crate::app::poise_tests::keep_watch_and_lift(&take, "W", 49.0);
+    app.bench.take.watch = "W".into();
+    let ctx = egui::Context::default();
+    let land = |app: &mut TimegrapherApp| {
+        app.poise_read(&ctx, take.clone());
+        let began = std::time::Instant::now();
+        while !app.bench.test.poise_compare.read.contains_key(&take) {
+            assert!(began.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poise_poll();
+        }
+        let read = &app.bench.test.poise_compare.read[&take];
+        let m = &read.as_ref().unwrap().readings[0].measurement;
+        (m.masked_s, m.amplitude_deg.unwrap())
+    };
+    let (masked, amplitude) = land(&mut app);
+    assert_eq!(masked, 0.0);
+    let text = std::fs::read_to_string(take.join(timegrapher_core::take::MANIFEST)).unwrap();
+    let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+    let at = m.recordings[0].start_s.unwrap_or(0.0);
+    app.mask(at + 2.0, at + 7.0);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let near = |masked: f64, want: f64| assert!((masked - want).abs() < 0.1, "{masked}");
+    near(land(&mut app).0, 5.0);
+    // While it is read.
+    app.bench.test.poise_compare.read.clear();
+    app.poise_read(&ctx, take.clone());
+    app.mask(at + 7.0, at + 9.0);
+    app.save_marks();
+    land(&mut app);
+    near(land(&mut app).0, 7.0);
+    app.set_lift(app.bench.take.lift_deg - 7.0);
+    let now = land(&mut app).1;
+    assert!(now < amplitude - 10.0, "{now} from {amplitude}");
+    // Another watch on the Bench, the lift the same: at the take's own.
+    app.bench.take.watch = "Another".into();
+    let own = land(&mut app).1;
+    assert!(own > now + 10.0, "{own} from {now}");
+    // Damaged, then damaged again: each is said.
+    app.bench.test.guided = None;
+    app.bench.recording.live = None;
+    app.bench.test.test_ready = Some(NewTake::Poise);
+    app.bench.test.poise_compare.picked = Some(take.clone());
+    for bad in ["not a session file", "nor is this, longer"] {
+        std::fs::write(take.join(timegrapher_core::take::MANIFEST), bad).unwrap();
+        app.message = None;
+        for _ in 0..2 {
+            assert!(app.poise_other(&ctx).is_none());
+        }
+        assert!(app.message.is_some(), "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test compared with, an hour's file gone from its middle: its positions
+/// up to there are read, none after it on another's sound (#4254).
+#[test]
+fn a_test_compared_with_shows_no_position_after_an_hour_gone() {
+    let base = std::env::temp_dir().join(format!("tg-app-hour-compared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, mut m, _) = crate::app::positions_tests::four_hours(&base);
+    for (e, code) in m.recordings.iter_mut().zip(["CU", "CD", "CL", "CR"]) {
+        e.position = Some(code.into());
+    }
+    let file = dir.join(timegrapher_core::take::MANIFEST);
+    std::fs::write(file, toml::to_string(&m).unwrap()).unwrap();
+    std::fs::remove_file(dir.join("audio-002.flac")).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.poise_read(&egui::Context::default(), dir.clone());
+    let t0 = std::time::Instant::now();
+    while !app.bench.test.poise_compare.read.contains_key(&dir) {
+        assert!(t0.elapsed().as_secs() < 300, "read in time");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.poise_poll();
+    }
+    let read = app.bench.test.poise_compare.read.remove(&dir).unwrap();
+    let rates: Vec<_> = (read.expect("the take reads").readings.iter())
+        .filter_map(|r| Some((r.position.common(), r.measurement.rate_s_per_day?.round())))
+        .collect();
+    assert_eq!(rates, [("CU", 5.0)]);
+    // Its results read again, as a moved test's row in Watches is: why not.
+    let m = library::manifest_of(&dir).unwrap();
+    let settings = library::own_settings(&m).unwrap();
+    let why = crate::app::test_read::read_saved(&dir, &m, &settings).err();
+    assert!(why.is_some_and(|w| w.contains("sound is gone before this position's end")));
+    let _ = std::fs::remove_dir_all(&base);
+}

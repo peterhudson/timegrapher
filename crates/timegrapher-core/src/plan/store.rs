@@ -247,7 +247,7 @@ pub fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
     run.check()?;
     let p = run_path(watch_dir, &run.id)?;
     let failed = |e: std::io::Error| format!("{}: {e}", p.display());
-    fs::create_dir_all(watch_dir.join(RUNS)).map_err(failed)?;
+    crate::library::make_dir_in_place(&watch_dir.join(RUNS)).map_err(failed)?;
     let part = watch_dir.join(RUNS).join(format!(".{}.json.part", run.id));
     let bytes = json_bytes(run)?;
     let written = fs::OpenOptions::new()
@@ -260,7 +260,7 @@ pub fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
         if fs::symlink_metadata(&p).is_ok() {
             return Err(format!("{}: a run of this id is kept already", p.display()));
         }
-        fs::rename(&part, &p).map_err(failed)
+        crate::recorder::rename_settled(&part, &p).map_err(failed)
     });
     // The part file goes whichever way it went.
     let _ = fs::remove_file(&part);
@@ -305,6 +305,8 @@ pub fn update_run(
     p: &Path,
     change: impl FnOnce(&mut Run) -> Result<(), String>,
 ) -> Result<Run, String> {
+    // Its lock would make its folder again, gone with its watch (#3989).
+    load_run(p)?;
     let _lock = crate::temp_lock::file("plan-run", p)?;
     let mut run = load_run(p)?;
     let id = run.id.clone();

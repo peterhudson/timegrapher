@@ -7,8 +7,10 @@
 //! ([`library::reading`]).
 
 use crate::output;
+use crate::record_cmd::calibres_for;
 use serde_json::{json, Value};
 use std::path::Path;
+use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{self, Library, Reading, Take, WatchEntry, UNSORTED};
 
 /// The library's folder: `library`, or `~/Timegrapher Data`, absolute so
@@ -40,9 +42,14 @@ fn read(root: &Path) -> Result<Library, String> {
 }
 
 fn warn_unreadable(lib: &Library) {
-    for why in &lib.unreadable {
+    for why in unreadable(lib) {
         eprintln!("couldn't read: {why}");
     }
+}
+
+/// What is wrong with each folder that couldn't be read.
+fn unreadable(lib: &Library) -> Vec<&str> {
+    lib.unreadable.iter().map(|u| u.why.as_str()).collect()
 }
 
 /// `watches list`: one line or entry per watch, and how many takes wait in
@@ -61,6 +68,7 @@ pub fn list(library: Option<&Path>, all: bool, json: bool) -> Result<(), String>
     let lib = read(&root)?;
     let watches: Vec<&WatchEntry> = lib.watches.iter().collect();
     if json {
+        let user = calibres_for(watches.iter().find_map(|e| e.watch.calibre.as_deref()))?;
         let input = json!({ "library": lib.root.display().to_string(), "all": all });
         let body = json!({
             "library": lib.root.display().to_string(),
@@ -71,16 +79,16 @@ pub fn list(library: Option<&Path>, all: bool, json: bool) -> Result<(), String>
                     "id": w.id,
                     "name": w.name,
                     "calibre": w.calibre,
-                    "bph": w.bph,
-                    "lift_deg": w.lift,
+                    "bph": w.take_bph(&user),
+                    "lift_deg": w.take_lift(&user),
                     "archived": w.archived,
                     "takes": e.takes.len(),
                     "bytes": e.bytes(),
-                    "newest_started_utc": last_take(e),
+                    "newest_started_utc": last_start(e),
                 })
             }).collect::<Vec<_>>(),
             "unsorted": lib.unsorted.takes.len(),
-            "unreadable": lib.unreadable,
+            "unreadable": unreadable(&lib),
             "caveats": [],
         });
         return output::print("watches", input, &body);
@@ -104,7 +112,7 @@ pub fn list(library: Option<&Path>, all: bool, json: bool) -> Result<(), String>
             parts.push(c.to_string());
         }
         parts.push(count(e.takes.len(), "take", "takes"));
-        if let Some(t) = last_take(e) {
+        if let Some(t) = last_start(e) {
             parts.push(format!("newest started {t}"));
         }
         parts.push(library::size_text(e.bytes()));
@@ -144,13 +152,9 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
     let e = if name.trim().eq_ignore_ascii_case(UNSORTED) {
         &lib.unsorted
     } else {
-        lib.find(name).ok_or_else(|| {
-            format!(
-                "there is no watch called \"{}\" in the library",
-                name.trim()
-            )
-        })?
+        lib.named(name)?
     };
+    let user = calibres_for(e.watch.calibre.as_deref())?;
     let readings = readings(e);
     if json {
         let w = &e.watch;
@@ -162,8 +166,8 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
             "unsorted": w.id.is_empty(),
             "folder": e.dir.display().to_string(),
             "calibre": w.calibre,
-            "bph": w.bph,
-            "lift_deg": w.lift,
+            "bph": w.take_bph(&user),
+            "lift_deg": w.take_lift(&user),
             "notes": w.notes,
             "archived": w.archived,
             "fields": w.fields,
@@ -173,12 +177,12 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
             "photos": e.photos.len(),
             "bytes": e.bytes(),
             "takes": takes_json(e, &readings),
-            "unreadable": lib.unreadable,
+            "unreadable": unreadable(&lib),
             "caveats": [],
         });
         return output::print("watch", input, &body);
     }
-    print_watch(e, &readings);
+    print_watch(e, &readings, &user);
     warn_unreadable(&lib);
     Ok(())
 }
@@ -187,12 +191,11 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// When the watch's newest take started, UTC.
-fn last_take(e: &WatchEntry) -> Option<&str> {
-    e.takes
-        .iter()
-        .filter_map(|t| t.started_utc.as_deref())
-        .max()
+/// When the watch's newest take started, UTC, written as `session.json`
+/// has it.
+fn last_start(e: &WatchEntry) -> Option<String> {
+    let start = e.last_start()?;
+    Some(start.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 /// Whether the take in `dir` is of a test stopped before any position was
@@ -208,13 +211,14 @@ fn none_measured(dir: &Path) -> bool {
 /// takes: none for an incomplete take, a test's that measured nothing
 /// ([`none_measured`]), one a stand turned through
 /// positions, which has a reading for each ([`Take::by_position`], #3593),
+/// a Complication Test's, off and on (#3652),
 /// or one that can't be read, which is said on stderr. A take not read before is read now, which takes about a
 /// minute for a 9 h take, and said first.
 fn readings(e: &WatchEntry) -> Vec<Option<Reading>> {
     e.takes
         .iter()
         .map(|t| {
-            if t.incomplete || t.by_position {
+            if t.incomplete || t.by_position || t.complication_test.is_some() {
                 return None;
             }
             let dir = e.take_dir(t);
@@ -259,17 +263,19 @@ fn takes_json(e: &WatchEntry, readings: &[Option<Reading>]) -> Vec<Value> {
         .collect()
 }
 
-fn print_watch(e: &WatchEntry, readings: &[Option<Reading>]) {
+/// The lift angle and beat rate are those a take of it would start with:
+/// its calibre's as it is now, not the watch's copy of it (#4214).
+fn print_watch(e: &WatchEntry, readings: &[Option<Reading>], user: &UserCalibres) {
     let w = &e.watch;
     println!("{}", w.name);
     println!("  Folder: {}", e.dir.display());
     if let Some(c) = &w.calibre {
         println!("  Calibre: {c}");
     }
-    if let Some(l) = w.lift {
+    if let Some(l) = w.take_lift(user) {
         println!("  Lift Angle: {l}°");
     }
-    if let Some(b) = w.bph {
+    if let Some(b) = w.take_bph(user) {
         println!("  Beat Rate: {b} bph");
     }
     for f in &w.fields {
@@ -293,7 +299,7 @@ fn print_takes(e: &WatchEntry, readings: &[Option<Reading>]) {
         library::size_text(e.bytes())
     );
     for (t, reading) in e.takes.iter().zip(readings) {
-        let test = library::take_test(&e.take_dir(t));
+        let test = t.test(&e.take_dir(t));
         println!("    {}: {}", t.name, take_line(t, test, reading.as_ref()));
         if let Some(n) = &t.notes {
             println!("{}", note_lines(n));
@@ -338,6 +344,7 @@ mod tests {
             duration_s: Some(5400.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 5400.0,

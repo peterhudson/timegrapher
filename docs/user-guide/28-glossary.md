@@ -36,7 +36,7 @@ The words this guide uses, each with where to read more.
 | **Ie, Im** | The change in mean rate, and the largest change in one position (crown right left out), from full wind to 24 hours after. | Chapter 20, M8 |
 | **Impulse** | The second sound of a beat: the escape wheel pushing the pallet stone. Usually the quietest. | Chapter 1 |
 | **Isochronism** | Whether the rate stays the same as the amplitude falls. | Chapter 19, M12 |
-| **Jitter** | How far single beats land from the steady line the rate gives. | Chapter 5 |
+| **Jitter** | How far single beats land from a steady line within 10 s windows. | Chapter 5 |
 | **JSON** (JavaScript Object Notation) | A text format programs read; the command line prints it with `--json`. | Chapter 25 |
 | **Lift angle** | The small arc the balance passes through from unlock to drop, set by the movement's design. Every amplitude is in proportion to it. | Chapter 1, M4 |
 | **Limits** | The farthest each servo of a motorised stand may turn each way from 6 Down, kept by Set Up. Inside the stand's reach. | Chapter 3c |
@@ -48,7 +48,7 @@ The words this guide uses, each with where to read more.
 | **Paper Strip** | The beats drawn as dots, as a paper timegrapher draws them: a slope is the rate, the gap between the two lines the beat error. | Chapter 6 |
 | **Period** | The time a cycle takes to repeat. Steadiness names one after the wheel that turns once in it. | Chapter 11 |
 | **Position Brush** | Marks a stretch of a take as one position, after the fact. | Chapter 6 |
-| **Positions Test** | The rate, amplitude and beat error in each of six positions, guided or marked. | Chapter 20 |
+| **Positions Test** | The rate, amplitude and beat error in each position picked, guided or marked. | Chapter 20 |
 | **Poise, heavy spot** | A balance out of poise is heavier on one side, its heavy spot. Upright, it moves the rate by the hour at the top: least at 219.5° amplitude, and the other way above it. | Chapter 20b, M13 |
 | **Power Reserve Test** | How long a full wind lasts, recorded until the watch stops. | Chapter 21 |
 | **ppm** (parts per million) | A clock's error as a fraction: 1 ppm is about 0.086 s a day. | Chapter 3, M3 |

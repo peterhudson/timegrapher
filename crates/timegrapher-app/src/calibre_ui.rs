@@ -34,6 +34,9 @@ pub const RECENT: usize = 6;
 /// The user's calibres and the menu's own state.
 pub struct Calibres {
     pub user: UserCalibres,
+    /// The file as last read or saved here: a save writes only what has
+    /// changed since (#4027).
+    kept: UserCalibres,
     /// Where the user's additions are kept; `None` keeps them in memory
     /// (tests, or no settings folder).
     path: Option<PathBuf>,
@@ -351,6 +354,10 @@ pub struct Change {
     pub was: Option<CustomCalibre>,
     /// A custom calibre's lift angle, typed in its panel.
     pub lift: Option<f64>,
+    /// A custom calibre's beat rate, typed in its panel.
+    pub bph: Option<u32>,
+    /// A custom calibre's escapement, picked in its panel.
+    pub escapement: bool,
 }
 
 impl Calibres {
@@ -361,7 +368,7 @@ impl Calibres {
         let mut c = Calibres::in_memory();
         if let Some(p) = &path {
             match UserCalibres::load(p) {
-                Ok(u) => c.user = u,
+                Ok(u) => (c.kept, c.user) = (u.clone(), u),
                 Err(e) => {
                     let problem = format!(
                         "Your calibres couldn't be read: {e}. Catalogue edits are only in memory; \
@@ -381,6 +388,7 @@ impl Calibres {
     pub fn in_memory() -> Self {
         Calibres {
             user: UserCalibres::default(),
+            kept: UserCalibres::default(),
             path: None,
             blocked_load: None,
             pending_legacy: Vec::new(),
@@ -408,6 +416,22 @@ impl Calibres {
         }
     }
 
+    /// Take in what another copy of the app has saved since, before a name
+    /// is looked for: it may have taken it (#4027). Only this copy's own
+    /// changes then differ from `kept`. A file that can't be read is said by
+    /// the save that follows; one that couldn't be as the app opened is left
+    /// alone until it starts again, even repaired.
+    fn take_in_other_copies(&mut self) {
+        if self.blocked_load.is_some() {
+            return;
+        }
+        let path = self.path.as_deref().filter(|p| p.exists());
+        if let Some(Ok(now)) = path.map(UserCalibres::load) {
+            self.user = self.user.over(&self.kept, now.clone());
+            self.kept = now;
+        }
+    }
+
     /// True only after a disk save. A failed load is not retried implicitly:
     /// this instance never observed the existing catalogue it would replace.
     fn save(&mut self) -> bool {
@@ -416,8 +440,9 @@ impl Calibres {
             return false;
         }
         let Some(p) = &self.path else { return false };
-        match self.user.save(p) {
-            Ok(()) => {
+        match self.user.save_over(&self.kept, p) {
+            Ok(all) => {
+                (self.kept, self.user) = (all.clone(), all);
                 self.pending_legacy.clear();
                 self.problem = None;
                 true
@@ -545,14 +570,29 @@ impl Calibres {
     }
 
     /// Add a calibre a take's session file names with its wheels, when
-    /// neither the table nor the user has one by that name.
-    pub fn adopt(&mut self, name: &str, wheels: &[(String, f64)]) {
+    /// neither the table nor the user has one by that name. Whether it was.
+    pub fn adopt(&mut self, name: &str, wheels: &[(String, f64)]) -> bool {
         if self.find(name).is_some() || wheels.is_empty() {
-            return;
+            return false;
         }
         self.user
             .put_custom(custom(name, wheels.iter().map(|(n, p)| (n.as_str(), *p))));
         self.save();
+        true
+    }
+
+    /// Give a calibre just added ([`Self::adopt`]) the escapement `x` its
+    /// take was saved with, so its card names what the take is read for.
+    pub fn adopt_escapement(
+        &mut self,
+        name: &str,
+        x: Option<timegrapher_core::escapement::Escapement>,
+    ) {
+        let added = self.user.custom.iter_mut().find(|c| c.name == name);
+        if let (Some(c), Some(x)) = (added, x.filter(|x| x.is_co_axial())) {
+            c.escapement = calibres::Escapement::added_by_you(x.key());
+            self.save();
+        }
     }
 
     /// Whether `c` is on the short list: the list's common and modern
@@ -620,6 +660,7 @@ impl Calibres {
     /// A new custom calibre, named `typed` when that is free, else "My
     /// Calibre N", with nothing else known: its name.
     fn new_custom(&mut self, typed: &str) -> String {
+        self.take_in_other_copies();
         let typed = typed.trim();
         let name = if !typed.is_empty() && self.find(typed).is_none() {
             typed.to_string()
@@ -2061,7 +2102,7 @@ impl Calibres {
     /// A custom calibre's name, maker, beat rate and lift angle.
     fn custom_editor(&mut self, ui: &mut egui::Ui, name: &str, place: &str) -> Change {
         let mut change = Change::default();
-        let Some(i) = self.user.custom.iter().position(|c| c.name == name) else {
+        let Some(mut i) = self.user.custom.iter().position(|c| c.name == name) else {
             return change;
         };
         let before = self.user.custom[i].clone();
@@ -2085,6 +2126,7 @@ impl Calibres {
                     // 0 or an emptied box clears it (#2516); the balance
                     // follows it unless typed (core).
                     c.set_bph((b > 0.0).then_some(b.round() as u32));
+                    change.bph = c.bph;
                 }
                 ui.label("bph");
             },
@@ -2113,24 +2155,29 @@ impl Calibres {
             },
         );
         escapement_row(ui, c, place);
+        change.escapement = c.escapement != before.escapement;
         let renamed = typed_name.map_or_else(|| before.name.clone(), |t| t.trim().to_string());
         if renamed != before.name {
+            self.user.custom[i].name = before.name.clone();
+            self.take_in_other_copies();
             // A name another calibre has, or none, isn't taken.
             let free = !renamed.is_empty()
                 && Catalog::new(&self.user)
                     .find(&renamed)
-                    .is_none_or(|e| e.is_custom() && e.name() == self.user.custom[i].name);
+                    .is_none_or(|e| e.is_custom() && e.name() == before.name);
+            // Its place, which may have moved: none where another copy
+            // deleted it.
+            match (self.user.custom.iter()).position(|c| c.name == before.name) {
+                Some(now) => i = now,
+                None => return change,
+            }
             if free {
-                self.user.custom[i].name = before.name.clone();
                 self.user.rename_custom(&before.name, &renamed);
                 ui.data_mut(|d| d.remove::<String>(taken_id));
                 change.renamed = Some(renamed);
-            } else {
-                self.user.custom[i].name = before.name.clone();
-                if !renamed.is_empty() {
-                    ui.data_mut(|d| d.insert_temp(taken_id, renamed));
-                    ui.ctx().request_repaint();
-                }
+            } else if !renamed.is_empty() {
+                ui.data_mut(|d| d.insert_temp(taken_id, renamed));
+                ui.ctx().request_repaint();
             }
         }
         if self.user.custom.get(i) != Some(&before) {
@@ -2368,7 +2415,6 @@ fn slot_shown(
         Entry::Custom(c) if s.name == "balance" => Some(c),
         _ => None,
     };
-    let rate = balance.and_then(|c| c.balance_from_rate().zip(c.bph));
     let clear = if balance.is_some_and(|c| c.rate_balance_s().is_some()) {
         "Go back to the beat rate's period"
     } else if s.shipped_period_s.is_some() {
@@ -2376,16 +2422,9 @@ fn slot_shown(
     } else {
         "Forget the period typed in"
     };
-    match rate {
-        Some((p, bph)) => (
-            Slot {
-                period_s: Some(p),
-                ..s.clone()
-            },
-            format!("From the beat rate, {bph} bph"),
-            None,
-        ),
-        None => (s.clone(), slot_tip(s, worked), Some(clear)),
+    match s.origin {
+        Origin::BeatRate => (s.clone(), slot_tip(s, None), None),
+        _ => (s.clone(), slot_tip(s, worked), Some(clear)),
     }
 }
 
@@ -2402,7 +2441,7 @@ fn slot_tip(s: &Slot, worked: Option<&train::Worked>) -> String {
     // Read here, its papers are named, not pointed to (#3505).
     let basis = s.basis.as_deref().map(without_pointers);
     match s.origin {
-        Origin::Counts => basis.unwrap_or_default(),
+        Origin::Counts | Origin::BeatRate => basis.unwrap_or_default(),
         Origin::Shipped => format!(
             "From the list: {}",
             basis.unwrap_or_else(|| "no basis given".into())

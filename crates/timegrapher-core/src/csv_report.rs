@@ -183,7 +183,14 @@ pub fn positions_listed(
             .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement)),
     );
     let run = crate::take::run_note(readings).map(String::from);
-    for n in notes.chain(ix.beat_error_note(label)).chain(run) {
+    let left_out = pf.left_out.map(String::from);
+    let estimate = text_report::estimate_note(readings).map(String::from);
+    for n in notes
+        .chain(ix.beat_error_note(label))
+        .chain(estimate)
+        .chain(left_out)
+        .chain(run)
+    {
         out += &line(&[n], sep);
     }
     if let Some(c) = earlier.and_then(|e| comparison(e, (figures, list), h.names, sep)) {
@@ -210,7 +217,8 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
-    if let Some(n) = crate::take::run_note(readings) {
+    let estimate = text_report::estimate_note(readings);
+    for n in estimate.into_iter().chain(crate::take::run_note(readings)) {
         out += &line(&[n.into()], sep);
     }
     out

@@ -329,3 +329,157 @@ fn a_runs_hole_and_an_unheard_stretch_are_both_left_out() {
         .count();
     assert_eq!(read.log.beats.len(), kept);
 }
+
+/// A reading's hours run from the take's first sound (Norm on #3823): a
+/// run from 90 s in, after a pause of an hour at 30 s, starts 3690 s in,
+/// on a clock or not, and a gap listed at second 0 is before the take. A
+/// take read whole wants nothing added but that gap's time off.
+#[test]
+fn hours_run_from_the_takes_first_sound() {
+    let log = watch(700.0);
+    let breaks = [(0.0, 7200.0), (30.0, 3600.0)].map(|(audio_s, gap_s)| Break { audio_s, gap_s });
+    let run = Stretches {
+        read: vec![(90.0, 700.0)],
+        holes: Vec::new(),
+        at: vec![()],
+    };
+    let clock = ClockFit::fixed(-100.0, 700.0);
+    for (clock, sound) in [(None, 90.0), (Some(&clock), 90.0 * 1.0001)] {
+        let b = breaks.to_vec();
+        let read = heard_read(log.clone(), b, Vec::new(), Some(&run), None, clock);
+        let [(at, add)] = read.time_out[..] else {
+            panic!("{:?}", read.time_out);
+        };
+        assert!(
+            at.abs() < 1e-9 && (add - 3600.0 - sound).abs() < 1e-6,
+            "{add}"
+        );
+    }
+    let whole = |breaks: &[Break]| {
+        heard_read::<()>(log.clone(), breaks.to_vec(), Vec::new(), None, None, None).time_out
+    };
+    assert_eq!(whole(&breaks[1..]), []);
+    assert_eq!(whole(&breaks), [(7200.0, -7200.0)]);
+}
+
+/// Hours count the time left out between a take's stretches (Norm on
+/// #3823): 40 min, 40 min left out and 40 min more, begun 2 h after full
+/// wind, end 4 h after it, and a pause of an hour inside the time left out
+/// makes it 5 h.
+#[test]
+fn a_joined_takes_hours_count_the_time_left_out() {
+    let log = watch(7200.0);
+    let runs = Stretches {
+        read: vec![(0.0, 2400.0), (4800.0, 7200.0)],
+        holes: Vec::new(),
+        at: vec![(), ()],
+    };
+    let pause = Break {
+        audio_s: 3000.0,
+        gap_s: 3600.0,
+    };
+    for (breaks, end_h) in [(vec![], 4.0), (vec![pause], 5.0)] {
+        let read = heard_read(log.clone(), breaks, Vec::new(), Some(&runs), None, None);
+        assert_eq!(read.unread_s, JOIN_S);
+        let cfg = crate::steadiness::Config {
+            wind_h: Some(2.0),
+            time_out: read.time_out,
+            ..Default::default()
+        };
+        let (_, walk) = crate::steadiness::isochronism_alone(&read.log, None, &read.breaks, &cfg);
+        let points = walk.expect("a walk").points;
+        let at = |i: usize| points[i].wind_h.unwrap();
+        // A point is the middle of its 5 min.
+        assert!((at(0) - 2.0).abs() < 0.1, "{}", at(0));
+        let last = at(points.len() - 1);
+        assert!((last - end_h).abs() < 0.1, "{last} for {end_h}");
+        assert!((points[points.len() - 1].t_s / 3600.0 + 2.0 - last).abs() < 1e-9);
+    }
+}
+
+/// A pause counts as no beats missed whether it is only listed or the
+/// clock log shows it, in the sound read or in a stretch masked by hand,
+/// in a take read whole, in one run or two (Norm on #3913).
+#[test]
+fn a_pause_is_no_beats_missed_on_a_clock_or_not() {
+    let log = watch(1200.0);
+    let pauses = [300.0, 900.0].map(|audio_s| Break {
+        audio_s,
+        gap_s: 600.0,
+    });
+    let mut shown = ClockFit::fixed(0.0, 1200.0);
+    shown.breaks = pauses.to_vec();
+    let share = |read: Vec<(f64, f64)>, clock: Option<&ClockFit>| {
+        let on_clock = !read.is_empty();
+        let runs = Stretches {
+            at: vec![(); read.len()],
+            read,
+            holes: Vec::new(),
+        };
+        let (mut log, mut breaks, mut masked) = (log.clone(), pauses.to_vec(), Vec::new());
+        crate::session::leave_out(&mut log, &mut breaks, &mut masked, &[(850.0, 950.0)]);
+        let r = heard_read(
+            log,
+            pauses.to_vec(),
+            masked,
+            on_clock.then_some(&runs),
+            None,
+            clock,
+        );
+        let cfg = crate::longterm::LongConfig {
+            unread_s: r.unread_s,
+            ..Default::default()
+        };
+        crate::longrun::read_take(&r.log, clock, &r.breaks, on_clock, None, &cfg).clean_fraction
+    };
+    for runs in [
+        vec![],
+        vec![(20.0, 1200.0)],
+        vec![(20.0, 500.0), (700.0, 1200.0)],
+    ] {
+        let (listed, on_clock) = (share(runs.clone(), None), share(runs, Some(&shown)));
+        assert!(listed > 0.99, "{listed}");
+        assert!((listed - on_clock).abs() < 1e-3, "{listed} {on_clock}");
+    }
+}
+
+/// A lock near the edge of a standard rate's reach is judged on the sound
+/// card's clock, as `session` judges it, whatever clock the runs are
+/// joined on (#4012).
+#[test]
+fn a_joined_lock_is_judged_on_the_cards_own_clock() {
+    let steady = |rate: f64| {
+        let s = Scenario {
+            name: "steady",
+            summary: "",
+            expect: "",
+            finds: &[],
+            duration_s: 300.0,
+            rate: Box::new(move |_| rate),
+            amplitude: Box::new(|_| 270.0),
+            beat_error: Box::new(|_| 0.4),
+        };
+        beat_log(&s, 7)
+    };
+    // The card's 80 ppm is 6.9 s/d: over the reach, and back under it.
+    for (rate, ppm, off) in [(997.0, 80.0, false), (1003.0, -80.0, true)] {
+        let log = steady(rate);
+        assert_eq!(crate::analysis::lock_off_standard(None, &log), off);
+        for clock in [None, Some(ClockFit::fixed(ppm, 300.0))] {
+            let runs = Stretches {
+                at: vec![()],
+                read: vec![(20.0, 300.0)],
+                holes: Vec::new(),
+            };
+            let (none, masked) = (Vec::new(), Vec::new());
+            let r = heard_read(log.clone(), none, masked, Some(&runs), None, clock.as_ref());
+            let cfg = crate::longterm::LongConfig {
+                lock_rate: (r.before_join.as_ref()).and_then(crate::analysis::lock_rate_of),
+                ..Default::default()
+            };
+            let of =
+                |cfg| crate::longrun::read_take(&r.log, clock.as_ref(), &r.breaks, true, None, cfg);
+            assert_eq!(of(&cfg).rate_withheld(), off, "{rate} s/d, {clock:?}");
+        }
+    }
+}

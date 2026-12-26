@@ -60,9 +60,11 @@ pub(super) struct GuidedTest {
     /// Whether `guided_earlier` was loaded from a file, so it stays when
     /// the watch's takes are searched again.
     pub(super) guided_earlier_file: bool,
-    /// A take that is no saved Positions Test, being read to compare
-    /// with (#1851).
+    /// A take being read to compare with: no saved Positions Test (#1851),
+    /// or one read otherwise now than its results were (#4224).
     pub(super) compare_take: Option<compare_take::Reading>,
+    /// The take `guided_earlier` was read from, and what it was read on.
+    pub(super) compare_read: Option<compare_take::Of>,
     /// What `guided_choices` was found for: the watch, the Wind setting,
     /// the minute and the watch's takes folder. Any of them otherwise, it
     /// is searched for again, so a test passing the 12 hour mark, or a
@@ -123,6 +125,8 @@ pub(super) struct GuidedTest {
     /// The station's stand looked for and read now and then (#3656,
     /// #3658).
     pub(super) stand_watch: super::stand_watch::StandWatch,
+    /// The station's microphone looked for while a plan waits (#4245).
+    pub(super) mic_watch: super::plan_mic::MicWatch,
     /// Set Up changed the held stand's set-up (#3348): the measurement
     /// held part way measures its whole time again at the resume.
     pub(super) set_up_changed: bool,
@@ -166,6 +170,7 @@ impl Default for GuidedTest {
             guided_choices: Vec::new(),
             guided_earlier_file: false,
             compare_take: None,
+            compare_read: None,
             guided_earlier_for: None,
             guided_after: false,
             test_ready: None,
@@ -185,6 +190,7 @@ impl Default for GuidedTest {
             e_stop_from: None,
             not_known: false,
             stand_watch: Default::default(),
+            mic_watch: Default::default(),
             set_up_changed: false,
             plan_run: None,
             run_down: None,

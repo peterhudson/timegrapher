@@ -254,6 +254,19 @@ fn n6_steady_compares_two_half_hour_windows() {
         words::waiting(&run, 0, &short, now, PositionNames::Crown).as_deref(),
         Some("Step 1 waits: not Steady yet, 55 of 60 min")
     );
+    // Rounds of six 6 min visits: one alone spans a half, so 66 min read
+    // is still short of two (#3871).
+    let long: Vec<Read> = (0..11)
+        .map(|j| {
+            let h = 1.0 + j as f64 * 0.1;
+            read(0, codes[j % 6], h, 360.0, 280.0, 0.0)
+        })
+        .collect();
+    assert_eq!(next(&run, now, &long), Next::Running(0));
+    assert_eq!(
+        words::waiting(&run, 0, &long, now, PositionNames::Crown).as_deref(),
+        Some("Step 1 waits: not Steady yet, 66 min read, more rounds needed")
+    );
     // Falling 12°/h: not met.
     assert_eq!(next(&run, now, &six(2, 12.0, 0.0)), Next::Running(0));
     assert_eq!(
@@ -1420,6 +1433,7 @@ fn heard(hours: f64, drift: f64, lift_deg: f64, masked: &[(f64, f64)]) -> BeatLo
         sided: vec![],
         by_count: vec![],
         snippets: vec![],
+        sound_answers: Vec::new(),
     };
     crate::session::mask_log(&mut log, masked);
     log

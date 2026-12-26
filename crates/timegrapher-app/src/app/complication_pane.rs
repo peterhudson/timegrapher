@@ -52,11 +52,18 @@ const TIME_MARKS: f32 = 6.0;
 const KEY_GAP: f32 = 14.0;
 const KEY_MARK_W: f32 = 2.0 * RING_R + 8.0;
 
+/// The one length of `lengths`, to the second; None where they differ or
+/// there are none.
+fn one_length(lengths: &[f64]) -> Option<f64> {
+    let first = lengths.first()?.round();
+    lengths.iter().all(|l| l.round() == first).then_some(first)
+}
+
 /// One stretch on the plots: its middle, seconds from the test's start,
-/// and its measurement.
-struct Point<'a> {
+/// and its figures.
+struct Point {
     t: f64,
-    m: &'a Measurement,
+    f: complication::Figures,
 }
 
 impl TimegrapherApp {
@@ -82,17 +89,17 @@ impl TimegrapherApp {
     }
 
     /// An opened take's Complication Test from its session file at
-    /// `dir`, the stretches core's `complication::saved_stretches` finds
-    /// in it (#1620).
+    /// `dir`, the stretches core's `complication::measured_stretches`
+    /// finds in it (#1620), of a test stopped early too (#4181).
     pub(super) fn load_saved_complication(&mut self, dir: &std::path::Path) {
-        let m: Option<Manifest> = std::fs::read_to_string(dir.join(MANIFEST))
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok());
+        let m = read_manifest(dir).ok().flatten().map(|(m, _)| m);
+        let settled = self.settled_lengths().first().copied();
+        let times = (self.opened_test_began_s(), settled);
         self.bench.test.complication_saved = m
             .as_ref()
-            .and_then(complication::saved_stretches)
+            .and_then(complication::measured_stretches)
             .and_then(|(p, spans)| Some((Position::of_core(p)?, spans)))
-            .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans));
+            .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans, times));
         if self.bench.test.complication_saved.is_some() {
             self.reveal_pane(Pane::Complication);
         }
@@ -125,7 +132,9 @@ impl TimegrapherApp {
                 .as_ref()
                 .and_then(|l| l.config().analysis.bph);
             let masked = self.bench.take.masked.clone();
+            let breaks = self.bench.take.take_breaks.clone();
             if let Some(t) = self.bench.test.complication_saved.as_mut() {
+                t.breaks = breaks.unwrap_or_default();
                 t.bph_set = bph;
                 t.finish(&log, clock.as_ref(), &masked);
             }
@@ -174,10 +183,8 @@ impl TimegrapherApp {
         }
         self.positions_lengths(ui, running, ("Each Stretch", guided::Kind::Complication));
         theme::bar_gap(ui);
-        let nothing = self
-            .complication_shown()
-            .is_none_or(|t| t.readings_so_far().is_empty())
-            .then_some("Nothing measured yet");
+        let shown = self.complication_shown();
+        let nothing = self.no_export(shown.is_some_and(|t| !t.readings_so_far().is_empty()));
         if theme::tool_word_button(
             ui,
             Icon::Copy,
@@ -187,12 +194,31 @@ impl TimegrapherApp {
             false,
             nothing,
         ) {
-            let about = self.guided_about();
-            if let Some(t) = self.complication_shown() {
-                ui.ctx().copy_text(guided::export_text(t, &about, '\t'));
+            if let Some(text) = self.complication_export(ui.ctx(), '\t') {
+                ui.ctx().copy_text(text);
                 self.info_msg("Copied the Complication table".to_string());
             }
         }
+    }
+
+    /// The test the pane shows as text, fields split by `sep`. An opened
+    /// take's says when it began and its lengths by the marks the take
+    /// kept, and leaves out what they don't say (#3904).
+    pub(super) fn complication_export(&self, ctx: &egui::Context, sep: char) -> Option<String> {
+        let about = self.guided_about();
+        if let Some(t) = self.complication_test() {
+            return Some(guided::export_text(t, &about, sep));
+        }
+        let t = self.complication_shown()?;
+        let began = self
+            .opened_test_began_s()
+            .zip(self.take_wall(ctx))
+            .map(|(s, wall)| wall.unix_at(s));
+        let each: Vec<f64> = t.stretches().iter().map(|s| s.2 - s.1).collect();
+        let lengths = (one_length(&self.settled_lengths()), one_length(&each));
+        Some(guided::opened_complication_text(
+            t, &about, began, lengths, sep,
+        ))
     }
 
     /// The pane's toolbar, with the Info toggle pinned at its right.
@@ -294,6 +320,8 @@ fn complication_body(
         let over = ui.available_width() > side_w + 1.0;
         plots_block(ui, (test, now), (!over).then_some(bottom), shown);
     };
+    let estimate =
+        test.and_then(|t| timegrapher_core::text_report::estimate_note(t.readings_so_far()));
     // The stretch hovered: the table's row under the pointer, else the
     // plots' (#1729), kept for the next frame's drawing.
     let (hover_id, table_id) = guided::complication_hover_ids();
@@ -309,7 +337,7 @@ fn complication_body(
             kept: None,
             none_measured: false,
             result: &plots,
-            info: &info_panel,
+            info: &|ui| info_panel(ui, estimate),
         },
     );
     let plot = ui.data(|d| d.get_temp::<Option<usize>>(plots_hover_id()).flatten());
@@ -344,13 +372,13 @@ fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
 }
 
 /// The Info panel: how On less Off and its ± are worked out, in core's
-/// words.
-fn info_panel(ui: &mut egui::Ui) {
+/// words, then `estimate`, that a co-axial's amplitudes are estimates.
+fn info_panel(ui: &mut egui::Ui, estimate: Option<&str>) {
     let pal = theme::pal(ui);
     ui.spacing_mut().item_spacing.y = 4.0;
     ui.label(theme::caption("Complication").color(pal.text_secondary));
     // Core's short paragraphs, each its own label (Hugh).
-    for para in complication::method_note().split("\n\n") {
+    for para in complication::method_note().split("\n\n").chain(estimate) {
         ui.add(
             egui::Label::new(RichText::new(para).small().color(pal.text))
                 .wrap()
@@ -388,11 +416,11 @@ fn plots_block(
     let w = ui.available_width().max(PLOTS_MIN_W);
     // Whether any stretch shown has a ± bar drawn.
     let bars = test.is_some_and(|t| {
-        t.readings_so_far().iter().any(|r| {
-            let f = complication::figures(&r.measurement);
+        let stretches = t.readings_so_far().iter().map(|r| &r.measurement);
+        complication::figures_of(stretches).iter().any(|f| {
             kinds
                 .iter()
-                .any(|&q| complication::figure(q, &f).is_some_and(|f| f.se.is_some()))
+                .any(|&q| complication::figure(q, f).is_some_and(|f| f.se.is_some()))
         })
     });
     let key_h = key_height(ui, w, bars) + 6.0;
@@ -472,14 +500,15 @@ fn draw_plots(
         draw_track(&painter, t, now, (rect.top(), &x), pal);
     }
     let readings = test.map_or(&[][..], |t| t.readings_so_far());
-    let points: Vec<Point<'_>> = readings
+    let measurements: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
+    let points: Vec<Point> = measurements
         .iter()
-        .map(|r| Point {
-            t: complication::middle(&r.measurement),
-            m: &r.measurement,
+        .zip(complication::figures_of(&measurements))
+        .map(|(m, f)| Point {
+            t: complication::middle(m),
+            f,
         })
         .collect();
-    let measurements: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
     let step = time_step(t1 - t0);
     let plots_top = rect.top() + TRACK_H;
@@ -525,7 +554,7 @@ fn draw_plots(
         let change = complication::change(q, &measurements);
         // The hovered stretch's figure, with its ±, in the title.
         let value = hovered
-            .and_then(|p| complication::figure(q, &complication::figures(p.m)))
+            .and_then(|p| complication::figure(q, &p.f))
             .map(|f| true_minus(&complication::figure_text(q, f)));
         let title = (q, change, value);
         plot_title(&painter, egui::pos2(rect.left(), top), title, pal);
@@ -623,13 +652,13 @@ fn plot_title(
 fn draw_one(
     painter: &egui::Painter,
     area: egui::Rect,
-    (q, points, change): (SeriesKind, &[Point<'_>], Option<Change>),
+    (q, points, change): (SeriesKind, &[Point], Option<Change>),
     x: &dyn Fn(f64) -> f32,
     pal: &theme::Palette,
 ) {
     let figs: Vec<(f64, complication::Figure)> = points
         .iter()
-        .filter_map(|p| Some((p.t, complication::figure(q, &complication::figures(p.m))?)))
+        .filter_map(|p| Some((p.t, complication::figure(q, &p.f)?)))
         .collect();
     let mut values: Vec<f64> = figs
         .iter()
@@ -676,10 +705,15 @@ fn draw_one(
     );
     let colour = crate::steady::series_colour(q, pal);
     let quiet = egui::Stroke::new(1.0_f32, pal.text_secondary);
-    // The Offs joined, under the points.
-    if let [(ta, a), _, (tc, c)] = figs[..] {
+    // The Offs joined, under the points: through where On would sit, as a
+    // break the time axis leaves out bends the line there (#4391).
+    if let ([(ta, a), (tb, _), (tc, c)], Some(change)) = (&figs[..], change) {
         painter.extend(egui::Shape::dashed_line(
-            &[egui::pos2(x(ta), y(a.value)), egui::pos2(x(tc), y(c.value))],
+            &[
+                egui::pos2(x(*ta), y(a.value)),
+                egui::pos2(x(*tb), y(change.off.value)),
+                egui::pos2(x(*tc), y(c.value)),
+            ],
             quiet,
             DASH,
             DASH_GAP,

@@ -64,8 +64,9 @@ pub(super) fn take_row(
     let date_w = text_w(&cells[0], 12.5);
     started_tags(ui, cols.0, date_w, room - date_w - 10.0, &tags);
     // Its lines in the position names chosen (#1994).
-    let hover = take_hover(t, cx, &dir, means.map(|m| m.0), reading);
-    let hover = crate::app::position::names(&r.ctx).rename(&hover);
+    let names = crate::app::position::names(&r.ctx);
+    let hover = take_hover(t, cx, &dir, means.map(|m| m.0), reading, names);
+    let hover = names.rename(&hover);
     let r = r.on_hover_text(hover);
     let mut act = None;
     if r.double_clicked() && busy.is_none() {

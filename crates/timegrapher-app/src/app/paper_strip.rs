@@ -1,6 +1,7 @@
 //! The Paper Strip pane: its trend, settings, fit and input.
 
 use super::*;
+use std::sync::Arc;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::live::{in_spans, unheard_spans};
 use timegrapher_core::steady_views;
@@ -658,6 +659,83 @@ impl TimegrapherApp {
         self.export_button(ui, Pane::Strip);
     }
 
+    /// The run kept for the whole take from `from` to `end`, how far apart
+    /// its readings are, and whether it is close enough there for a strip
+    /// of that window.
+    fn kept_trend(&self, from: f64, end: f64) -> (&[TrendPoint], f64, bool) {
+        let step = strip_step(end - from);
+        // In time order, so a long take's run is not walked every frame.
+        let run = &self.bench.results.trend;
+        let run = &run[run.partition_point(|p| p.t < from)..];
+        let kept = &run[..run.partition_point(|p| p.t <= end)];
+        let spacing = if kept.len() > 1 {
+            (kept[kept.len() - 1].t - kept[0].t) / (kept.len() - 1) as f64
+        } else {
+            f64::INFINITY
+        };
+        // The kept run serves only with no hole in it: one worked out
+        // again while listening is sparse up to then and dense since, and
+        // its average spacing hides the stretch with none.
+        let around = (
+            self.bench.results.trend.first().map_or(from, |p| p.t),
+            self.bench.results.trend.last().map_or(end, |p| p.t),
+        );
+        let quiet = self.settlings(f64::MAX);
+        let serves =
+            spacing <= 2.0 * step && widest_hole(kept, from, end, around, &quiet) <= 2.0 * step;
+        (kept, spacing, serves)
+    }
+
+    /// The readings drawn over the strip, `along` pixels long, from `from`
+    /// to `end`, and whether they are thinned. A run with far more readings
+    /// than the strip can show is thinned to what it can, and stands until
+    /// it is read again or the paper has moved far enough to see: drawn
+    /// whole for every frame, two days of readings left the window well
+    /// behind the mouse (#3494).
+    pub(super) fn strip_lines(
+        &mut self,
+        (from, end): (f64, f64),
+        along: f64,
+        pal: &theme::Palette,
+    ) -> (Arc<Vec<strip::Overlay>>, bool) {
+        let column = strip::lines::column_s(end - from, along);
+        let key = LinesKey {
+            run: self.bench.results.trend_run,
+            on: self.bench.panes_view.overlays,
+            color: pal.trace_rate,
+            column: column.to_bits(),
+        };
+        let stands = match self.running() {
+            true => strip::stands_s(end - from, along),
+            false => 0.0,
+        };
+        if let Some(k) = &self.bench.results.strip_lines {
+            let holds = (from - k.from).abs() <= stands && (end - k.end).abs() <= stands;
+            if k.key == key && holds {
+                return (k.lines.clone(), true);
+            }
+        }
+        let (kept, _, serves) = self.kept_trend(from, end);
+        if serves && kept.len() as f64 > strip::lines::most_whole(along) {
+            let mut lines = strip_overlays_drawn(key.on, kept, from, end, pal);
+            for l in &mut lines {
+                l.points = strip::lines::thinned(&l.points, column);
+            }
+            let lines = Arc::new(lines);
+            self.bench.results.strip_lines = Some(StripLines {
+                key,
+                from,
+                end,
+                lines: lines.clone(),
+            });
+            return (lines, true);
+        }
+        self.bench.results.strip_lines = None;
+        let (trend, _) = self.strip_trend(from, end, self.bench.take.average_s);
+        let lines = strip_overlays_drawn(self.bench.panes_view.overlays, &trend, from, end, pal);
+        (Arc::new(lines), false)
+    }
+
     /// The readings averaged over `seconds` for the strip's window from
     /// `from` to `end`, and how far apart they are. The run kept for the
     /// whole take serves when it is close enough there; a long take opened
@@ -670,29 +748,13 @@ impl TimegrapherApp {
         seconds: f64,
     ) -> (Vec<TrendPoint>, f64) {
         let step = strip_step(end - from);
-        // In time order, so a long take's run is not walked every frame.
-        let run = &self.bench.results.trend;
-        let run = &run[run.partition_point(|p| p.t < from)..];
-        let kept = run[..run.partition_point(|p| p.t <= end)].to_vec();
-        let spacing = if kept.len() > 1 {
-            (kept[kept.len() - 1].t - kept[0].t) / (kept.len() - 1) as f64
-        } else {
-            f64::INFINITY
-        };
-        let Some(live) = &self.bench.recording.live else {
-            return (kept, spacing.min(step));
-        };
-        // The kept run serves only with no hole in it: one worked out
-        // again while listening is sparse up to then and dense since, and
-        // its average spacing hides the stretch with none.
-        let around = (
-            self.bench.results.trend.first().map_or(from, |p| p.t),
-            self.bench.results.trend.last().map_or(end, |p| p.t),
-        );
-        let quiet = self.settlings(f64::MAX);
-        if spacing <= 2.0 * step && widest_hole(&kept, from, end, around, &quiet) <= 2.0 * step {
-            return (kept, spacing);
+        let (kept, spacing, serves) = self.kept_trend(from, end);
+        if serves {
+            return (kept.to_vec(), spacing);
         }
+        let Some(live) = &self.bench.recording.live else {
+            return (kept.to_vec(), spacing.min(step));
+        };
         let key = StripKey {
             from: (from / step).floor() as i64,
             to: (end / step).ceil() as i64,
@@ -718,11 +780,11 @@ impl TimegrapherApp {
                 return (pts.iter().map(|(p, _)| *p).collect(), step);
             }
         }
-        // Listening, a reading already worked out stands while what it
-        // rests on does: a slow computer spent every frame on the whole
-        // window's again (#3494).
+        // A reading already worked out stands while what it rests on does:
+        // a slow computer spent every frame on the whole window's again,
+        // listening (#3494) and looking back on a long opened take (#4295).
         let old = match self.bench.results.strip_points.take() {
-            Some((k, pts)) if self.running() && k.same_readings(&key) => pts,
+            Some((k, pts)) if k.same_readings(&key) => pts,
             _ => Vec::new(),
         };
         let mut old = old.into_iter().peekable();
@@ -734,16 +796,15 @@ impl TimegrapherApp {
             }
             while old.next_if(|(p, _)| p.t < t).is_some() {}
             if t > 0.0 && self.bench.session.replay_reading_allowed(t) {
-                if let Some(s) = self.stopped_take() {
-                    if let Some(at) = self.bench.session.sound_at(t) {
-                        pts.push((TrendPoint::of(t, &s.live.reading_at(at, seconds)), None));
-                    }
-                    continue;
-                }
-                let on = live.rests_on(t, seconds);
+                let (live, at) = match self.stopped_take() {
+                    Some(s) => (&s.live, self.bench.session.sound_at(t)),
+                    None => (live, Some(t)),
+                };
+                let Some(at) = at else { continue };
+                let on = live.rests_on(at, seconds);
                 let had = old.next_if(|(p, was)| p.t == t && on.is_some() && *was == on);
                 pts.push(
-                    had.unwrap_or_else(|| (TrendPoint::of(t, &live.reading_at(t, seconds)), on)),
+                    had.unwrap_or_else(|| (TrendPoint::of(t, &live.reading_at(at, seconds)), on)),
                 );
             }
         }
@@ -781,8 +842,12 @@ impl TimegrapherApp {
         // once the beats stop mid take (#2125). With beats that keep no
         // rate in a take that is over, nothing more will come (#2777).
         let over = guessing && !self.running();
+        // Silent since its Settle, nothing is read (#4090).
+        let silent =
+            self.settling_left().is_none() && self.settle_left_at(self.settle_asked_s()).is_some();
         let wait = reading
             .and_then(|r| self.waiting(Some(&r)))
+            .or_else(|| silent.then(|| self.waiting(None)).flatten())
             .map(|(title, _)| title)
             .or_else(|| over.then(|| "No regular beat was found anywhere in this take".into()));
         let dots = dots_in_view(candidates, end - self.bench.panes_view.strip.span_s, end);
@@ -818,18 +883,17 @@ impl TimegrapherApp {
         let looking_back = self.strip_looking_back(end);
         let note = self.strip_note_shown(guessing, &candidates, looking_back, end);
         let from = end - self.bench.panes_view.strip.span_s - 5.0;
-        let (trend, _) = self.strip_trend(from, end, self.bench.take.average_s);
+        let along = match self.bench.panes_view.strip.horizontal {
+            true => ui.available_width(),
+            false => ui.available_height(),
+        };
+        // In the screen's own pixels, which may be finer than points.
+        let along = f64::from(along * ui.ctx().pixels_per_point());
+        let (lines, thinned) = self.strip_lines((from, end), along, theme::pal(ui));
         let live = &self.bench.recording.live;
         let Some(live) = live else { return };
         let period = super::scope_panes::beat_s_at(live, end);
         let rate_line = self.strip_rate_line();
-        let mut overlays = strip_overlays_drawn(
-            self.bench.panes_view.overlays,
-            &trend,
-            from,
-            end,
-            theme::pal(ui),
-        );
         let bands = self.position_bands();
         let (track, painted) = self.strip_tracks();
         let settles = self.strip_faint(guessing.then_some((from, end + 1.0)));
@@ -837,9 +901,7 @@ impl TimegrapherApp {
         let not_known = self.not_known_shown();
         let masked = [self.masked_drawn(), Vec::from_iter(not_known)].concat();
         let masked = timegrapher_core::session::with_holes(&masked, &[]);
-        if guessing {
-            overlays.clear();
-        }
+        let overlays: &[strip::Overlay] = if guessing { &[] } else { &lines };
         let rate_line = rate_line.filter(|_| !guessing);
         let wall = self.strip_wall(ui.ctx());
         let extras = strip::Extras {
@@ -847,7 +909,8 @@ impl TimegrapherApp {
             rate_line,
             line: self.bench.panes_view.rate_line,
             guides: self.bench.panes_view.rate_guides,
-            overlays: &overlays,
+            overlays,
+            thinned,
             cursor_t: self.bench.panes_view.cursor_t,
             gutter: theme::time_gutter(ui.ctx()),
             bands: &bands,
@@ -869,6 +932,7 @@ impl TimegrapherApp {
             clock: self.take_rate_clock(),
             // The peaks heard while guessing are no beats of the log.
             beats_gen: (!guessing).then(|| live.beats_gen()),
+            past_gen: (!guessing && self.running()).then(|| live.past_gen()),
             wall: wall.as_ref(),
         };
         let live = &self.bench.recording.live;
@@ -909,11 +973,18 @@ impl TimegrapherApp {
         &self,
         ctx: &egui::Context,
     ) -> Option<timegrapher_core::time_of_day::WallClock> {
+        (self.bench.panes_view.strip.clock)
+            .then(|| self.take_wall(ctx))
+            .flatten()
+    }
+
+    /// [`Self::strip_wall`]'s clock, whether Time of Day is on or off.
+    pub(super) fn take_wall(
+        &self,
+        ctx: &egui::Context,
+    ) -> Option<timegrapher_core::time_of_day::WallClock> {
         use timegrapher_core::breaks::{Break, Unlisted};
         use timegrapher_core::time_of_day::WallClock;
-        if !self.bench.panes_view.strip.clock {
-            return None;
-        }
         if self.bench.recording.input != Input::File {
             let r = self.bench.session.recorder.as_ref()?;
             let breaks: Vec<Break> = r
@@ -1174,6 +1245,25 @@ fn unquiet(a: f64, b: f64, quiet: &[(f64, f64)]) -> f64 {
         at = at.max(e);
     }
     widest.max(b - at)
+}
+
+/// What the strip's thinned lines were worked out for, but for where the
+/// paper was.
+#[derive(PartialEq)]
+pub(super) struct LinesKey {
+    /// [`super::results::Results::trend_run`].
+    run: u64,
+    on: [bool; 3],
+    color: egui::Color32,
+    column: u64,
+}
+
+/// The strip's thinned lines ([`TimegrapherApp::strip_lines`]).
+pub(super) struct StripLines {
+    key: LinesKey,
+    from: f64,
+    end: f64,
+    lines: Arc<Vec<strip::Overlay>>,
 }
 
 /// The readings drawn over the strip, in the toolbar's order: Rate,

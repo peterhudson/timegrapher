@@ -278,7 +278,7 @@ function css(name) { return getComputedStyle(document.documentElement).getProper
 // `note` is HTML: callers build it from numbers or escape it.
 function tile(label, color, value, unit, note, suffix) {
   return `<div class="tile"><div class="label">${color ? `<span class="swatch" style="background:var(${color})"></span>` : ""}${esc(label)}</div>
-    <div class="value">${value}${suffix ? esc(suffix) : ""}${unit && unit.length <= 4 ? `<span class="unit">${unit.startsWith("°") ? "" : " "}${esc(unit)}</span>` : ""}</div>${unit && unit.length > 4 ? `<div class="unit">${esc(unit)}</div>` : ""}${note ? `<div class="note">${note}</div>` : ""}</div>`;
+    <div class="value">${value}${suffix && value !== "–" ? esc(suffix) : ""}${unit && unit.length <= 4 ? `<span class="unit"> ${esc(unit)}</span>` : ""}</div>${unit && unit.length > 4 ? `<div class="unit">${esc(unit)}</div>` : ""}${note ? `<div class="note">${note}</div>` : ""}</div>`;
 }
 
 // ---- Charts (inline SVG), drawn as the app's plots ------------------------
@@ -290,8 +290,9 @@ function tile(label, color, value, unit, note, suffix) {
 
 // Room for one character of the 11px axis text.
 const CHAR_W = 6.6;
-// The app's time steps (theme::TIME_STEPS), seconds.
-const TIME_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800,
+// The app's time steps (theme::TIME_STEPS) of a second or more: the labels
+// are whole seconds, so a finer step would write one time twice.
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800,
   3600, 7200, 10800, 21600, 43200, 86400, 172800];
 // The app's line styles.
 // "dense" and "sparse" are egui's dotted_dense and dotted_loose: round dots
@@ -510,7 +511,8 @@ function nearest(points, x) {
   return best;
 }
 
-// Every line's value at the pointer, in one box, as the app does.
+// The time with a reading nearest the pointer, and every line's value at
+// that one time, in one box. A line with none there is left out.
 function wireCharts(root) {
   for (const el of root.querySelectorAll(".chart[data-chart]")) {
     const c = charts.get(el.dataset.chart);
@@ -521,16 +523,15 @@ function wireCharts(root) {
       const px = (ev.clientX - box.left) / box.width * c.W;
       if (px < c.L || px > c.L + c.plotW) { tip.style.display = "none"; cursor.style.display = "none"; return; }
       const x = c.x0 + (px - c.L) / c.plotW * (c.x1 - c.x0);
-      const rows = [];
-      let at = x;
+      const near = nearest(c.o.series.flatMap((s) => s.points), x);
+      if (!near) return;
+      const at = near[0], rows = [];
       for (const s of c.o.series) {
-        const p = nearest(s.points, x);
+        const p = s.points.find(([t, y]) => t === at && Number.isFinite(y));
         if (p) {
-          at = p[0];
           rows.push(`<span class="swatch dot" style="display:inline-block;background:var(${s.key || s.color})"></span> ${esc(s.name)} ${esc(hoverFigure(p[1], c.o))}`);
         }
       }
-      if (!rows.length) return;
       cursor.setAttribute("x1", c.sx(at)); cursor.setAttribute("x2", c.sx(at)); cursor.style.display = "";
       tip.innerHTML = `<div style="color:var(--text2)">${esc(c.o.time ? fmtTime(at) : at.toFixed(2) + (c.o.xUnit || ""))}</div>${rows.join("<br>")}`;
       tip.style.display = "block";
@@ -675,21 +676,26 @@ function recordingView(doc, extra, limits, noBeat, pm, notCounted) {
   // No beat rate where none was heard or set (analyze/3, #2378).
   const bph = Number.isFinite(doc.bph) ? ` · ${esc(doc.bph)} beats per hour` : "";
   const head = `<h1>Recording</h1><p class="sub">${esc(name)}${name ? " · " : ""}${timeLabel(doc.duration_s)}${bph} · lift angle ${esc(doc.lift_deg)}°</p>`;
-  const takeReadings = doc.take && Array.isArray(doc.take.readings) && doc.take.readings.length ? doc.take.readings : null;
+  const take = doc.take || {};
+  const leftOut = take.left_out && take.left_out.length ? leftOutCard(take.left_out) : "";
+  const takeReadings = Array.isArray(take.readings) && take.readings.length ? take.readings : null;
   if (takeReadings) {
     // The profile is the first reading's stretch with a shape (views.rs
     // profile_stretch), so its drop beat error places Tick and Tock.
     const shaped = takeReadings.find((r) => r.shape && Number.isFinite(r.shape.from_s)) || {};
-    return head + takeTiles(takeReadings, pm.readings) + recordingCards(doc, extra, limits, (shaped.measurement || {}).beat_error_ms);
+    return head + takeTiles(takeReadings, pm.readings) + leftOut + recordingCards(doc, extra, limits, (shaped.measurement || {}).beat_error_ms);
   }
+  // A listed file the take reads nothing of: why, and that what follows is
+  // the whole file's, as the text beside the view says.
+  const whole = head + leftOut + (doc.take ? `<p class="sub">The whole file read alone (no settling)</p>` : "");
   if (doc.watch_heard === false) {
-    return head + `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b>${esc(noBeat || "")}</div>`;
+    return whole + `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b>${esc(noBeat || "")}</div>`;
   }
   const o = doc.overall || {};
   const rate = analyzeRate(doc);
   const rateNote = [esc(rate.basis)];
   if (Number.isFinite(doc.rate_p05)) rateNote.push(`Card-clock 90% of windows ${signed(doc.rate_p05, BASE_DIGITS.rate_range)} to ${signed(doc.rate_p95, BASE_DIGITS.rate_range)}`);
-  const html = head + readingTiles({
+  const html = whole + readingTiles({
     rate: rate.value, ratePm: pm.rate, beatErrorPm: pm.beat_error, digits: pm.digits, rateNote: rateNote.join("<br>"),
     amplitude: doc.amplitude_deg, amplitudePm: pm.amplitude, even: doc.amplitude_even_deg, odd: doc.amplitude_odd_deg,
     unlock: doc.beat_error_unlock_ms, drop: o.beat_error_ms, source: doc.beat_error_source,
@@ -736,6 +742,11 @@ function recordingCards(doc, extra, limits, dropBeatError) {
   return html;
 }
 
+// Each entry of the take with nothing to read, with core's reason.
+function leftOutCard(list) {
+  return `<div class="card notice"><b>Left Out</b>${list.map((l) => `${esc(positionName(l.position))}: ${esc(l.why)}`).join("<br>")}</div>`;
+}
+
 // A file its take's session file lists is shown as that take reads it, as
 // the app and `session` show it: each reading's settled stretch at the
 // take's settings, not the whole file read alone. Several readings (a file
@@ -744,7 +755,8 @@ function takeTiles(readings, pms) {
   return readings.map((r, i) => {
     const pm = (pms && pms[i]) || {};
     const m = r.measurement || {};
-    const label = `${positionName(r.position)}${r.label && r.label !== "." ? ` · ${r.label}` : ""}`;
+    const stretch = { off: ", Off", on: ", On" }[r.complication] || "";
+    const label = `${positionName(r.position)}${stretch}${r.label && r.label !== "." ? ` · ${r.label}` : ""}`;
     const span = Number.isFinite(m.start_s) && Number.isFinite(m.end_s) ? `${timeLabel(m.start_s)} to ${timeLabel(m.end_s)}` : "";
     const head = `<p class="sub">${esc(label)}${span ? ` · ${esc(span)}` : ""} · as the take reads it</p>`;
     if (m.watch_heard === false) return head + `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b></div>`;
@@ -762,7 +774,9 @@ function sessionView(doc, limits, reserve, pm) {
   const rep = doc.report || {};
   const readings = doc.readings || [];
   const title = [doc.watch, doc.calibre].filter(Boolean).join(" · ");
-  let html = `<h1>Multi-Position Test</h1><p class="sub">${esc(title || "")}${title ? " · " : ""}${Number.isFinite(doc.bph) ? `${esc(doc.bph)} beats per hour` : "Auto"} · lift angle ${esc(doc.lift_deg)}°</p>`;
+  // A Complication Test's take has no averages: each reading has its tiles.
+  const complication = !!rep.complication;
+  let html = `<h1>${complication ? "Complication Test" : "Multi-Position Test"}</h1><p class="sub">${esc(title || "")}${title ? " · " : ""}${Number.isFinite(doc.bph) ? `${esc(doc.bph)} beats per hour` : "Auto"} · lift angle ${esc(doc.lift_deg)}°</p>`;
   if (rep.test_note) html += `<p>${esc(rep.test_note)}</p>`;
   const state = (rep.states || [])[0];
   const maxPm = ((((pm || {}).states || [])[0]) || {}).beat_error_max;
@@ -773,12 +787,13 @@ function sessionView(doc, limits, reserve, pm) {
     html += `<div class="tiles">
       ${tile("Mean Rate", "--rate", signed(state.x, 1), "s/d", "")}
       ${tile(`Largest Difference${over}`, "--rate", num(state.d_rate, 1), "s/d", "between positions")}
-      ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "°", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "")}
+      ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "", "°")}
       ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), typeof maxPm === "string" ? `± ${esc(maxPm)} ms` : "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
     </div>`;
     if (rep.six_note) html += `<p>${esc(rep.six_note)}</p>`;
   }
   if (limits && limits.length) html += limitsCard(limits);
+  if (complication) html += takeTiles(readings, (pm || {}).readings);
   const lines = rep.position_lines || [];
   lines.forEach((sl, i) => {
     const st = (rep.states || [])[i] || {};
@@ -975,7 +990,7 @@ function poisePane(p, id, state) {
   const pic = p.picture;
   let table = `<table class="pane-rows"><thead><tr><th>Position</th>${columnHead(pic.rate_title, pic.unit)}</tr></thead><tbody>`;
   for (const d of pic.points) table += `<tr data-pos="${esc(d.code)}"><td>${esc(d.code)}</td><td>${esc(d.figure)}</td></tr>`;
-  if (pic.mean) table += `<tr class="avg"><td>${esc(pic.mean_title)}</td><td>${esc(pic.mean.figure)}</td></tr>`;
+  if (pic.average) table += `<tr class="avg"><td>${esc(pic.mean_title)}</td><td>${esc(pic.average)}</td></tr>`;
   table += `</tbody></table>`;
   const toggle = `<div class="seg poise-seg">${[["plot", "Plot"], ["dial", "Dial"]].map(([k, name]) =>
     `<button data-poise="${k}" aria-pressed="${poiseShown[k]}">${name}</button>`).join("")}</div>`;
@@ -2773,14 +2788,13 @@ function pollLive() {
 // The trend a live file carries, as the charts over time take it.
 function trendStrip(t) {
   if (!t || !t.t_s) return null;
-  const pts = (ys) => (ys || []).map((y, i) => [t.t_s[i], y == null ? NaN : y]).filter(([, y]) => Number.isFinite(y));
+  // A time with no reading stays as a hole, so the line lifts there.
+  const line = (values) => values.some(([, y]) => Number.isFinite(y)) ? values : [];
+  const pts = (ys) => line((ys || []).map((y, i) => [t.t_s[i], y == null ? NaN : y]));
   // The beat error as a size, as the take's check gives it: the live and
   // the whole-take measures do not agree on its sign.
-  const sourced = (source) => {
-    const values = (t.beat_error || []).map((y, i) => [t.t_s[i],
-      ((t.beat_error_source || [])[i] ?? null) === source && Number.isFinite(y) ? Math.abs(y) : NaN]);
-    return values.some(([, y]) => Number.isFinite(y)) ? values : [];
-  };
+  const sourced = (source) => line((t.beat_error || []).map((y, i) => [t.t_s[i],
+    ((t.beat_error_source || [])[i] ?? null) === source && Number.isFinite(y) ? Math.abs(y) : NaN]));
   return { rate: pts(t.rate), amplitude: pts(t.amplitude),
     beat_error_unlock: sourced("unlock"), beat_error_drop: sourced("drop"), beat_error_unknown: sourced(null) };
 }
@@ -2876,10 +2890,12 @@ function recordView(doc, heard, noBeat) {
     return html;
   }
   if (clipped) html += `<div class="card notice"><b>Clipping</b>${clipped}</div>`;
+  // Said only where the check says it: an older one gave no source.
+  const from = { unlock: "from the unlock", drop: "from the drop" }[c.beat_error_source] || "";
   html += `<div class="tiles">
     ${tile("Rate", "--rate", signed(c.rate_s_per_day, 1), "seconds per day", "a quick look; the test's report has the reading")}
     ${tile("Amplitude", "--amplitude", num(c.amplitude_deg, 0), "", "", "°")}
-    ${tile("Beat Error", "--beat-error", num(abs(c.beat_error_ms), 2), "milliseconds", "from the unlock")}
+    ${tile("Beat Error", "--beat-error", num(abs(c.beat_error_ms), 2), "milliseconds", from)}
     ${Number.isFinite(c.beats_expected) ? tile("Beats", "", esc(c.beats_found), "", `of ${esc(c.beats_expected)} expected`) : ""}
   </div>`;
   html += stripCards(heard && trendStrip(heard.trend));

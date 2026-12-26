@@ -133,6 +133,7 @@ fn a_free_takes_figure_with_its_pm_keeps_to_its_column() {
         .map(|p| (p.core().common().to_string(), 60.0, cell.clone(), WORST))
         .collect();
     let t = FreeTable {
+        estimate_note: None,
         rows,
         mean: [Some(-12.3), Some(281.0), Some(0.30)],
         largest: [Some(0.0); 3],
@@ -215,6 +216,7 @@ fn worst_reading() -> session::Measurement {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut m = session::measure(&log, None, 0.0, 60.0);
     m.rate_s_per_day = Some(-12.3);
@@ -269,6 +271,53 @@ fn an_opened_takes_row_writes_its_readings_pms() {
         assert!(texts.iter().any(|t| t.0 == cell), "{cell} in {texts:?}");
     }
     assert_held(&texts, "This Take from core's table");
+}
+
+/// A co-axial's amplitude is said to be an estimate once, and a lever's
+/// never, by a guided test's table, a Complication Test's text, and This
+/// Take where only a 45° stop was measured (#4226, Vernon 420).
+#[test]
+fn each_table_says_a_co_axials_amplitude_is_an_estimate() {
+    use timegrapher_core::measure::COAXIAL_ESTIMATE_LONG as SAID;
+    for (caveats, n) in [
+        (vec![timegrapher_core::measure::Caveat::CoaxialEstimate], 1),
+        (Vec::new(), 0),
+    ] {
+        let mut readings = crate::guided::tests::six_readings();
+        for r in &mut readings {
+            r.measurement.caveats = caveats.clone();
+        }
+        let notes = table(&readings, Kind::Positions).notes;
+        assert_eq!(notes.iter().filter(|x| *x == SAID).count(), n, "{notes:?}");
+
+        let m = readings.remove(0).measurement;
+        let mut on = crate::guided::tests::unread(Test::complication(Position::DialUp));
+        let steps = on.order().len();
+        // Each stretch after the last, as core's `change` asks.
+        let length = m.end_s - m.start_s;
+        let stretch = |i| {
+            let mut m = m.clone();
+            m.start_s += i as f64 * length;
+            m.end_s += i as f64 * length;
+            (2.0, 28_800, m)
+        };
+        assert!(on.finish_saved((0..steps).map(stretch).collect()));
+        let text = complication_text(&on, ',');
+        assert_eq!(text.matches(SAID).count(), n, "{text}");
+
+        let core = session::PositionsTable {
+            rows: Vec::new(),
+            indices: session::sourced_indices(None, &[]),
+        };
+        let stop = session::PositionRow {
+            position: session::Position::H1h30,
+            duration_s: 60.0,
+            measurement: Some(m),
+        };
+        let none = || TakeReadings(Vec::new());
+        let t = free_table(&core, none(), (none(), &[stop]));
+        assert_eq!(t.estimate_note, (n == 1).then_some(SAID));
+    }
 }
 
 /// The This Take table gives the lines the This Test table gives under
@@ -363,6 +412,7 @@ fn an_average_row_with_no_rate_is_drawn() {
             assert_eq!(average(texts), drawn, "{kind:?} over {of}");
         }
         let t = FreeTable {
+            estimate_note: None,
             rows: ["DU", "DD"]
                 .iter()
                 .enumerate()

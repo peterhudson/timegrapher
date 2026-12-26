@@ -711,3 +711,155 @@ fn a_reading_under_way_is_for_the_escapement_on_show() {
     assert!(app.bench.recording.batch.is_none(), "no third reading");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Positions Test table says a co-axial's amplitudes are estimates,
+/// once, in the Amplitude card's words, under This Take too; a lever's
+/// says nothing (Walter 303, #4226).
+#[test]
+fn the_positions_table_says_a_co_axials_amplitude_is_an_estimate() {
+    use timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    let (mut app, base) =
+        super::poise_tests::saved_and_opened("coaxial4226", guided::Kind::Positions.order());
+    let mut said = |calibre: &str| {
+        app.pick_calibre(calibre.into());
+        // The sound's own, whatever the calibre beats at.
+        app.pick_bph(None);
+        app.set_lift(52.0);
+        let start = std::time::Instant::now();
+        app.keep_escapement();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            app.keep_escapement();
+            assert!(start.elapsed().as_secs() < 300, "never read");
+        }
+        let t = app.free_table(&egui::Context::default()).expect("a table");
+        assert!(t.mean[1].is_some(), "{calibre}: an amplitude");
+        let drawn = super::poise_tests::draw(&mut app, Pane::PositionsTest);
+        let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+        (
+            t.estimate_note,
+            drawn.matches(COAXIAL_ESTIMATE_LONG).count(),
+        )
+    };
+    assert_eq!(said("Omega 3861"), (Some(COAXIAL_ESTIMATE_LONG), 1));
+    assert_eq!(said("ETA 2824-2"), (None, 0));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A co-axial calibre deleted, one take of it in a watch and one in
+/// Unsorted Takes with files that can't be read: the status bar says it is
+/// takes that couldn't be kept, not the watch's calibre (Vernon 412 on
+/// #4285), and says both where both failed.
+#[test]
+fn a_take_that_cant_keep_its_escapement_is_said_as_a_take() {
+    use timegrapher_core::library::{Library, Watch};
+    let base = std::env::temp_dir().join(format!("tg-not-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Watches");
+    let mut w = Watch::new("Speedy");
+    w.calibre = Some("Bench CA".into());
+    Library::create(&root).unwrap().add(&w).unwrap();
+    let files = ["Speedy/takes/old", "Unsorted/takes/old"].map(|at| {
+        std::fs::create_dir_all(root.join(at)).unwrap();
+        std::fs::write(root.join(at).join("session.json"), "{}").unwrap();
+        root.join(at).join("session.toml")
+    });
+    // Listed, then broken.
+    const OLD: &str = "calibre = \"Bench CA\"\n\n[[recording]]\nfile = \".\"\n";
+    let write = |text: &str| {
+        for f in &files {
+            std::fs::write(f, text).unwrap();
+        }
+    };
+    write(OLD);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    write("calibre = ");
+    let mut was = crate::calibre_ui::custom("Bench CA", [("balance", 1.0 / 3.0)]);
+    was.escapement = timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+    let deleted = crate::calibre_ui::Change {
+        deleted: true,
+        was: Some(was),
+        ..Default::default()
+    };
+    const TAKES: &str = "Couldn't keep every take a co-axial's in Speedy, Unsorted Takes";
+    app.calibre_changed("Bench CA", &deleted);
+    let (said, _) = app.message.take().expect("said");
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], TAKES);
+    assert!(!said.contains("Couldn't update"), "{said}");
+    assert!(lines[1].contains("session.toml"), "why: {said}");
+
+    // The watch's own file can't be written either.
+    let mut w = Watch::read(&root.join("Speedy")).unwrap();
+    assert_eq!(w.calibre, None, "its calibre was updated");
+    w.calibre = Some("Bench CA".into());
+    write(OLD);
+    match &mut app.library {
+        Ok(Some(l)) => l.update(&w).unwrap(),
+        _ => panic!("no library"),
+    }
+    let file = root.join("Speedy/watch.toml");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    write("calibre = ");
+    app.calibre_changed("Bench CA", &deleted);
+    let (said, _) = app.message.take().expect("said");
+    assert!(
+        said.starts_with("Couldn't update Speedy's calibre\n"),
+        "{said}"
+    );
+    assert!(said.contains(TAKES), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take of a co-axial calibre of the user's own keeps its escapement in
+/// its session files (#4263): renamed, deleted or gone when it is opened,
+/// it is read as a co-axial. Another calibre picked, or the calibre's own
+/// escapement changed, the take on show follows that instead.
+#[test]
+fn a_take_keeps_your_own_calibres_escapement() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut c = crate::calibre_ui::custom("Bench CA", [("balance", 1.0 / 3.0)]);
+    c.escapement = timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+    app.cal.user.custom.push(c);
+    app.set_calibre("Omega 3861".into());
+    assert_eq!(app.info("", 0, 0).escapement, None, "the table gives it");
+    app.set_calibre("Bench CA".into());
+    let saved = app.manifest_header();
+    assert_eq!(saved.escapement, Some(CoAxial));
+    assert_eq!(app.info("", 0, 0).escapement, Some(CoAxial));
+    let kept = app.save_metadata();
+
+    // Opened where the calibre is no more.
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.apply_manifest_placed(&saved, &[], None, None);
+    assert_eq!(opened.escapement(), CoAxial);
+    assert_eq!(opened.manifest_header().escapement, Some(CoAxial));
+    let added = opened.cal.find("Bench CA").expect("added with its wheels");
+    assert_eq!(added.escapement().unwrap().kind, "co-axial");
+    // Renamed while it is on show.
+    let renamed = crate::calibre_ui::Change {
+        renamed: Some("Bench CB".into()),
+        ..Default::default()
+    };
+    opened.calibre_changed("Bench CA", &renamed);
+    assert_eq!(opened.bench.take.calibre, "Bench CB");
+    assert_eq!(opened.escapement(), CoAxial);
+    opened.set_calibre("ETA 2824-2".into());
+    assert_eq!(opened.escapement(), SwissLever);
+    assert_eq!(opened.manifest_header().escapement, None);
+
+    // The calibre set to a Swiss lever with its take on show: to be saved.
+    app.apply_manifest_placed(&saved, &[], None, None);
+    assert_eq!(app.save_metadata(), kept);
+    app.cal.user.custom[0].escapement = None;
+    assert_eq!(app.escapement(), CoAxial);
+    let changed = crate::calibre_ui::Change {
+        escapement: true,
+        ..Default::default()
+    };
+    app.calibre_changed("Bench CA", &changed);
+    assert_eq!(app.escapement(), SwissLever);
+    assert_ne!(app.save_metadata(), kept);
+}

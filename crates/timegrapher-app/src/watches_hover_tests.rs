@@ -21,6 +21,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         duration_s: None,
         positions: Vec::new(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -55,7 +56,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             plans_running: &[],
             now_unix: 0.0,
         };
-        take_hover(&take, &cx, &dir, None, readings.reading(&dir))
+        take_hover(&take, &cx, &dir, None, readings.reading(&dir), Names::Crown)
     };
     let kept = hover(TakeReading::Read(Ok(read.clone())));
     assert!(kept.contains(&format!("\n\n{line}\n\n")), "{kept}");
@@ -84,6 +85,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -118,7 +120,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             plans_running: &[],
             now_unix: 0.0,
         };
-        take_hover(t, &cx, &dir, None, readings.reading(&dir))
+        take_hover(t, &cx, &dir, None, readings.reading(&dir), Names::Crown)
     };
     let h = hover(&take);
     // A take not listened to (no session.json start) had no figures live
@@ -166,7 +168,14 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         plans_running: &[],
         now_unix: 0.0,
     };
-    let h = take_hover(&take, &cx, &dir, Some(2), readings.reading(&dir));
+    let h = take_hover(
+        &take,
+        &cx,
+        &dir,
+        Some(2),
+        readings.reading(&dir),
+        Names::Crown,
+    );
     assert!(!h.contains("after settling"), "{h}");
 }
 
@@ -197,6 +206,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CL".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -215,14 +225,14 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         watch_heard: true,
     };
     let r = Some(&reading);
-    let line = take_line(&t, None, r);
+    let line = take_line(&t, None, r, Names::Crown);
     assert!(line.starts_with("Dial Up, Crown Left · "), "{line}");
     assert!(
         line.contains("+3.5 s/d · 281° · 0.40 ms · Analysis Only · Incomplete"),
         "{line}"
     );
     // Until the reading is worked out, no figures.
-    let line = take_line(&t, None, None);
+    let line = take_line(&t, None, None, Names::Crown);
     assert!(!line.contains("s/d") && !line.contains('°'), "{line}");
     // A Power Reserve take leads with its run, not its length.
     let r = Take {
@@ -235,13 +245,13 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         }),
         ..t.clone()
     };
-    let line = take_line(&r, None, Some(&reading));
+    let line = take_line(&r, None, Some(&reading), Names::Crown);
     assert!(
         line.starts_with("Power Reserve 46 h 12 min · Crown Left · Analysis Only"),
         "{line}"
     );
     // Nor does a Positions Test's last window stand for the test.
-    let line = take_line(&t, Some(TakeTest::Positions), Some(&reading));
+    let line = take_line(&t, Some(TakeTest::Positions), Some(&reading), Names::Crown);
     assert!(!line.contains("+3.5") && !line.contains("281°"), "{line}");
     assert!(local_minute("2026-10-20T21:32:00Z").is_some_and(|m| m.len() == 16));
     assert_eq!(local_minute("not a time"), None);
@@ -278,6 +288,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
                     beat_error_source: if legacy { None } else { Some(source) },
                     ses: timegrapher_core::session::FigureSes::NONE,
                     stand_notes: Vec::new(),
+                    masked: Vec::new(),
                 })
                 .collect(),
             stops: Vec::new(),
@@ -308,6 +319,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -315,7 +327,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             plan_run: None,
             stand_notes: Vec::new(),
         };
-        let hover = take_hover(&take, &cx, &dir, Some(3), None);
+        let hover = take_hover(&take, &cx, &dir, Some(3), None, Names::Crown);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
         if legacy {
             assert_eq!(positions_means(&dir).unwrap().1[2], None);
@@ -372,6 +384,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
                     beat_error_source: Some(source),
                     ses: timegrapher_core::session::FigureSes::NONE,
                     stand_notes: Vec::new(),
+                    masked: Vec::new(),
                 })
                 .collect(),
             stops: Vec::new(),
@@ -402,6 +415,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -409,7 +423,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             plan_run: None,
             stand_notes: Vec::new(),
         };
-        let hover = take_hover(&take, &cx, &dir, Some(3), None);
+        let hover = take_hover(&take, &cx, &dir, Some(3), None, Names::Crown);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
         assert_eq!(positions_means(&dir).unwrap().1[2], None);
         assert!(!hover.contains("Beat Error"), "{hover}");
@@ -436,6 +450,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         duration_s: Some(60.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -469,7 +484,9 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
     for (on_show, held) in [(Some(dir.as_path()), None), (None, Some(dir.as_path()))] {
         let cx = cx(on_show, held);
         assert_eq!(take_tags(&e, &take, &cx), "On Show");
-        assert!(take_hover(&take, &cx, &dir, None, None).contains("on show on the Bench"));
+        assert!(
+            take_hover(&take, &cx, &dir, None, None, Names::Crown).contains("on show on the Bench")
+        );
     }
     let cx = cx(None, None);
     assert_eq!(take_tags(&e, &take, &cx), "");
@@ -491,6 +508,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -531,7 +549,14 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
     let (cells, dim) = row_cells(&take, &dir, &rec, Names::Crown);
     assert!(dim);
     assert!(cells[1..].iter().all(|c| c == "—"), "{cells:?}");
-    let h = take_hover(&take, &rec, &dir, None, readings.reading(&dir));
+    let h = take_hover(
+        &take,
+        &rec,
+        &dir,
+        None,
+        readings.reading(&dir),
+        Names::Crown,
+    );
     assert!(h.contains("being recorded") && !h.contains("+5.4"), "{h}");
     // Stopped: its row is the take's own again.
     let done = cx(&[]);
@@ -564,6 +589,7 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -634,6 +660,7 @@ fn open_greyed_out_gives_the_real_reason() {
         duration_s: None,
         positions: Vec::new(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -661,6 +688,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         duration_s: Some(20.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -698,6 +726,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         duration_s: Some(500.0),
         positions: ["9H", "7H30", "6H"].map(String::from).to_vec(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -736,7 +765,11 @@ fn row_of(take: &Take, dir: &Path, readings: &TakeReadings) -> ([String; 7], boo
         now_unix: 0.0,
     };
     let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
-    (cells, dim, take_hover(take, &cx, dir, None, None))
+    (
+        cells,
+        dim,
+        take_hover(take, &cx, dir, None, None, Names::Crown),
+    )
 }
 
 /// A take read with no figure to give shows the dim dash, never the
@@ -1007,7 +1040,7 @@ fn a_dynamic_poise_rows_hover_counts_each_figures_stops() {
 
 /// The menu of `take` in a fresh window after a click on its item
 /// `press`, or resting on it: what it does, and its texts.
-fn menu_after(
+pub(crate) fn menu_after(
     e: &WatchEntry,
     cx: &TakesContext,
     item: &str,
@@ -1081,6 +1114,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1148,7 +1182,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     assert!(dim && cells[1..].iter().all(|c| c == "—"), "{cells:?}");
     for (cx, place) in [(&elsewhere, "Station 2"), (&recording, "the Bench")] {
         assert_eq!(
-            take_hover(&e.takes[0], cx, &dir, None, None),
+            take_hover(&e.takes[0], cx, &dir, None, None, Names::Crown),
             format!(
                 "This take is being recorded on {place}. Its positions, length, figures and size \
                  are given here once it stops. Right-click for more."
@@ -1213,6 +1247,7 @@ fn positions_hover(
                 beat_error_source: None,
                 ses: session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             })
             .collect(),
         wind_h: None,
@@ -1240,7 +1275,7 @@ fn positions_hover(
         plans_running: &[],
         now_unix: 0.0,
     };
-    let text = take_hover(&take, &cx, &dir, Some(count), None);
+    let text = take_hover(&take, &cx, &dir, Some(count), None, Names::Crown);
     let lines: Vec<&str> = (text.lines())
         .filter(|l| l.starts_with("Rate") || l.starts_with("Amplitude"))
         .collect();
@@ -1386,6 +1421,7 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         duration_s: Some(111.0),
         positions: vec!["DU".into(), "DD".into()],
         by_position: true,
+        complication_test: None,
         at_end: None,
         power_reserve: Some(timegrapher_core::power_reserve::Summary {
             run_s: 110.0,
@@ -1413,7 +1449,14 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         plans_running: &[],
         now_unix: 0.0,
     };
-    let h = take_hover(&take, &cx, &PathBuf::from("watch/test"), None, None);
+    let h = take_hover(
+        &take,
+        &cx,
+        &PathBuf::from("watch/test"),
+        None,
+        None,
+        Names::Crown,
+    );
     assert!(
         h.starts_with("Power Reserve 1 min 50 s · Dial Up, Dial Down\n"),
         "{h}"
@@ -1445,6 +1488,7 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         duration_s: Some(140.0),
         positions: Vec::new(),
         by_position: true,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1480,11 +1524,232 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         plans_running: &[],
         now_unix: 0.0,
     };
-    let hover = take_hover(&take, &cx, &dir, None, Some(&read));
+    let hover = take_hover(&take, &cx, &dir, None, Some(&read), Names::Crown);
     assert!(
         hover.contains("This take's Power Reserve results can't be read: "),
         "{hover}"
     );
     assert!(!hover.contains("41.8"), "{hover}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take's hover names its positions in the Position Names chosen: its
+/// facts' list and what its figures are of, as the Position column does;
+/// a Dynamic Poise's stops stay the hour at the top (#3858).
+#[test]
+fn a_takes_hover_names_positions_as_chosen() {
+    let take = Take {
+        name: "test".into(),
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: None,
+        positions: vec!["DU".into(), "CD".into()],
+        by_position: false,
+        complication_test: None,
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let dir = PathBuf::from("watch/test");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+    };
+    let read = Reading {
+        rate_s_per_day: Some(3.5),
+        position: Some("CD".into()),
+        ..Default::default()
+    };
+    for (names, down) in [
+        (Names::Crown, "Crown Down"),
+        (Names::Pendant, "Pendant Down"),
+        (Names::HourUp, "9 Up"),
+    ] {
+        let hover = take_hover(&take, &cx, &dir, None, Some(&read), names);
+        let list = format!("Dial Up, {down}");
+        assert!(hover.contains(&list), "{list}: {hover}");
+        let of = format!("All of {down} after settling: ");
+        assert!(hover.contains(&of), "{of}: {hover}");
+        let poise = take_line(&take, Some(TakeTest::Poise), None, names);
+        assert!(poise.contains("CH, 9H"), "{poise}");
+    }
+    // The table's row hands on the names the window is set to.
+    let e = WatchEntry {
+        dir: "watch".into(),
+        watch: timegrapher_core::library::Watch::new("Pepsi"),
+        takes: vec![take],
+        photos: Vec::new(),
+        plan_runs: Vec::new(),
+    };
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+    crate::app::position::set_names(&ctx, Names::Pendant);
+    let mut drawn = Vec::new();
+    let mut at = egui::Pos2::ZERO;
+    for time in 0..6 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            time: Some(f64::from(time)),
+            events: vec![egui::Event::PointerMoved(at)],
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| takes_table(ui, &e, &cx, None));
+        });
+        drawn = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        at = drawn.iter().find(|t| t.0 == "DU, PD").map_or(at, |t| t.1);
+    }
+    let listed = drawn.iter().any(|t| t.0.contains("Dial Up, Pendant Down"));
+    assert!(listed, "{drawn:?}");
+}
+
+/// A Complication Test's take names its test, with dashes for its
+/// figures: never its Off and On stretches read as one (#3652). Its hover
+/// says where they are, or that a test stopped early has none, and its row
+/// waits for no reading.
+#[test]
+fn a_complication_tests_row_names_the_test_with_no_averaged_figures() {
+    let dir = PathBuf::from("watch/complication");
+    let mut take = Take {
+        name: "2026-12-23 11.00 Dial Up".into(),
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(180.0),
+        positions: vec!["DU".into()],
+        by_position: false,
+        complication_test: Some(timegrapher_core::complication::Saved::Whole),
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    assert!(!TakeReadings::read_for(&take, &dir), "never read as one");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+    };
+    let (cells, dim) = row_cells(&take, &dir, &cx, Names::Crown);
+    assert_eq!(cells[1..6], ["Complication Test", "3:00", "—", "—", "—"]);
+    assert!(dim, "the dashes are dim, as a Power Reserve Test's");
+    assert!(take_menu_words(&take, &dir, Names::Crown).ends_with(" · Complication Test"));
+    let hover = take_hover(&take, &cx, &dir, None, None, Names::Crown);
+    assert!(
+        hover.starts_with("Complication Test · Dial Up · 3:00\n"),
+        "{hover}"
+    );
+    assert!(
+        hover.contains(
+            "\n\nRate, Amplitude and Beat Error are given with the complication off and on in \
+             the take: open it to see them."
+        ),
+        "{hover}"
+    );
+
+    take.complication_test = Some(timegrapher_core::complication::Saved::Part);
+    assert!(!TakeReadings::read_for(&take, &dir), "nor a part of one");
+    let (cells, dim) = row_cells(&take, &dir, &cx, Names::Crown);
+    assert_eq!(cells[1..6], ["Complication Test", "3:00", "—", "—", "—"]);
+    assert!(dim);
+    let hover = take_hover(&take, &cx, &dir, None, None, Names::Crown);
+    assert!(
+        hover.contains("\n\nThe test was stopped before all three"),
+        "{hover}"
+    );
+    assert!(!hover.contains("open it to see them"), "{hover}");
+}
+
+/// The line for a folder that can't be read says why in its hover, and a
+/// click on its words or its mark gives the folder to show (#4038).
+#[test]
+fn the_line_for_an_unread_folder_says_why_and_gives_the_folder() {
+    let unread = [Unread {
+        dir: PathBuf::from("Data/Alpha"),
+        name: "Alpha".into(),
+        why: "Data/Alpha/watch.toml: no name\n".into(),
+    }];
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    ctx.all_styles_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut picked = None;
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                picked = unread_lines(ui, &unread);
+            });
+        });
+        (picked, format!("{:?}", out.shapes))
+    };
+    assert_eq!(frame(vec![]).0, None);
+    // On its mark, and on its words.
+    for x in [15.0, 60.0] {
+        let pos = egui::pos2(x, 19.0);
+        // Off the line first: a click hides its hover until then.
+        for at in [egui::pos2(500.0, 500.0), pos] {
+            frame(vec![egui::Event::PointerMoved(at)]);
+        }
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let (_, hover) = frame(vec![]);
+        assert!(hover.contains("no name"), "{hover}");
+        assert!(hover.contains("Click to show its folder."), "{hover}");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![press(true)]);
+        let (picked, _) = frame(vec![press(false)]);
+        assert_eq!(picked, Some(PathBuf::from("Data/Alpha")), "at {x}");
+    }
 }

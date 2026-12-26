@@ -19,6 +19,7 @@ fn a_recording_takes_the_correction_stored_for_its_input() {
     store.set(DeviceClock {
         device: "USB Mic".into(),
         id: None,
+        port: None,
         ppm: 12.5,
         ppm_sd: Some(0.1),
         span_s: 600.0,
@@ -67,6 +68,7 @@ fn a_recording_takes_the_correction_stored_for_its_input() {
     let live = |twin| {
         let input = InputId {
             id: Some("hw:A".into()),
+            port: None,
             name: "USB Mic".into(),
         };
         let s = ClockStore::load().unwrap();

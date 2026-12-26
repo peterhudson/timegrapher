@@ -62,6 +62,7 @@ fn take() -> BeatLog {
         sided: vec![],
         by_count: vec![],
         snippets: vec![],
+        sound_answers: Vec::new(),
     }
 }
 

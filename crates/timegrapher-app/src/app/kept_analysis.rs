@@ -39,6 +39,9 @@ impl Drop for AnalysisSave {
 pub(super) struct Kept {
     /// The reading the sound goes to, while the take records.
     run: Option<Keeper>,
+    /// Where its session file's mask ends, seconds, while the run's stand
+    /// hasn't reached its first position ([`TimegrapherApp::kept_named`]).
+    masked_to: Option<f64>,
     /// The last failure to keep the analysis on the disk that was said,
     /// so each is said once.
     said: Option<String>,
@@ -48,6 +51,14 @@ pub(super) struct Kept {
     /// The take whose write failed, kept here and written again a minute
     /// after.
     unwritten: Option<(Unwritten, Instant)>,
+}
+
+/// Write `manifest` as the session file of the recording in `dir`, kept as
+/// its analysis alone: saying it has no sound.
+fn write_named(dir: &Path, mut manifest: Manifest) -> Result<(), String> {
+    manifest.audio = Some(false);
+    let text = toml::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    library::write_atomic(&dir.join(MANIFEST), text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// What a take kept as its analysis alone is written from, kept to write
@@ -72,11 +83,75 @@ pub(super) fn kept_under(writing: bool, again: Option<&Path>, root: &Path) -> bo
 /// How a write went, with what it was written from.
 type Written = (Result<PathBuf, String>, Option<Unwritten>);
 
+/// What a write that ended without a word gives.
+fn part_way() -> Written {
+    (Err("it stopped part way".into()), None)
+}
+
 impl TimegrapherApp {
     /// Whether the take records into a reading of its own, its sound never
     /// written.
     pub(super) fn kept_running(&self) -> bool {
         self.bench.recording.kept_live.run.is_some()
+    }
+
+    /// Why the take's beat rate can't be changed: it is read at the rate it
+    /// started with as its sound comes, and there is no sound to read again,
+    /// while the test runs (#4021), once it is stopped, and on a take
+    /// opened without its sound (Norm 262 on #4079). None for any other,
+    /// and while one opens, its settings being put in place.
+    pub(super) fn rate_kept(&self) -> Option<&'static str> {
+        if self.bench.recording.opening {
+            return None;
+        }
+        let none = match self.take_on_show() {
+            Some(_) => self.bench.keeping.no_sound.is_some(),
+            None => (self.bench.session.recorder.as_ref()).is_some_and(|r| !r.keeps_sound()),
+        };
+        match self.kept_running() && self.running() {
+            true => Some(RATE_KEPT),
+            false => none.then_some(RATE_READ),
+        }
+    }
+
+    /// [`Self::rate_kept`], for `bph` picked: the rate Auto found can still
+    /// be set, as the take is read the same with it (#4048).
+    pub(super) fn rate_refused(&self, bph: Option<u32>) -> Option<&'static str> {
+        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
+        self.rate_kept()
+            .filter(|_| bph != self.bench.take.bph && (bph.is_none() || bph != heard))
+    }
+
+    /// The hover of "Not saved" for a take kept as its analysis alone,
+    /// which has no sound to keep (#3996): while it records, and while it
+    /// is written, or waits to be written again. None for any other.
+    pub(super) fn kept_hover(&self) -> Option<&'static str> {
+        let k = &self.bench.recording.kept_live;
+        // A new session may record while the last one's take is written.
+        let here = self.bench.session.recorder.as_ref()?.dir();
+        let writing = k.writing.as_ref().map(|w| w.1.as_path());
+        let again = k.unwritten.as_ref().map(|u| u.0.recording.as_path());
+        if k.run.is_some() {
+            Some(
+                "The test's analysis is kept as it goes, without its sound, and becomes a take \
+                 when the test ends.",
+            )
+        } else if [writing, again].contains(&Some(here)) {
+            Some(
+                "The test's analysis, kept without its sound, is being written as a take. Keep \
+                 the app open until it's saved.",
+            )
+        } else {
+            None
+        }
+    }
+
+    /// What a question about throwing the session away says it holds.
+    pub(super) fn holds_word(&self) -> &'static str {
+        match self.kept_hover() {
+            Some(_) => "analysis",
+            None => "sound",
+        }
     }
 
     /// Record the session just started as its analysis alone: none of its
@@ -96,14 +171,8 @@ impl TimegrapherApp {
         // Its session file goes in as it starts, saying it has no sound,
         // so a recording whose save never finishes is a take of its own,
         // opened to its last part (2c of #1514).
-        let named = toml::to_string_pretty(&Manifest {
-            audio: Some(false),
-            ..manifest.clone()
-        });
         let file = r.dir().join(MANIFEST);
-        let named = named
-            .map_err(|e| e.to_string())
-            .and_then(|t| library::write_atomic(&file, t.as_bytes()).map_err(|e| e.to_string()));
+        let named = write_named(r.dir(), manifest);
         let without = named.and_then(|()| r.without_sound().map_err(|e| e.to_string()));
         if let Err(e) = without {
             // Kept with its sound: no session file saying it has none
@@ -131,6 +200,29 @@ impl TimegrapherApp {
         true
     }
 
+    /// The session file of a take kept as it records, written again as its
+    /// run has it now, for a crash to leave (#3890): in no position and
+    /// masked while the stand hasn't reached the first one, in that one
+    /// with the time before masked once it has.
+    pub(super) fn kept_named(&mut self) {
+        if !self.kept_running() {
+            return;
+        }
+        let mut manifest = self.take_manifest();
+        let masked_to = (self.reserve_first_turning())
+            .then(|| self.heard_now().unwrap_or(0.0) + timegrapher_core::recorder::MASKED_AHEAD_S);
+        if let Some(to) = masked_to {
+            for e in &mut manifest.recordings {
+                e.masked = vec![[0.0, to]];
+            }
+        }
+        self.bench.recording.kept_live.masked_to = masked_to;
+        let dir = (self.bench.session.recorder.as_ref()).map(|r| r.dir().to_path_buf());
+        if let Some(Err(e)) = dir.map(|d| write_named(&d, manifest)) {
+            self.session_write_failed(&e);
+        }
+    }
+
     /// Follow the take kept as it records: say once when its analysis
     /// can't be kept on the disk, take in its write once done, and write
     /// it again a minute after a write failed.
@@ -144,10 +236,18 @@ impl TimegrapherApp {
                          The test carries on, and its take is still kept when it ends."
                     );
                     applog::error(&m);
-                    self.message = Some((m, true));
+                    self.say(m, true);
                 }
                 self.bench.recording.kept_live.said = failed;
             }
+        }
+        // The sound heard before the stand arrives never passes its mask.
+        let masked_to = self.bench.recording.kept_live.masked_to;
+        if masked_to.is_some_and(|to| {
+            self.heard_now()
+                .is_some_and(|t| t > to - 0.5 * timegrapher_core::recorder::MASKED_AHEAD_S)
+        }) {
+            self.kept_named();
         }
         self.kept_written();
         let again = self
@@ -158,10 +258,7 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|(_, at)| at.elapsed() >= STREAM_RETRY);
         if again {
-            if let Some((u, _)) = self.bench.recording.kept_live.unwritten.take() {
-                let at = u.recording.clone();
-                self.write_kept(at, Box::new(move || Ok(u)));
-            }
+            self.write_kept_again();
         }
     }
 
@@ -232,6 +329,7 @@ impl TimegrapherApp {
     /// Every file of the recording but its sound, as the take keeps them:
     /// its session file saying it has no sound, and the test's results.
     fn kept_companions(&mut self) -> Result<NamedFiles, String> {
+        self.reserve_read_now();
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let result = self
@@ -255,6 +353,78 @@ impl TimegrapherApp {
             .analysis_copy_files(&calibre, result.as_ref(), &required)
             .map_err(|e| e.to_string())?;
         Ok(files)
+    }
+
+    /// Whether the session's test has ended and its analysis isn't written
+    /// yet: no take holds it, and there is no sound to save in its place.
+    pub(super) fn kept_waits(&self) -> bool {
+        let k = &self.bench.recording.kept_live;
+        k.run.is_some() && !self.running()
+            || (k.writing.iter()).any(|(_, dir)| self.is_recording(dir))
+            || (k.unwritten.iter()).any(|(u, _)| self.is_recording(&u.recording))
+    }
+
+    /// A run that keeps its analysis alone ends, if under way, as Stop Test
+    /// ends it, and its take goes in its watch, or in Unsorted Takes with
+    /// none picked. Returns whether there was one to end or to place.
+    pub(super) fn kept_run_ends(&mut self) -> bool {
+        let runs = self.kept_running() && self.running();
+        if runs {
+            self.stop_listening();
+        }
+        let asked = self.kept_running() && self.bench.test.test_keep.take().is_some();
+        if asked {
+            self.save_reserve();
+        }
+        runs || asked
+    }
+
+    /// Save, while [`Self::kept_waits`]: the write that failed is tried
+    /// again now, or the one refused is started.
+    pub(super) fn write_kept_again(&mut self) {
+        if let Some((u, _)) = self.bench.recording.kept_live.unwritten.take() {
+            let at = u.recording.clone();
+            self.write_kept(at, Box::new(move || Ok(u)));
+        } else if self.kept_running() {
+            // Under the ask where it goes, Save answers it.
+            self.bench.test.test_keep = None;
+            self.save_reserve();
+        } else {
+            self.kept_writing_busy();
+        }
+    }
+
+    /// The take a stopped session with no sound of its own was kept in:
+    /// none once it was listened on after, as no save holds what was heard
+    /// then (Felix 89 on #4065).
+    pub(super) fn kept_without_sound(&self) -> Option<PathBuf> {
+        let s = &self.bench.session;
+        let whole = !self.running() && s.unsaved_s() <= 0.0;
+        let none = whole && (s.recorder.as_ref()).is_some_and(|r| !r.keeps_sound());
+        s.saved_to().filter(|_| none).map(Path::to_path_buf)
+    }
+
+    /// Save Again on a session kept in `take` as its analysis alone: what
+    /// was changed since goes into its files, its analysis left as it is
+    /// (#4047). There is no sound to copy.
+    pub(super) fn save_kept_changes(&mut self, take: &Path) {
+        if self.moving_refuses(take) {
+            return;
+        }
+        let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
+        self.note_settings();
+        self.keep_stand_notes();
+        let saved = (self.only_reads(take))
+            .map_or_else(|| self.kept_companions(), Err)
+            .and_then(|files| analysis_take::save_changes(take, &files));
+        if let Err(e) = saved {
+            return self.error(format!("Saving the changes failed: {e}"));
+        }
+        let secs = (self.bench.session.recorder.as_ref()).map_or(0.0, |r| r.duration_s());
+        self.done_msg(format!("Saved the changes in {}", take.display()));
+        self.run_after_save_command(take);
+        (self.bench.session).mark_saved(secs, take.to_path_buf(), metadata);
+        self.scan_library();
     }
 
     /// Write the take `from` gives, on a thread of its own.
@@ -284,13 +454,29 @@ impl TimegrapherApp {
         let Some((rx, recording)) = &self.bench.recording.kept_live.writing else {
             return;
         };
-        let recording = recording.clone();
         let written = match rx.try_recv() {
             Ok(w) => w,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (Err("it stopped part way".into()), None),
+            Err(TryRecvError::Disconnected) => part_way(),
         };
+        let recording = recording.clone();
         self.bench.recording.kept_live.writing = None;
+        self.kept_written_as(&recording, written);
+    }
+
+    /// Wait for a take kept as its analysis alone being written, if there
+    /// is one: its bench goes next ([`Self::bench_exit`]). Whether it is
+    /// still unwritten, a write that failed being tried again.
+    pub(super) fn wait_for_kept(&mut self) -> bool {
+        if let Some((rx, recording)) = self.bench.recording.kept_live.writing.take() {
+            let written = rx.recv().unwrap_or_else(|_| part_way());
+            self.kept_written_as(&recording, written);
+        }
+        let k = &self.bench.recording.kept_live;
+        k.run.is_some() || k.unwritten.is_some()
+    }
+
+    fn kept_written_as(&mut self, recording: &Path, written: Written) {
         match written {
             (Ok(dir), Some(u)) => {
                 self.done_msg(format!(
@@ -317,7 +503,7 @@ impl TimegrapherApp {
                      went is in {}.",
                     recording.display()
                 ));
-                if self.is_recording(&recording) {
+                if self.is_recording(recording) {
                     if let Some(t) = self.bench.test.reserve.as_mut() {
                         t.saving = false;
                     }
@@ -400,6 +586,7 @@ impl TimegrapherApp {
             sided: vec![],
             by_count: vec![],
             snippets: vec![],
+            sound_answers: Vec::new(),
         };
         let cfg = timegrapher_core::stream::StreamConfig::default();
         let stored = analysis_take::from_log(log, &cfg, 2, serde_json::Value::Null);
@@ -561,17 +748,22 @@ impl Kept {
 
 /// Keep block `b` in `session`'s recording: its sound written, and read
 /// as it comes by `kept`'s reading when the take is kept as its analysis
-/// alone.
+/// alone, at `bph` where that is the beat rate the Bench holds and no
+/// watch is heard in it yet.
 pub(super) fn keep_block(
     session: &mut crate::session::Session,
     kept: &Kept,
     b: &timegrapher_core::capture::Block,
+    bph: Option<u32>,
 ) -> Result<(), CaptureFailure> {
     // An error stops the queued sound being processed, and no later
     // input error replaces it.
     if let Some(r) = session.recorder.as_mut() {
         r.write(b)
             .map_err(|e| CaptureFailure::Recording(e.to_string()))?;
+    }
+    if let Some(k) = &kept.run {
+        k.held(bph);
     }
     match &kept.run {
         Some(k) if !k.push(&b.samples) => Err(CaptureFailure::Recording(
@@ -632,9 +824,16 @@ impl TimegrapherApp {
     /// Read the session's sound again for its analysis, in the background,
     /// then write it as a take with no sound inside `parent`.
     pub(super) fn start_analysis_save(&mut self, parent: &Path) {
+        if self.run_waits() {
+            return self.info_msg(format!(
+                "{} Save its analysis once that is done.",
+                dialogs::RUN_WAITS
+            ));
+        }
         if self.moving_refuses(parent) {
             return;
         }
+        self.reserve_read_now();
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let prepared = (|| -> Result<_, String> {
@@ -749,8 +948,15 @@ impl TimegrapherApp {
                     dir.display(),
                     size_text(size)
                 ));
+                // Read already, or being read from its sound, it stays so.
+                let test = self.bench.test.guided.as_ref();
+                if test.is_some_and(|t| {
+                    use guided::SavedRead::{Failed, Pending};
+                    matches!(t.saved_read, Pending | Failed(_))
+                }) {
+                    self.read_test_again(&dir, Streamed::No);
+                }
                 self.bench.keeping.analysis_kept_to = Some((dir, job.total_s));
-                self.test_kept_without_sound();
             }
             Err(e) => self.error(format!("Keeping the analysis failed: {e}")),
         }

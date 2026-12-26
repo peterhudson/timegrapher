@@ -261,7 +261,7 @@ pub fn read_cycled(
     }
     let rows_of = |o: &OpenedEntry| {
         let take = (&o.log, o.clock.as_ref(), &o.breaks[..], &o.masked[..]);
-        session::position_rows(&over, take, &stretches, POSITION_MIN_S)
+        session::position_rows(&over, take, &[], &stretches, POSITION_MIN_S)
     };
     let mut rows = rows_of(&opened);
     // On Auto, read at the standard rate in reach, as an entry is.

@@ -79,7 +79,7 @@ impl TimegrapherApp {
             bph,
             lift_deg: watch.lift_deg,
             escapement: watch.escapement,
-            breaks: steady::live_breaks(listed, live),
+            breaks: steady::live_breaks(listed, live, bph),
             masked: self.bench.take.masked.clone(),
         };
         let at_unix = |x: f64| now - (t.now_s - x);
@@ -92,7 +92,7 @@ impl TimegrapherApp {
             kept: until::Kept::default(),
             reads: Vec::new(),
         });
-        let log = || steady::log_of_at(live, Some(bph));
+        let log = || steady::hours_log(live, Some(bph));
         let had = l.kept.visits().len();
         // Read again too when a visit kept is one no more, as when Set Up
         // changed the stand in it (Norm 263 on #3600).
@@ -120,11 +120,7 @@ impl TimegrapherApp {
     /// which no step follows (Norm 263 on #3469).
     fn cycle_under_way(&self) -> Option<CycleStep> {
         let r = self.bench.test.plan_run.as_ref()?;
-        let i = r
-            .run
-            .steps
-            .iter()
-            .position(|s| s.began.is_some() && s.ended.is_none())?;
+        let i = r.run.under_way()?;
         let step = r.run.plan.steps.get(i)?;
         let Step::Cycle { until, .. } = step else {
             return None;

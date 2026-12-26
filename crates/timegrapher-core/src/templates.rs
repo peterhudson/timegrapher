@@ -9,20 +9,17 @@
 //! side's sounds can line up with the other side's part of it; on an Omega
 //! 3861 about a quarter of the Tick's beats were timed on a sound 2.2 ms
 //! before the rest. So on a co-axial each side is also given a template of
-//! its own, cut from that side's beats where the shared one is built
-//! ([`side_templates`]). Each beat is then tested against its own side's
-//! template ([`onto_own_side`]): on the drop, or on the side's other sound,
-//! read once from the template, before it? Only a beat whose own template
-//! matches better on the drop is moved, by exactly that sound's distance
-//! from it; a beat whose whole sound is early or late (a real excursion, a
-//! jump) is left as found. A lever is read with the shared template
-//! alone, exactly as before.
+//! its own, cut from that side's beats where the shared one is built, once
+//! they are lined up on one sound ([`side_templates`]). Each beat is then
+//! timed where its own side's template matches it best ([`onto_own_side`]).
+//! A lever is read with the shared template alone.
 
 use crate::beats::{
-    detect_carried, drop_looking_back, drop_offset, median_template, median_window, track_peaks,
-    Beat, DROP_BLOCK_S, DROP_SNAP_S, PASS1_GATE_S, POST_S, PRE_S, SIDE_SOUND_GAP_S,
+    detect_carried, drop_looking_back, drop_offset, median_template, median_window,
+    side_drop_offset, track_peaks, Beat, ReadOn, DROP_BLOCK_S, PASS1_GATE_S, POST_S, PRE_S,
+    SIDE_SOUND_GAP_S,
 };
-use crate::dsp::correlate;
+use crate::dsp::{correlate, parabolic};
 use crate::escapement::Escapement;
 
 /// The two sides' templates, by the parity of the beat index in the read
@@ -31,11 +28,27 @@ use crate::escapement::Escapement;
 /// in each block ([`onto_own_side`]).
 pub type Sides = [Vec<f32>; 2];
 
-/// How far before a side's drop its other sound may lie, seconds
-/// ([`onto_own_side`]): the 3861's Tick lay 2.2 ms from its stray sound,
-/// and a beat's sounds are a few ms apart. It bounds where the other sound
-/// is looked for on the side's template, and so how far a beat can move.
+/// How far a beat may move to where its own side's template matches it
+/// best, seconds ([`onto_own_side`]): a co-axial's last two sounds are 2 to
+/// 3 ms apart, and a beat may have been found on either.
 pub const SIDE_REACH_S: f64 = 0.005;
+
+/// How high a later sound of a co-axial's side must stand against its
+/// highest to be its drop: the 8500's Tock has its last at 0.54 to 0.70, so
+/// at a lever's share, 0.6 ([`crate::beats::DROP_SHARE`]), where the sound
+/// starts decided which of the two was the drop (Norm on #2616).
+pub(crate) const SIDE_DROP_SHARE: f32 = 0.5;
+
+/// How far the sound must fall before a co-axial side's last sound, as a
+/// share of it, where its highest would else be found alone
+/// ([`side_drop_offset`]): it falls to 0.37 to 0.62 on the 8500's Tock, and
+/// at a lever's 0.5 ([`crate::beats`]) nine minutes of a take had no
+/// amplitude (Norm on #4148).
+pub(crate) const SIDE_ALONE_DIP: f32 = 0.65;
+
+/// The most times a side's beats are put on their own template's match
+/// before it is taken as it is ([`lined_up`]).
+const LINE_UP_ROUNDS: usize = 8;
 
 /// The fewest good beats of a side to cut its template from.
 const SIDE_TEMPLATE_MIN: usize = 5;
@@ -82,22 +95,39 @@ impl From<Vec<f32>> for Template {
 }
 
 impl Template {
-    /// The beats of `env` tracked on these templates
-    /// ([`crate::beats::detect_carried`]).
-    pub fn detect_after_at(
-        &self,
-        env: &[f32],
-        fs: f64,
-        bph: u32,
-        level: Option<f32>,
-        off: f64,
-    ) -> (Vec<Beat>, Option<f32>) {
-        let (beats, level, _) = self.detect_carried(env, fs, bph, level, off, None);
-        (beats, level)
+    /// This template with each side's own, cut from the `beats` it was cut
+    /// from ([`side_templates`]). Live keeps them whatever it reads for, so
+    /// that a co-axial picked while listening is timed as one picked before
+    /// it was.
+    pub(crate) fn with_sides(mut self, env: &[f32], fs: f64, beats: &[Beat]) -> Template {
+        self.sides = self.sides.or_else(|| side_templates(env, fs, beats));
+        self
     }
 
-    /// [`Template::detect_after_at`] with the watch's line carried from an
-    /// earlier read, and the line this read leaves
+    /// This template as `escapement` is read on it: a lever on the shared
+    /// one alone.
+    pub(crate) fn read_for(&self, escapement: Escapement) -> Template {
+        Template {
+            sides: self.sides.clone().filter(|_| escapement.is_co_axial()),
+            ..self.clone()
+        }
+    }
+
+    /// The beats of `env`, `off` seconds into the take, tracked on these
+    /// templates as listening reads on once it has locked on to them
+    /// ([`crate::beats::ReadOn`]).
+    pub fn detect_after_at(&self, env: &[f32], fs: f64, bph: u32, off: f64) -> Vec<Beat> {
+        let on = ReadOn {
+            off,
+            locked: true,
+            ..Default::default()
+        };
+        detect_carried(env, fs, bph, self, on).0
+    }
+
+    /// The beats of `env`, `off` seconds into a file, tracked on these
+    /// templates, with the level and the watch's line carried from an
+    /// earlier read, and those this read leaves
     /// ([`crate::beats::detect_carried`]).
     pub(crate) fn detect_carried(
         &self,
@@ -108,7 +138,13 @@ impl Template {
         off: f64,
         carried: Option<crate::beats::Carried>,
     ) -> (Vec<Beat>, Option<f32>, Option<crate::beats::Carried>) {
-        detect_carried(env, fs, bph, self, level, off, carried)
+        let on = ReadOn {
+            off,
+            level,
+            carried,
+            locked: false,
+        };
+        detect_carried(env, fs, bph, self, on)
     }
 }
 
@@ -207,7 +243,7 @@ fn detect_looking_back(
         late,
         track,
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, None);
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, ReadOn::default());
     // Pass 2 lines the beats up more closely than the maxima did, so a
     // template rebuilt from its beats is sharper for the final pass. It is
     // the watch's sound, so it is cut from every beat the track took as
@@ -231,7 +267,11 @@ fn detect_looking_back(
         track,
         ..template
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, line);
+    let on = |carried| ReadOn {
+        carried,
+        ..Default::default()
+    };
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, on(line));
     let sides = escapement
         .is_co_axial()
         .then(|| side_templates(env, fs, &beats));
@@ -242,7 +282,7 @@ fn detect_looking_back(
         sides: Some(sides),
         ..template
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, line);
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, on(line));
     done(beats, template, level, line)
 }
 
@@ -293,15 +333,10 @@ fn looking_back(groups: [&[(f64, bool)]; 2]) -> [Option<f64>; 2] {
     }
 }
 
-/// Each side's template ([`median_template`]), cut from the beats the track
-/// took as good ([`Beat::is_tracked`]) of
-/// `beats` on that side where they were timed. They are not moved onto a
-/// drop first, as pass 1's are: with the shared template's beats moved by
-/// [`drop_offset`] of the side's own median window, some takes' sides were
-/// timed on a sound other than the drop the shared template puts them on
-/// (#2616). The side's drop is found from its own shape in each block
-/// instead ([`onto_own_side`]). None where a side has fewer than
-/// [`SIDE_TEMPLATE_MIN`] good beats, or its windows don't fit in the sound.
+/// Each side's template, cut from the beats of `beats` on that side that
+/// the track took as good ([`Beat::is_tracked`]), lined up on one sound
+/// first ([`lined_up`]). None where a side has fewer than
+/// [`SIDE_TEMPLATE_MIN`] of them, or its windows don't fit in the sound.
 pub fn side_templates(env: &[f32], fs: f64, beats: &[Beat]) -> Option<Sides> {
     let side = |p: i64| {
         let times: Vec<f64> = (beats.iter())
@@ -309,109 +344,108 @@ pub fn side_templates(env: &[f32], fs: f64, beats: &[Beat]) -> Option<Sides> {
             .map(|b| b.time)
             .collect();
         (times.len() >= SIDE_TEMPLATE_MIN)
-            .then(|| median_template(env, fs, &times))
+            .then(|| lined_up(env, fs, times))
             .flatten()
     };
     Some([side(0)?, side(1)?])
 }
 
-/// The match of `env` with template `t`, made zero-mean and of unit size,
+/// The template of a side's beats at `times`, cut on its drop
+/// ([`median_template`]). The beats come timed on either of a co-axial's
+/// last two sounds, and a template of both would be sharp on neither
+/// (#2616, #3833), so they are lined up first: each put where the template
+/// cut from them all matches it best, and it cut again, until no beat
+/// moves. The drop is then read once, on that sharp template
+/// ([`side_drop_offset`]).
+fn lined_up(env: &[f32], fs: f64, times: Vec<f64>) -> Option<Vec<f32>> {
+    let step = (times.len() / SIDE_TEMPLATE_MAX).max(1);
+    let mut times: Vec<f64> = times.into_iter().step_by(step).collect();
+    for _ in 0..LINE_UP_ROUNDS {
+        let m = unit_match(env, &median_template(env, fs, &times)?);
+        let mut moved = false;
+        for t in &mut times {
+            let Some(c) = match_at(*t, fs, m.len()) else {
+                continue;
+            };
+            let best = peak_near(&m, c, fs).unwrap_or(c);
+            moved |= best != c;
+            *t += (best as f64 - c as f64) / fs;
+        }
+        if !moved {
+            break;
+        }
+    }
+    let wide = median_window(env, fs, &times, PRE_S, PRE_S)?;
+    let origin = (PRE_S * fs).round() as usize;
+    let drop = side_drop_offset(&wide, fs, origin)?;
+    times.iter_mut().for_each(|t| *t += drop);
+    median_template(env, fs, &times)
+}
+
+/// The match of `env` with template `t` made zero-mean and of unit size,
 /// so that two templates' matches can be added up together.
 fn unit_match(env: &[f32], t: &[f32]) -> Vec<f32> {
     let mean = t.iter().sum::<f32>() / t.len().max(1) as f32;
     let zm: Vec<f32> = t.iter().map(|v| v - mean).collect();
     let size = zm.iter().map(|v| v * v).sum::<f32>().sqrt();
     let size = size.max(f32::MIN_POSITIVE);
-    let zm: Vec<f32> = zm.iter().map(|v| v / size).collect();
-    correlate(env, &zm)
+    correlate(env, &zm.iter().map(|v| v / size).collect::<Vec<_>>())
 }
 
-/// Each beat on another sound of its side put on the side's drop, as its
-/// own side's template places it (#2616, Norm's per-beat test).
+/// Where a beat at `t` seconds lies on a match `len` long; None off its ends.
+fn match_at(t: f64, fs: f64, len: usize) -> Option<usize> {
+    let i = (t * fs - PRE_S * fs).round();
+    (i >= 1.0 && (i as usize) + 1 < len).then_some(i as usize)
+}
+
+/// The highest peak of the match `m` within [`SIDE_REACH_S`] of sample `c`.
+fn peak_near(m: &[f32], c: usize, fs: f64) -> Option<usize> {
+    let w = (SIDE_REACH_S * fs).round() as usize;
+    (c.saturating_sub(w).max(1)..(c + w + 1).min(m.len().saturating_sub(1)))
+        .filter(|&j| m[j] >= m[j - 1] && m[j] > m[j + 1])
+        .max_by(|&x, &y| m[x].total_cmp(&m[y]))
+}
+
+/// Each beat put where its own side's template matches it best, within
+/// [`SIDE_REACH_S`] (#2616, #3833).
 ///
 /// The beats are taken in blocks of [`DROP_BLOCK_S`] on the take's own
 /// clock (the sound starts `off` seconds into the take), as `onto_the_drop`
 /// takes them, so a saved read and live, which cut the sound into reads
 /// differently, decide alike. In each block the two templates go with the
-/// block's two sides in whichever pairing their matches at the beats, as
-/// the beats lie, add up higher: a later read numbers its beats afresh.
-/// Then each beat is tested on its own ([`other_sound`]): on its drop, or
-/// on its side's other sound, `Δ` before the drop? It moves by exactly `Δ`
-/// when its own template's match is higher `Δ` later than where it lies,
-/// and is otherwise left as found, so a real excursion or a jump stays.
+/// block's two sides in whichever pairing their best matches at the beats
+/// add up higher: a later read numbers its beats afresh. A beat whose whole
+/// sound is early or late (a real excursion, a jump) is matched, and so
+/// timed, where it lies.
 pub fn onto_own_side(env: &[f32], fs: f64, sides: &Sides, beats: &mut [Beat], off: f64) {
     if beats.is_empty() {
         return;
     }
     let own = [unit_match(env, &sides[0]), unit_match(env, &sides[1])];
-    let gap = [other_sound(&sides[0], fs), other_sound(&sides[1], fs)];
-    let snap = (DROP_SNAP_S * fs).round() as usize;
-    let at = |t: f64, len: usize| {
-        let i = (t * fs - PRE_S * fs).round();
-        (i >= 1.0 && (i as usize) + 1 < len).then_some(i as usize)
+    // Where a beat's best match with each of the two lies.
+    let peaks = |b: &Beat| {
+        let c = match_at(b.time, fs, own[0].len())?;
+        Some([peak_near(&own[0], c, fs)?, peak_near(&own[1], c, fs)?])
     };
-    let block = |t: f64| ((t + off) / DROP_BLOCK_S).floor() as i64;
-    let mut start = 0;
-    while start < beats.len() {
-        let k = block(beats[start].time);
-        let end = start
-            + beats[start..]
-                .iter()
-                .take_while(|b| block(b.time) == k)
-                .count();
-        let run = &mut beats[start..end];
-        start = end;
+    let block = |b: &Beat| ((b.time + off) / DROP_BLOCK_S).floor() as i64;
+    for run in beats.chunk_by_mut(|a, b| block(a) == block(b)) {
+        let at: Vec<Option<[usize; 2]>> = run.iter().map(peaks).collect();
+        let side = |b: &Beat| b.index.rem_euclid(2) as usize;
         // Which template goes with which side in this block.
         let mut sum = [[0f64; 2]; 2];
-        for b in run.iter() {
-            if let Some(c) = at(b.time, own[0].len()) {
-                let p = b.index.rem_euclid(2) as usize;
-                for (v, m) in sum[p].iter_mut().zip(&own) {
-                    *v += f64::from(m[c]);
-                }
+        for (b, at) in run.iter().zip(&at) {
+            for q in 0..2 {
+                sum[side(b)][q] += at.map_or(0.0, |at| f64::from(own[q][at[q]]));
             }
         }
         let straight = sum[0][0] + sum[1][1] >= sum[0][1] + sum[1][0];
-        for b in run.iter_mut() {
-            let p = b.index.rem_euclid(2) as usize;
-            let q = if straight { p } else { 1 - p };
-            let (m, Some(d)) = (&own[q], gap[q]) else {
-                continue;
-            };
-            let Some(c) = at(b.time, m.len()) else {
-                continue;
-            };
-            if c + d + snap + 1 >= m.len() {
-                continue;
-            }
-            if best_near(m, c + d, snap) > best_near(m, c, snap) {
-                b.time += d as f64 / fs;
+        for (b, at) in run.iter_mut().zip(&at) {
+            let q = if straight { side(b) } else { 1 - side(b) };
+            if let Some(at) = at {
+                b.time = parabolic(&own[q], at[q]) / fs + PRE_S;
             }
         }
     }
-}
-
-/// How many samples before a side's drop its other sound lies, read once
-/// from the side's own template `t`: its highest peak from twice
-/// [`DROP_SNAP_S`] to [`SIDE_REACH_S`] before the drop (where the template
-/// is cut, [`PRE_S`] into it). None where it has no peak there.
-fn other_sound(t: &[f32], fs: f64) -> Option<usize> {
-    let origin = (PRE_S * fs).round() as usize;
-    let near = 2 * (DROP_SNAP_S * fs).round() as usize;
-    let reach = (SIDE_REACH_S * fs).round() as usize;
-    (origin.saturating_sub(reach).max(1)..origin.saturating_sub(near))
-        .filter(|&j| j + 1 < t.len() && t[j] >= t[j - 1] && t[j] > t[j + 1])
-        .max_by(|&x, &y| t[x].total_cmp(&t[y]))
-        .map(|j| origin - j)
-}
-
-/// The highest value of `m` within `w` of sample `c`: a beat's own peak on
-/// a match, which lies a sample or two from where the shared one put it.
-fn best_near(m: &[f32], c: usize, w: usize) -> f32 {
-    m[c.saturating_sub(w)..(c + w + 1).min(m.len())]
-        .iter()
-        .copied()
-        .fold(f32::NEG_INFINITY, f32::max)
 }
 
 #[cfg(test)]
@@ -457,5 +491,128 @@ mod tests {
             .filter(|(b, w)| (b.time - **w).abs() > 1e-6)
             .count();
         assert_eq!(moved, 0);
+    }
+
+    /// A side at 0.35 of the other is good in every read on after a lock,
+    /// whichever side the read's nine beats have more of; a file's read
+    /// grades by the median alone, and a read of one side only grades
+    /// alike in both (Norm 268 on #4031).
+    #[test]
+    fn a_quiet_side_is_good_in_each_read_on_after_a_lock() {
+        let fs = 48_000.0;
+        let origin = (PRE_S * fs).round() as usize;
+        let len = origin + (crate::beats::POST_S * fs).round() as usize;
+        let shared: Vec<f32> = (0..len)
+            .map(|i| (i as f32 - origin as f32) / (0.0002 * fs as f32))
+            .map(|x| (-0.5 * x * x).exp())
+            .collect();
+        let t = Template::from(shared.clone());
+        let period = 3600.0 / 21_600.0;
+        // Which beats of a read are good, on after a lock and in a file.
+        let good = |heights: &[f32]| {
+            let mut env = vec![0f32; ((heights.len() as f64 + 1.0) * period * fs) as usize];
+            for (k, h) in heights.iter().enumerate() {
+                let start = ((k as f64 + 1.0) * period * fs).round() as usize - origin;
+                for (e, v) in env[start..].iter_mut().zip(&shared) {
+                    *e += h * v;
+                }
+            }
+            let locked = t.detect_after_at(&env, fs, 21_600, 0.0);
+            let file = t.detect_carried(&env, fs, 21_600, None, 0.0, None).0;
+            [locked, file].map(|b| b.iter().map(Beat::is_good).collect::<Vec<_>>())
+        };
+        let turns = |a: f32, b: f32| [a, b, a, b, a, b, a, b, a];
+        let (all, loud) = (
+            vec![true; 9],
+            (0..9).map(|k| k % 2 == 0).collect::<Vec<_>>(),
+        );
+        assert_eq!(good(&turns(1.0, 0.35)), [all.clone(), loud]);
+        assert_eq!(good(&turns(0.35, 1.0)), [all.clone(), all]);
+        assert_eq!(good(&[1.0]), [vec![true], vec![true]]);
+    }
+
+    /// A co-axial side's drop is its last sound where the sound before it
+    /// falls to 0.6 of it, as on the 8500's Tock, but only if it has no
+    /// other: the 3861's two sounds are apart, and a third as loud 2.2 ms
+    /// after them is not the drop (Norm on #4148).
+    #[test]
+    fn a_sides_lone_sound_is_looked_at_again_and_two_are_not() {
+        let fs = 48_000.0;
+        let origin = (PRE_S * fs).round() as usize;
+        // Sounds at (ms from the origin, height), and the level between two.
+        let drop = |sounds: &[(f64, f32)], (from, to, level): (f64, f64, f32)| {
+            let ms = |i: usize| (i as f64 - origin as f64) / fs * 1e3;
+            let t: Vec<f32> = (0..2 * origin)
+                .map(|i| {
+                    let bumps = sounds.iter().map(|&(at, h)| {
+                        let x = ((ms(i) - at) / 0.2) as f32;
+                        h * (-0.5 * x * x).exp()
+                    });
+                    let between = if ms(i) > from && ms(i) < to {
+                        level
+                    } else {
+                        0.0
+                    };
+                    bumps.fold(between, f32::max)
+                })
+                .collect();
+            side_drop_offset(&t, fs, origin).unwrap() * 1e3
+        };
+        let tock = drop(&[(0.0, 1.0), (2.3, 0.7)], (0.0, 2.3, 0.42));
+        assert!((tock - 2.3).abs() < 0.05, "{tock} ms");
+        // One lumpy sound, falling only to 0.75 of its second lump.
+        let lumpy = drop(&[(0.0, 1.0), (2.3, 0.7)], (0.0, 2.3, 0.525));
+        assert!(lumpy.abs() < 0.05, "{lumpy} ms");
+        // The higher of the two first, and last.
+        for (a, b) in [(1.0, 0.8), (0.8, 1.0)] {
+            let sounds = [(-2.5, a), (0.0, b), (2.2, 0.6)];
+            let at = drop(&sounds, (0.0, 2.2, 0.36));
+            assert!(at.abs() < 0.05, "{at} ms with {a} and {b}");
+        }
+    }
+
+    /// A co-axial's beats found on either of a side's last two sounds,
+    /// 2.2 ms apart, the last at 0.55 of the other as on the 8500's Tock,
+    /// give the template of beats all found on the last (#2616, #3833).
+    #[test]
+    fn a_sides_beats_found_on_either_sound_are_cut_on_the_last() {
+        let fs = 48_000.0;
+        let (gap, period) = (0.0022, 3600.0 / 25_200.0);
+        let mut env = vec![0f32; (12.0 * fs) as usize];
+        let drops: Vec<f64> = (0..72).map(|k| 0.2 + k as f64 * period).collect();
+        for t in &drops {
+            for (at, h) in [(t - gap, 1.0f32), (*t, 0.55)] {
+                let c = (at * fs).round() as usize;
+                for (i, v) in env.iter_mut().enumerate().skip(c - 40).take(81) {
+                    let x = (i as f32 - c as f32) / (0.0002 * fs as f32);
+                    *v += h * (-0.5 * x * x).exp();
+                }
+            }
+        }
+        // `early(k)`: whether beat k was found on the sound before the drop.
+        let cut = |early: &dyn Fn(usize) -> bool| {
+            let beats: Vec<Beat> = (drops.iter().enumerate())
+                .map(|(k, t)| Beat {
+                    index: k as i64,
+                    time: t - if early(k) { gap } else { 0.0 },
+                    quality: 1.0,
+                })
+                .collect();
+            side_templates(&env, fs, &beats).expect("enough beats")
+        };
+        let peak = |t: &[f32]| (0..t.len()).max_by(|&a, &b| t[a].total_cmp(&t[b]));
+        let first = ((PRE_S - gap) * fs).round() as usize;
+        let cases: [(&str, &dyn Fn(usize) -> bool); 4] = [
+            ("none early", &|_| false),
+            ("all early", &|_| true),
+            ("every other of a side", &|k| k % 4 < 2),
+            ("one in three of a side", &|k| k % 6 < 2),
+        ];
+        for (name, early) in cases {
+            for t in cut(early) {
+                let at = peak(&t).unwrap();
+                assert!(at.abs_diff(first) <= 2, "{name}: {at}, not {first}");
+            }
+        }
     }
 }

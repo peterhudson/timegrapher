@@ -32,7 +32,9 @@ impl TimegrapherApp {
     /// reading a take, and while work on its own thread is under way, so
     /// what it gives shows (and a take kept as its analysis only lets its
     /// sound go, #1221) without waiting for the pointer to move. A test
-    /// plan waiting for a step's time moves on by the second (#3424).
+    /// plan waiting for a step's time moves on by the second (#3424), and
+    /// a station listening on another tab shows when its input is lost
+    /// (#4157).
     pub(super) fn repaint_every(&self) -> Option<Duration> {
         let working = self.bench.results.sound_job.is_some()
             || self.bench.results.scope_job.is_some()
@@ -43,7 +45,10 @@ impl TimegrapherApp {
             || self.bench.keeping.analysis_save.is_some()
             // On whichever station: a frame makes the move, or says why not.
             || !self.watches_view.moves_waiting.is_empty()
+            || !self.watches_view.filings_waiting.is_empty()
+            || self.watches_view.keep_waiting.is_some()
             || self.bench.results.bg.test_read.is_some()
+            || (self.bench.test.guided.as_ref()).is_some_and(|t| t.saved_read_due)
             || self.run_down_reading_anywhere()
             || self.results_reading()
             || self.kept_writing()
@@ -61,8 +66,11 @@ impl TimegrapherApp {
         } else {
             working
                 .then_some(Duration::from_millis(100))
-                .or_else(|| self.plan_running().then_some(Duration::from_secs(1)))
+                .or_else(|| {
+                    (self.plan_running() || self.any_running()).then_some(Duration::from_secs(1))
+                })
                 .or_else(|| self.reserve_retry_in().or(self.kept_retry_in()))
+                .or_else(|| self.stop_retry_in())
         }
     }
 

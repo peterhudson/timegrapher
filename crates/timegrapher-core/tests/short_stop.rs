@@ -74,6 +74,7 @@ fn row(log: &BeatLog, masked: &[(f64, f64)], spans: &[(f64, f64)]) -> (f64, Opti
     let mut rows = session::position_rows(
         &[Position::H6],
         (log, None, &[], masked),
+        &[],
         &marked,
         POSITION_MIN_S,
     );

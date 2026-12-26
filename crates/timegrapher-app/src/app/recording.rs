@@ -15,9 +15,13 @@ pub(super) struct Recording {
     /// Whether `devices` has been filled. Listing the inputs asks each one
     /// what it supports, which briefly opens it and can disturb another
     /// program recording from it, so the app lists them only when the
-    /// microphone menu opens, Rescan is pressed or listening starts.
+    /// microphone menu opens, Rescan or Add Station is pressed, listening
+    /// starts, or a station's card opens one whose name may be another's now.
     pub(super) devices_listed: bool,
     pub(super) device: Option<String>,
+    /// The station's own microphone, not plugged in, and the one the
+    /// bench listens on meanwhile ([`Self::own_mic`], #4046).
+    pub(super) unplugged: Option<(String, Option<String>)>,
     pub(super) file_path: String,
     /// This session began with Quick Listen: kept only by Keep in a
     /// Watch…, or by Save… into Unsorted.
@@ -62,6 +66,8 @@ pub(super) struct Recording {
     /// The microphone's clock timed against the computer's as its audio
     /// arrives: offered to keep once it has run long enough.
     pub(super) clock_track: Option<ClockTrack>,
+    /// The microphone picked when `clock_track` began.
+    pub(super) timed_as: Option<String>,
     /// A take kept as its analysis alone as it records (#1514).
     pub(super) kept_live: kept_analysis::Kept,
     /// The jumps in the live sound's beats as of the last pass, to see a
@@ -97,6 +103,27 @@ pub(super) struct Recording {
 }
 
 impl Recording {
+    /// Listen on `other` while the station's own microphone isn't there.
+    pub(super) fn stand_in(&mut self, other: Option<String>) {
+        if let Some(own) = self.own_mic().map(str::to_string) {
+            self.unplugged = Some((own, other.clone()));
+        }
+        self.device = other;
+    }
+
+    /// The station's own microphone while another stands in for it: not
+    /// once another has been picked.
+    pub(super) fn away(&self) -> Option<&str> {
+        let (own, other) = self.unplugged.as_ref()?;
+        (*other == self.device).then_some(own)
+    }
+
+    /// The microphone the settings keep for the bench's station: its own,
+    /// not one standing in for it.
+    pub(super) fn own_mic(&self) -> Option<&str> {
+        self.away().or(self.device.as_deref())
+    }
+
     /// An input just opened: nothing of it heard yet.
     pub(super) fn input_opened(&mut self) {
         self.opened_at = Instant::now();
@@ -111,6 +138,7 @@ impl Default for Recording {
             devices: Vec::new(),
             devices_listed: true,
             device: None,
+            unplugged: None,
             file_path: String::new(),
             quick_listen: false,
             listen_pending: false,
@@ -131,6 +159,7 @@ impl Default for Recording {
             hearing: Default::default(),
             clock: None,
             clock_track: None,
+            timed_as: None,
             kept_live: Default::default(),
             jumps_seen: Vec::new(),
             rebuild_seen: RebuildSeen::default(),
@@ -175,7 +204,9 @@ impl TimegrapherApp {
         };
         let ears = &mut self.bench.recording.hearing;
         ears.hear_from(from);
-        if let Some(e) = ears.tend(live) {
+        let failed = ears.tend(live);
+        self.stands.pairing.mic_cards.append(&mut ears.cards);
+        if let Some(e) = failed {
             self.error(format!("Can't hear the microphone: {e}"));
         }
     }
@@ -208,28 +239,149 @@ impl TimegrapherApp {
         }
     }
 
+    /// Station `i`'s microphone, for whatever opens it, now: a take's
+    /// bench or its card (#4116). By its USB port where it has one, which
+    /// core looks up as it opens it, so its twin with its name never
+    /// opens instead. The inputs are listed again first if a card has
+    /// moved since, or if this one is only known by its name, so its card
+    /// can say so; else they aren't, as listing opens each for a moment.
+    pub(super) fn mic_to_open(&mut self, i: usize) -> Option<String> {
+        let mut mics = (0..self.stations.len()).filter_map(|j| self.station_mic(j));
+        let moved = mics.any(|m| self.stands.pairing.mic_moved(m));
+        if moved || (!self.bench.recording.devices_listed && self.mic_by_name(i)) {
+            self.rescan();
+        }
+        let sure = self.stations[i].mic_sure;
+        let mic = self.station_mic(i)?;
+        Some(self.stands.pairing.mic_kept(mic, sure))
+    }
+
     /// List the inputs again, after one is plugged in.
     pub(super) fn rescan(&mut self) {
         self.inputs_listed(inputs::list().unwrap_or_default());
     }
 
-    /// The inputs `devices` listed: the bench's microphone kept if it is
-    /// among them, else the first no other station has (#1862).
+    /// The inputs `devices` listed, and the bench on one of them. A
+    /// take's microphone is never changed under it, even if a listing
+    /// leaves it out (Vernon 330).
     pub(super) fn inputs_listed(&mut self, devices: Vec<InputDevice>) {
+        self.follow_inputs(devices);
+        let capture = self.bench.recording.capture.as_ref();
+        if capture.is_none_or(|c| c.is_file) {
+            self.settle_input();
+        }
+    }
+
+    /// The inputs `devices` listed. A station's microphone is the one
+    /// where its own was plugged in, whatever it is called now: Linux
+    /// gives a USB card's name to its twin when they are plugged in again
+    /// in another order (#3220, #4116). With no twin, one moved to
+    /// another port is found by its name.
+    pub(super) fn follow_inputs(&mut self, devices: Vec<InputDevice>) {
+        let ports: Vec<(String, String)> = (devices.iter())
+            .map(|d| (d.id.clone(), inputs::kept_id(&d.id)))
+            .collect();
+        let stations: Vec<Option<String>> =
+            self.stations_kept().into_iter().map(|s| s.mic).collect();
+        let sure = |i: usize, m: &str| {
+            let others = stations.iter().enumerate().filter(|&(j, _)| j != i);
+            let others: Vec<&str> = others.filter_map(|(_, m)| m.as_deref()).collect();
+            capture::kept_mic_sure(&devices, m, &others)
+        };
+        let sures: Vec<bool> = self.stations.iter().map(|s| s.mic_sure).collect();
+        let pairing = &self.stands.pairing;
+        // Each port one was surely followed from, and the port it is in now.
+        let mut moved: Vec<(String, String)> = Vec::new();
+        let mut follow = |i: usize, by_port: bool, mic: &mut String| {
+            let kept = pairing.mic_kept(mic, by_port || sures[i]);
+            let was = pairing.mic_kept(mic, true);
+            let there = ports.iter().find(|(id, port)| *port == kept || *id == kept);
+            match there {
+                Some((id, _)) => mic.clone_from(id),
+                // Its name is another's: gone, and kept by its place.
+                None if ports.iter().any(|(id, _)| id == mic) && !sure(i, mic) => *mic = kept,
+                None => {}
+            }
+            let now = ports.iter().find(|(id, _)| id == mic);
+            let left = !ports.iter().any(|(_, port)| *port == was);
+            if let Some((_, now)) = now.filter(|_| left && sure(i, mic)) {
+                let went = (was, now.clone());
+                if !moved.contains(&went) {
+                    moved.push(went);
+                }
+            }
+        };
+        for (i, s) in self.stations.iter_mut().enumerate() {
+            s.mic.iter_mut().for_each(|m| follow(i, false, m));
+        }
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            let rec = &mut b.recording;
+            rec.device
+                .iter_mut()
+                .for_each(|m| follow(b.station, false, m));
+            if let Some((own, other)) = &mut rec.unplugged {
+                follow(b.station, false, own);
+                other.iter_mut().for_each(|m| follow(b.station, false, m));
+            }
+            rec.timed_as
+                .iter_mut()
+                .for_each(|m| follow(b.station, false, m));
+            // The paused take's, so Resume knows it by its new name. Its
+            // port is where it was heard, whatever its station keeps.
+            if let Some(heard) = &mut rec.clock_track {
+                heard
+                    .id
+                    .iter_mut()
+                    .for_each(|m| follow(b.station, heard.port.is_some(), m));
+                let now = ports.iter().find(|(id, _)| Some(id) == heard.id.as_ref());
+                if let Some((_, port)) = now.filter(|(_, p)| capture::kept_by_port(p)) {
+                    heard.port = Some(port.clone());
+                }
+            }
+        }
+        let p = &mut self.stands.pairing;
+        // The card by its name: ALSA lists each by its number too, which
+        // follows plug order.
+        let named = capture::choices(&devices);
+        for (id, port) in ports {
+            if port != id && named.iter().any(|c| c.id == id) {
+                p.mic_cards.insert(port.clone(), id.clone());
+            }
+            p.mic_ports.insert(id, port);
+        }
+        for on in [&mut self.agc_on, &mut self.usb_whine_on] {
+            // The switches go with a microphone to its new port, and one
+            // kept by a card's name (v1.2) is that card's from now on.
+            for (was, now) in &moved {
+                let own = on.contains(was);
+                on.retain(|k| k != was && k != now);
+                on.extend(own.then(|| now.clone()));
+            }
+            on.iter_mut().for_each(|k| *k = p.mic_kept(k, true));
+        }
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;
-        // A microphone kept by where it is plugged in opens by its id now,
-        // and is sure (#3220).
-        let found: Vec<(usize, String)> = (0..self.stations.len())
-            .filter_map(|i| {
-                let m = self.station_mic(i)?;
-                let d = capture::kept_input(&self.bench.recording.devices, m)?;
-                (d.id != m).then(|| (i, d.id.clone()))
-            })
-            .collect();
-        for (i, id) in found {
-            *self.station_mic_mut(i) = Some(id);
+        self.name_paused();
+    }
+
+    /// Each paused take's microphone named as the menu names it now, for
+    /// Resume to ask for (#4173).
+    fn name_paused(&mut self) {
+        let menu = capture::choices(&self.bench.recording.devices);
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            if let Some(heard) = &mut b.recording.clock_track {
+                if let Some(c) = menu.iter().find(|c| Some(&c.id) == heard.id.as_ref()) {
+                    heard.shown.clone_from(&c.label);
+                }
+            }
         }
+    }
+
+    /// The bench's microphone kept if it is listed, else the first no
+    /// other station has (#1862), or still its own, gone, where there is
+    /// none (#3456).
+    fn settle_input(&mut self) {
+        self.back_on_its_own();
         let there = self
             .bench
             .recording
@@ -238,7 +390,25 @@ impl TimegrapherApp {
             .is_some_and(|d| self.bench.recording.devices.iter().any(|x| &x.id == d));
         // A take's own tab has no microphone to keep or pick.
         if let Some(station) = self.shown_station().filter(|_| !there) {
-            self.bench.recording.device = self.first_free_mic(station);
+            let free = self.first_free_mic(station);
+            // One still opening, and gone, is let go.
+            if free.is_some() || self.opening_input() {
+                self.bench.recording.stand_in(free);
+            }
+        }
+    }
+
+    /// The station's own microphone, plugged in again, is the bench's
+    /// again.
+    fn back_on_its_own(&mut self) {
+        let rec = &self.bench.recording;
+        let own = (rec.away()).filter(|own| rec.devices.iter().any(|d| d.id == *own));
+        let Some(own) = own.map(str::to_string) else {
+            return;
+        };
+        if !self.opening_input() {
+            self.bench.recording.device = Some(own);
+            self.bench.recording.unplugged = None;
         }
     }
 

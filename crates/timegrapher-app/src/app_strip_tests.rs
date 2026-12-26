@@ -56,6 +56,7 @@ fn paused_take() -> (BeatLog, Vec<Break>) {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     (log, breaks)
 }
@@ -998,6 +999,49 @@ fn the_rates_and_the_centre_line_stand_once_auto_lets_the_rate_go() {
     assert!(app.bench.recording.anchor.is_some(), "no centre line");
 }
 
+/// What is read again once Auto has let the beat rate go still has the
+/// watch heard: the Distributions readings at another Average Over, and
+/// the whole take's figures (#3919).
+#[test]
+fn readings_read_again_once_auto_lets_the_rate_go_stand() {
+    let mut app = heard_on_auto();
+    let rate = |app: &TimegrapherApp| app.whole_take().and_then(|w| w.m.rate_s_per_day);
+    let before = rate(&app).expect("a rate");
+    lift(&mut app);
+    app.bench.take.average_s = 12.0;
+    app.refresh_trend();
+    app.update_dist_readings(None);
+    let read = app.bench.results.dist_readings.as_ref().expect("readings");
+    let rates = &read.got.0[0].y;
+    assert_eq!(rates.len(), 2, "{rates:?}");
+    assert!(rates.iter().all(|r| (r - 5.0).abs() < 0.05), "{rates:?}");
+    let after = rate(&app).expect("a rate once let go");
+    assert!((after - before).abs() < 0.05, "{after} {before}");
+}
+
+/// The Positions Test table keeps the position the watch was heard in, once
+/// it is lifted to turn it over and Auto lets its beat rate go (#3919).
+#[test]
+fn the_positions_table_stands_once_auto_lets_the_rate_go() {
+    let mut app = heard_on_auto();
+    app.bench.session.listen();
+    app.set_position(Position::DialDown);
+    app.bench.session.set_state(session::State::Paused {
+        since: Instant::now(),
+    });
+    lift(&mut app);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let row = t
+        .rows
+        .iter()
+        .find(|r| r.0 == "Dial Up (DU)")
+        .expect("a row");
+    let guided::FreeCell::Read(Some(rate), ..) = row.2 else {
+        panic!("{t:?}");
+    };
+    assert!((rate - 5.0).abs() < 0.05, "{rate}");
+}
+
 /// Time of Day on the microphone after a pause: the take's seconds already
 /// run on through it, so the clock counts it once (#3812).
 #[test]
@@ -1808,4 +1852,67 @@ fn a_position_picked_while_listening_has_no_line_in_its_settle() {
         }
     }
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// 65 hours of readings give the strip's lines no more points than it can
+/// show, worked out once and kept while nothing they rest on changes: gone
+/// through whole for every frame, they left the window well behind the
+/// mouse (#4240). A strip that can show them all has them all.
+#[test]
+fn days_of_readings_are_thinned_once_for_the_strip() {
+    let mut app = synthetic(40.0, 5.0);
+    app.bench.panes_view.overlays = [true, true, false];
+    let like = *app.bench.results.trend.last().unwrap();
+    let hours_65 = 65.0 * 3600.0;
+    let run = |spike: f64| -> Vec<TrendPoint> {
+        (0..468_000)
+            .map(|i| TrendPoint {
+                t: f64::from(i) * 0.5,
+                rate_s_per_day: Some(if i == 300_001 { spike } else { 5.0 }),
+                amplitude_deg: Some(280.0),
+                ..like
+            })
+            .collect()
+    };
+    app.put_trend(run(90.0));
+    let window = (-5.0, hours_65);
+    let (lines, thinned) = app.strip_lines(window, 900.0, &theme::DARK);
+    assert!(thinned);
+    assert_eq!(lines.len(), 2);
+    for l in lines.iter() {
+        assert!(l.points.len() <= 900 * 8, "{} {}", l.name, l.points.len());
+    }
+    let spikes = |l: &strip::Overlay| l.points.iter().filter(|p| p[1] == 90.0).count();
+    assert_eq!(spikes(&lines[0]), 1);
+    let (again, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    assert!(std::sync::Arc::ptr_eq(&lines, &again));
+    // Read again, or other lines asked for: worked out again.
+    app.put_trend(run(5.0));
+    let (read, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    assert_eq!(spikes(&read[0]), 0);
+    app.bench.panes_view.overlays = [true, false, false];
+    let (one, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    assert_eq!(one.len(), 1);
+    // A half hour of it.
+    let (short, thinned) = app.strip_lines((3600.0, 5400.0), 900.0, &theme::DARK);
+    assert!(!thinned);
+    assert_eq!(short[0].points.len(), 3601);
+}
+
+/// A stopped take's thinned lines are those of the time shown, not kept from
+/// a little before it as while listening.
+#[test]
+fn a_stopped_takes_thinned_lines_follow_the_strip() {
+    let mut app = synthetic(40.0, 5.0);
+    app.bench.panes_view.overlays = [true, false, false];
+    let like = *app.bench.results.trend.last().unwrap();
+    let run = (0..400_000).map(|i| TrendPoint {
+        t: f64::from(i) * 0.5,
+        amplitude_deg: Some(280.0),
+        ..like
+    });
+    app.put_trend(run.collect());
+    let (at, _) = app.strip_lines((0.0, 180_000.0), 900.0, &theme::DARK);
+    let (on, thinned) = app.strip_lines((0.0, 180_010.0), 900.0, &theme::DARK);
+    assert!(thinned && !std::sync::Arc::ptr_eq(&at, &on));
 }

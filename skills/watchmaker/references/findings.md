@@ -46,10 +46,14 @@ every stored take), while on an empty stand the tracker still found a
 the beat (8.1 and 8.6 ms in the silence take at 21,600 bph). On those
 recordings 2% leaves a factor of three either side.
 
+With no beat rate set, where listening never locked on, the program only
+guessed the rate, and noise can pass for a watch at a guessed rate. There
+the line is 0.35%, and the `reason` is `rate_guessed`.
+
 Under 10 s of sound the scatter is not assessed. There `watch_heard` is
 false only when neither the Tick's nor the Tock's averaged sound shows an
 unlock or a drop, and the `no_watch` caveat's `reason` is
-`no_beat_sound` (over 10 s or more it is `scatter`, or `too_short` where the beats were regular but no run lasted 10 s, or `skips_places` where they were regular but fall on only some places of the beat rate's grid). The program's
+`no_beat_sound` (over 10 s or more it is `scatter`, or `rate_guessed` as above, or `too_short` where the beats were regular but no run lasted 10 s, or `skips_places` where they were regular but fall on only some places of the beat rate's grid). The program's
 evidence: on the project's recordings every watch cut to 3, 5 or 9 s (135
 cuts) showed both on each side, and six recordings of hiss alone showed
 neither, though at 9 s hiss had read as a watch with readings.
@@ -80,13 +84,20 @@ without lifting it. Tell them: *"I heard a regular beat, but not for 10
 seconds in one go; let's record it again for longer."*
 
 For `skips_places`, regular beats were heard, but they fall on only some
-places of the beat rate read at, every 2 to 5 swings, as a watch beating at
+places of the beat rate read at, every 2 to 7 swings, as a watch beating at
 another rate does: a 21,600 bph watch read at 28,800 has a beat
 at every fourth place. The readings would not be this watch's. Check the
 beat rate set (`--bph` or the calibre's); where `set_rate_disagrees` is
 there too, its `heard` is the rate to read at, else run `analyze` without
 `--bph`. Tell them: *"The watch doesn't seem to beat at the rate I read
 it at; let me check which rate it does."*
+
+For `rate_guessed`, it may be noise, or a watch too quiet for the program
+to settle on its beat rate. If the watch is running, read the recording
+again with its beat rate set (`--bph` or `--calibre`), or record it again
+with the microphone closer. A guessed rate is not the watch's: never quote
+one. Tell them: *"I can't tell this from noise. What is the watch's beat
+rate?"*
 
 ## How good is the measurement?
 
@@ -140,7 +151,7 @@ and say the ones that apply in plain words.
 
 | Code | Means | Do | Tell them |
 | --- | --- | --- | --- |
-| `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, as a watch beating at another rate does. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard a regular beat, but not for 10 seconds in one go." For `skips_places`: "The watch doesn't seem to beat at the rate I read it at." |
+| `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, as a watch beating at another rate does, or `rate_guessed`, no beat rate was set or settled on, and at the one guessed the beats are too uneven to tell from noise. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard a regular beat, but not for 10 seconds in one go." For `skips_places`: "The watch doesn't seem to beat at the rate I read it at." For `rate_guessed`: "I can't tell this from noise. What is the watch's beat rate?" |
 | `set_rate_disagrees` | The beat rate given (`--bph` or the calibre's) is not the one the recording runs at; `heard` is the one it does. | Quote no reading. Check the calibre; [read again at the right rate](#a-wrong-beat-rate). | "The watch isn't beating at the rate I was told; let me check which movement it is." |
 | `other_rate_heard` | From `from_s` to `to_s` the sound was heard at `heard`, another beat rate than the take is read at: another watch on the stand, or listening locked on to another rate there. That part is left out of the readings. | With readings beside it: quote them, they are the take's own watch's. To read the other watch, run again with `--bph` set to `heard`. With none (most often a guided test's position): measure that position again with the test's watch on the stand. | "Another watch was heard from 2:10 to 3:20, so I left that part out." With no readings: "That position was heard at another beat rate, so it has no reading; let's measure it again." |
 | `short_span` | Under 10 s of beats (`span_s`). | Quote no reading. Record longer. | "That was too short to judge; let's record it longer." |
@@ -150,7 +161,8 @@ and say the ones that apply in plain words.
 | `coaxial_estimate` | Read for a co-axial escapement (beta): the amplitude uses the Swiss lever's formula and hasn't been checked against a reference. Given only with an amplitude. | Quote the amplitude as an estimate; hold it to no lever tolerance. | "This is a co-axial movement, so the amplitude is an estimate for now." |
 | `coaxial_beat_error` | Read for a co-axial escapement (beta): the beat error is the unlock's alone, never the drop's. With `why` (`unlock_not_found`, `unlock_inconsistent` or `sides_disagree`), there is none, and that is why. | Quote the unlock's beat error, or none; never work one out from the drop. | "On a co-axial I read the beat error from the unlock only." With `why`: "I couldn't read a beat error on this co-axial: the unlock wasn't found (or: wasn't steady enough to use)." |
 | `faint_sides_withheld` | `sides` window sides in `windows` windows had an unlock sound under 0.28 of that side's usual level nearby, too faint to tell from noise. They give no amplitude and no beat error. | Quote the readings; if many sides are left out, check the clamp and the microphone's place. | "Some beats were too faint to read the unlock, so I left them out." |
-| `amplitude_out_of_range` | There is no amplitude: `sides` sides in `windows` windows read outside the range at the lift angle used (100° × lift / 70 to 380°; 74° to 380° at 52°), and `two_sided` of `windows_in_span` windows read both sides inside it (none, or under the 10% a figure needs). Most often the lift angle is wrong for the movement, as with a co-axial at a Swiss lever's 52°. | Check the calibre and its lift angle; run again with the right `--lift`. Quote no amplitude. | "The amplitude came out of range at this lift angle, so I can't give one; tell me the movement and I'll check the lift." |
+| `amplitude_out_of_range` | There is no amplitude: `sides` sides in `windows` windows were outside the range at the lift angle used (100° × lift / 70 to 380°; 74° to 380° at 52°): read there, or with no unlock of their own in a stretch whose averaged sound puts the swing under it, and `two_sided` of `windows_in_span` windows read both sides inside it (none, or under the 10% a figure needs). Most often the lift angle is wrong for the movement, as with a co-axial at a Swiss lever's 52°. | Check the calibre and its lift angle; run again with the right `--lift`. Quote no amplitude. | "The amplitude came out of range at this lift angle, so I can't give one; tell me the movement and I'll check the lift." |
+| `unlock_too_faint` | There is no amplitude: in `windows` of `windows_in_span` windows the unlock sound was too faint to tell from noise, and `two_sided` windows read both sides (none, or under the 10% a figure needs). It says nothing of the watch's amplitude or its lift angle. | Quote the rate, no amplitude. Check the clamp, the microphone's place and the noise in the room, and record again. | "The unlock was too faint to hear, so I can't give an amplitude; a firmer clamp or a quieter room may help." |
 | `drop_not_apart` | Most of one side's windows had a drop that ran into a louder sound just before it, never falling below half its height between them, so `sides` sides in `windows` windows give no amplitude. Their unlocks still count for the beat error. Limits the amplitude only. | Quote the amplitude only if the reading gives one; the rate and beat error stand. | "On some beats the drop ran into a louder sound just before it, so I couldn't read the amplitude from those. The rate and beat error still stand." |
 | `clock_unknown` | The sound card's clock error isn't known. | For a rate within a few s/d, see below. | "The rate includes the sound card's own clock error, which this recording can't measure." |
 | `clock_sources_disagree` | The USB lines correct the rates, and the clock log, good enough to correct them on its own, measures the card differently by more than its own scatter: `usb_ppm` and `log_ppm` (± `log_ppm_sd`), ppm fast by each. Never on `analyze`, which reads no clock log. | Quote the corrected rate as the USB lines give it; the two clocks are a fact to report, not a fault in the watch. | "Two ways of checking the sound card's clock disagree by about N ppm (N × 0.0864 s/d), so the rates could be off by that much." |

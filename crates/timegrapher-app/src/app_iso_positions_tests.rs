@@ -157,6 +157,29 @@ fn a_cycled_run_down_reads_and_draws_each_position() {
     assert!(app.iso_positions_shown().is_none());
 }
 
+/// Each position's hours run from the take's first sound: an hour listed
+/// before it is in none of them, as `timegrapher series` counts (#3926).
+#[test]
+fn a_run_downs_hours_run_from_the_takes_first_sound() {
+    let ctx = super::tests::themed();
+    let mut app = running_down(400.0);
+    cycled(&mut app, 100.0);
+    let cycle = app.bench.test.reserve.as_mut().unwrap().cycle.as_mut();
+    let cycle = cycle.unwrap();
+    cycle.turned(200.0, 203.0);
+    cycle.turned(300.0, 303.0);
+    app.bench.take.take_breaks = Some(vec![timegrapher_core::breaks::Break {
+        audio_s: 0.0,
+        gap_s: 3600.0,
+    }]);
+    read_until(&mut app, &ctx, true);
+    let read = app.iso_positions_shown().expect("each position's");
+    let at: Vec<f64> = (read.iter().filter_map(|p| p.walk.as_ref()))
+        .flat_map(|w| w.points.iter().map(|p| p.t_s))
+        .collect();
+    assert!(!at.is_empty() && at.iter().all(|t| *t < 400.0), "{at:?}");
+}
+
 /// The words of every text the Isochronism pane draws in a frame.
 fn drawn_texts(app: &mut TimegrapherApp, ctx: &egui::Context) -> Vec<String> {
     drawn(app, ctx).0
@@ -762,6 +785,12 @@ fn an_opened_take_stopped_after_a_turn_says_its_figures_are_from_before() {
         }
         let what = format!("cycled {cycled}, {seconds} s");
         assert_eq!(app.stopped_in_settle(), moved, "{what}");
+        // The sound panes end there with the cards (#4186).
+        assert_eq!(
+            app.sound_end_s(),
+            moved.map_or(app.strip_end_s(), f64::next_down),
+            "{what}"
+        );
         assert_eq!(app.shown_position(), Position::CrownLeft, "{what}");
         let r = app.card_reading().expect("figures");
         let a = r.amplitude_deg.unwrap_or_else(|| panic!("{what}: none"));

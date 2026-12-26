@@ -458,6 +458,7 @@ fn one_silence_is_one_break() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let cuts: Vec<Break> = log
             .jumps
@@ -535,6 +536,7 @@ pub(super) fn viewer_phase_log(before_rate: f64, after_rate: f64) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -695,8 +697,12 @@ fn a_window_across_a_jump_in_a_read_recording_is_left_out() {
         extra: None,
         sound_1: [f32::NAN; 2],
     };
-    // The jump is at 60.03 s: the window from 60 s reaches across it.
-    log.amplitude_windows = vec![win(58.0, 280.0), win(60.0, 350.0), win(62.0, 280.0)];
+    // The jump is at 60.03 s: the window from 60 s reaches across it. The
+    // 10 s before it are found in three windows of five, enough for a figure
+    // of their own (#3977).
+    log.amplitude_windows = [54.0, 56.0, 58.0].map(|a| win(a, 280.0)).to_vec();
+    log.amplitude_windows
+        .extend([win(60.0, 350.0), win(62.0, 280.0)]);
     let a = LiveAnalyzer::from_log(log, LiveConfig::default());
     assert_eq!(a.reading_at(62.5, 2.0).amplitude_deg, None);
     assert_eq!(a.reading_at(64.0, 4.0).amplitude_deg, Some(280.0));
@@ -852,6 +858,30 @@ fn a_masked_stretch_is_cut_like_a_break() {
         .any(|c| matches!(c, Caveat::Masked { .. })));
     a.set_masked(&[]);
     assert_eq!(a.reading_at(90.0, 60.0).span_s, before.span_s);
+}
+
+/// A settling is left out as a mask is, but only what was masked by hand
+/// is called masked (#2182).
+#[test]
+fn only_a_mask_by_hand_is_called_masked() {
+    let mut log = viewer_phase_log(10.0, 200.0);
+    log.jumps.clear();
+    let read = |by_hand: &[(f64, f64)], holes: &[(f64, f64)]| {
+        let mut a = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+        a.set_masked_and_holes(by_hand, holes);
+        let r = a.reading_at(90.0, 60.0);
+        let masked = r.caveats.iter().find_map(|c| match c {
+            Caveat::Masked { seconds } => Some(*seconds),
+            _ => None,
+        });
+        (a.masked().to_vec(), r.rate_s_per_day, r.span_s, masked)
+    };
+    let (settle, hand) = ((55.0, 75.0), (78.0, 83.0));
+    let all = read(&[settle, hand], &[]);
+    let one = read(&[hand], &[settle]);
+    assert_eq!((&one.0, one.1, one.2), (&all.0, all.1, all.2));
+    assert_eq!((one.3, all.3), (Some(5.0), Some(25.0)));
+    assert_eq!(read(&[], &[settle]).3, None);
 }
 
 /// A reading is whole only when its averaging time reaches into no
@@ -1223,6 +1253,7 @@ fn a_short_tidy_run_after_noise_is_no_watch_live_or_saved() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let a = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
     let end = 120.0;
@@ -1610,6 +1641,7 @@ fn clipped_beats_are_counted_as_they_settle() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let b = LiveAnalyzer::from_log(log, LiveConfig::default());
     let end = b.duration_s();
@@ -1845,6 +1877,7 @@ fn live_and_saved_read_one_stretch_alike() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let end = a.settled_to;
     // A stretch that starts partway through an amplitude window.
@@ -1894,6 +1927,7 @@ fn a_reading_finds_its_windows_by_halving() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     assert!(log.amplitude_windows.len() > 20);
     let in_order = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
@@ -2626,4 +2660,88 @@ fn an_opened_take_set_to_another_rate_and_back_to_auto_brings_it_back() {
     assert_eq!(a.beats().len(), beats, "back on Auto");
     let again = a.reading_at(30.0, 10.0);
     assert_eq!(again.rate_s_per_day, first.rate_s_per_day);
+}
+
+/// A clipped beat's mark stays at the beat's time where later passes move
+/// the beat, so a reading's share of clipped beats is never above one, and
+/// a reading with no beats counts none (#2990, #4014).
+#[test]
+fn a_clipped_mark_moves_with_its_beat() {
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        snr_db: 24.0,
+        gain_jitter: 0.4,
+        ..Default::default()
+    };
+    let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+    for c in generate(&cfg, |_| 270.0, |_| 0.0).samples.chunks(4800) {
+        let loud: Vec<f32> = c.iter().map(|v| (v * 4.0).clamp(-1.0, 1.0)).collect();
+        l.push(&loud);
+        let on_a_beat = |t: &f64| l.beats().iter().any(|b| b.time == *t);
+        assert!(l.clipped_beats().iter().all(on_a_beat));
+    }
+    assert!(l.clipped_beats().len() > 100);
+    l.set_masked(&[(20.0, 40.0)]);
+    let mut empty = 0;
+    for step in 1..240 {
+        let r = l.reading_at(f64::from(step) * 0.25, 4.0);
+        assert!(r.clipped_fraction.is_none_or(|f| f <= 1.0));
+        if r.clipped_fraction.is_none() {
+            assert_eq!(r.clipped_beats, 0, "{step}");
+            empty += 1;
+        }
+    }
+    assert!(empty > 20, "readings inside the mask hold no beats");
+}
+
+/// A stopped reading ends on the last beat, which it leaves out: its mark
+/// is left out too, so a watch whose every beat clips reads 100% (#2990).
+#[test]
+fn a_stopped_reading_of_a_watch_that_always_clips_is_all_clipped() {
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        snr_db: 24.0,
+        ..Default::default()
+    };
+    let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+    for c in generate(&cfg, |_| 270.0, |_| 0.0).samples.chunks(4800) {
+        let loud: Vec<f32> = c.iter().map(|v| (v * 8.0).clamp(-1.0, 1.0)).collect();
+        l.push(&loud);
+    }
+    assert_eq!(l.clipped_beats().len(), l.beats().len());
+    for average_s in [4.0, 10.0, 30.0] {
+        let (_, r) = l.stopped_reading_at(average_s).expect("a watch");
+        assert_eq!(r.clipped_fraction, Some(1.0), "{average_s}");
+    }
+}
+
+/// The watch not heard for a little over a second, no break listed:
+/// neither live nor the same sound opened reads a 10 s rate window across
+/// it, and both read the same ones (#3936).
+#[test]
+fn live_and_opened_read_no_rate_window_across_a_count_gap() {
+    let sound = generate(
+        &SynthConfig {
+            duration_s: 40.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let rate = sound.sample_rate;
+    let mut live = LiveAnalyzer::new(rate, LiveConfig::default());
+    for chunk in sound.samples.chunks(960) {
+        live.push(chunk);
+    }
+    let mut opened = crate::stream::analyze_samples(&sound.samples, rate, &Default::default());
+    let heard = |b: &Beat| !(17.3..18.5).contains(&b.time);
+    live.beats.retain(heard);
+    opened.beats.retain(heard);
+    let starts = |w: Vec<WindowFit>| w.iter().map(|w| w.start_s + 0.0).collect::<Vec<_>>();
+    let st = live.stretch_at(25.0, 35.0);
+    let live = starts(live.take_rate_windows(&st, Some(28_800), 35.0, &[]));
+    let none = Cuts::none();
+    let w = crate::session::scatter_windows(&none, &opened.beats, 28_800, 0.0, 35.0, GAP_S);
+    assert_eq!(live, starts(crate::clean::counted(w, &opened.beats)));
+    assert_eq!(live, [0.0, 5.0, 20.0, 25.0]);
 }

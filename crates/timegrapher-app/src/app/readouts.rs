@@ -33,6 +33,8 @@ struct CardCtx<'a> {
     /// "at hh:mm:ss, set by the Paper Strip", for the figures' hovers,
     /// when the strip is moved back: the strip's own label says it.
     moment: Option<String>,
+    /// Where the big figures end, for [`whole_text`].
+    ends: String,
     /// The reading cards go without their "?" ([`cards_short`]).
     short: bool,
 }
@@ -236,9 +238,10 @@ fn lay_cards(
 }
 
 /// The reading the cards show: none when the beats scatter like noise,
-/// which is no watch.
+/// which is no watch. One with no beat rate and no beat waits instead
+/// ([`no_beat`]).
 pub(super) fn heard(r: Option<&LiveReading>) -> bool {
-    r.is_none_or(|r| r.watch_heard || r.bph.is_none())
+    r.is_none_or(|r| r.watch_heard || r.bph.is_none() && no_beat(r))
 }
 
 /// The Rate card's figure, signed, to its ±'s decimals.
@@ -287,7 +290,8 @@ pub(super) fn rate_pm_words(r: &LiveReading) -> Option<String> {
 pub(super) fn amplitude_pm_words(r: &LiveReading, average_s: f64) -> Option<String> {
     use timegrapher_core::confidence::{NoPm, MIN_NOISE_VALUES as NEED, MIN_VALUES};
     r.amplitude_deg?;
-    let stretch = floored_stretch(average_s).unwrap_or_else(|| "this average".into());
+    let stretch =
+        floored_stretch(r.amplitude_over_s, average_s).unwrap_or_else(|| "this average".into());
     Some(match r.amplitude_error_deg {
         Some(se) => format!(
             "± {}° is one standard error ({se:.2}, rounded up). It comes from at \
@@ -610,36 +614,37 @@ fn with_moment(moment: Option<&str>, hover: &str) -> String {
 
 /// Where the amplitude and the unlock beat error are read when Average
 /// Over is shorter than they need: "the last 10 s", from core's floor
-/// (#1951). None where they are read over the average.
-fn floored_stretch(average_s: f64) -> Option<String> {
-    measure::amplitude_span_s(average_s).map(|s| format!("the last {} s", fields::plain(s)))
+/// (#1951), or `over_s`, the reading's own word that too few of its
+/// windows gave the figure ([`LiveReading::amplitude_over_s`], #3977).
+/// None where they are read over the average.
+fn floored_stretch(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .or_else(|| measure::amplitude_span_s(average_s))
+        .map(|s| format!("the last {s:.0} s"))
 }
 
 /// The whole take's figure for a card's hover, after the big figure's
 /// own stretch, `big`: "the stretch of Average Over", or for a figure
-/// read over at least 10 s, "the last 10 s" (#1951).
+/// read over at least 10 s, "the last 10 s" (#1951); and where it ends.
 fn whole_text(
     whole_breaks: &str,
     figure: String,
     spread: Option<String>,
-    (span, big): (f64, &str),
+    (span, big, ends): (f64, &str, &str),
 ) -> String {
     let spread = spread.map_or_else(String::new, |s| format!(", {s}"));
     format!(
         "\n\nWhole take {figure}{spread} over {}. The big figure is {big} \
-         ending at the strip's newest edge; this is the take in this position, settling left out, read \
+         ending {ends}; this is the take in this position, settling left out, read \
          as the command line reads it.{whole_breaks}",
         length_text(span)
     )
 }
 
 /// The big figure's stretch, as [`whole_text`] names it: the amplitude's
-/// and the unlock's, `floored`, are [`floored_stretch`] (#1951).
-fn big_stretch(average_s: f64, floored: bool) -> String {
-    floored
-        .then(|| floored_stretch(average_s))
-        .flatten()
-        .unwrap_or_else(|| "the stretch of Average Over".into())
+/// and the unlock's are [`floored_stretch`]'s, `floored` (#1951).
+fn big_stretch(floored: Option<String>) -> String {
+    floored.unwrap_or_else(|| "the stretch of Average Over".into())
 }
 
 /// The hover of the status bar's fact while the Watches list's takes are
@@ -741,6 +746,12 @@ impl TimegrapherApp {
             self.rate_named().unwrap_or(fact)
         };
         if let Some(r) = r {
+            // Listening, no rate to show and another beat rate heard than
+            // the one set: no wait, as on the strip (#4059).
+            let wrong = self.rate_wrong_words(r);
+            if let Some(words) = wrong.filter(|_| r.rate_s_per_day.is_none()) {
+                return Some(words);
+            }
             // Another watch's beats, heard at another rate (#3450).
             let other = r.other_rate().filter(|_| !self.cards_masked());
             return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
@@ -791,6 +802,33 @@ impl TimegrapherApp {
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
     }
 
+    /// While listening, the beat rate the reading `r` heard where it isn't
+    /// the one set, and what to do: waiting won't read the watch (#3743).
+    /// None at a masked moment, which a position not known is too.
+    fn set_rate_wrong(&self, r: &LiveReading) -> Option<(u32, String)> {
+        let heard = r.caveats.iter().find_map(|c| match *c {
+            Caveat::SetRateDisagrees { heard } => Some(heard),
+            _ => None,
+        });
+        let reads = self.running() && !self.cards_masked();
+        let heard = heard.filter(|_| reads)?;
+        let to_do = match self.kept_running() {
+            true => RATE_KEPT.to_string(),
+            false => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+        };
+        Some((heard, to_do))
+    }
+
+    /// [`Self::set_rate_wrong`] as the cards say it in a figure's place.
+    fn rate_wrong_words(&self, r: &LiveReading) -> Option<(String, String)> {
+        let (heard, to_do) = self.set_rate_wrong(r)?;
+        let read_at = r.bph.unwrap_or_default();
+        Some((measure::Wait::OtherRate { heard, read_at }.title(), to_do))
+    }
+
     /// Whether the moment the cards show is masked: the strip's newest
     /// edge, moved back or not, in a masked stretch, the E-STOP's hold
     /// and a turn under way included. The cards then say "Masked", as the
@@ -833,7 +871,7 @@ impl TimegrapherApp {
         let (title, text) = wait_words(measure::Wait::Settling { left_s });
         (
             title,
-            format!("{text}\n\n{}", settle_hint(self.bench.session.settle_len())),
+            format!("{text}\n\n{}", settle_hint(self.settle_shown())),
         )
     }
 
@@ -843,6 +881,10 @@ impl TimegrapherApp {
     /// On a test's take opened, to the end of the strip's own Settling band
     /// (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
+        // Stopped before any sound came, nothing settles (#3861).
+        if !self.running() && self.nothing_heard() {
+            return None;
+        }
         if self.marks_opened() {
             return (self.settlings_marked().iter())
                 .find(|s| at >= s.0 && at < s.1)
@@ -919,6 +961,8 @@ impl TimegrapherApp {
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
+        } else if let Some(words) = r.as_ref().and_then(|r| self.rate_wrong_words(r)) {
+            words
         } else if let Some(w) = self.rate_named() {
             wait_words(w)
         } else {
@@ -990,8 +1034,7 @@ impl TimegrapherApp {
         // A compact Listen card has no room beside its buttons for the
         // take's length: it goes in the title row, before the "?".
         let length = listen_compact.then(|| {
-            let live = self.bench.recording.live.as_ref();
-            let length = length_text(live.map_or(0.0, |l| l.duration_s()));
+            let length = self.take_length_text();
             (
                 length.clone(),
                 format!(
@@ -1030,6 +1073,10 @@ impl TimegrapherApp {
                 .filter(|r| !no_beat(r))
                 .map_or_else(Vec::new, |r| self.spark_trend(r)),
             moment: self.moment_hover(),
+            ends: self.read_to_before_end().map_or_else(
+                || "at the strip's newest edge".into(),
+                |s| format!("at {}, where the reading stops", length_text(s)),
+            ),
             short: cards_short(
                 ui,
                 &[
@@ -1125,7 +1172,7 @@ impl TimegrapherApp {
                 &c.whole_breaks,
                 true_minus(&format!("{} s/d", with_pm(v, se, base::RATE, true))),
                 spread,
-                (w.span, &big_stretch(self.bench.take.average_s, false)),
+                (w.span, &big_stretch(None), &c.ends),
             );
         }
         // In the unit's place: what the reading waits on, as every card
@@ -1179,7 +1226,8 @@ impl TimegrapherApp {
         let colour = theme::pal(ui).trace_rate;
         // Keep takes the trend's place there, too narrow for both.
         if !(on_trend && clock.as_ref().is_some_and(ClockNote::ready)) {
-            sparkline::draw(ui, spark, place, &c.spark, &sparkline::RATE, colour);
+            let trend = (&c.spark[..], r.and_then(rate_figure).is_some());
+            sparkline::draw(ui, spark, place, trend, &sparkline::RATE, colour);
         }
         figure_row(
             ui,
@@ -1248,6 +1296,32 @@ impl TimegrapherApp {
             Some(_) => self.reading_at_time(self.strip_end_s()),
             None => self.reading(),
         }
+    }
+
+    /// Where the cards' position stops being read, with the strip at a
+    /// stopped take's end and sound after it that is none of the
+    /// position's: a test cut short and opened (#4186), or a take stopped
+    /// inside a settle.
+    pub(super) fn read_to_before_end(&self) -> Option<f64> {
+        if self.running() || self.bench.panes_view.strip_end.is_some() {
+            return None;
+        }
+        self.stopped_in_settle().or_else(|| {
+            let live = self.bench.recording.live.as_ref()?;
+            // One just stopped reads to its end.
+            let opened = self.stopped_take().is_none();
+            let end = self.opened_end_s().filter(|_| opened)?;
+            (end < live.duration_s()).then_some(end)
+        })
+    }
+
+    /// The moment the sound panes show: the strip's newest edge, or just
+    /// before the cards' position stops being read, as the cards are read:
+    /// the turn after it is masked from that very moment.
+    pub(super) fn sound_end_s(&self) -> f64 {
+        let end = self.strip_end_s();
+        self.read_to_before_end()
+            .map_or(end, |s| s.next_down().min(end))
     }
 
     /// With the strip at a stopped or opened take's end, its reading where
@@ -1385,8 +1459,8 @@ impl TimegrapherApp {
         let stated = |j: &f64| timegrapher_core::beats::scatter_stated(*j, r.bph_set);
         if let Some(j) = r.jitter_us.filter(stated) {
             t += &format!(
-                "\n\nJitter {j:.0} µs: how far single beats land from the \
-                 rate's straight line, the spread of the dots across the strip."
+                "\n\nJitter {j:.0} µs: how far single beats land from a \
+                 straight line within 10 s windows, the spread of the dots across the strip."
             );
         }
         t
@@ -1401,11 +1475,12 @@ impl TimegrapherApp {
         let whole = c.whole;
         let compact = c.compact;
         let empty = r.and_then(|r| r.amplitude_deg).is_none();
-        // Out of range is said in the figure's place, so not in a chip too.
+        // Why there is none is said in the figure's place, so not in a chip
+        // too.
         let out = amplitude_out_words(caveats, empty, lift_now);
         let chips: Vec<Caveat> = caveats
             .iter()
-            .filter(|c| out.is_none() || !matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+            .filter(|c| out.is_none() || no_amplitude(c).is_none())
             .copied()
             .collect();
         let facts = reading_limits(
@@ -1438,10 +1513,18 @@ impl TimegrapherApp {
         {
             behind = sides_text(a, b, amp_pm);
         }
-        // Read over at least 10 s where Average Over is shorter (#1951).
-        if let Some(note) = r.and_then(|_| measure::amplitude_span_note(self.bench.take.average_s))
-        {
+        // Read over at least 10 s where Average Over is shorter (#1951), or
+        // the last minute where too few of its windows gave it (#3977).
+        let average_s = self.bench.take.average_s;
+        let over_s = r.and_then(|r| r.amplitude_over_s);
+        if let Some(note) = r.and_then(|_| measure::amplitude_over_note(over_s, average_s)) {
             behind += &format!(" {note}");
+        }
+        // Too few of its windows found it, where the card doesn't say why
+        // it is empty itself (#4161).
+        let few = r.and_then(|r| r.amplitude_not_found);
+        if let Some(few) = few.filter(|_| !amplitude_said(caveats)) {
+            behind += &format!(" {}", few.text());
         }
         let whole_amplitude = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?)));
         if let Some((w, v)) = whole_amplitude {
@@ -1451,8 +1534,9 @@ impl TimegrapherApp {
                 format!("2 s windows {}° to {}°", deg(a), deg(b))
             });
             let text = format!("{}°", with_pm(v, se, base::AMPLITUDE, false));
-            let big = big_stretch(self.bench.take.average_s, true);
-            behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
+            let read_over_s = over_s.or(few.map(|f| f.over_s));
+            let big = big_stretch(floored_stretch(read_over_s, average_s));
+            behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big, &c.ends));
         }
         // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
         if out.is_none() {
@@ -1463,7 +1547,7 @@ impl TimegrapherApp {
         }
         if let Some(t) = r
             .filter(|_| c.heard)
-            .and_then(|r| amplitude_pm_words(r, self.bench.take.average_s))
+            .and_then(|r| amplitude_pm_words(r, average_s))
         {
             behind += &format!("\n\n{t}");
         }
@@ -1480,7 +1564,8 @@ impl TimegrapherApp {
         let caption = steady::title(SeriesKind::Amplitude);
         let spark = trend_chip(ui, spark, caption, &facts, c.short || low);
         let colour = theme::pal(ui).trace_amplitude;
-        sparkline::draw(ui, spark, place, &c.spark, &sparkline::AMPLITUDE, colour);
+        let trend = (&c.spark[..], amplitude.is_some());
+        sparkline::draw(ui, spark, place, trend, &sparkline::AMPLITUDE, colour);
         figure_row(
             ui,
             fig,
@@ -1528,9 +1613,9 @@ impl TimegrapherApp {
             (None, Some(_)) => "From the drop: the unlock couldn't be timed.".into(),
             _ => "From the unlock, the usual reading, as tg shows it.".into(),
         };
-        if let Some(note) =
-            unlock.and_then(|_| measure::unlock_span_note(self.bench.take.average_s))
-        {
+        let average_s = self.bench.take.average_s;
+        let over_s = r.and_then(|r| r.unlock_over_s);
+        if let Some(note) = unlock.and_then(|_| measure::unlock_over_note(over_s, average_s)) {
             from += &format!(" {note}");
         }
         let whole_be = whole.as_ref().and_then(|w| Some((w, w.m.beat_error()?)));
@@ -1538,8 +1623,8 @@ impl TimegrapherApp {
             let se = w.m.confidence.and_then(|c| c.beat_error.se);
             let text = format!("{} ms", with_pm(v, se, base::BEAT_ERROR, false));
             // The unlock's stretch where it gives the figure (#1951).
-            let big = big_stretch(self.bench.take.average_s, unlock.is_some());
-            from += &whole_text(&c.whole_breaks, text, None, (w.span, &big));
+            let big = big_stretch(unlock.and_then(|_| floored_stretch(over_s, average_s)));
+            from += &whole_text(&c.whole_breaks, text, None, (w.span, &big, &c.ends));
             if w.m.caveats.contains(&Caveat::BeatErrorAsSize) {
                 from += &format!(
                     " The {WHOLE_AS_SIZES}, so the sizes either side are combined \
@@ -1563,7 +1648,8 @@ impl TimegrapherApp {
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let spark = trend_chip(ui, spark, caption, &be_facts, c.short || low);
         let colour = theme::pal(ui).trace_beat_error;
-        sparkline::draw(ui, spark, place, &c.spark, &sparkline::BEAT_ERROR, colour);
+        let trend = (&c.spark[..], be.is_some());
+        sparkline::draw(ui, spark, place, trend, &sparkline::BEAT_ERROR, colour);
         figure_row(
             ui,
             fig,
@@ -1583,12 +1669,13 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
+                let to_do = self.rate_kept().map_or_else(
+                    || format!("Pick the calibre again to read the take at {cb} bph."),
+                    str::to_string,
+                );
                 (
                     format!("{calibre} is {cb} bph"),
-                    format!(
-                        "The {calibre} beats at {cb} bph. This take is {read}. Pick the \
-                         calibre again to read the take at {cb} bph."
-                    ),
+                    format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),
                 )
             })
             .into_iter()
@@ -1829,7 +1916,13 @@ impl TimegrapherApp {
         );
         let now = timegrapher_core::recorder::utc(std::time::SystemTime::now());
         let d = clockstore::DeviceClock::from_fit(&t.device, fit, now, "measure");
-        Some(d.with_id(t.id.clone()))
+        Some(d.with_id(t.id.clone()).with_port(t.port.clone()))
+    }
+
+    /// Keep `d` in the store `s`, beside a twin's where one is listed.
+    pub(super) fn keep_in(&self, s: &mut clockstore::ClockStore, d: clockstore::DeviceClock) {
+        let twin = self.has_twin(&d.input());
+        s.keep(d, twin);
     }
 
     /// Keep the microphone's clock as timed: corrected rates from now on,
@@ -1839,7 +1932,7 @@ impl TimegrapherApp {
             return;
         };
         let saved = clockstore::ClockStore::update(|s| {
-            s.set(d.clone());
+            self.keep_in(s, d.clone());
             Ok(())
         });
         match saved {
@@ -1879,7 +1972,10 @@ impl TimegrapherApp {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
         let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
-        let r = shown.as_ref().filter(|r| heard(Some(r)));
+        // Nor has one with no watch heard, its beat rate known or not
+        // ([`heard`] passes one with none): no share of a watch's beats is
+        // found in noise (#2968).
+        let r = shown.as_ref().filter(|r| r.watch_heard);
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);
         let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
@@ -1976,7 +2072,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.last_run.kept.first() {
+        if let Some(k) = self.kept_offered() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {
@@ -2001,12 +2097,23 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
+        if let Some(why) = &self.settings_unsaved {
+            let resp = status_item(
+                ui,
+                "Settings Not Saved…",
+                Some(theme::Alert::Bad),
+                "Click for the whole message",
+            );
+            popover(&resp, &mut |ui| {
+                notice(ui, Some(theme::Alert::Bad), &settings_unsaved(why), |_| {});
+            });
+        }
         let error = self.bench.session.recording_fault().is_some()
-            || matches!(self.message, Some((_, true)));
+            || matches!(self.message_here(), Some((_, true)));
         if error && !self.setup_sheet {
-            let short = match (self.bench.session.recording_fault(), &self.message) {
+            let short = match (self.bench.session.recording_fault(), self.message_here()) {
                 (Some(_), _) => "Recording Stopped…".to_string(),
-                (None, Some((m, _))) => error_short(m),
+                (None, Some((m, _))) => error_short(&m),
                 _ => String::new(),
             };
             let resp = status_item(
@@ -2087,7 +2194,12 @@ impl TimegrapherApp {
         let words = self.status_words();
         let (name, rest) = words.split_once(" · ").unwrap_or((&words, ""));
         let font = theme::semibold(13.5);
-        let shown = elide(ui, name, &format!(" · {rest}"), &font, room);
+        let mut shown = elide(ui, name, &format!(" · {rest}"), &font, room);
+        // That a plan's stand or microphone isn't connected is never cut short:
+        // it shows alone, the plan's words in the hover (#3863).
+        if let Some(gone) = self.plan_needs_gone().filter(|_| shown != words) {
+            shown = gone;
+        }
         let hover = "The take on show, its watch, and whether it is listening";
         ui.scope(|ui| {
             ui.set_max_width(room);
@@ -2132,8 +2244,8 @@ impl TimegrapherApp {
             }
         }
         // Errors are a notice at the right instead.
-        if let Some((m, false)) = &self.message {
-            passing(ui, m);
+        if let Some((m, false)) = self.message_here() {
+            passing(ui, &m);
         }
     }
 
@@ -2152,8 +2264,19 @@ impl TimegrapherApp {
                 pal.text,
                 fault.description(),
             )
-        } else if r.saved_copy_gone() {
+        } else if r.saved_copy_gone() && !self.save_waits() {
             saved_copy_gone(self.saved_hours_reachable(), self.streams(), pal)
+        } else if self.streams() && self.take_lags() {
+            (
+                "Not saved".to_string(),
+                pal.text_secondary,
+                format!(
+                    "The last {} isn't in {}: the last save failed. It is kept here, and tried \
+                     again in a minute.",
+                    length_text(since),
+                    self.kept_place()
+                ),
+            )
         } else if self.streams() {
             // Recording into its folder: nothing waits on a Save Again.
             (
@@ -2215,14 +2338,21 @@ impl TimegrapherApp {
                     pal.text_secondary,
                     QUICK_GOES.to_string(),
                 ),
+                None if self.kept_hover().is_some() => (
+                    "Not saved".to_string(),
+                    pal.text_secondary,
+                    self.kept_hover().unwrap_or_default().to_string(),
+                ),
                 None => (
                     "Not saved".to_string(),
                     pal.text_secondary,
-                    "The session's sound is kept as it goes, so Save can keep it at any \
+                    // Why the watch picked doesn't take it (#3844).
+                    self.watch_only_read()
+                        .map_or_else(String::new, |why| format!("{why}. "))
+                        + "The session's sound is kept as it goes, so Save can keep it at any \
                  point. New Session and quitting ask before throwing it away, and a quit that \
                  can't ask keeps it when there is more than 5 s of it, \
-                 to offer back at the next start."
-                        .to_string(),
+                 to offer back at the next start.",
                 ),
             }
         }
@@ -2450,7 +2580,11 @@ impl TimegrapherApp {
         &self,
         reading: Option<&LiveReading>,
     ) -> (String, String, Option<String>) {
-        if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
+        let named = reading.and_then(|r| self.set_rate_wrong(r));
+        // A stretch with no beat at the rate set is no wait once another is
+        // named (#4059).
+        let waits = reading.filter(|_| named.is_none());
+        if let Some((title, text)) = waits.and_then(|r| self.waiting(Some(r))) {
             return (title, text, None);
         }
         if let Some(w) = self.rate_named() {
@@ -2460,22 +2594,8 @@ impl TimegrapherApp {
             || timegrapher_core::beats::no_regular_beat_text(None, None),
             no_regular_beat,
         );
-        let hover = reading.and_then(no_watch_why);
-        let named = reading.and_then(|r| {
-            r.caveats.iter().find_map(|c| match c {
-                Caveat::SetRateDisagrees { heard } => Some(*heard),
-                _ => None,
-            })
-        });
-        // Waiting won't read a watch at another rate than the one set
-        // (#3743).
-        let below = match named.filter(|_| self.running()) {
-            Some(heard) => format!(
-                "To read it, set the beat rate to {heard} on the Calibre card, or check \
-                 that the right watch is picked there."
-            ),
-            None => no_watch_below(self.running()).to_string(),
-        };
+        let hover = reading.and_then(LiveReading::no_watch_why);
+        let below = named.map_or_else(|| no_watch_below(self.running()).to_string(), |n| n.1);
         (line, below, hover)
     }
 
@@ -2962,37 +3082,43 @@ pub(super) fn take_limits(
 
 /// Whether a caveat on the Amplitude card already says why it has no
 /// figure, so it waits for nothing ([`card_wait`]): sides too faint to
-/// read ([`empties`]), or every side read out of range at the lift
-/// angle in use (core's [`Caveat::AmplitudeOutOfRange`], #2578).
+/// read ([`empties`]), or core's own reason for none ([`no_amplitude`]).
 pub(super) fn amplitude_said(caveats: &[Caveat]) -> bool {
-    caveats.iter().any(|c| {
-        empties(c) == Some(Scope::Amplitude) || matches!(c, Caveat::AmplitudeOutOfRange { .. })
-    })
+    (caveats.iter()).any(|c| empties(c) == Some(Scope::Amplitude) || no_amplitude(c).is_some())
+}
+
+/// What the Amplitude card says in its figure's place for a caveat that
+/// is why there is none: its sides read out of range at the lift angle in
+/// use (#2578), or its unlock too faint to read (#2822).
+fn no_amplitude(c: &Caveat) -> Option<measure::Wait> {
+    match c {
+        Caveat::AmplitudeOutOfRange(_) => Some(measure::Wait::OutOfRange),
+        Caveat::UnlockTooFaint(_) => Some(measure::Wait::UnlockTooFaint),
+        _ => None,
+    }
 }
 
 /// What the Amplitude card says in its figure's place where it is
-/// `empty` because every side read out of range at the lift angle
-/// `lift_deg`: core's "Out of Range", with the caveat's sentence, which
-/// names the lift and the range, as its hover (#2578).
+/// `empty` for a reason core gives ([`no_amplitude`]): "Out of Range" at
+/// the lift angle `lift_deg`, or "Unlock Too Faint", with the caveat's
+/// sentence as its hover.
 pub(super) fn amplitude_out_words(
     caveats: &[Caveat],
     empty: bool,
     lift_deg: f64,
 ) -> Option<(String, String)> {
-    let c = caveats
-        .iter()
-        .find(|c| matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+    let (c, w) = (caveats.iter())
+        .find_map(|c| Some((c, no_amplitude(c)?)))
         .filter(|_| empty)?;
-    let w = measure::Wait::OutOfRange;
     Some((
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
 }
 
-/// The Amplitude hover's paragraph for a whole take with no amplitude
-/// because its sides read out of range at the lift angle `lift_deg`, in
-/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// The Amplitude hover's paragraph for a whole take with no amplitude, at
+/// the lift angle `lift_deg`, and why, in core's sentence, where the
+/// stretch shown doesn't say so itself (#2875).
 /// Empty for any other whole take.
 pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
     amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
@@ -3117,6 +3243,14 @@ pub(super) fn error_short(m: &str) -> String {
     }
 }
 
+/// What the status bar's Settings Not Saved… opens (#4057).
+fn settings_unsaved(why: &str) -> String {
+    format!(
+        "Your settings couldn't be saved, so changes to them may be missing at the next start. \
+         The app keeps trying while it is open.\n{why}"
+    )
+}
+
 /// The recording's state once the take it was saved in was found no
 /// longer to hold its sound (#2052): never "Saved". `reachable`: the hours
 /// it held alone are still there, so a save can keep the sound again: by
@@ -3197,21 +3331,12 @@ pub(super) fn beats_were_regular(r: &LiveReading) -> bool {
 
 /// The hover under a no-watch reading's title: core's reason, then why
 /// that reason, and no other, means no watch (core's
-/// `NoWatchReason::why_text`, #2119). Beats regular but too short to read
+/// [`LiveReading::no_watch_why`], #2119). Beats regular but too short to read
 /// are not scattered, so that reason stands alone (Hugh on #2311).
 pub(super) fn no_watch_hover(r: &LiveReading) -> String {
     let said = no_regular_beat(r);
-    match no_watch_why(r) {
+    match r.no_watch_why() {
         Some(why) => format!("{said}.\n\n{why}"),
         None => format!("{said}."),
     }
-}
-
-/// Why `r`'s own no-watch reason means no watch (core's
-/// `NoWatchReason::why_text`, #2119): the cards' hover after the sentence
-/// and the strip's no-watch card's hover.
-fn no_watch_why(r: &LiveReading) -> Option<String> {
-    measure::no_watch_reason_in(&r.caveats)
-        .unwrap_or_default()
-        .why_text()
 }

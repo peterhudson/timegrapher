@@ -6,6 +6,7 @@
 //! release that reads session files still opens the take; a take with
 //! none reads as it always has.
 
+use crate::session::Manifest;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -31,6 +32,15 @@ pub const TEST_NOTE: &str = concat!(
 );
 /// What the file says it is.
 pub const FORMAT: &str = "timegrapher.test-marks/1";
+
+/// Seconds within which two times are one: a change of position dragged
+/// away and back can differ in its last bits, far under a sample.
+const SAME_TIME_S: f64 = 1e-6;
+
+/// Whether `now` is another time than `was` ([`SAME_TIME_S`]).
+fn moved(was: f64, now: f64) -> bool {
+    (was - now).abs() > SAME_TIME_S
+}
 
 /// What one stretch of a test's take was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +133,55 @@ impl TestMarks {
         self.test != Test::Complication && self.measured.is_empty()
     }
 
+    /// Whether one of the entries of the take's session file `m`, as it is
+    /// now, starts or ends elsewhere than what the test measured: a change
+    /// of position was dragged since (#4273). An end left out runs to the
+    /// sound's, which isn't known here, so it is not compared. Never where
+    /// an hour is gone from the middle of the sound: that ends an entry too
+    /// ([`Manifest::placed_to_s`]), and what the test measured while the
+    /// sound was whole stands.
+    pub fn moved_since(&self, m: &Manifest) -> bool {
+        m.placed_to_s.is_none()
+            && (self.measured.iter().zip(&m.recordings)).any(|(&(from, to), e)| {
+                moved(from, e.start_s.unwrap_or(0.0)) || e.end_s.is_some_and(|end| moved(to, end))
+            })
+    }
+
+    /// These marks where the take's positions lie now, `entries` the start
+    /// and end of each as its session file lists them, so what is marked is
+    /// never what the file reads (#4326). The marks between two measured
+    /// stretches move together, by as much as the end of the stretch before
+    /// them, and are cut where the next one now starts; those before the
+    /// first and after the last stay. The last one's end can't be dragged,
+    /// and an hour gone from the sound can end it sooner, so it stays too.
+    /// All stay where the entries aren't one for each measured.
+    pub fn placed(&self, entries: &[(f64, Option<f64>)]) -> Self {
+        let mut out = self.clone();
+        let was = &self.measured;
+        if entries.len() != was.len() {
+            return out;
+        }
+        let at = |was: f64, now: f64| if moved(was, now) { now } else { was };
+        let last = was.len().saturating_sub(1);
+        for (i, (m, &(from, to))) in out.measured.iter_mut().zip(entries).enumerate() {
+            let to = to.filter(|_| i < last);
+            *m = (at(m.0, from), to.map_or(m.1, |to| at(m.1, to)));
+        }
+        let now = &out.measured;
+        for m in &mut out.marks {
+            let next = was.partition_point(|w| w.1 <= m.start_s + SAME_TIME_S);
+            let by = match next.checked_sub(1) {
+                Some(before) => now[before].1 - was[before].1,
+                None => 0.0,
+            };
+            let cut = now.get(next).map_or(f64::INFINITY, |n| n.0);
+            m.start_s += by;
+            m.end_s = (m.end_s + by).min(cut);
+        }
+        out.marks.retain(|m| m.start_s < m.end_s);
+        out
+    }
+
     /// The file's text.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
@@ -201,5 +260,105 @@ mod tests {
         std::fs::write(dir.join(FILE), "{").unwrap();
         assert!(TestMarks::read(&dir).unwrap_err().starts_with(FILE));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A test's marks follow its stretches (#4326): a position tried twice
+    /// moves whole, a settling the next stretch now starts in is cut there,
+    /// and nothing moves by a rounding, at the sound's end or where a
+    /// stretch is gone.
+    #[test]
+    fn marks_go_where_the_stretches_now_lie() {
+        use Mark::{BeforeTest, NotUsed, Settling};
+        let of = |marks: &[(f64, f64, Mark)], measured: &[(f64, f64)]| {
+            let marks = marks.iter().map(|&(start_s, end_s, mark)| Marked {
+                start_s,
+                end_s,
+                mark,
+            });
+            TestMarks::new(Test::Positions, marks.collect(), measured.to_vec())
+        };
+        let ran = of(
+            &[
+                (0.0, 5.0, BeforeTest),
+                (5.0, 20.0, Settling),
+                (60.0, 63.0, NotUsed),
+                (63.0, 73.0, Settling),
+                (73.0, 80.0, NotUsed),
+                (80.0, 90.0, Settling),
+                (120.0, 122.0, NotUsed),
+                (122.0, 132.0, Settling),
+                (160.0, 170.0, NotUsed),
+            ],
+            &[(20.0, 60.0), (90.0, 120.0), (132.0, 160.0)],
+        );
+        // As it ran, its last bits off, and its last end cut or left out.
+        for end in [Some(160.0), Some(150.0), None] {
+            let same = [
+                (20.0, Some(60.0 + 1e-9)),
+                (90.0 - 1e-9, Some(120.0)),
+                (132.0, end),
+            ];
+            assert_eq!(ran.placed(&same), ran, "{end:?}");
+        }
+        // The hour with the last stretch gone, and the one before cut.
+        assert_eq!(ran.placed(&[(20.0, Some(60.0)), (90.0, Some(100.0))]), ran);
+        // The first change 6 s later; the second dragged into the first's
+        // settling once, which ends at 94 for good, then to 125.
+        let now = [(20.0, Some(66.0)), (94.0, Some(125.0)), (137.0, None)];
+        let placed = of(
+            &[
+                (0.0, 5.0, BeforeTest),
+                (5.0, 20.0, Settling),
+                (66.0, 69.0, NotUsed),
+                (69.0, 79.0, Settling),
+                (79.0, 86.0, NotUsed),
+                (86.0, 94.0, Settling),
+                (125.0, 127.0, NotUsed),
+                (127.0, 137.0, Settling),
+                (160.0, 170.0, NotUsed),
+            ],
+            &[(20.0, 66.0), (94.0, 125.0), (137.0, 160.0)],
+        );
+        assert_eq!(ran.placed(&now), placed);
+        // A mark whose start is a last bit before its stretch's end goes with
+        // it, and one the next stretch now covers is gone.
+        let bit = SAME_TIME_S / 2.0;
+        let ran = of(
+            &[(60.0 - bit, 70.0, NotUsed), (70.0, 80.0, Settling)],
+            &[(20.0, 60.0), (80.0, 120.0)],
+        );
+        let placed = of(
+            &[(60.0 - bit + 6.0, 74.0, NotUsed)],
+            &[(20.0, 66.0), (74.0, 120.0)],
+        );
+        assert_eq!(ran.placed(&[(20.0, Some(66.0)), (74.0, None)]), placed);
+    }
+
+    /// A stretch dragged to start or end elsewhere is told from what the
+    /// test measured, at any position; one put back, its last bits off, or
+    /// with its end left out, is not (#4273).
+    #[test]
+    fn a_stretch_moved_since_is_told() {
+        let m = TestMarks::new(Test::Positions, vec![], vec![(20.0, 60.0), (80.0, 120.0)]);
+        let moved = |spans: [(Option<f64>, Option<f64>); 2]| {
+            let entry = |(start_s, end_s)| crate::session::RecordingEntry {
+                start_s,
+                end_s,
+                ..Default::default()
+            };
+            m.moved_since(&Manifest {
+                recordings: spans.map(entry).to_vec(),
+                ..Default::default()
+            })
+        };
+        let (a, b) = ((Some(20.0), Some(60.0)), (Some(80.0), Some(120.0)));
+        assert!(!moved([a, b]));
+        assert!(!moved([(Some(20.0 + 1e-9), Some(60.0)), b]));
+        assert!(!moved([a, (Some(80.0), None)]));
+        assert!(moved([(Some(20.1), Some(60.0)), b]));
+        assert!(moved([(None, Some(60.0)), b]));
+        assert!(moved([(Some(20.0), Some(60.1)), b]));
+        assert!(moved([a, (Some(80.1), Some(120.0))]));
+        assert!(moved([a, (Some(80.0), Some(119.9))]));
     }
 }

@@ -53,6 +53,7 @@ mod bench;
 mod card_scope;
 mod card_turn;
 mod charts;
+#[cfg(test)]
 use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
@@ -73,7 +74,7 @@ mod keeping;
 mod kept_analysis;
 mod unsaved;
 mod watches_view;
-use unsaved::{kept_sounds, move_kept, KeptSound};
+use unsaved::{kept_sounds, move_kept, take_name, KeptSound};
 mod library_folder;
 mod listen_card;
 mod revision;
@@ -95,6 +96,7 @@ mod pane_view;
 mod paper_strip;
 mod picks;
 mod plan_cards;
+mod plan_mic;
 mod plan_reads;
 mod plan_run;
 mod poise_pane;
@@ -106,6 +108,7 @@ mod power_reserve_pane;
 mod readings_strip;
 mod readouts;
 mod recording;
+mod reserve_again;
 mod reserve_cycle;
 mod result_keys;
 mod results;
@@ -144,12 +147,13 @@ mod to_open;
 mod watches_pane;
 mod wind;
 
+use crate::settings_together::Seen;
 #[cfg(test)]
 use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
 use pane_room::keep_room;
 use readouts::day_of;
-use session_marks::save_marks_to_take;
+use session_marks::{marks_in, save_marks_to_take, FileMarks};
 use take_io::Opened;
 
 /// The A and B sides' sounds.
@@ -202,6 +206,9 @@ struct ClockTrack {
     device: String,
     /// Its endpoint id, telling it from a twin of its name (#2406).
     id: Option<String>,
+    /// The USB port it is in, telling it from one alike whatever its card
+    /// is called (#4164).
+    port: Option<String>,
     /// Its name as the microphone menu shows it.
     shown: String,
     tracker: timegrapher_core::clock::ClockTracker,
@@ -815,6 +822,14 @@ const UNREAD_PAINT: &str =
     "This take's Power Reserve results can't be read, so its positions aren't known.";
 /// The hover on a test's setting it can't change while it runs.
 const FIXED_IN_TEST: &str = "Fixed while the test runs.";
+/// Why the beat rate can't be set while an Analysis Only test runs, and
+/// what to do about it (#4021).
+const RATE_KEPT: &str =
+    "An Analysis Only test keeps the beat rate it started with. Stop the test, \
+     press New Test, set the beat rate and start it.";
+/// The same once it is stopped, and on a take opened without its sound
+/// (#4079).
+const RATE_READ: &str = "This take was kept without its sound, so its beat rate can't be changed.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
      sound is asked about first, except a Quick Listen's, which goes without a question.";
@@ -1062,8 +1077,41 @@ fn calibre_figure(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Respo
     )
 }
 
-/// The USB microphone behind an input, for its automatic gain switch on
-/// macOS: the one whose name the input's carries (or the other way
+/// The USB microphone behind the picked input, for its automatic gain
+/// switch on macOS: the one plugged in where the input's id says, else the
+/// one of its name. Where two answer to that id (one serial number on
+/// both), two inputs have that name, or the input isn't listed, none is
+/// guessed: the switch is unread, and says why (#4168).
+fn usb_agc_of(
+    mut list: Vec<mixer::UsbAgc>,
+    inputs: &[InputDevice],
+    picked: Option<&str>,
+) -> Option<mixer::UsbAgc> {
+    let own = |m: &mixer::UsbAgc| picked.is_some_and(|id| m.is_input(id));
+    let (mut found, unsure) = match list.iter().position(own) {
+        Some(i) => {
+            let at = list[i].location;
+            let unsure = list.iter().any(|m| own(m) && m.location != at);
+            (list.swap_remove(i), unsure)
+        }
+        None => {
+            let name = (inputs.iter())
+                .find(|d| Some(d.id.as_str()) == picked)
+                .map(|d| d.name.as_str());
+            let alone = |n| inputs.iter().filter(|d| d.name == n).count() == 1;
+            let unsure = picked.is_some() && !name.is_some_and(alone);
+            let found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
+            (found, unsure)
+        }
+    };
+    if unsure {
+        found.before = None;
+        found.error = Some("the app can't tell which USB microphone this is".into());
+    }
+    Some(found)
+}
+
+/// The USB microphone of an input's name: the one whose name the input's carries (or the other way
 /// round), or for the system default (`label` `None`) the only one there
 /// is.
 fn usb_agc_for(list: Vec<mixer::UsbAgc>, label: Option<&str>) -> Option<mixer::UsbAgc> {
@@ -1524,7 +1572,8 @@ const DURATION: Format = Format {
 #[derive(Clone)]
 struct ChartLine {
     name: String,
-    pts: Vec<[f64; 2]>,
+    /// Its value in a reading.
+    of: fn(&TrendPoint) -> Option<f64>,
     color: Color32,
     style: LineStyle,
     /// The swatch beside its value under the pointer.
@@ -1641,6 +1690,17 @@ pub struct TimegrapherApp {
     updates: crate::update::Updates,
     /// What an earlier run left unsaved, and its crash (#3685).
     last_run: unsaved::LastRun,
+    /// The app's own settings file ([`crate::settings_file`]).
+    settings_file: Option<PathBuf>,
+    /// That file as this copy of the app last read or wrote it.
+    settings_seen: Seen,
+    /// The Watches folder and the count of stations at the last frame,
+    /// and whether Settings was open.
+    settings_were: Option<(Option<PathBuf>, usize, bool)>,
+    /// What became of settings that couldn't be read, till OK is pressed.
+    settings_unread: Option<String>,
+    /// Why the last save of the settings failed, till one works (#4057).
+    settings_unsaved: Option<String>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1715,9 +1775,9 @@ pub struct TimegrapherApp {
     theme: egui::ThemePreference,
 
     message: Option<(String, bool)>,
-    /// The last message saying a stand stopped what listened
-    /// ([`Self::stand_error`]).
-    stand_said: Option<String>,
+    /// The tab whose bench said the message; None for the app's own
+    /// ([`Self::message_here`]).
+    message_from: Option<tabs::TabOf>,
     /// The Watches view's own state.
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
@@ -1744,6 +1804,10 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// What went wrong in the last Move Watches…, said under its button in
+    /// Settings too, whose backdrop dims the status bar (#3908), until
+    /// another of its buttons is pressed or Settings is opened again.
+    library_move_failed: Option<String>,
     /// When [`Self::take_over_library`] last asked.
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
@@ -1751,6 +1815,16 @@ pub struct TimegrapherApp {
 }
 
 impl TimegrapherApp {
+    /// The app on the settings `kept`, saying so where they couldn't be
+    /// read.
+    pub fn opened(file: Option<PathBuf>, kept: crate::settings_file::Opened) -> Self {
+        let mut app = Self::new(file, kept.settings);
+        app.settings_file = kept.file;
+        app.settings_unread = kept.said;
+        app.settings_seen = Seen::opened(app.settings_file.as_deref(), app.settings());
+        app
+    }
+
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
         // A take in Watches is opened by its name there, however it was given.
@@ -1804,7 +1878,7 @@ impl TimegrapherApp {
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
             positions_settle_s: self.plan_timings().0,
-            ten_positions: self.bench.test.ten_positions,
+            ten_positions: self.own_ten(),
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
                 .then(|| self.bench.test.test_positions.clone()),
@@ -1831,6 +1905,7 @@ impl TimegrapherApp {
             settings_section: self.settings_last.key().into(),
             agc_on: self.agc_on.clone(),
             usb_whine_on: self.usb_whine_on.clone(),
+            mic_cards: self.stands.pairing.mic_cards.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
             position_names: self.position_names,
@@ -1876,6 +1951,7 @@ impl TimegrapherApp {
             settings_section,
             agc_on,
             usb_whine_on,
+            mic_cards,
             watch_list_shows,
             after_save_command,
             position_names: names,
@@ -1883,6 +1959,7 @@ impl TimegrapherApp {
         } = s;
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
         self.usb_whine_on = usb_whine_on;
+        self.stands.pairing.mic_cards = mic_cards;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.stands.details_open = stand_details_open;
@@ -1922,13 +1999,12 @@ impl TimegrapherApp {
     /// when they are listed, and how it was heard (#2236).
     fn restore_microphone(&mut self, device: Option<String>, hearing: HearingSettings) {
         self.bench.recording.hearing.restore(hearing);
-        if let Some(d) = device.filter(|d| {
-            !self.bench.recording.devices_listed
-                || capture::choices(&self.bench.recording.devices)
-                    .iter()
-                    .any(|c| &c.id == d)
-        }) {
-            self.bench.recording.device = Some(d);
+        let Some(d) = device else { return };
+        let rec = &mut self.bench.recording;
+        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        match there {
+            true => rec.device = Some(d),
+            false => rec.unplugged = Some((d, rec.device.clone())),
         }
     }
 
@@ -1953,11 +2029,17 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
+            settings_file: None,
+            settings_seen: Default::default(),
+            settings_were: None,
+            settings_unread: None,
+            settings_unsaved: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -1993,7 +2075,7 @@ impl TimegrapherApp {
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
             message: None,
-            stand_said: None,
+            message_from: None,
         };
         if let Some(f) = file {
             app.start_batch(&f);
@@ -2044,6 +2126,7 @@ impl TimegrapherApp {
         }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_key = self.trend_now();
     }
 
@@ -2075,6 +2158,7 @@ impl TimegrapherApp {
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
+            self.bench.results.trend_run += 1;
             if self.bench.results.bg.trend.is_some() {
                 self.read_run_again();
             }
@@ -2125,8 +2209,9 @@ impl TimegrapherApp {
         if let Some(at) = self.stopped_in_settle() {
             return Some(live.reading_at(at.next_down(), average));
         }
-        // Nothing is read while the watch settles after a move.
-        if self.settling_left().is_some() {
+        // Nothing is read while the watch settles after a move, nor of its
+        // beats from then once it falls silent (#4090).
+        if self.settle_left_at(self.settle_asked_s()).is_some() {
             return None;
         }
         let reading = if !self.running() {
@@ -2231,7 +2316,8 @@ impl TimegrapherApp {
                     .show_ui(ui, |ui| {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {
                             let on = !self.bench.test.guided_earlier_file
-                                && self.bench.test.guided_earlier.as_ref() == Some(f);
+                                && (self.bench.test.guided_earlier.as_ref())
+                                    .is_some_and(|e| e.same_test(f));
                             if ui
                                 .selectable_label(on, guided::choice_text(f, self.position_names))
                                 .clicked()
@@ -2951,8 +3037,7 @@ fn fill_take(take: &Path, watch: &library::Watch, fill: &Fill) -> Result<(), Str
         doc["bph"] = toml_edit::value(i64::from(b));
     }
     if let Some((l, known)) = fill.lift {
-        doc["lift"] = toml_edit::value(l);
-        doc["lift_known"] = toml_edit::value(known);
+        library::set_lift(&mut doc, l, known);
     }
     if let Some(p) = fill.position {
         let set = |t: &mut dyn toml_edit::TableLike| {
@@ -3134,9 +3219,10 @@ impl TimegrapherApp {
             .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
             .show(ctx, |ui| self.status_bar(ui));
         // The menus' shortcuts, Cmd+1 and Cmd+2 before the bare digits
-        // are read.
+        // are read. While a sheet is open only Quit runs.
+        let top = theme::takes_keys(ctx, egui::LayerId::background());
         for c in menus::MenuCommand::WITH_KEYS {
-            let key = menus::menu_shortcut(c);
+            let key = menus::menu_shortcut(c).filter(|_| top || c == menus::MenuCommand::Quit);
             if key.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
                 self.run_menu_command(ctx, c);
             }
@@ -3180,12 +3266,24 @@ impl TimegrapherApp {
         if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
             return;
         }
-        // Closing the window on a take recording into its folder: Stop,
-        // which saves the last seconds, then close once that is written.
-        // Nothing is unsaved, so nothing is asked.
+        // Changes on the other tabs are asked about before a take recording
+        // into its folder is stopped, so Cancel leaves it going (#4091).
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
+            && self.quit_asks(ctx)
+        {
+            return;
+        }
+        // Closing the window on a take recording into its folder: Stop,
+        // which saves the last seconds, then close once that is written.
+        // Nothing is unsaved then, so nothing is asked, unless that save
+        // failed (#3897). One already told to quit without its save isn't
+        // saved here again: that would fail, and hold the window open.
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.library_moving.is_none()
+            && self.streams()
+            && self.bench.keeping.quit_answered != Some(true)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.stop_listening();
@@ -3193,7 +3291,6 @@ impl TimegrapherApp {
         }
         if self.closes_after_save() {
             self.bench.keeping.close_after_save = false;
-            self.may_close = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // Closing the window while a save is written waits for it: the
@@ -3208,15 +3305,28 @@ impl TimegrapherApp {
                     .into(),
             );
         }
-        // Closing the window with unsaved sound asks first.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.saving.is_none()
-            && !self.may_close
-            && self.needs_save_confirmation()
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm = Some(Confirm::Quit);
+        // Closing the window with unsaved sound, or changes on any tab, asks
+        // first.
+        if ctx.input(|i| i.viewport().close_requested()) && self.bench.keeping.saving.is_none() {
+            self.quit_asks(ctx);
         }
+    }
+
+    /// The window's close asked for: whether it is held for a question. What
+    /// a Quit called off was told no longer counts.
+    fn quit_asks(&mut self, ctx: &egui::Context) -> bool {
+        if self.may_close {
+            return false;
+        }
+        self.bench.keeping.quit_answered = None;
+        for b in &mut self.hidden {
+            b.keeping.quit_answered = None;
+        }
+        let asks = self.quit_asks_next();
+        if asks {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        asks
     }
 }
 
@@ -3228,7 +3338,7 @@ impl eframe::App for TimegrapherApp {
         self.catch_esc(raw_input);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::frame_built();
         let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
@@ -3287,20 +3397,34 @@ impl eframe::App for TimegrapherApp {
         self.delete_plan_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
+        // After it: Return pressing OK here is not Done there.
+        self.settings_unread_dialog(ctx);
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
+        self.file_when_read(false);
+        self.keep_when_saved();
         self.reread_library_on_focus(ctx);
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        crate::settings::store(storage, &self.settings());
+        let (ours, file) = (self.settings(), self.settings_file.as_deref());
+        // Read, changed and written under one lock, as another copy of the
+        // app may be saving too (#4027).
+        let _lock = file.map(|f| timegrapher_core::temp_lock::file("settings", f));
+        let s = file.map_or(ours.clone(), |f| self.settings_seen.with_others(f, &ours));
+        self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
+        match &self.settings_unsaved {
+            None => self.settings_seen = Seen::saved(file, &s, ours),
+            Some(e) => applog::error(&format!("The settings couldn't be saved: {e}")),
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -3308,13 +3432,16 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
-        // Benches not on show were never asked about at Close: each keeps
-        // its unsaved sound for the next start to offer back (#1862).
+        // What a bench not on show holds goes only by its own answer at Close
+        // (#4091), else it is kept for the next start to offer back (#1862).
         let shown = self.shown_at;
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
-            self.with_bench(i, |a| a.bench_exit(false));
+            self.with_bench(i, |a| {
+                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
+            });
         }
         self.bench_exit(self.may_close);
+        self.file_when_read(true);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
     }
 }
@@ -3559,6 +3686,10 @@ mod take_tab_tests;
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]
 mod plus_menu_tests;
+
+#[cfg(test)]
+#[path = "app_long_menu_tests.rs"]
+mod long_menu_tests;
 
 #[cfg(test)]
 #[path = "app_free_station_tests.rs"]

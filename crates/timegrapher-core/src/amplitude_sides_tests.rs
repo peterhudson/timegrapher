@@ -303,6 +303,49 @@ fn a_lower_lump_on_a_drops_rise_is_crossed_as_before() {
     assert!(i < a, "the walk crossed the lump");
 }
 
+/// A co-axial's small sound 0.85 ms before the drop, 0.95 as high, with
+/// the valley between them anywhere from 0.3 to 0.8 of the drop: one edge
+/// throughout, on the drop's own rise, and the drop is apart. As a lever's
+/// it moves onto the small sound where the valley passes half (#4110). A
+/// ripple 5% deep is crossed on both.
+#[test]
+fn a_co_axials_drop_edge_stays_on_the_drops_own_rise() {
+    let fs = 48_000.0;
+    let read = |valley: f32, escapement| {
+        let points = [
+            (-25.0, 0.01),
+            (-7.1, 0.01),
+            (-7.0, 0.3),
+            (-6.0, 0.01),
+            (-1.2, 0.01),
+            (-0.85, 0.95),
+            (-0.45, valley),
+            (0.0, 1.0),
+            (9.0, 0.01),
+        ];
+        let origin = (0.015 * fs) as usize;
+        let level = |i: usize| {
+            let ms = (i as f64 - origin as f64) / fs * 1000.0;
+            let k = points.partition_point(|p| p.0 <= ms).min(points.len() - 1);
+            let ((a, x), (b, y)) = (points[k - 1], points[k]);
+            x + (y - x) * ((ms - a) / (b - a)) as f32
+        };
+        let t: Vec<f32> = (0..(0.023 * fs) as usize).map(level).collect();
+        let e = edges_guided(&t, fs, origin, 0.02, None, escapement).expect("edges");
+        assert!(!e.not_apart, "{valley}: {e:?}");
+        (e.drop - origin as f64) / fs * 1000.0
+    };
+    let at = |valley: f32| [Escapement::CoAxial, Escapement::SwissLever].map(|e| read(valley, e));
+    for valley in [0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.7, 0.8] {
+        let [co_axial, lever] = at(valley);
+        assert!((-0.4..-0.15).contains(&co_axial), "{valley}: {co_axial} ms");
+        // The 0.2 ms average fills a sharp valley a little.
+        assert_eq!(lever < -0.9, valley > 0.42, "{valley}: {lever} ms");
+    }
+    let [ripple, lever] = at(0.9);
+    assert_eq!(ripple, lever);
+}
+
 /// Where the beat time sits more than `DROP_SNAP_S` after the drop's
 /// peak, the window's end lands on the drop's fall: the edge climbs to the
 /// peak and reads as from the beat time itself, not as a louder sound
@@ -545,4 +588,81 @@ fn a_side_not_apart_counts_as_read_when_templates_are_weighed() {
         w.set_not_apart([None, None]);
     }
     assert!(reads_fewer_sides(&old, &new));
+}
+
+/// Which sides of `wins`, from the window `first` on, [`reject_side_outliers_from`]
+/// leaves out, worked out from its rule for each window by itself: a side
+/// over 5 robust SDs (0.5° at least) from the median of its others within
+/// 30 s, of which there are 5 or more, while the other side is within a
+/// quarter as far of its own.
+fn lone_one_by_one(wins: &[AmplitudeWindow], first: usize) -> Vec<[bool; 2]> {
+    let mid = |w: &AmplitudeWindow| (w.start_s + w.end_s) / 2.0;
+    let off = |i: usize, k: usize| -> Option<(f64, f64)> {
+        let deg = |w: &AmplitudeWindow| [w.even_deg, w.odd_deg][k];
+        let v = deg(&wins[i])?;
+        let near: Vec<f64> = (wins.iter().enumerate())
+            .filter(|(j, w)| *j != i && (mid(w) - mid(&wins[i])).abs() <= OUTLIER_SPAN_S / 2.0)
+            .filter_map(|(_, w)| deg(w))
+            .collect();
+        let m = crate::dsp::median(&mut near.clone());
+        let sd = crate::dsp::robust_sd_about(&near, m).max(0.5);
+        (near.len() >= 5).then(|| ((v - m).abs(), (v - m).abs() / sd))
+    };
+    let lone = |a: Option<(f64, f64)>, b: Option<(f64, f64)>| matches!((a, b), (Some(a), Some(b)) if a.1 > 5.0 && b.0 < 0.25 * a.0);
+    (first..wins.len())
+        .map(|i| [lone(off(i, 0), off(i, 1)), lone(off(i, 1), off(i, 0))])
+        .collect()
+}
+
+/// The amplitudes around a window are kept in order from one window to the
+/// next (#4308): the sides left out are those each window judged by itself
+/// leaves out, with sides missing, equal amplitudes, hours not heard and
+/// too few neighbours, over the whole run and from a time on.
+#[test]
+fn lone_sides_are_those_each_window_judged_by_itself_leaves_out() {
+    let mut r = 88_172_645_463_325_252u64;
+    let mut any = |n: u64| {
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        r % n
+    };
+    let mut at = 0;
+    let wins: Vec<AmplitudeWindow> = (0..3000)
+        .map(|_| {
+            // Mostly the next window; now and then some missed, or an hour.
+            at += match any(60) {
+                0 => 1800,
+                1..=3 => 2 + any(16) as usize,
+                _ => 1,
+            };
+            let mut w = win(at, 9.0, 9.0, 270.0);
+            for deg in [&mut w.even_deg, &mut w.odd_deg] {
+                let wrong = [0.0, 3.0, 8.0, -40.0][any(4) as usize];
+                let noise = any(9) as f64 * 0.25;
+                let wrong = if any(12) == 0 { wrong } else { 0.0 };
+                *deg = (any(15) != 0).then_some(270.0 + noise + wrong);
+            }
+            w
+        })
+        .collect();
+    let mid = |w: &AmplitudeWindow| (w.start_s + w.end_s) / 2.0;
+    for first in [0, 1, 1234, 2999] {
+        let mut got = wins.clone();
+        let from_s = mid(&wins[first]);
+        let n = reject_side_outliers_from(&mut got, OUTLIER_SPAN_S, from_s);
+        let want = lone_one_by_one(&wins, first);
+        assert_eq!(n, want.iter().flatten().filter(|&&out| out).count());
+        assert!(first > 1234 || n > 100, "{n} left out from {first}");
+        let sides = |w: &AmplitudeWindow| (w.even_deg, w.odd_deg, w.outliers());
+        assert!((0..first).all(|i| sides(&got[i]) == sides(&wins[i])));
+        for (i, out) in want.iter().enumerate() {
+            let (g, w) = (&got[first + i], &wins[first + i]);
+            let kept = [w.even_deg, w.odd_deg];
+            let left = [0, 1].map(|k| kept[k].filter(|_| out[k]));
+            assert_eq!(g.outliers(), left, "window {}", first + i);
+            let on = [0, 1].map(|k| kept[k].filter(|_| !out[k]));
+            assert_eq!([g.even_deg, g.odd_deg], on, "window {}", first + i);
+        }
+    }
 }

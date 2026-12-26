@@ -10,17 +10,50 @@
 //! core's own error for that.
 
 #[cfg(not(test))]
-pub(in crate::app) use timegrapher_core::capture::{list, open_input};
+pub(in crate::app) use timegrapher_core::capture::{card_id, kept_id, list, open_input, usb_port};
 
 use crate::away::Away;
 use timegrapher_core::capture::Capture;
 #[cfg(test)]
 use timegrapher_core::capture::{self, InputDevice};
 
-/// No inputs listed.
+#[cfg(test)]
+thread_local! {
+    /// The inputs a test has plugged in.
+    pub(in crate::app) static PLUGGED_IN: std::cell::RefCell<Vec<InputDevice>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// What was asked to open last.
+    pub(in crate::app) static ASKED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    /// Where a test has them plugged in: each its id and what core's
+    /// `kept_id` makes of it.
+    pub(in crate::app) static PORTS: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where the input `id` is plugged in, by [`PORTS`].
+#[cfg(test)]
+pub(in crate::app) fn kept_id(id: &str) -> String {
+    let port = PORTS.with_borrow(|p| p.iter().find(|(i, _)| i == id).map(|(_, k)| k.clone()));
+    port.unwrap_or_else(|| id.to_string())
+}
+
+/// The USB port the input `id` is in, by [`PORTS`].
+#[cfg(test)]
+pub(in crate::app) fn usb_port(id: &str) -> Option<String> {
+    Some(kept_id(id)).filter(|port| capture::kept_by_port(port))
+}
+
+/// The input plugged in at `kept`, by [`PORTS`].
+#[cfg(test)]
+pub(in crate::app) fn card_id(kept: &str) -> Option<String> {
+    PORTS.with_borrow(|p| p.iter().find(|(_, k)| k == kept).map(|(i, _)| i.clone()))
+}
+
+/// The inputs [`PLUGGED_IN`]: none, unless a test says.
 #[cfg(test)]
 pub(in crate::app) fn list() -> Result<Vec<InputDevice>, String> {
-    Ok(Vec::new())
+    Ok(PLUGGED_IN.with_borrow(Clone::clone))
 }
 
 /// Nothing to open: core's error for `query` where there is no input.
@@ -29,6 +62,7 @@ pub(in crate::app) fn open_input(
     query: Option<&str>,
     _rate: Option<u32>,
 ) -> Result<Capture, String> {
+    ASKED.set(query.map(str::to_string));
     Err(capture::no_input_error(query))
 }
 

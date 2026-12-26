@@ -85,6 +85,27 @@ fn library(name: &str) -> PathBuf {
     root
 }
 
+/// A take with no `session.json` counts as the newest by the start its
+/// folder's name gives, in this computer's time, given in UTC (#4266).
+#[test]
+fn the_newest_start_counts_a_take_named_by_its_start() {
+    let root = library("named-newest");
+    let d = root.join("Pepsi").join(TAKES).join("2026-12-20 09.00");
+    take(&d, "DU", "");
+    std::fs::remove_file(d.join("session.json")).unwrap();
+    let lib = root.to_string_lossy().into_owned();
+    let out = run(&["watches", "list", "--library", &lib, "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+    let nine = day.and_hms_opt(9, 0, 0).unwrap();
+    let nine = nine.and_local_timezone(chrono::Local).unwrap().to_utc();
+    assert_eq!(
+        doc["watches"][0]["newest_started_utc"],
+        nine.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 #[expect(
     clippy::cognitive_complexity,
@@ -119,7 +140,8 @@ fn watches_lists_and_shows_the_library_as_json() {
     assert_eq!(w["name"], "Pepsi");
     assert_eq!(w["calibre"], "Rolex 3135");
     assert_eq!(w["bph"], 28800);
-    assert!(w["lift_deg"].is_null());
+    // The watch's file has none: it is the calibre's (#4214).
+    assert_eq!(w["lift_deg"], 52.0);
     assert_eq!(w["takes"], 1);
     assert_eq!(w["newest_started_utc"], "2026-10-20T21:32:00Z");
     // Its id, as its watch.toml keeps it: stays when the watch is renamed.
@@ -346,6 +368,67 @@ fn a_kept_reading_follows_a_changed_clock_correction() {
     let (kept, read_again) = reading();
     assert_eq!(kept, after);
     assert!(!read_again, "the correction is as it was kept");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(config_dir());
+}
+
+/// `watches list` and `watches show` give the lift angle and beat rate the
+/// watch's calibre gives now, not the watch's copy from when it was picked;
+/// a watch without one, or whose calibre gives none, keeps its own (#4214).
+#[test]
+fn a_watch_has_its_calibres_figures_of_today() {
+    let root = std::env::temp_dir().join(format!("tg-cli-watches-now-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.to_string_lossy().into_owned();
+    std::fs::create_dir_all(config_dir()).unwrap();
+    std::fs::write(
+        config_dir().join("calibres.json"),
+        serde_json::json!({
+            "schema": "timegrapher.user-calibres/1",
+            "custom": [{"name": "Mine", "bph": 28800, "lift_angle_deg": 53.0}, {"name": "Bare"}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut made = Library::create(&root).unwrap();
+    for (name, calibre) in [("A", Some("Mine")), ("B", Some("Bare")), ("C", None)] {
+        let mut w = Watch::new(name);
+        w.calibre = calibre.map(Into::into);
+        (w.bph, w.lift) = (Some(21_600), Some(48.0));
+        made.add(&w).unwrap();
+    }
+    drop(made);
+    let json = |args: &[&str]| -> Value {
+        let out = run(&[&["watches", "--library", &lib, "--json"], args].concat());
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let listed = json(&["list"]);
+    for (i, name, bph, lift) in [
+        (0, "A", 28_800, 53.0),
+        (1, "B", 21_600, 48.0),
+        (2, "C", 21_600, 48.0),
+    ] {
+        for w in [&listed["watches"][i], &json(&["show", name])] {
+            assert_eq!(w["name"], name);
+            assert_eq!(
+                (&w["bph"], &w["lift_deg"]),
+                (&bph.into(), &lift.into()),
+                "{name}"
+            );
+        }
+        let out = run(&["watches", "show", name, "--library", &lib]);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let said = format!("  Lift Angle: {lift}°\n  Beat Rate: {bph} bph\n");
+        assert!(text.contains(&said), "{text}");
+    }
+    // Calibres that can't be read are said, and no old figure given.
+    std::fs::write(config_dir().join("calibres.json"), "{ not json").unwrap();
+    for args in [&["list"][..], &["show", "A"]] {
+        let out = run(&[&["watches", "--library", &lib, "--json"], args].concat());
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("calibres.json"));
+    }
+    json(&["show", "C"]);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(config_dir());
 }
@@ -631,4 +714,90 @@ fn list_before_the_first_watch_lists_none() {
     assert_eq!(out.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(config_dir());
+}
+
+/// A Complication Test's take is named for its test, with no reading in
+/// the document nor figures in the text: its Off and On stretches are
+/// never averaged as one (#3652).
+#[test]
+fn a_complication_tests_take_has_no_one_reading() {
+    let root = library("complication");
+    let name = "2026-10-20 14.32 Dial Up";
+    let dir = root.join("Pepsi").join(TAKES).join(name);
+    let stretch = |i: usize, c: Option<&str>| {
+        let (from, to) = (i * 13, i * 13 + 13);
+        format!(
+            "\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nstart_s = {from}\n\
+             end_s = {to}\n{}",
+            c.map_or(String::new(), |c| format!("complication = \"{c}\"\n"))
+        )
+    };
+    let session = |test: &[Option<&str>]| {
+        let of: String = (test.iter().enumerate())
+            .map(|(i, c)| stretch(i, *c))
+            .collect();
+        std::fs::write(
+            dir.join("session.toml"),
+            format!("bph = 28800\nsettle_s = 0\n{of}"),
+        )
+        .unwrap();
+    };
+    let lib = root.to_string_lossy().into_owned();
+    let show = |json: &[&str]| {
+        let args = [&["watches", "show", "Pepsi", "--library", &lib], json].concat();
+        let out = run(&args);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let reading = || {
+        let doc: Value = serde_json::from_str(&show(&["--json"])).unwrap();
+        let takes = doc["takes"].as_array().unwrap();
+        (takes.iter().find(|t| t["name"] == name).unwrap())["reading"].clone()
+    };
+    let (off, on) = (Some("off"), Some("on"));
+    // The whole test, then one stopped after its On stretch.
+    for test in [&[off, on, off][..], &[off, on]] {
+        session(test);
+        assert_eq!(reading(), Value::Null, "{test:?}");
+        let text = show(&[]);
+        let line = (text.lines().find(|l| l.contains(&format!("{name}: ")))).unwrap();
+        assert!(line.contains(": Complication Test · Dial Up · "), "{line}");
+        assert!(!line.contains("s/d") && !line.contains('°'), "{line}");
+    }
+    // The same stretches with no test's marks.
+    session(&[None; 3]);
+    assert_ne!(reading(), Value::Null, "an ordinary take has its reading");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(config_dir());
+}
+
+/// `watches show` of a watch whose file is damaged says it is there and
+/// can't be read, and `edit` the same, not that there is no such watch
+/// (#4076).
+#[test]
+fn a_damaged_watch_is_not_said_to_be_missing() {
+    let root = library("damaged");
+    let lib = root.to_string_lossy();
+    std::fs::write(root.join("Pepsi").join("watch.toml"), "name = [").unwrap();
+    for args in [
+        &["watches", "show", "Pepsi", "--library", &lib][..],
+        &[
+            "watches",
+            "edit",
+            "Pepsi",
+            "--notes",
+            "x",
+            "--library",
+            &lib,
+        ],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(1));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("\"Pepsi\" is there but can't be read: "),
+            "{err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

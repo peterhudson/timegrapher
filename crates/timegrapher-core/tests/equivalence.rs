@@ -466,10 +466,15 @@ const OWN_MOVE: f64 = 1.25;
 /// What known bugs put outside [`LIVE_TOLERANCE`], and the takes that
 /// can't be compared: the take, what, and the issue or the reason. A line
 /// that no longer holds fails the test until it is removed.
-const OUTSIDE: [(&str, &str, &str); 7] = [
+const OUTSIDE: [(&str, &str, &str); 8] = [
     ("fakemic_silentstart_stand_ym42_DU", "breaks", "#3353"),
     (
         "nh35_DU_34s",
+        "not compared",
+        "ends before live builds the template",
+    ),
+    (
+        "reverso21600_DU_rundown_110s",
         "not compared",
         "ends before live builds the template",
     ),
@@ -676,6 +681,24 @@ fn live_opened_and_saved_read_the_nh35_alike() {
                 }
             });
         }
+    }
+}
+
+/// The NH35's 11 to 22 s holds six 2 s windows by their middles,
+/// whichever way the sound card is off: at 20 ppm slow it was given 6
+/// used of 5 possible (#3938). Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn the_nh35_uses_no_more_windows_than_it_could_hold() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
+        let read = |ppm: f64| {
+            let at = |t: f64| (t, 1.79e9 + t * (1.0 + ppm * 1e-6));
+            let pairs: Vec<_> = (0..=3).map(|i| at(f64::from(i) * 10.0)).collect();
+            let clock = timegrapher_core::clock::ClockFit::new(&pairs).unwrap();
+            let c = timegrapher_core::session::measure(&log, Some(&clock), 11.0, 22.0).coverage;
+            (c.amplitude.windows_used, c.amplitude.windows_in_span)
+        };
+        assert_eq!([-20.0, 0.0, 20.0].map(read), [(6, 6); 3]);
     }
 }
 
@@ -1157,6 +1180,7 @@ fn a_look_back_with_no_beats_judges_nothing() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure(&log, None, 20.0, 25.0);
     assert!(m.jitter_us.is_none(), "no scatter read in the look back");
@@ -1656,6 +1680,126 @@ fn a_silent_start_take_leaves_its_lead_out_at_a_given_rate_as_on_auto() {
     assert!((75.0..=85.0).contains(&lead), "lead left out {lead} s");
     assert!((rate - 52.54).abs() <= 0.1, "rate {rate} s/d");
     assert!(given == auto, "given {given:?} against Auto {auto:?}");
+}
+
+/// The NH35's recording growing quieter as it goes, as when a watch slips
+/// from its microphone, reads at its own beat rate and keeps its rate, on
+/// Auto and with the rate set (#4297): the louder sound 17 ms after each
+/// drop was silenced as knocks in the loud part, and Auto then read
+/// 43,200 or nothing. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_watch_that_fades_is_read_at_its_rate_on_auto() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let a = load(&path).unwrap();
+        let fs = f64::from(a.sample_rate);
+        for (from, len, end) in [(0.0, 28.0, 0.1), (0.0, 32.0, 0.05), (2.0, 32.0, 0.2)] {
+            let faded = a.samples[(from * fs) as usize..]
+                .iter()
+                .take((len * fs) as usize)
+                .enumerate()
+                .map(|(i, v)| v * (1.0 - (1.0 - end) * i as f64 / fs / len) as f32);
+            let faded = Audio {
+                samples: faded.collect(),
+                sample_rate: a.sample_rate,
+            };
+            for bph in [None, Some(21_600)] {
+                let cfg = AnalysisConfig {
+                    bph,
+                    ..Default::default()
+                };
+                let s = analyze(&faded, &cfg).summary;
+                let what = format!("{len} s from {from} s, down to {end}, set {bph:?}");
+                assert!(s.watch_heard && s.bph == 21_600, "{what}: {} bph", s.bph);
+                let rate = s.rate_s_per_day.expect(&what);
+                assert!(rate.abs() < 3.0, "{what}: {rate} s/d");
+            }
+        }
+    }
+}
+
+/// The takes [`a_quiet_clip_is_read_at_its_rate_on_auto`] reads and each
+/// watch's beat rate: a Pepsi whose one side is 2 to 3 dB louder, which
+/// Auto read at half its rate, and three others, one co-axial.
+const QUIET_CLIP_TAKES: [(&str, u32); 4] = [
+    ("pepsi3285_DU_10min_newstand_firsttest", 28_800),
+    ("eta2824_bare_DU_10min_g4", 28_800),
+    ("omega3861_coaxial_DU_10min", 21_600),
+    ("peacock1258_DU_15min_lowwind_newstand", 28_800),
+];
+
+/// Sound over 1.5 kHz of `x`, where a clip's level is taken.
+fn over_1500_hz(x: &[f32], fs: f64) -> Vec<f64> {
+    let k = (-std::f64::consts::TAU * 1500.0 / fs).exp();
+    let mut v: Vec<f64> = x.iter().map(|&a| f64::from(a)).collect();
+    for _ in 0..2 {
+        let mut low = 0.0;
+        for a in &mut v {
+            low = k * low + (1.0 - k) * *a;
+            *a -= low;
+        }
+    }
+    v
+}
+
+/// Auto names no wrong rate on 30 s clips of four recorded watches with an
+/// empty stand's noise mixed in, the watch's typical peak 16, 18 and 30 dB
+/// over the noise's RMS, and hears the watch in most: half the Pepsi's
+/// rate was named in most of its clips at 16 dB (#3538). It hears no watch
+/// in the noise alone. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_quiet_clip_is_read_at_its_rate_on_auto() {
+    let Some(stand) = corpus_takes(&["silence_empty_stand"]).pop() else {
+        return;
+    };
+    const CLIP_S: usize = 30;
+    const CLIPS: usize = 6;
+    let stand = load(&stand).unwrap();
+    let auto = |samples: Vec<f32>, sample_rate| {
+        let a = Audio {
+            samples,
+            sample_rate,
+        };
+        analyze(&a, &AnalysisConfig::default()).summary
+    };
+    let n = CLIP_S * stand.sample_rate as usize;
+    for (i, noise) in stand.samples.chunks_exact(n).enumerate() {
+        let s = auto(noise.to_vec(), stand.sample_rate);
+        assert!(!s.watch_heard, "stand clip {i}: {} bph", s.bph);
+    }
+    for (id, bph) in QUIET_CLIP_TAKES {
+        let a = load(&corpus_takes(&[id])[0]).unwrap();
+        assert_eq!(a.sample_rate, stand.sample_rate);
+        let fs = f64::from(a.sample_rate);
+        for snr_db in [16.0, 18.0, 30.0] {
+            let mut heard = 0;
+            let clips = a.samples.chunks_exact(n).zip(stand.samples.chunks_exact(n));
+            for (i, (watch, noise)) in clips.take(CLIPS).enumerate() {
+                let beat = (3600.0 / f64::from(bph) * fs) as usize;
+                let mut peaks: Vec<f64> = over_1500_hz(watch, fs)
+                    .chunks(beat)
+                    .map(|c| c.iter().fold(0.0, |m: f64, v| m.max(v.abs())))
+                    .collect();
+                let hiss = over_1500_hz(noise, fs);
+                let rms = (hiss.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();
+                let gain =
+                    timegrapher_core::dsp::median(&mut peaks) / rms / 10f64.powf(snr_db / 20.0);
+                let mixed = watch
+                    .iter()
+                    .zip(noise)
+                    .map(|(w, z)| w + (f64::from(*z) * gain) as f32)
+                    .collect();
+                let s = auto(mixed, a.sample_rate);
+                let named = s.watch_heard.then_some(s.bph);
+                eprintln!("{id} {snr_db} dB clip {i}: {named:?}");
+                assert!(
+                    named.is_none_or(|b| b == bph),
+                    "{id} at {snr_db} dB, clip {i}: {named:?}"
+                );
+                heard += usize::from(named.is_some());
+            }
+            assert!(heard + 1 >= CLIPS, "{id} at {snr_db} dB: {heard} heard");
+        }
+    }
 }
 
 fn corpus_files() -> Vec<PathBuf> {
@@ -2265,7 +2409,8 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
         sample_rate: stand.sample_rate,
     };
     let path = on_disk(&audio, "t2187masks");
-    let log = stream(&path, 47.0);
+    const PIECE_S: f64 = 47.0;
+    let log = stream(&path, PIECE_S);
     std::fs::remove_file(&path).ok();
     let d = log.duration_s;
     let read = |masked: &[(f64, f64)]| {
@@ -2275,6 +2420,10 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
     };
     let (lead, rate) = read(&[]);
     let lead = lead.expect("a lead of noise");
+    assert!(
+        lead >= 70.0,
+        "the lead ends before the watch arrives: {lead} s"
+    );
     // In the noise, over the watch going on the stand, just after it, and
     // well into it (Norm 4's and Vernon 4's cases on #2187).
     for mask in [
@@ -2289,10 +2438,13 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
         if mask.1 < lead {
             assert_eq!(l, lead, "mask {mask:?}");
         } else {
-            // Inside the watch: the lead ends where it did, or at the
-            // mask's end where the mask took the watch's first windows.
+            // Inside the watch: the lead ends where it did, or, where the
+            // mask took the watch's first windows, at the mask's end or at
+            // the first piece read at a rate guessed from the watch alone,
+            // the third (Norm 262 on #3538).
+            let latest = mask.1.max(2.0 * PIECE_S);
             assert!(
-                (lead..=mask.1 + 1.0).contains(&l),
+                (lead..=latest + 1.0).contains(&l),
                 "mask {mask:?}: lead {l} s"
             );
         }

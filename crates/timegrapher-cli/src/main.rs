@@ -355,7 +355,8 @@ enum Command {
         /// The movement, to name periodic components after its wheels and
         /// take its lift angle from the table (e.g. "ETA 2824-2", "Rolex
         /// 3235"; a name not in the catalogue is an error that points to
-        /// `timegrapher calibres --search`).
+        /// `timegrapher calibres --search`, and one several calibres share
+        /// is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
@@ -405,7 +406,8 @@ enum Command {
         /// The movement, to name periodic components after its wheels and
         /// take its lift angle from the table (e.g. "ETA 2824-2", "Rolex
         /// 3235"; a name not in the catalogue is an error that points to
-        /// `timegrapher calibres --search`).
+        /// `timegrapher calibres --search`, and one several calibres share
+        /// is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
@@ -543,7 +545,8 @@ enum Command {
         /// which there is no verdict and no figures (#2333).
         #[arg(long, default_value_t = timegrapher_core::measure::SHORT_SPAN_S, value_parser = parse_recording_seconds)]
         seconds: f64,
-        /// Check a recording instead of listening live.
+        /// Check a recording instead of listening live, with the beat rate
+        /// and escapement `analyze` reads it with.
         #[arg(long)]
         file: Option<PathBuf>,
         /// Keep the recording as a WAV file, with its device and mixer
@@ -551,12 +554,14 @@ enum Command {
         #[arg(long)]
         save: Option<PathBuf>,
         /// Make the listed mixer changes (Linux): sets the peak to about
-        /// −10 dBFS and turns automatic gain off, then checks again.
+        /// −10 dBFS (6 dB down on an input that clips) and turns automatic
+        /// gain off, then checks again.
         /// Ask the watch's owner before using this: it changes their
         /// computer's settings.
         #[arg(long)]
         apply: bool,
-        /// Beat rate in beats per hour (guessed if omitted).
+        /// Beat rate in beats per hour (default: the take's, for a sound
+        /// file its folder's session.toml lists; else guessed).
         #[arg(long, value_parser = parse_bph)]
         bph: Option<u32>,
         /// Print the report as JSON instead of text.
@@ -615,12 +620,14 @@ enum Command {
         file: Option<PathBuf>,
         /// The watch, in the owner's words (for a new session file).
         /// Without a FOLDER, a watch in the app's library: its calibre,
-        /// beat rate and lift angle fill in those not given.
+        /// beat rate and lift angle fill in those not given, the
+        /// calibre's own as they are now where it has them.
         #[arg(long)]
         watch: Option<String>,
         /// The movement, from the calibre table: gives bph and lift when
         /// they are not given (a name not in the catalogue is an error
-        /// that points to `timegrapher calibres --search`).
+        /// that points to `timegrapher calibres --search`, and one several
+        /// calibres share is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Beat rate in beats per hour (guessed if omitted).
@@ -678,7 +685,7 @@ enum Command {
         #[arg(long, value_parser = parse_lift)]
         lift: Option<f64>,
         /// The movement (e.g. "ETA 2824-2", "Rolex 3235"; an unknown name
-        /// lists the known ones): its beat rate, lift angle and wheels
+        /// lists the known ones, and one several share lists those): its beat rate, lift angle and wheels
         /// where --bph, --lift and the session file give none.
         #[arg(long)]
         calibre: Option<String>,
@@ -1383,8 +1390,8 @@ fn refuse_overwrites(subcommand: &str, file: &Path, outputs: &[(&str, &Option<Pa
     }
 }
 
-/// What `analyze` reads a recording with, and `shape` and `profile` with
-/// it (#2104):
+/// What `analyze` reads a recording with, and `shape`, `profile` and
+/// `doctor` with it (#2104, #3931):
 /// the resolved beat rate, lift angle, escapement and escape wheel, and
 /// the envelope's notches and high-pass corner.
 fn analysis_config(r: &calibres_cmd::Resolved, notch: Vec<f64>, highpass: f64) -> AnalysisConfig {
@@ -1401,6 +1408,22 @@ fn analysis_config(r: &calibres_cmd::Resolved, notch: Vec<f64>, highpass: f64) -
     cfg.envelope.highpass_hz = highpass;
     cfg.usb_whine = r.usb_whine;
     cfg
+}
+
+/// What `doctor` reads the sound with: a `file` as `analyze` reads it, its
+/// take's settings included (#3931); the microphone with the defaults. A
+/// session file that can't be read is said on stderr, which the MCP server
+/// shows with the result.
+fn doctor_analysis(file: Option<&Path>, bph: Option<u32>) -> Result<AnalysisConfig, String> {
+    if let Some(Err(e)) = file.map(timegrapher_core::take_path::take_of) {
+        eprintln!("note: read without the take's settings. {e}");
+    }
+    let r = match file {
+        Some(f) => calibres_cmd::resolve_for(f, None, bph, None, None)?,
+        None => calibres_cmd::resolve(None, bph, None, None)?,
+    };
+    let highpass = timegrapher_core::dsp::DEFAULT_HIGHPASS_HZ;
+    Ok(analysis_config(&r, Vec::new(), highpass))
 }
 
 /// Profile: the sound of the Tick and of the Tock over a stretch.
@@ -1780,6 +1803,7 @@ fn tool_command(c: Command) -> Result<(), String> {
                 }
             }
             let o = doctor::Options {
+                analysis: doctor_analysis(file.as_deref(), bph)?,
                 device,
                 card,
                 seconds,
@@ -1787,7 +1811,6 @@ fn tool_command(c: Command) -> Result<(), String> {
                 save,
                 apply,
                 json,
-                bph,
             };
             doctor::run(&o)
         }
@@ -1974,6 +1997,7 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
         "Take         {} lists this file; `timegrapher session` reads it:",
         t["session_file"].as_str().unwrap_or("")
     )];
+    use timegrapher_core::complication;
     for r in t["readings"].as_array().into_iter().flatten() {
         let m = &r["measurement"];
         let at = |k: &str| m[k].as_f64().map_or("-".into(), |x| fixed_text(x, 0));
@@ -1982,7 +2006,10 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
             Some(run) => run.to_string(),
             None => format!("from {} to {} s", at("start_s"), at("end_s")),
         };
-        let position = position_label(&r["position"]);
+        let position = complication::named(
+            position_label(&r["position"]),
+            complication::Stretch::from_saved(r["complication"].as_str()),
+        );
         lines.push(format!("             {position} {over}: {said}"));
     }
     for l in t["left_out"].as_array().into_iter().flatten() {
@@ -2050,7 +2077,7 @@ fn run_devices(json: bool) -> Result<(), String> {
         if key != d.id {
             println!("    kept as {key}");
         } else if !kept_mic_sure(&devs, &key, &[]) {
-            println!("    kept by a name another input shares");
+            println!("    kept by a name another input may take");
         }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {
@@ -2109,7 +2136,7 @@ fn run_usb_agc(json: bool, set: Option<bool>) -> Result<(), String> {
         return Ok(());
     }
     #[allow(unreachable_code)]
-    let found = timegrapher_core::mixer::usb_agc(set)?;
+    let found = timegrapher_core::mixer::usb_agc(None, set)?;
     if json {
         return output::print(
             "usb_agc",
@@ -2381,7 +2408,7 @@ fn print_rate(s: &timegrapher_core::analysis::Summary, clock: Option<&(f64, Stri
     } else if s.awaiting {
         println!(
             "Rate         {}",
-            timegrapher_core::session::no_readings_yet(&s.caveats)
+            timegrapher_core::session::no_readings_yet()
         );
     } else {
         println!("Rate         not enough clean beats to fit");

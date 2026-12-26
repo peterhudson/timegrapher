@@ -228,6 +228,34 @@ impl UserCalibres {
         crate::library::write_atomic(path, (text + "\n").as_bytes())
     }
 
+    /// `now`, the file as it is, with this store's changes since `was`, the
+    /// file as last read or written here: what another copy of the app has
+    /// saved there meanwhile stays (#4027).
+    pub fn over(&self, was: &Self, now: Self) -> Self {
+        let wheel = |w: &UserWheel| (w.calibre.clone(), w.name.clone());
+        let count = |c: &UserCount| (c.calibre.clone(), c.arbor.clone());
+        UserCalibres {
+            schema: self.schema.clone(),
+            wheels: changed_over(now.wheels, &was.wheels, &self.wheels, wheel),
+            custom: changed_over(now.custom, &was.custom, &self.custom, |c| c.name.clone()),
+            counts: changed_over(now.counts, &was.counts, &self.counts, count),
+        }
+    }
+
+    /// Save this store's changes since `was` over the file at `path`
+    /// ([`UserCalibres::over`]), read and written under one lock; the
+    /// store as written. With no file there, this store whole.
+    pub fn save_over(&self, was: &Self, path: &Path) -> Result<Self, String> {
+        let _lock = crate::temp_lock::file("calibres", path)?;
+        let all = if path.exists() {
+            self.over(was, Self::load(path)?)
+        } else {
+            self.clone()
+        };
+        all.save(path)?;
+        Ok(all)
+    }
+
     /// Set the turn of `wheel` on a calibre, table or custom; it replaces
     /// any period the user gave that wheel before.
     pub fn set_wheel(&mut self, calibre: &str, wheel: &str, period_s: f64, note: Option<String>) {
@@ -320,6 +348,28 @@ impl UserCalibres {
         self.custom.retain(|c| c.name != name);
         self.counts.retain(|c| c.calibre != name);
     }
+}
+
+/// The list `now` with what changed from `was` to `mine`: entries, each
+/// known by its `key`, put, changed or taken out.
+fn changed_over<T: Clone + PartialEq, K: PartialEq>(
+    mut now: Vec<T>,
+    was: &[T],
+    mine: &[T],
+    key: impl Fn(&T) -> K,
+) -> Vec<T> {
+    now.retain(|x| {
+        let k = key(x);
+        let has = |list: &[T]| list.iter().any(|y| key(y) == k);
+        has(mine) || !has(was)
+    });
+    for x in mine.iter().filter(|x| !was.contains(x)) {
+        match now.iter_mut().find(|y| key(y) == key(x)) {
+            Some(y) => *y = x.clone(),
+            None => now.push(x.clone()),
+        }
+    }
+    now
 }
 
 /// A calibre from the table or from the user.
@@ -419,6 +469,9 @@ pub enum Origin {
     /// Worked out from tooth and leaf counts ([`crate::train`]), where
     /// nobody gave the period.
     Counts,
+    /// A custom calibre's balance, worked out from its beat rate
+    /// ([`CustomCalibre::balance_from_rate`]).
+    BeatRate,
     /// Nobody has given it yet.
     Unknown,
 }
@@ -432,7 +485,8 @@ pub struct Slot {
     /// The table's period when the user's replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shipped_period_s: Option<f64>,
-    /// How the table's period is known, or the user's note.
+    /// How the table's period is known or a worked out one was, or the
+    /// user's note.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<String>,
 }
@@ -459,6 +513,18 @@ impl<'a> Catalog<'a> {
             .find(|c| c.is_called(name))
             .map(Entry::Custom)
             .or_else(|| calibres::find(name).map(Entry::Table))
+    }
+
+    /// The calibre a person typed `name` for, as [`Self::find`] finds it:
+    /// refused where several of the table share the name
+    /// ([`calibres::shared_name`]), never picked from them (#4262). The
+    /// user's own calibre of that name is still theirs.
+    pub fn typed(&self, name: &str) -> Result<Option<Entry<'a>>, String> {
+        let found = self.find(name);
+        match found {
+            Some(Entry::Table(_)) => calibres::shared_name(name).map_or(Ok(found), Err),
+            _ => Ok(found),
+        }
     }
 
     /// Calibres answering `query`, best first, the user's own among them.
@@ -593,6 +659,10 @@ impl<'a> Catalog<'a> {
                 for w in &c.wheels {
                     put(&w.name, w.period_s, Origin::User, None);
                 }
+                if let Some((p, bph)) = c.balance_from_rate().zip(c.bph) {
+                    let how = format!("From the beat rate, {bph} bph");
+                    put("balance", p, Origin::BeatRate, Some(how));
+                }
             }
         }
         slots
@@ -723,6 +793,46 @@ mod tests {
             notes: None,
         });
         u
+    }
+
+    /// #4027: each copy of the app saves only its own changes: what the
+    /// other added, changed or deleted since is kept, and a file that
+    /// can't be read is left alone.
+    #[test]
+    fn a_save_keeps_what_another_copy_saved_meanwhile() {
+        let dir = std::env::temp_dir().join(format!("tg-cal-two-{}", std::process::id()));
+        let path = dir.join("calibres.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let named = |name: &str| CustomCalibre {
+            name: name.into(),
+            ..store().custom[0].clone()
+        };
+        let mut was = store();
+        was.put_custom(named("Theirs to delete"));
+        was.put_custom(named("Mine to rename"));
+        let was = was.save_over(&UserCalibres::default(), &path).unwrap();
+        let (mut theirs, mut mine) = (was.clone(), was.clone());
+        theirs.put_custom(named("Grandad Pocket"));
+        theirs.remove_custom("Theirs to delete");
+        theirs.set_wheel("Rolex 3235", "escape wheel", 7.0, None);
+        theirs.save_over(&was, &path).unwrap();
+        mine.rename_custom("Mine to rename", "Renamed");
+        mine.set_count("My Movement", "fourth wheel", Some(80), Some(10));
+        mine.clear_wheel("Rolex 4130", "third wheel");
+        let saved = mine.save_over(&was, &path).unwrap();
+        let names: Vec<&str> = saved.custom.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["My Movement", "Grandad Pocket", "Renamed"]);
+        assert_eq!(saved.wheels.len(), 1);
+        assert_eq!(saved.wheels[0].period_s, 7.0);
+        assert_eq!(saved.counts, mine.counts);
+        assert_eq!(UserCalibres::load(&path).unwrap(), saved);
+        std::fs::write(&path, "{").unwrap();
+        assert!(mine.save_over(&was, &path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        // Deleted meanwhile, it is written whole.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(mine.save_over(&was, &path).unwrap(), mine);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1093,6 +1203,32 @@ mod tests {
         assert_eq!(c(&u).balance_from_rate(), None);
         u.clear_wheel("My Movement", "balance");
         assert!(c(&u).wheels.iter().all(|w| w.name != "balance"));
+    }
+
+    /// Its slot says so: the rate's period, kept or not, and never the
+    /// user's until typed (#2511).
+    #[test]
+    fn a_custom_balance_slot_says_where_it_comes_from() {
+        let mut u = store();
+        let third = crate::train::balance_period_s(21600);
+        let slot = |u: &UserCalibres| {
+            let cat = Catalog::new(u);
+            let slots = cat.slots(cat.find("My Movement").unwrap());
+            let s = slots.into_iter().find(|s| s.name == "balance").unwrap();
+            (s.period_s, s.origin, s.basis)
+        };
+        let from_rate = (
+            Some(third),
+            Origin::BeatRate,
+            Some("From the beat rate, 21600 bph".to_string()),
+        );
+        u.custom[0].wheels.retain(|w| w.name != "balance");
+        assert_eq!(slot(&u), from_rate);
+        u.set_wheel("My Movement", "balance", third, None);
+        assert_eq!(slot(&u), from_rate);
+        u.set_wheel("My Movement", "balance", 0.4, None);
+        assert_eq!(slot(&u), (Some(0.4), Origin::User, None));
+        assert_eq!(serde_json::to_value(Origin::BeatRate).unwrap(), "beat_rate");
     }
 
     /// The balance follows a new beat rate while it was the old rate's or

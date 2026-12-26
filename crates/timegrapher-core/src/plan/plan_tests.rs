@@ -485,6 +485,7 @@ fn two_changes_at_once_both_keep() {
 #[test]
 fn a_run_is_kept_new_in_its_watch_and_changed_whole() {
     let d = scratch("run");
+    fs::create_dir_all(&d).unwrap();
     let mut run = run_of(&morning(), None);
     run.id = store::new_run_id();
     let p = store::create_run(&d, &run).unwrap();
@@ -621,6 +622,52 @@ fn a_due_time_already_past_reads_after_the_step_before() {
         }),
         "3:12:05 so far"
     );
+}
+
+/// A Positions Test's length leaves out the stand's turns: past it, the
+/// row says how long so far, never "2:48 of 2:30" (#3871).
+#[test]
+fn a_row_never_counts_past_its_length() {
+    let row = |elapsed_s| {
+        words::row_state_utc(RowState::Now {
+            elapsed_s,
+            length_s: Some(150.0),
+        })
+    };
+    assert_eq!(row(140.0), "2:20 of 2:30");
+    assert_eq!(row(150.4), "2:30 of 2:30");
+    assert_eq!(row(168.0), "2:48 so far");
+}
+
+/// A step that would start now waits for All Clear while the E-STOP holds
+/// the stand, and says so; the steps after it say what they did (#3871).
+#[test]
+fn a_step_due_while_the_stand_is_held_waits_for_all_clear() {
+    let hold = || Step::hold("CL", Some(H));
+    let plan = Plan {
+        name: "Holds".into(),
+        steps: vec![hold(), hold(), hold()],
+    };
+    let mut run = run_of(&plan, None);
+    let rows = |run: &Run, h| [0, 1, 2].map(|i| row_state(run, i, at(h)));
+    run.hold(&utc(0.0));
+    assert_eq!(
+        rows(&run, 0.1),
+        [
+            Some(RowState::AfterAllClear),
+            Some(RowState::After(1)),
+            Some(RowState::After(2)),
+        ]
+    );
+    run.unhold(&utc(0.2));
+    assert_eq!(rows(&run, 0.3)[0], None);
+    run.begin(0, &utc(0.3), &[]).unwrap();
+    run.end(0, &utc(1.3), None).unwrap();
+    assert_eq!(rows(&run, 1.3)[1], Some(RowState::After(1)));
+    run.hold(&utc(1.3));
+    assert_eq!(rows(&run, 1.4)[1], Some(RowState::AfterAllClear));
+    assert_eq!(rows(&run, 1.4)[2], Some(RowState::After(2)));
+    assert_eq!(words::row_state(RowState::AfterAllClear), "After All Clear");
 }
 
 #[test]
@@ -923,6 +970,7 @@ fn stop_plan_keeps_the_running_steps_take() {
 #[test]
 fn a_new_run_file_leaves_no_part_file() {
     let d = scratch("run-part");
+    fs::create_dir_all(&d).unwrap();
     let run = run_of(&morning(), None);
     let p = store::create_run(&d, &run).unwrap();
     let names = |d: &std::path::Path| -> Vec<String> {
@@ -1354,4 +1402,105 @@ fn a_visit_left_out_is_kept_with_its_step() {
         "{kept}"
     );
     assert_eq!(serde_json::from_str::<StepRun>(&kept).unwrap(), step);
+}
+
+/// A measurement a test's stand slipped in is said on its row as measured
+/// again, and a Cycle's visit as left out (#3855).
+#[test]
+fn a_tests_row_says_where_its_stand_turned_back() {
+    use crate::power_reserve::LeftOut;
+    let plan = Plan {
+        name: "Rows".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::hold("DD", Some(1.0)),
+        ],
+    };
+    let at = "2026-12-10T09:00:00.000Z";
+    let mut run = Run::new("0123456789abcdef".into(), "w", &plan, at, None).unwrap();
+    for i in 0..2 {
+        run.leave_out(i, "DD", LeftOut::Moved).unwrap();
+    }
+    let lines = |i| words::left_out_lines(&run, i, PositionNames::HourDown);
+    assert_eq!(
+        lines(0),
+        ["Turned back to measure Dial Down again: the stand moved during it"]
+    );
+    assert_eq!(
+        lines(1),
+        ["Left out a Dial Down visit: the stand moved during it"]
+    );
+}
+
+/// A run whose watch went is not written, nor its folder made again
+/// (#3989).
+#[test]
+fn a_run_of_a_watch_that_went_is_not_made_again() {
+    let d = scratch("run-gone");
+    let mut run = run_of(&morning(), None);
+    run.id = store::new_run_id();
+    assert!(store::create_run(&d, &run).is_err());
+    assert!(!d.exists());
+    fs::create_dir_all(&d).unwrap();
+    let p = store::create_run(&d, &run).unwrap();
+    fs::remove_dir_all(&d).unwrap();
+    assert!(store::update_run(&p, |_| Ok(())).is_err());
+    assert!(!d.exists(), "made again");
+}
+
+/// A test plan started while a virus scan holds its new file is kept all
+/// the same (#4258). The run's own lock holds it back until the file is
+/// held.
+#[cfg(windows)]
+#[test]
+fn a_run_whose_new_file_is_held_for_a_moment_is_kept() {
+    let d = scratch("run-held");
+    fs::create_dir_all(&d).unwrap();
+    let mut run = run_of(&morning(), None);
+    run.id = store::new_run_id();
+    let p = store::run_path(&d, &run.id).unwrap();
+    let part = p.with_file_name(format!(".{}.json.part", run.id));
+    let lock = crate::temp_lock::file("plan-run", &p).unwrap();
+    std::thread::scope(|s| {
+        let kept = s.spawn(|| store::create_run(&d, &run));
+        while !part.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let held = crate::library::tests::held_for_a_moment(&part);
+        drop(lock);
+        assert_eq!(kept.join().unwrap(), Ok(p.clone()));
+        held.join().unwrap();
+    });
+    assert_eq!(store::load_run(&p).unwrap(), run);
+    assert!(!part.exists());
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A run needs a Full Wind test's take until the 24 Hours After step it is
+/// set against has ended; no other take, nor another run's (#4242).
+#[test]
+fn a_run_needs_its_full_wind_take_until_the_24_h_step_ends() {
+    let plan = Plan {
+        name: "Next Day".into(),
+        steps: vec![
+            Step::hold("DU", Some(1.0)),
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+            Step::positions_test(Wind::FullWind),
+        ],
+    };
+    let at = "2026-12-10T09:00:00.000Z";
+    let mut run = Run::new("0123456789abcdef".into(), "w", &plan, at, None).unwrap();
+    let needs = |run: &Run| (0..4).map(|i| run.needs(&run.link(i))).collect::<Vec<_>>();
+    assert_eq!(needs(&run), [false, true, false, false]);
+    let elsewhere = PlanLink {
+        run: "0f0f0f0f0f0f0f0f".into(),
+        step: 2,
+    };
+    assert!(!run.needs(&elsewhere));
+    for i in 0..3 {
+        run.begin(i, at, &[]).unwrap();
+        run.end(i, at, None).unwrap();
+    }
+    assert_eq!(needs(&run), [false; 4]);
 }

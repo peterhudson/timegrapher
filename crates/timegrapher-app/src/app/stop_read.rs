@@ -12,6 +12,7 @@
 //! A beat rate set while stopped reads the sound again at that rate, and
 //! what it reads is put in the live engine too, whose beats at the old
 //! rate went (#3692): the strip shows them until listening goes on.
+//! Another escapement reads the sound again too.
 //! Steadiness and Distributions read its beats, and with the strip its
 //! clock, at the session's times ([`InSession`], #3728, #3781).
 //! While it reads, the session keeps its own copy of every hour it reads,
@@ -44,6 +45,8 @@ pub(in crate::app) struct StopRead {
     held: bool,
     /// The beat rate set it is read at, or Auto.
     bph: Option<u32>,
+    /// The escapement its beats are found for.
+    escapement: timegrapher_core::escapement::Escapement,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
 }
@@ -114,20 +117,21 @@ impl TimegrapherApp {
         // take alone (#2040) is no longer there: the saved take is read
         // where it holds all the sound (#3799). One that no longer holds
         // this take's hours is not read: it may be another take put in its
-        // place (#2650), and the session's folder lacks them, so the read
-        // says its fault; but while a move has them on their way, it waits
-        // for its end. A kept take listened to again since, as a guided
-        // test's last position measured again is (#3012), is whole in
-        // neither: the cards read the live engine then, on the
-        // clock its clock log gives (`live_usb::heard_clock`, #3895).
+        // place (#2650). Nor is the session's folder, which lacks them: the
+        // rest, read alone, would be timed from 0:00 (#4112). The cards
+        // say so; but while a move has them on their way, it waits for its
+        // end. A kept take listened to again since, as a guided test's last
+        // position measured again is (#3012), is whole in neither too: the
+        // cards read the live engine then, on the clock its clock log gives
+        // (`live_usb::heard_clock`, #3895).
         let duration_s = r.duration_s();
-        let here = r.segment_paths().iter().all(|p| p.starts_with(r.dir()));
         let reachable = r.hours_reachable();
+        let here = reachable && r.segment_paths().iter().all(|p| p.starts_with(r.dir()));
         let session = r.dir().to_path_buf();
         let saved = (self.bench.session.saved_copy())
             .filter(|(through_s, _)| *through_s == duration_s)
             .map(|(_, take)| take.to_path_buf())
-            .filter(|_| !(here && reachable))
+            .filter(|_| !here)
             .filter(|take| reachable || self.moving_holds(take));
         let hold = Arc::new(());
         let dir = match saved {
@@ -137,6 +141,9 @@ impl TimegrapherApp {
                     r.hold_hours_for(&hold);
                 }
                 session
+            }
+            None if !reachable => {
+                return self.stop_read_failed("the take no longer holds its earlier part")
             }
             None => return,
         };
@@ -157,6 +164,7 @@ impl TimegrapherApp {
             held: self.moving_holds(&dir),
             dir: dir.clone(),
             bph: None,
+            escapement: Default::default(),
             read: None,
         };
         if read.held {
@@ -171,7 +179,7 @@ impl TimegrapherApp {
             Err(e) => return self.stop_read_failed(&e.to_string()),
         };
         let inputs = self.stopped_inputs(&opening.1, duration_s);
-        read.bph = inputs.bph;
+        (read.bph, read.escapement) = (inputs.bph, inputs.escapement);
         let settings = self.entry_settings(&opening.1);
         let (read_tx, read_rx) = std::sync::mpsc::channel();
         open_in_background(opening, settings, read_tx, progress, cancel, None, inputs);
@@ -245,6 +253,11 @@ impl TimegrapherApp {
         let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
             return;
         };
+        if s.escapement != now.escapement {
+            // Its beats are found for the escapement, as an opened take's
+            // are (`keep_escapement`).
+            return self.start_stop_read();
+        }
         if s.bph != now.bph {
             // Another beat rate set while stopped: the sound is read again
             // at it, unless its beats stand under it.
@@ -269,7 +282,10 @@ impl TimegrapherApp {
         };
         match done {
             Ok(Some(o)) => {
-                s.read = Some(Box::new(StoppedTake::of(o)));
+                // On what changed while it was read, before anything uses it.
+                let mut read = StoppedTake::of(o);
+                read.retune(now);
+                s.read = Some(Box::new(read));
                 // What was read of live's beats, on its clock, goes.
                 self.bench.take.rev.clock += 1;
                 self.put_in_session();
@@ -420,6 +436,23 @@ impl TimegrapherApp {
     pub(in crate::app) fn stop_reading_under(&self, take: &Path) -> bool {
         self.stop_read_waits()
             .is_some_and(|s| s.dir.starts_with(take))
+    }
+
+    /// Whether the read of the take just stopped waits for its folder's move.
+    pub(in crate::app) fn stop_read_held(&self) -> bool {
+        (self.bench.results.bg.stop_read.as_ref()).is_some_and(|s| s.held)
+    }
+
+    /// Whether the take just stopped has beats still to come: not yet read
+    /// again at the beat rate set, or read and not yet in the live engine,
+    /// which [`Self::poll_stop_read`] does on a later frame.
+    pub(in crate::app) fn stop_read_to_come(&self) -> bool {
+        let Some(s) = self.bench.results.bg.stop_read.as_ref() else {
+            return false;
+        };
+        let live = self.bench.recording.live.as_ref();
+        let none_yet = live.is_none_or(|l| l.beats().is_empty());
+        (s.read.as_ref()).is_none_or(|r| none_yet && !r.live.beats().is_empty())
     }
 
     /// The take just stopped, still being read: the cards wait for it.

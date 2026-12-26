@@ -30,6 +30,8 @@ Even-numbered beats are **Tick**, odd-numbered beats are **Tock**.
 3. **The beat rate.** With the beat rate on Auto, the app compares the
    envelope with itself shifted by each standard beat period, from
    12,000 to 72,000 bph, and picks the one the sound repeats at best.
+   Where Tick or Tock is under about a quarter as loud as the other, it
+   can still pick half the watch's rate: set the beat rate by hand.
 4. **A first pass** follows the loudest point of each beat and builds the
    **template**: the median shape of a beat, from 20 ms before the drop to
    8 ms after it, the same span the Tick Tock Profile shows.
@@ -56,11 +58,13 @@ turning uneven can name a neighbouring rate, 19,800 for 21,600 say. So
 Auto locks on again at the watch's rate at once, and at another only
 where its beats are even (at least 3 in 4 of them there, scattering by
 less than 0.6% of a beat, and not at a whole fraction of the watch's
-rate) or where every guess names it for 6 s. Another watch put on in the
-same listen can wait up to a minute that way if it beats very unevenly:
-start a new listen, or set the rate, and it needn't. After a pause, the
-lock that read the watch is put back. A rate set by hand is never let
-go.
+rate) or where every guess names it for 6 s. While it waits, a guess at
+any other rate, the watch's own too, is passed over if under 2 in 5 of
+its beats are there. Another watch put on in the same listen can wait a
+minute or more that way if it beats very unevenly, or go back to the
+first watch's rate: start a new listen, or set the rate, and it needn't.
+After a pause, the lock that read the watch is put back. A rate set by
+hand is never let go.
 
 **A rate is shown only once it is heard.** On Auto, the Calibre card
 gives a beat rate where listening locked on to it, or where a watch is

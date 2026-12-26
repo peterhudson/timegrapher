@@ -24,6 +24,13 @@ pub(super) struct Busy {
     pub(super) ends: bool,
 }
 
+/// What the list says with no watch in it.
+fn no_watches_yet(ui: &mut egui::Ui) {
+    let words =
+        "No watches yet. New Watch… adds one, and the takes of it you save are kept with it.";
+    ui.label(RichText::new(words).color(theme::pal(ui).text_secondary));
+}
+
 /// What Keep Analysis Only reads a take from: its sound files, their
 /// length in seconds, the companion files, the settings and the shape
 /// stretches.
@@ -230,11 +237,23 @@ impl TimegrapherApp {
         }
     }
 
+    /// Why the watch picked doesn't take the session's sound as it is
+    /// heard: this copy of the app can only read the library. None with no
+    /// watch picked, and for a Quick Listen, which says its own.
+    pub(super) fn watch_only_read(&self) -> Option<&str> {
+        let picked = !self.bench.recording.quick_listen && self.open_watch().is_some();
+        match &self.library {
+            Ok(Some(l)) if picked => l.read_only.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The library's watches, or what stands in for them.
     fn watch_list_card(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let shows = self.list_shows().map(str::to_string);
         let mut show_unsorted = false;
+        let mut unread = None;
         let writing = self.takes_writing();
         let picked = match &self.library {
             Ok(Some(l)) => {
@@ -256,18 +275,12 @@ impl TimegrapherApp {
                 ) {
                     show_unsorted = true;
                 }
-                if l.watches.is_empty() {
-                    ui.label(
-                        RichText::new(
-                            "No watches yet. New Watch… adds one, and the takes of it you \
-                             save are kept with it.",
-                        )
-                        .color(pal.text_secondary),
-                    );
-                } else if shown.is_empty() {
+                if !l.watches.is_empty() && shown.is_empty() {
                     ui.label(
                         RichText::new("No watch matches the search.").color(pal.text_secondary),
                     );
+                } else if l.watches.is_empty() && l.unreadable.is_empty() {
+                    no_watches_yet(ui);
                 }
                 let picked = watches::list(
                     ui,
@@ -278,6 +291,7 @@ impl TimegrapherApp {
                     &self.watches_view.watch_search,
                     &writing,
                 );
+                unread = watches::unread_lines(ui, &l.unreadable);
                 // How many the search hid.
                 if !self.watches_view.watch_search.trim().is_empty() && !l.watches.is_empty() {
                     ui.label(
@@ -305,13 +319,7 @@ impl TimegrapherApp {
                 picked
             }
             Ok(None) => {
-                ui.label(
-                    RichText::new(
-                        "No watches yet. New Watch… adds one, and the takes of it you save \
-                         are kept with it.",
-                    )
-                    .color(pal.text_secondary),
-                );
+                no_watches_yet(ui);
                 None
             }
             Err(e) => {
@@ -327,6 +335,11 @@ impl TimegrapherApp {
         if show_unsorted {
             self.unsorted_clicked();
         }
+        if let Some(dir) = unread {
+            if let Err(e) = reveal(&dir) {
+                self.error(format!("Couldn't open {}: {e}", dir.display()));
+            }
+        }
         if let Some(id) = picked {
             self.list_pick(id);
         }
@@ -336,9 +349,12 @@ impl TimegrapherApp {
     /// While the Bench listens, its page shows and the Bench is left as it
     /// is: looking at a watch never files the take in it (#3489), nor a
     /// take stopped and not saved (#3565), nor moves a test
-    /// set up for another watch (#3577).
+    /// set up for another watch (#3577), nor puts away the take of a tab
+    /// of its own, which would go with it (#3454); one from outside the
+    /// Watches folder stays through any pick ([`Self::pick_watch`]).
     pub(super) fn list_pick(&mut self, id: String) {
-        if self.running() {
+        let own_tab = self.bench.take_only && !self.shown_outside_watches();
+        if self.running() || own_tab {
             return (self.watches_view).look_at(watches_view::Picked::watch(id));
         }
         let again = id.clone();
@@ -406,7 +422,7 @@ impl TimegrapherApp {
                     format!("{} photos", added.len())
                 }
             )),
-            Err(e) => self.error(format!("The photos couldn't all be added: {e}")),
+            Err(e) => self.error(format!("The photos couldn't be added: {e}")),
         }
     }
 
@@ -430,7 +446,7 @@ impl TimegrapherApp {
             _ => (Vec::new(), false),
         };
         self.want_take_readings(e, ui.ctx());
-        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, job)| {
+        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, _, job)| {
             let read = f64::from_bits(job.progress.load(std::sync::atomic::Ordering::Relaxed));
             (
                 t.as_path(),
@@ -498,6 +514,10 @@ impl TimegrapherApp {
             Some(watches::TakeAction::Open(dir)) if self.take_on_show().as_ref() == Some(&dir) => {
                 self.bench.keeping.take_picked = Some(dir);
                 self.watches_view.view = View::Bench;
+            }
+            // Before its watch is picked on this tab.
+            Some(watches::TakeAction::Open(dir)) if self.goes_to_its_tab(&dir) => {
+                self.bench.keeping.take_picked = Some(dir);
             }
             Some(watches::TakeAction::Open(dir)) => {
                 // A page looked at while the Bench listened, since stopped.
@@ -618,25 +638,22 @@ impl TimegrapherApp {
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(busy) = self.take_refusal(take, false) {
             if busy.ends {
+                self.drop_waiting_move(take);
                 let waiting = &mut self.watches_view.moves_waiting;
-                waiting.retain(|(t, _)| t != take);
                 waiting.push((take.to_path_buf(), id.to_string()));
-                let ends = match busy.why == SAVING_INTO {
-                    true => "it is saved",
-                    false => "its figures are read",
-                };
-                return self.info_msg(format!(
-                    "\"{}\" moves to {} once {ends}.",
-                    file_name(take),
-                    self.watch_name(id)
-                ));
+                return self.info_msg(self.moves_once(take, id, &busy));
             }
             return self.info_msg(busy.why);
         }
+        self.drop_waiting_move(take);
         let mut filed = false;
+        let mut from = None;
         let moved = match &mut self.library {
             Ok(Some(l)) => {
                 filed = l.is_unsorted(take);
+                // Filed under the watch its file names already, it leaves none.
+                let left = l.watch_left(take).filter(|w| w.watch.id != id);
+                from = left.map(|w| w.watch.clone());
                 match id.is_empty() {
                     true => l.unfile_take(take),
                     false => l.move_take(take, id),
@@ -648,7 +665,7 @@ impl TimegrapherApp {
             Ok(to) => {
                 self.take_moved(take, &to);
                 if id.is_empty() {
-                    return self.unfiled(&to);
+                    return self.unfiled(&to, from.as_ref());
                 }
                 let watch = match &self.library {
                     Ok(Some(l)) => l.watch_of(&to).map(|w| w.watch.clone()),
@@ -656,12 +673,10 @@ impl TimegrapherApp {
                 };
                 let mut name = String::new();
                 if let Some(w) = watch {
-                    let under = library::file_take_under(&to, &w, &self.cal.user);
-                    if under != Ok(false) {
-                        for i in 0..self.bench_count() {
-                            self.with_bench(i, |a| a.read_moved_again(&to, &w, under.is_ok()));
-                        }
-                    }
+                    let under = library::file_take_under(&to, from.as_ref(), &w, &self.cal.user);
+                    // Its row's wind may be the watch's now (#4236).
+                    self.scan_library();
+                    self.read_moved_everywhere(&to, from.as_ref(), &w, &under);
                     name = w.name;
                     if let Err(e) = under {
                         return self.error(format!(
@@ -681,29 +696,92 @@ impl TimegrapherApp {
         }
     }
 
+    /// [`Self::read_moved_again`] on every bench, where the take, moved out
+    /// of `from`, is read with something else now: by its file (`written`,
+    /// as core's `file_take_under` gives it), or by what the bench holds.
+    fn read_moved_everywhere(
+        &mut self,
+        to: &Path,
+        from: Option<&library::Watch>,
+        w: &library::Watch,
+        written: &Result<bool, String>,
+    ) {
+        let filed = written.is_ok();
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| {
+                let holds = a.holds_own_settings(to, filed);
+                let back = holds && from.is_some_and(|f| a.let_go_of_watch(to, f));
+                if back || *written != Ok(false) {
+                    a.read_moved_again(to, w, filed);
+                }
+            });
+        }
+    }
+
+    /// Whether the bench's take, moved to `to`, is the session's own,
+    /// stopped, with something its file lacks, its new settings too where
+    /// they couldn't be `filed` in it.
+    fn holds_own_settings(&self, to: &Path, filed: bool) -> bool {
+        !self.running()
+            && self.bench.session.saved_to() == Some(to)
+            && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved())
+    }
+
+    /// What the watch `from` set goes from the bench as it goes from the
+    /// file of the take at `to`, moved out of it (core's
+    /// [`library::let_go_of_watch`], #4360). Whether anything changed.
+    fn let_go_of_watch(&mut self, to: &Path, from: &library::Watch) -> bool {
+        let Some(r) = self.bench.session.recorder.as_ref() else {
+            return false;
+        };
+        let recorded = r.copy_setup();
+        let now = Manifest {
+            bph: self.bench.take.bph,
+            ..self.manifest_header()
+        };
+        let Some(m) = library::let_go_of_watch(to, &recorded, from, &now, &self.cal.user) else {
+            return false;
+        };
+        if m.calibre != now.calibre {
+            self.put_calibre(m.calibre.unwrap_or_default());
+            self.bench.take.escapement_set = m.escapement;
+        }
+        if let (Some(l), Some(known)) = (m.lift, m.lift_known) {
+            if (m.lift, m.lift_known) != (now.lift, now.lift_known) {
+                self.set_lift(l);
+                self.bench.take.lift_context = (l, known);
+            }
+        }
+        if m.bph != now.bph {
+            self.put_moved_bph(m.bph);
+        }
+        true
+    }
+
     /// The bench's take, moved to `to` in the watch `w`, read again with
-    /// that watch's settings where the bench shows it: opened, or the
-    /// session's own, stopped (#1978). On every bench, as each names the
-    /// new watch (#3663). One holding what the take lacks, its new settings
-    /// too where they couldn't be `filed` in it, keeps that and takes the
-    /// settings itself, so every later save writes them (#3669).
+    /// that watch's settings where the bench shows it: opened, by its folder
+    /// or a sound file in it (#4096), or the session's own, stopped (#1978).
+    /// On every bench, as each names the new watch (#3663). One holding what
+    /// the take lacks, its new settings too where they couldn't be `filed`
+    /// in it, keeps that and takes the settings itself, so every later save
+    /// writes them (#3669).
     pub(super) fn read_moved_again(&mut self, to: &Path, w: &library::Watch, filed: bool) {
-        let opened = self.take_on_show().as_deref() == Some(to);
+        let opened = self.take_on_show().filter(|t| t.starts_with(to));
         let session = !self.running() && self.bench.session.saved_to() == Some(to);
-        if opened && filed && self.marks_unsaved() {
-            self.put_watch_settings(w);
-            self.read_on_show_again(to);
-        } else if session && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved()) {
+        if let Some(t) = opened.as_deref().filter(|_| filed && self.marks_unsaved()) {
+            self.put_file_settings(t);
+            self.read_on_show_again(t);
+        } else if self.holds_own_settings(to, filed) {
             self.put_watch_settings(w);
             self.start_stop_read();
-        } else if filed && (opened || session) {
-            self.open_recording(to, false);
+        } else if filed && (opened.is_some() || session) {
+            self.open_recording(opened.as_deref().unwrap_or(to), false);
         }
     }
 
     /// What the watch `w` sets, put on the bench as
-    /// [`library::file_take_under`] puts it in a take moved there: what the
-    /// watch leaves unset stays.
+    /// [`library::file_take_under`] puts it in a take moved there. What the
+    /// watch leaves unset is as [`Self::let_go_of_watch`] left it.
     fn put_watch_settings(&mut self, w: &library::Watch) {
         if let Some(c) = w.calibre.clone().filter(|c| !c.is_empty()) {
             self.put_calibre(c);
@@ -712,23 +790,34 @@ impl TimegrapherApp {
             self.set_lift(l);
             self.bench.take.lift_context = (l, true);
         }
-        let bph = w.take_bph(&self.cal.user);
-        if bph.is_some() && !self.set_live_bph(bph) {
-            self.bench.recording.anchor = None;
-            self.clear_trends();
+        if let Some(b) = w.take_bph(&self.cal.user) {
+            self.put_moved_bph(Some(b));
         }
         self.note_settings();
     }
 
+    /// The beat rate `bph` a move gives the session's take. Without its
+    /// sound, its beats stay at the rate they were read at.
+    fn put_moved_bph(&mut self, bph: Option<u32>) {
+        if self.rate_refused(bph).is_none() && !self.set_live_bph(bph) {
+            self.bench.recording.anchor = None;
+            self.clear_trends();
+        }
+    }
+
     /// The take now at `to`, moved back to Unsorted Takes (#3506): it
     /// names no watch any more, and the next Listen is a Quick Listen.
-    pub(super) fn unfiled(&mut self, to: &Path) {
-        if self.take_on_show().or_else(|| self.take_held()).as_deref() == Some(to) {
+    /// What the watch it left, `from`, had set in it is gone too (#4268).
+    pub(super) fn unfiled(&mut self, to: &Path, from: Option<&library::Watch>) {
+        let shown = self.take_on_show().or_else(|| self.take_held());
+        if shown.is_some_and(|t| t.starts_with(to)) {
             self.watches_view.quick_defaults = true;
         }
         let name = file_name(to);
-        match library::unname_take(to) {
-            Ok(()) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
+        let unnamed = library::unname_take(to, from, &self.cal.user);
+        self.read_moved_everywhere(to, from, &library::Watch::new(""), &unnamed);
+        match unnamed {
+            Ok(_) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
             Err(e) => self.error(format!(
                 "\"{name}\" is in Unsorted Takes, but still names its watch\n{e}"
             )),
@@ -757,8 +846,8 @@ impl TimegrapherApp {
     }
 
     /// Where the Watches folder is: the open library's, else, before the
-    /// first watch makes it, the folder chosen for it. None where it
-    /// can't be read.
+    /// first watch makes it, the default folder. None where it can't be
+    /// read.
     pub(super) fn watches_root(&self) -> Option<PathBuf> {
         match &self.library {
             Ok(Some(l)) => Some(l.root.clone()),
@@ -856,6 +945,77 @@ impl TimegrapherApp {
         }
     }
 
+    /// That `take` moves to the watch of id `id` once `busy` ends.
+    fn moves_once(&self, take: &Path, id: &str, busy: &Busy) -> String {
+        let ends = match busy.why == SAVING_INTO {
+            true => "it is saved",
+            false => "its figures are read",
+        };
+        let watch = self.watch_name(id);
+        format!("\"{}\" moves to {watch} once {ends}.", file_name(take))
+    }
+
+    /// What the status bar goes on saying of `take`, just saved, while its
+    /// filing still waits ([`Self::file_take`]); none when it doesn't.
+    pub(super) fn filing_waits(&mut self, take: &Path) -> Option<String> {
+        let waiting = &self.watches_view.filings_waiting;
+        let id = waiting.iter().find(|(t, _)| t == take)?.1.clone();
+        let busy = self.any_bench(|a| a.held_open(take, false))?;
+        Some(self.moves_once(take, &id, &busy))
+    }
+
+    /// Let go of an earlier ask to move `take`, still waiting: the last one
+    /// asked for is made.
+    fn drop_waiting_move(&mut self, take: &Path) {
+        let v = &mut self.watches_view;
+        v.moves_waiting.retain(|(t, _)| t != take);
+        v.filings_waiting.retain(|(t, _)| t != take);
+    }
+
+    /// File `take`, a bench's own, kept in Unsorted Takes, under the watch
+    /// of id `id`, whose settings the bench has already. One being saved or
+    /// read, on any bench, is filed once that ends, as
+    /// [`Self::move_take`] waits (#4300); one being recorded is filed as it
+    /// records.
+    pub(super) fn file_take(&mut self, take: &Path, id: &str) {
+        self.drop_waiting_move(take);
+        if let Some(busy) = self.any_bench(|a| a.held_open(take, false)) {
+            let waiting = &mut self.watches_view.filings_waiting;
+            waiting.push((take.to_path_buf(), id.to_string()));
+            return self.info_msg(self.moves_once(take, id, &busy));
+        }
+        self.file_take_now(take, id);
+    }
+
+    /// [`Self::file_take`], whatever reads the take. Whether it is filed.
+    fn file_take_now(&mut self, take: &Path, id: &str) -> bool {
+        let Ok(Some(l)) = &mut self.library else {
+            return false;
+        };
+        match l.move_take(take, id) {
+            Ok(to) => self.take_moved(take, &to),
+            Err(e) => {
+                self.error(format!("The take couldn't be filed under its watch: {e}"));
+                return false;
+            }
+        }
+        true
+    }
+
+    /// File each take whose filing waited ([`Self::file_take`]) and that
+    /// nothing holds now; with `quitting`, every one, as what reads them
+    /// ends with the app.
+    pub(super) fn file_when_read(&mut self, quitting: bool) {
+        for (take, id) in std::mem::take(&mut self.watches_view.filings_waiting) {
+            if !quitting && self.any_bench(|a| a.held_open(&take, false)).is_some() {
+                self.watches_view.filings_waiting.push((take, id));
+            } else if self.file_take_now(&take, &id) && !matches!(self.message, Some((_, true))) {
+                let watch = self.watch_name(&id);
+                self.info_msg(format!("Filed \"{}\" under {watch}.", file_name(&take)));
+            }
+        }
+    }
+
     /// The name of the watch whose id is `id`, or none; Unsorted Takes
     /// for its empty id.
     fn watch_name(&self, id: &str) -> String {
@@ -905,8 +1065,6 @@ impl TimegrapherApp {
         let inside = |p: &Path| p.starts_with(take);
         // Only the person ends these: a move waiting for them is dropped.
         let person = |why: String| Some(Busy { why, ends: false });
-        // These end by themselves: a move waits for them.
-        let ends = |why: String| Some(Busy { why, ends: true });
         if self.running() && self.bench.session.saved_to().is_some_and(inside) {
             return person(match self.shown_station() == shown {
                 true => crate::take_note::RECORDING.into(),
@@ -917,7 +1075,7 @@ impl TimegrapherApp {
             });
         }
         if self.saving_into(take) {
-            return ends(SAVING_INTO.into());
+            return self.held_open(take, keep);
         }
         if self.playing_in(take) {
             return person("This take is being played. Press Stop first.".into());
@@ -936,13 +1094,25 @@ impl TimegrapherApp {
             .keeping
             .take_keep
             .as_ref()
-            .is_some_and(|(t, _)| t == take)
+            .is_some_and(|(t, ..)| t == take)
         {
             return person(
                 "This take's sound is already being removed. Wait for it to finish, or press \
                  Cancel."
                     .into(),
             );
+        }
+        self.held_open(take, keep)
+    }
+
+    /// Why the bench has files in `take` open now, if it has: a save into
+    /// it, or a reading of it (its analysis as opened aside, with `keep`).
+    /// These end by themselves, so a move or a filing waits for them:
+    /// Windows refuses to move the folder until then.
+    fn held_open(&self, take: &Path, keep: bool) -> Option<Busy> {
+        let ends = |why: String| Some(Busy { why, ends: true });
+        if self.saving_into(take) {
+            return ends(SAVING_INTO.into());
         }
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
@@ -971,7 +1141,7 @@ impl TimegrapherApp {
         }
         if !keep
             && self.bench.recording.batch.is_some()
-            && inside(Path::new(&self.bench.keeping.opened_path))
+            && Path::new(&self.bench.keeping.opened_path).starts_with(take)
         {
             return ends(
                 "This take is still being analysed. Wait for it to finish, or press Cancel.".into(),
@@ -1018,7 +1188,16 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
-                self.watches_view.pick(p);
+                if saved_here {
+                    // What is picked and not saved yet, a beat rate too, is
+                    // noted before the take is another watch's.
+                    self.note_settings();
+                    self.wind_left(from, to);
+                }
+                match p.watch.clone() {
+                    Some(id) => self.pick_with_wind(&id),
+                    None => self.watches_view.pick(p),
+                }
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);
@@ -1137,6 +1316,10 @@ impl TimegrapherApp {
         if let Some(why) = busy {
             return self.info_msg(why);
         }
+        if matches!(&ask, watches::Ask::Keep { take, .. } if self.saves_first(take)) {
+            self.watches_view.keep_waiting = Some(ask);
+            return;
+        }
         // The session just saved into the take, stopped, lets go of it:
         // nothing more is saved there, and what is on show goes. Not before
         // a refusal, which changes nothing (#3663).
@@ -1154,6 +1337,7 @@ impl TimegrapherApp {
                         .is_some_and(|p| p.starts_with(take))
                 });
                 if saved_into && !a.running() {
+                    a.may_let_go();
                     a.new_session();
                 }
             });
@@ -1194,6 +1378,46 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether the bench's stopped session, saved into `take`, holds what
+    /// the take lacks: a changed lift angle, or sound a failed save left
+    /// out.
+    fn holds_unsaved(&self, take: &Path) -> bool {
+        let into = (self.bench.session.saved_to()).is_some_and(|p| p.starts_with(take));
+        into && !self.running() && (self.unsaved_s() > 0.0 || self.metadata_unsaved())
+    }
+
+    /// Whether some bench holds what `take` lacks, now being saved into it:
+    /// before its analysis is kept and the session lets go of it (#3983).
+    fn saves_first(&mut self, take: &Path) -> bool {
+        self.any_bench(|a| {
+            a.holds_unsaved(take).then(|| {
+                a.info_msg(take_io::GOES_AHEAD.into());
+                a.save_again();
+            })
+        })
+        .is_some()
+    }
+
+    /// Go on with the Keep Analysis Only that waits for what its take
+    /// lacked, once that is saved; the window carries on meanwhile. Where
+    /// it couldn't be saved, which says why, the take stays as it is
+    /// (#3983).
+    pub(super) fn keep_when_saved(&mut self) {
+        let Some(watches::Ask::Keep { take, .. }) = &self.watches_view.keep_waiting else {
+            return;
+        };
+        let take = take.clone();
+        let saving = |a: &mut Self| a.saving_into(&take).then_some(());
+        if self.any_bench(saving).is_some() {
+            return;
+        }
+        let ask = self.watches_view.keep_waiting.take();
+        let lacks = |a: &mut Self| a.holds_unsaved(&take).then_some(());
+        if self.any_bench(lacks).is_none() {
+            ask.into_iter().for_each(|ask| self.answer_take_ask(ask));
+        }
+    }
+
     /// How Keep Analysis Only reads a take with session file `m`: as core
     /// reads any take, its session file's beat rate, lift and escape teeth,
     /// else its calibre's, and whether that lift was supplied (#685, #1324).
@@ -1220,7 +1444,7 @@ impl TimegrapherApp {
                 ))
             }
         };
-        let total_s = plan.total_s;
+        let (total_s, stamp) = (plan.total_s, plan.stamp.clone());
         let software = report::software();
         let (tx, rx) = std::sync::mpsc::channel();
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1248,6 +1472,7 @@ impl TimegrapherApp {
         });
         self.bench.keeping.take_keep = Some((
             take,
+            stamp,
             AnalysisSave {
                 rx,
                 progress,
@@ -1280,7 +1505,7 @@ impl TimegrapherApp {
 
     /// The kept analysis, once written, put in its take's place.
     pub(super) fn poll_take_keep(&mut self) {
-        let Some((_, job)) = &self.bench.keeping.take_keep else {
+        let Some((.., job)) = &self.bench.keeping.take_keep else {
             return;
         };
         let done = match job.rx.try_recv() {
@@ -1289,12 +1514,12 @@ impl TimegrapherApp {
             Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
         };
         // Its outcome taken, the job has nothing left to clean up.
-        let Some((take, _)) = self.bench.keeping.take_keep.take() else {
+        let Some((take, stamp, _)) = self.bench.keeping.take_keep.take() else {
             return;
         };
         let before = folder_size(&take);
         let placed = match (done, &mut self.library) {
-            (Ok(kept), Ok(Some(l))) => l.put_kept(&take, &kept),
+            (Ok(kept), Ok(Some(l))) => l.put_kept(&take, &kept, &stamp),
             (Ok(kept), _) => {
                 let _ = std::fs::remove_dir_all(&kept);
                 Err("the Watches folder is no longer open".into())
@@ -1332,8 +1557,10 @@ impl TimegrapherApp {
         // outside the Watches folder stays, as it was measured, to be kept
         // in the watch picked (#1966). A take heard here and stopped is
         // the one its session saved into: it is on show as much as a
-        // take opened (#3104).
-        let shown = self.take_on_show().or_else(|| self.take_held());
+        // take opened (#3104). So is one whose read failed: the next beat
+        // rate brings it back (#4061).
+        let shown = (self.take_on_show().or_else(|| self.take_held()))
+            .or_else(|| self.bench.take_not_read());
         let elsewhere = shown.is_some_and(|t| {
             let of = match &self.library {
                 Ok(Some(l)) => l.owner_of(&t).map(|e| e.watch.id.clone()),
@@ -1345,8 +1572,7 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view
-            .pick(watches_view::Picked::watch(id.to_string()));
+        self.pick_with_wind(id);
         self.forget_quick_wind();
         // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;
@@ -1416,6 +1642,16 @@ impl TimegrapherApp {
         if self.pick_refused("Unsorted Takes") {
             return;
         }
+        // A take whose read failed goes, asked about first where its marks
+        // aren't saved: the next beat rate would read it again with Quick
+        // Listen's settings (#4061).
+        if self.bench.take_not_read().is_some() {
+            if self.needs_save_confirmation() {
+                self.confirm = Some(Confirm::PickWatch(None));
+                return;
+            }
+            self.new_session();
+        }
         // A watch's take on show, all of it saved, is put away: Unsorted
         // Takes starts again from Quick Listen's settings.
         let watch_take = self.watches_view.watch_open.is_some()
@@ -1439,12 +1675,32 @@ impl TimegrapherApp {
 
     /// A beat rate picked, or Auto. A take on show is read again at it,
     /// with the settings and masks as they are now, since its readings
-    /// were worked out at the old one; one opening is read at it anyway.
+    /// were worked out at the old one; one opening is read at it anyway. One
+    /// whose last read failed is read again too (#4061).
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
-        self.bench.take.auto_picked = bph.is_none();
-        let shown = (!self.running() && !self.bench.recording.opening)
-            .then(|| self.take_on_show())
+        self.bph_changed(bph);
+    }
+
+    /// [`Self::change_bph`]: false, saying so and changing nothing, where
+    /// the take's sound can't be read now (#4331).
+    pub(super) fn bph_changed(&mut self, bph: Option<u32>) -> bool {
+        if let Some(why) = self.rate_refused(bph) {
+            self.info_msg(why.into());
+            return true;
+        }
+        let rereads =
+            !self.running() && !self.bench.recording.opening && self.rate_kept().is_none();
+        let shown = rereads
+            .then(|| self.take_on_show().or_else(|| self.take_to_read_again()))
             .flatten();
+        let unread = match &shown {
+            Some(take) => self.sound_unread("beat rate", take),
+            None => !self.bench.recording.opening && self.stopped_unread(bph),
+        };
+        if unread {
+            return false;
+        }
+        self.bench.take.auto_picked = bph.is_none();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
             self.clear_trends();
@@ -1452,6 +1708,7 @@ impl TimegrapherApp {
         if let Some(take) = shown {
             self.read_on_show_again(&take);
         }
+        true
     }
 
     /// The take on show, `take`, read again with the settings on show
@@ -1459,12 +1716,20 @@ impl TimegrapherApp {
     /// escapement (#2600).
     pub(super) fn read_on_show_again(&mut self, take: &Path) {
         let masked = self.bench.take.masked.clone();
-        self.bench.take.carried_positions = Some((
-            self.positions_now(),
-            self.bench.take.opened_positions.clone(),
-        ));
+        let was = self.bench.take.carried_positions.clone();
+        // Still opening, or its read failed, it has none yet: the reading
+        // takes its file's.
+        let none_yet = self.bench.recording.batch.is_some() || self.bench.take_not_read().is_some();
+        if was.is_some() || !none_yet {
+            self.bench.take.carried_positions = Some((
+                self.positions_now(),
+                self.bench.take.opened_positions.clone(),
+            ));
+        }
         self.bench.take.reread_with = Some(self.watch_setup());
-        self.analyse_whole(take, None);
+        if !self.analyse_whole(take, None) {
+            self.bench.take.carried_positions = was;
+        }
         self.bench.take.reread_with = None;
         self.put_masked(masked);
     }
@@ -1480,7 +1745,9 @@ impl TimegrapherApp {
             return false;
         };
         let was = l.bph();
-        l.set_bph(bph) && (was.is_none() || l.bph() == was)
+        let stands = l.set_bph(bph) && (was.is_none() || l.bph() == was);
+        self.reread_finished_test();
+        stands
     }
 
     /// Quick Listen's settings: no watch, no calibre, the default lift
@@ -1498,6 +1765,22 @@ impl TimegrapherApp {
             self.clear_trends();
         }
         self.note_settings();
+    }
+
+    /// The watch `w` was changed: a take of it not yet started follows its
+    /// new details, a test waiting for Start Test on another tab too
+    /// (#4201). One heard or opened keeps its own.
+    pub(super) fn watch_changed(&mut self, w: &library::Watch) {
+        self.any_bench(|a| {
+            if a.watches_view.watch_open.as_ref() == Some(&w.id)
+                && a.bench.recording.live.is_none()
+                && a.bench.recording.batch.is_none()
+                && a.bench.take_not_read().is_none()
+            {
+                a.apply_watch(w);
+            }
+            None::<()>
+        });
     }
 
     /// A watch's details as this take's settings.
@@ -1767,9 +2050,11 @@ impl TimegrapherApp {
 
     /// Ask for each of `e`'s takes' own reading, as `timegrapher watches`
     /// gives it; a test's figures are its own, and a take still being
-    /// recorded is read once it stops (#2027).
+    /// recorded is read once it stops (#2027). `e` is the watch on show, so
+    /// its takes are read ahead of any other's (#4271).
     pub(super) fn want_take_readings(&mut self, e: &library::WatchEntry, ctx: &egui::Context) {
         self.watches_view.take_readings.poll();
+        self.watches_view.take_readings.show(&e.dir);
         let writing = self.takes_writing();
         // Each is asked again when the library is read again or a setting
         // its reading reads changes, so an edit that keeps a take's size
@@ -1820,15 +2105,12 @@ impl TimegrapherApp {
         let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
             return;
         };
-        let file = dir.join(timegrapher_core::take::MANIFEST);
-        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
         let rows = self.watches_view.take_readings.poise_mut();
-        let m = match m {
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
-            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+            Err(e) => return rows.refused(&dir, &key, e),
         };
+        let file = dir.join(timegrapher_core::take::MANIFEST);
         let settings = match library::own_settings(&m) {
             Ok(s) => s,
             Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
@@ -1853,15 +2135,12 @@ impl TimegrapherApp {
             .start(dir, key, read, ctx);
     }
 
-    /// Make the library at its folder when there is none yet.
+    /// Make the library at its folder when there is none yet, never where
+    /// the one chosen in Settings isn't there ([`Self::look_for_library`]).
     pub(super) fn ensure_library(&mut self) {
+        self.look_for_library();
         if matches!(self.library, Ok(None)) {
-            self.library = match self.library_root() {
-                Some(root) => {
-                    library::Library::open_or_create_with(&root, library::Clocks::Later).map(Some)
-                }
-                None => Err("there is no folder for it: choose one in Settings".into()),
-            };
+            self.make_library();
         }
     }
 
@@ -1938,6 +2217,15 @@ impl TimegrapherApp {
         // when the watch is saved, so the command line lists it too.
         w.archived = false;
         self.ensure_library();
+        // What the form doesn't show is as the watch has it now: a test may
+        // have wound it or let it down since the form opened (#4024).
+        let now = (self.library.as_ref().ok().and_then(Option::as_ref))
+            .and_then(|l| l.watches.iter().find(|e| e.watch.id == w.id));
+        let renamed = now.is_some_and(|e| e.watch.name != w.name);
+        if let Some(e) = now {
+            w.full_wind = e.watch.full_wind.clone();
+            w.balance_kept = e.watch.balance_kept.clone();
+        }
         let done = match &mut self.library {
             Ok(Some(lib)) if f.new => lib.add(&w).map(|_| ()),
             Ok(Some(lib)) => lib.update(&w),
@@ -1947,6 +2235,17 @@ impl TimegrapherApp {
         match done {
             Ok(()) => {
                 self.watches_view.watch_form = None;
+                if renamed {
+                    // Each take of it on a Bench has the name its card
+                    // shows (#4205).
+                    self.any_bench(|a| {
+                        if a.card_watch().is_some_and(|e| e.watch.id == w.id) {
+                            a.bench.take.watch = w.name.clone();
+                            a.note_settings();
+                        }
+                        None::<()>
+                    });
+                }
                 if f.new && std::mem::take(&mut self.bench.keeping.add_after_form) {
                     // Add to Watches…: the take opened copied into it.
                     let said = format!("Added {}; this take copied into it.", w.name);
@@ -1962,12 +2261,8 @@ impl TimegrapherApp {
                     // As a click on it in the list: picked, or only shown
                     // while the Bench listens (#1981, #3489).
                     self.list_pick(w.id.clone());
-                } else if self.watches_view.watch_open.as_ref() == Some(&w.id)
-                    && !self.running()
-                    && self.bench.recording.live.is_none()
-                {
-                    // The take not yet started follows the watch's new details.
-                    self.apply_watch(&w);
+                } else {
+                    self.watch_changed(&w);
                 }
             }
             Err(e) => {

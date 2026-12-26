@@ -565,6 +565,7 @@ mod tests {
         app.bench.recording.clock_track = Some(ClockTrack {
             device: "test".into(),
             id: None,
+            port: None,
             shown: "test".into(),
             tracker: timegrapher_core::clock::ClockTracker::new(48000),
             next_s: usbclock::TIMED_FROM_S,

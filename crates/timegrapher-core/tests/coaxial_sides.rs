@@ -8,10 +8,14 @@
 //! even beats are timed on the impulse.
 
 use timegrapher_core::amplitude::{edges, side_deg, Edges, UnlockWindow};
+use timegrapher_core::analysis::{analyze, shape_report};
+use timegrapher_core::analysis_take::measure_shape;
 use timegrapher_core::beats::{trimmed_template_from, Beat};
 use timegrapher_core::dsp::envelope;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+use timegrapher_core::session::shape_summary;
+use timegrapher_core::shape::{of_beats, ShapeReport};
 use timegrapher_core::stream::{analyze_samples, analyze_samples_resumed, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -101,8 +105,8 @@ fn a_co_axial_whose_sides_differ_is_timed_on_one_sound_a_side() {
 
 /// Live times a co-axial's beats as its saved read does: once live has
 /// built its template again from the first chunk (#1327), each of its
-/// beats lies as near a saved beat as on the same sound read as a lever,
-/// and its sides are timed on one sound each too.
+/// beats lies within 0.01 ms of a saved beat, as on the same sound read as
+/// a lever, and its sides are timed on one sound each too.
 #[test]
 fn live_times_a_co_axial_as_its_saved_read_does() {
     let (synth, samples) = sides_differ();
@@ -139,7 +143,7 @@ fn live_times_a_co_axial_as_its_saved_read_does() {
     let (lever, _) = gap(Escapement::SwissLever);
     let (co_axial, live_strays) = gap(Escapement::CoAxial);
     assert!(lever < 1e-5, "{lever}");
-    assert!(co_axial <= lever, "co-axial {co_axial} s, lever {lever} s");
+    assert!(co_axial < 1e-5, "{co_axial}");
     assert!(live_strays.iter().all(|&n| n <= 3), "{live_strays:?}");
 }
 
@@ -406,4 +410,166 @@ fn a_drop_not_apart_from_a_louder_sound_gives_no_amplitude() {
             deg(&lumpy)
         );
     }
+}
+
+/// A real Tock of two like sounds 2 ms apart is timed on one of them
+/// throughout (#4045): the first 50 s of the corpus take
+/// omega8500_coaxial_DU_16h (CC0). With no drop edge on the windows whose
+/// sound is still over half height 2 ms before the drop's peak, the take's
+/// own averaged beat was kept over the lock's; it times this Tock on
+/// either sound by turns, and the beat error read 1.18 ms.
+#[test]
+fn a_real_tock_of_two_like_sounds_is_timed_on_one() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
+    let a = timegrapher_core::audio::load(&path).unwrap();
+    let mut c = StreamConfig::default();
+    c.analysis.bph = Some(25_200);
+    c.analysis.amplitude.lift_deg = 38.0;
+    c.analysis.amplitude.escapement = Escapement::CoAxial;
+    let log = analyze_samples(&a.samples, a.sample_rate, &c);
+    let m = timegrapher_core::session::measure(&log, None, 0.0, log.duration_s);
+    let ms = m.beat_error_unlock_ms.expect("a beat error");
+    assert!((ms.abs() - 0.12).abs() < 0.03, "beat error {ms} ms");
+    let us = m.jitter_us.expect("a scatter");
+    assert!(us < 100.0, "scatter {us} us");
+}
+
+/// The same sound reads the same wherever its take starts (#2616, #3833):
+/// the last 30 s of a real 8500, whose Tock ends in two like sounds 2 ms
+/// apart, in takes from twelve places before it. The start used to decide
+/// which of the two was the drop, so the rate moved by 0.07 s/d, and from
+/// two of the places no amplitude was given. The amplitude moved too, as the
+/// Tock's edge went from the drop to a small sound before it (#4110).
+#[test]
+fn a_co_axial_reads_the_same_wherever_it_starts() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
+    let a = timegrapher_core::audio::load(&path).unwrap();
+    let mut c = cfg(Escapement::CoAxial);
+    c.analysis.bph = Some(25_200);
+    c.analysis.amplitude.lift_deg = 38.0;
+    let fs = a.sample_rate as f64;
+    let starts = [
+        0.0, 0.05, 0.1, 0.2, 0.37, 0.5, 1.0, 2.1, 3.7, 5.0, 8.3, 12.6,
+    ];
+    let read = starts.map(|from| {
+        let x = &a.samples[(from * fs) as usize..];
+        let log = analyze_samples(x, a.sample_rate, &c);
+        let m = timegrapher_core::session::measure(&log, None, 20.0 - from, 50.0 - from);
+        let amplitude = m.amplitude_deg;
+        let amplitude = amplitude.unwrap_or_else(|| panic!("from {from} s: no amplitude"));
+        // A take of 30 s has it too (Norm on #4148).
+        let short = analyze_samples(&x[..(30.0 * fs) as usize], a.sample_rate, &c);
+        let m30 = timegrapher_core::session::measure(&short, None, 0.0, 30.0);
+        assert!(
+            m30.amplitude_deg.is_some(),
+            "30 s from {from} s: no amplitude"
+        );
+        // The side a take starts on is its even one, so only the size of
+        // the beat error is the same.
+        (
+            m.rate_s_per_day.unwrap(),
+            m.beat_error_unlock_ms.unwrap().abs(),
+            amplitude,
+        )
+    });
+    let apart = |x: [f64; 12]| {
+        x.iter().copied().fold(f64::MIN, f64::max) - x.iter().copied().fold(f64::MAX, f64::min)
+    };
+    let (rate, beat_error) = (apart(read.map(|r| r.0)), apart(read.map(|r| r.1)));
+    assert!(rate < 0.02, "rates {rate} s/d apart: {read:?}");
+    assert!(
+        beat_error < 0.015,
+        "beat errors {beat_error} ms apart: {read:?}"
+    );
+    let amplitude = apart(read.map(|r| r.2));
+    assert!(
+        amplitude < 3.0,
+        "amplitudes {amplitude} degrees apart: {read:?}"
+    );
+}
+
+/// The beat's shape a session gives and a kept analysis stores is the one
+/// `shape` reads: on a co-axial, both with its own drop edge (#4110).
+#[test]
+fn a_co_axials_shape_is_one_whoever_asks() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
+    let a = timegrapher_core::audio::load(&path).unwrap();
+    let mut c = cfg(Escapement::CoAxial).analysis;
+    c.bph = Some(25_200);
+    c.amplitude.lift_deg = 38.0;
+    let read = analyze(&a, &c);
+    let fs = a.sample_rate as f64;
+    let bph = read.summary.bph;
+    let report = shape_report(&a, &c, &read);
+    let shape = Escapement::CoAxial;
+    let stored = measure_shape(&a.samples, fs, &read.beats, bph, 0.0, shape).expect("a shape");
+    let asked = shape_summary(&report, 0.0, a.samples.len() as f64 / fs);
+    assert_eq!(format!("{stored:?}"), format!("{asked:?}"));
+    // The time to the drop, which the summary leaves out, is the one figure
+    // here that a lever's edge moves.
+    let env = envelope(&a.samples, fs, &c.envelope);
+    let to_drop = |r: &ShapeReport| r.odd.windows.unlock_to_drop_ms;
+    let read_for = |e| to_drop(&of_beats(&env, fs, &read.beats, bph, e));
+    let (co_axial, lever) = (read_for(shape), read_for(Escapement::SwissLever));
+    assert_eq!(co_axial, to_drop(&report));
+    assert!(co_axial > lever + 0.3, "{co_axial} ms, {lever} ms");
+}
+
+/// Set to another escapement while listening, soon after the watch is found
+/// or later, the beats from there on are timed exactly as if it had been set
+/// from the start (#2616).
+#[test]
+fn live_set_to_another_escapement_times_its_later_beats_for_it() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
+    let a = timegrapher_core::audio::load(&path).unwrap();
+    let beats = |from: Escapement, to: Escapement, at_s: usize| {
+        let mut c = LiveConfig::default();
+        c.analysis.bph = Some(25_200);
+        c.analysis.amplitude.escapement = from;
+        let mut live = LiveAnalyzer::new(a.sample_rate, c);
+        let (before, after) = a.samples.split_at(at_s * a.sample_rate as usize);
+        live.push(before);
+        live.set_escapement(to);
+        live.push(after);
+        let late = live.beats().iter().filter(|b| b.time > 25.0);
+        late.map(|b| b.time).collect::<Vec<f64>>()
+    };
+    let (lever, co_axial) = (Escapement::SwissLever, Escapement::CoAxial);
+    for (was, set) in [(lever, co_axial), (co_axial, lever)] {
+        let want = beats(set, set, 20);
+        for at_s in [6, 20] {
+            assert_eq!(beats(was, set, at_s), want, "to {set:?} at {at_s} s");
+        }
+        assert_ne!(beats(was, was, 20), want);
+    }
+}
+
+/// The same once live has built its template again from the first chunk
+/// (#1327), while a lever was set.
+#[test]
+fn a_co_axial_set_after_the_template_is_built_again_is_timed_as_one() {
+    let (synth, samples) = sides_differ();
+    let beats = |from: Escapement, to: Escapement| {
+        let c = LiveConfig {
+            analysis: cfg(from).analysis,
+            ..Default::default()
+        };
+        let mut live = LiveAnalyzer::new(synth.sample_rate, c);
+        let (before, after) = samples.split_at(70 * synth.sample_rate as usize);
+        live.push(before);
+        assert!(live.template_switch_s().is_some(), "built again");
+        live.set_escapement(to);
+        live.push(after);
+        let late = live.beats().iter().filter(|b| b.time > 75.0);
+        late.map(|b| b.time).collect::<Vec<f64>>()
+    };
+    let (lever, co_axial) = (Escapement::SwissLever, Escapement::CoAxial);
+    let want = beats(co_axial, co_axial);
+    assert!(want.len() > 200, "{} beats", want.len());
+    assert_eq!(beats(lever, co_axial), want);
+    assert_ne!(beats(lever, lever), want);
 }

@@ -94,6 +94,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// The beat rate or escapement on show changed: a finished test is read
+    /// again on it, from its saved take, or once its take is saved (#4188).
+    pub(super) fn reread_finished_test(&mut self) {
+        let test = self.bench.test.guided.as_mut();
+        if let Some(test) = test.filter(|t| t.readings.is_some()) {
+            test.bph_set = self.bench.take.bph;
+            test.before_change = true;
+            test.ask_saved_read();
+        }
+    }
+
     /// A test ended at Stop, not yet read from its saved take: read again on
     /// the clock the stopped take is now on, as its Rate card is (#3885).
     pub(super) fn reread_ended_test(&mut self) {
@@ -352,6 +363,7 @@ impl TimegrapherApp {
     /// out afresh.
     pub(super) fn positions_moved(&mut self, now: Position) {
         self.bench.take.position = now;
+        self.place_test_marks();
         let cycled = self.cycle_settles(f64::MAX);
         if let Some(live) = self.bench.recording.live.as_mut() {
             let heard = live.duration_s();
@@ -387,11 +399,17 @@ impl TimegrapherApp {
     /// either (#3298); so too from where the stand's position isn't known
     /// (#3449).
     pub(super) fn engine_masked(&self) -> Vec<(f64, f64)> {
-        let mut by_hand = self.bench.take.masked.clone();
-        by_hand.extend(self.bench.test.e_stop_from.map(|from| (from, f64::MAX)));
-        by_hand.extend(self.not_known_open().map(|from| (from, f64::MAX)));
-        by_hand.extend(self.test_turning().map(|from| (from, f64::MAX)));
-        timegrapher_core::session::with_holes(&by_hand, &self.settlings(f64::MAX))
+        timegrapher_core::session::with_holes(&self.bench.take.masked, &self.engine_holes())
+    }
+
+    /// What [`Self::engine_masked`] leaves out beside the masks by hand,
+    /// which a reading never calls masked (#2182).
+    fn engine_holes(&self) -> Vec<(f64, f64)> {
+        let mut holes = self.settlings(f64::MAX);
+        holes.extend(self.bench.test.e_stop_from.map(|from| (from, f64::MAX)));
+        holes.extend(self.not_known_open().map(|from| (from, f64::MAX)));
+        holes.extend(self.test_turning().map(|from| (from, f64::MAX)));
+        holes
     }
 
     /// Every settling, merged: each move's in the session, a Positions
@@ -412,9 +430,9 @@ impl TimegrapherApp {
 
     /// Give the engine its masks ([`Self::engine_masked`]).
     pub(super) fn mask_engine(&mut self) {
-        let masked = self.engine_masked();
+        let holes = self.engine_holes();
         if let Some(live) = self.bench.recording.live.as_mut() {
-            live.set_masked(&masked);
+            live.set_masked_and_holes(&self.bench.take.masked, &holes);
         }
     }
 

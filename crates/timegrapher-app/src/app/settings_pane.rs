@@ -8,7 +8,33 @@ impl TimegrapherApp {
         self.cal.drop_rate_preset();
         self.kept_clocks = clockstore::ClockStore::load();
         self.read_library();
+        self.library_move_failed = None;
         self.settings_tab = Some(tab);
+    }
+
+    /// Save the settings now where the Watches folder or the stations
+    /// changed, or Settings closed, since the last frame. eframe's own
+    /// save comes only with a frame drawn 30 s after its last one: an app
+    /// left alone after Move Watches and then ended lost where they are
+    /// (#4036).
+    pub(super) fn save_settings_that_cannot_wait(
+        &mut self,
+        storage: Option<&mut (dyn eframe::Storage + 'static)>,
+    ) {
+        let now = (
+            self.library_dir.clone(),
+            self.stations.len(),
+            self.settings_tab.is_some(),
+        );
+        let save = self.settings_were.as_ref().is_some_and(|were| {
+            let closed = were.2 && !now.2;
+            closed || (&were.0, were.1) != (&now.0, now.1)
+        });
+        self.settings_were = Some(now);
+        if let Some(storage) = storage.filter(|_| save) {
+            eframe::App::save(self, storage);
+            storage.flush();
+        }
     }
 
     /// The gear at the end of the icon bar, in both views: Settings.
@@ -124,11 +150,38 @@ impl TimegrapherApp {
 
     /// The key Settings keeps the selected input's automatic gain under.
     fn agc_key(&self) -> String {
-        self.bench
-            .recording
-            .device
-            .clone()
-            .unwrap_or_else(|| "default".into())
+        let device = self.bench.recording.device.as_deref();
+        self.switch_key(device.unwrap_or("default"))
+    }
+
+    /// What the input `id`'s switches (Automatic Gain, Reduce USB Whine)
+    /// are kept under: its USB port where it has one, as its station's
+    /// microphone is, so they stay with it whatever its card is called
+    /// (#4144).
+    pub(super) fn switch_key(&self, id: &str) -> String {
+        self.stands.pairing.mic_kept(id, true)
+    }
+
+    /// Whether `on` has the input `key` ([`Self::switch_key`]), kept by
+    /// its port or, in older settings, by its card's name.
+    fn has_key(&self, on: &[String], key: &str) -> bool {
+        on.iter().any(|k| self.switch_key(k) == key)
+    }
+
+    /// Put the input `key` in `on`, or take it out.
+    fn put_key(&self, on: &mut Vec<String>, key: String, put: bool) {
+        on.retain(|k| self.switch_key(k) != key);
+        on.extend(put.then_some(key));
+    }
+
+    /// Whether the input `key` is set to Reduce USB Whine.
+    pub(super) fn whine_on(&self, key: &str) -> bool {
+        self.has_key(&self.usb_whine_on, key)
+    }
+
+    /// Whether the selected input's Automatic Gain is left on.
+    pub(super) fn agc_wanted(&self) -> bool {
+        self.has_key(&self.agc_on, &self.agc_key())
     }
 
     /// The selected input's automatic gain switch, read back, after
@@ -137,9 +190,9 @@ impl TimegrapherApp {
     /// microphone itself on macOS.
     fn input_agc(&self, set: Option<bool>) -> Option<Result<bool, String>> {
         if cfg!(windows) {
-            // The input by the name the system gives it, the system
-            // default's when none is picked; Windows sets the one input.
-            let name = self
+            // The input by its id, the system default's when none is picked:
+            // another's name can hold this one's (#4169).
+            let id = self
                 .bench
                 .recording
                 .devices
@@ -148,17 +201,17 @@ impl TimegrapherApp {
                     Some(id) => &d.id == id,
                     None => d.is_default,
                 })
-                .map(|d| d.name.clone())?;
+                .map(|d| d.id.clone())?;
             let first =
                 |r: Result<Vec<mixer::EndpointAgc>, String>| r.map(|v| v.into_iter().next());
-            let found = match first(mixer::endpoint_agc(Some(&name), None)) {
+            let found = match first(mixer::endpoint_agc(Some(&id), None)) {
                 Ok(Some(f)) => f,
                 Ok(None) => return None,
                 Err(e) => return Some(Err(e)),
             };
             return Some(match set {
                 Some(want) if found.before != Some(want) => {
-                    match first(mixer::endpoint_agc(Some(&name), Some(want))) {
+                    match first(mixer::endpoint_agc(Some(&id), Some(want))) {
                         Ok(Some(mixer::EndpointAgc { error: Some(e), .. })) | Err(e) => Err(e),
                         Ok(Some(mixer::EndpointAgc { after: Some(v), .. })) => Ok(v),
                         _ => Err("the input didn't say whether it changed".into()),
@@ -172,28 +225,30 @@ impl TimegrapherApp {
             });
         }
         if cfg!(target_os = "macos") {
-            let label = capture::choices(&self.bench.recording.devices)
-                .into_iter()
-                .find(|c| Some(&c.id) == self.bench.recording.device.as_ref())
-                .map(|c| c.label);
-            let read = |list: Result<Vec<mixer::UsbAgc>, String>| {
-                usb_agc_for(list.ok()?, label.as_deref())
+            let rec = &self.bench.recording;
+            let found = usb_agc_of(
+                mixer::usb_agc(None, None).ok()?,
+                &rec.devices,
+                rec.device.as_deref(),
+            )?;
+            let (Some(now), Some(at)) = (found.before, found.location) else {
+                let why = found.error;
+                return Some(Err(
+                    why.unwrap_or_else(|| "the microphone didn't answer".into())
+                ));
             };
-            let found = read(mixer::usb_agc(None))?;
-            let now = found.before;
             return Some(match set {
-                // Over USB the request reaches every USB microphone's
-                // switch, so it goes only when this input's needs it.
-                Some(want) if now != Some(want) => match read(mixer::usb_agc(Some(want))) {
-                    Some(mixer::UsbAgc { error: Some(e), .. }) => Err(e),
-                    Some(mixer::UsbAgc { after: Some(v), .. }) => Ok(v),
-                    _ => Err("the microphone didn't say whether it changed".into()),
-                },
-                _ => now.ok_or_else(|| {
-                    found
-                        .error
-                        .unwrap_or_else(|| "the microphone didn't answer".into())
-                }),
+                // Sent to this input's microphone alone: another station's
+                // keeps its own.
+                Some(want) if now != want => {
+                    let sent = mixer::usb_agc(Some(at), Some(want));
+                    match sent.map(|v| v.into_iter().next()) {
+                        Ok(Some(mixer::UsbAgc { error: Some(e), .. })) | Err(e) => Err(e),
+                        Ok(Some(mixer::UsbAgc { after: Some(v), .. })) => Ok(v),
+                        _ => Err("the microphone didn't say whether it changed".into()),
+                    }
+                }
+                _ => Ok(now),
             });
         }
         let g = self.bench.recording.meter.gain.as_ref()?;
@@ -210,7 +265,7 @@ impl TimegrapherApp {
     /// Settings says so: each time the app opens the input, since a stand
     /// turns it back on when it is plugged in.
     pub(super) fn apply_agc(&mut self) {
-        let want = self.agc_on.contains(&self.agc_key());
+        let want = self.agc_wanted();
         if self.bench.recording.meter.gain_device != self.bench.recording.device {
             self.read_gain();
         }
@@ -319,26 +374,22 @@ impl TimegrapherApp {
         );
     }
 
-    /// The input Reduce USB Whine is kept for (#3015): the open input's
-    /// endpoint id, else the one picked in the menu, else the system
-    /// default's own, so the choice follows the device itself.
+    /// The input Reduce USB Whine is kept for (#3015): the open input,
+    /// else the one picked in the menu, else the system default's own, so
+    /// the choice follows the device itself ([`Self::switch_key`]).
     pub(super) fn whine_key(&self) -> String {
         let rec = &self.bench.recording;
-        rec.capture
-            .as_ref()
-            .and_then(|c| c.device_id.clone())
-            .or_else(|| rec.device.clone())
-            .or_else(|| {
-                (rec.devices.iter())
-                    .find(|d| d.is_default)
-                    .map(|d| d.id.clone())
-            })
-            .unwrap_or_else(|| "default".into())
+        let default = || rec.devices.iter().find(|d| d.is_default);
+        let open = rec.capture.as_ref().and_then(|c| c.device_id.as_deref());
+        let id = open
+            .or(rec.device.as_deref())
+            .or_else(|| default().map(|d| d.id.as_str()));
+        self.switch_key(id.unwrap_or("default"))
     }
 
     /// Whether the input is set to Reduce USB Whine.
     pub(super) fn whine_wanted(&self) -> bool {
-        self.usb_whine_on.contains(&self.whine_key())
+        self.whine_on(&self.whine_key())
     }
 
     /// Hear the open input through the USB whine filter where it is set
@@ -355,7 +406,7 @@ impl TimegrapherApp {
     /// Listen began. None while they agree, or with no take listening.
     pub(super) fn whine_differs(&self, i: usize) -> Option<&'static str> {
         let b = self.bench_of_station(i).filter(|b| b.running())?;
-        let on = self.usb_whine_on.contains(&self.card_whine_key(i)?);
+        let on = self.whine_on(&self.card_whine_key(i)?);
         match (on, b.take.usb_whine.is_off()) {
             (true, true) => Some(READ_WITHOUT),
             (false, false) => Some(READ_WITH),
@@ -378,13 +429,12 @@ impl TimegrapherApp {
                 .inner
                 .on_disabled_hover_text("Choose this station's microphone first");
         };
-        let mut on = self.usb_whine_on.contains(&key);
+        let mut on = self.whine_on(&key);
         let r = theme::switch(ui, &mut on).on_hover_text(WHINE_HINT);
         if r.changed() {
-            self.usb_whine_on.retain(|k| k != &key);
-            if on {
-                self.usb_whine_on.push(key);
-            }
+            let mut all = std::mem::take(&mut self.usb_whine_on);
+            self.put_key(&mut all, key, on);
+            self.usb_whine_on = all;
             applog::info(&format!(
                 "reduce USB whine {}",
                 if on { "on" } else { "off" }
@@ -400,13 +450,11 @@ impl TimegrapherApp {
         if self.bench.recording.meter.agc_read.is_none() {
             return false;
         }
-        let key = self.agc_key();
-        let mut on = self.agc_on.contains(&key);
+        let mut on = self.agc_wanted();
         if theme::switch(ui, &mut on).on_hover_text(AGC_HINT).changed() {
-            self.agc_on.retain(|k| k != &key);
-            if on {
-                self.agc_on.push(key);
-            }
+            let mut all = std::mem::take(&mut self.agc_on);
+            self.put_key(&mut all, self.agc_key(), on);
+            self.agc_on = all;
             self.apply_agc();
         }
         true
@@ -416,7 +464,7 @@ impl TimegrapherApp {
     /// what was asked.
     pub(super) fn agc_message(&self) -> Option<String> {
         let now = self.bench.recording.meter.agc_read?;
-        let on = self.agc_on.contains(&self.agc_key());
+        let on = self.agc_wanted();
         (now != on).then(|| {
             format!(
                 "The microphone reports its automatic gain {}.",
@@ -519,7 +567,7 @@ impl TimegrapherApp {
     /// choice for the app. The Listen card's headphones icon switches it.
     pub(super) fn hearing_group(&mut self, ui: &mut egui::Ui) {
         let hearing = &mut self.bench.recording.hearing;
-        hearing.list_outputs(false);
+        hearing.group_shown(ui.ctx().cumulative_pass_nr());
         theme::wide_group(ui, "Headphones", None, |g| {
             // As wide as the output's name needs, at the right of its row.
             let shown = hearing.output_label(hearing.output.as_deref());
@@ -643,9 +691,18 @@ impl TimegrapherApp {
         let named = |label: &str| menu.iter().filter(|m| m.label == label).count() == 1;
         let row = |c: &clockstore::DeviceClock| {
             let label = store.label(c);
-            let listed =
-                c.id.as_ref()
-                    .and_then(|id| menu.iter().find(|m| &m.id == id));
+            // By its USB port where it has one: its card may be called
+            // what a twin's was when this was kept (#4164). One with none
+            // isn't named as an input that has one of its own.
+            let is = |m: &&capture::InputChoice| {
+                let port = Some(self.switch_key(&m.id));
+                let of_port = store.devices.iter().any(|d| d.port == port);
+                match &c.port {
+                    Some(_) => c.port == port,
+                    None => c.id.as_ref() == Some(&m.id) && !of_port,
+                }
+            };
+            let listed = menu.iter().find(is);
             match listed {
                 Some(m) if label != c.device && named(&m.label) => m.label.clone(),
                 _ => label,
@@ -702,13 +759,21 @@ impl TimegrapherApp {
 
     /// Act on what was changed for the calibre `name`: a custom one renamed
     /// or deleted is followed in every watch of it (core
-    /// `Library::follow_calibre`, #3556), then on every bench set to it.
+    /// `Library::follow_calibre`, #3556), its takes keeping its escapement
+    /// (`Library::keep_escapements`, #4263), and in Edit Watch where it is open
+    /// (#4204), then on every bench set to it.
     pub(super) fn calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
         if let (Some(was), Ok(Some(lib))) = (&change.was, &mut self.library) {
+            let takes = lib.keep_escapements(was);
             let failed = lib.follow_calibre(was, change.renamed.as_deref());
-            if !failed.is_empty() {
-                self.error(not_followed_words(&failed));
+            let said = [not_followed_words(&failed), not_kept_words(&takes)];
+            let said: Vec<String> = said.into_iter().flatten().collect();
+            if !said.is_empty() {
+                self.error(said.join("\n"));
             }
+        }
+        if let (Some(was), Some(f)) = (&change.was, &mut self.watches_view.watch_form) {
+            f.watch.follow_calibre(was, change.renamed.as_deref());
         }
         self.any_bench(|a| {
             a.bench_calibre_changed(name, change);
@@ -720,8 +785,15 @@ impl TimegrapherApp {
         if name.is_empty() || name != self.bench.take.calibre {
             return;
         }
+        if change.escapement {
+            // The take on show follows it, whatever it was saved with.
+            self.bench.take.escapement_set = None;
+            self.note_settings();
+        }
         if let Some(n) = &change.renamed {
+            let set = self.bench.take.escapement_set;
             self.put_calibre(n.clone());
+            self.bench.take.escapement_set = set;
             self.cal.recent.retain(|r| r != name);
             self.cal.remember(n);
             self.note_settings();
@@ -733,6 +805,18 @@ impl TimegrapherApp {
         if let Some(l) = change.lift {
             self.set_lift(l);
             self.bench.take.lift_context = (l, true);
+        }
+        // A take on the Bench keeps the beat rate it is read at (#4202).
+        let taken = self.bench.recording.live.is_some()
+            || self.take_on_show().is_some()
+            || self.bench.take_not_read().is_some();
+        // One out of range is set aside, as when the calibre is picked.
+        if let Some(b) = change
+            .bph
+            .and_then(|_| self.cal.bph(name))
+            .filter(|_| !taken)
+        {
+            self.change_bph(Some(b));
         }
         // The calibre's wheels changed: the steadiness tests name them
         // afresh.
@@ -815,12 +899,29 @@ impl TimegrapherApp {
     /// (`Escapement::setting`, #2313): its session file's, else its
     /// calibre's where Open Timegrapher reads for it, else the Swiss lever.
     pub(super) fn escapement(&self) -> timegrapher_core::escapement::Escapement {
-        let calibre = self
-            .cal
-            .find(&self.bench.take.calibre)
-            .and_then(|e| e.escapement())
-            .and_then(|x| x.read_for());
-        timegrapher_core::escapement::Escapement::setting(self.bench.take.escapement_set, calibre)
+        timegrapher_core::escapement::Escapement::setting(
+            self.bench.take.escapement_set,
+            self.calibre_escapement(),
+        )
+    }
+
+    fn calibre_escapement(&self) -> Option<timegrapher_core::escapement::Escapement> {
+        self.cal
+            .find(&self.bench.take.calibre)?
+            .escapement()?
+            .read_for()
+    }
+
+    /// The escapement the take on show's session files keep: its own, else
+    /// one its calibre gives that can't be looked up for good (core
+    /// `Escapement::kept`, #4263).
+    pub(super) fn escapement_kept(&self) -> Option<timegrapher_core::escapement::Escapement> {
+        self.bench.take.escapement_set.or_else(|| {
+            timegrapher_core::escapement::Escapement::kept(
+                &self.bench.take.calibre,
+                self.calibre_escapement(),
+            )
+        })
     }
 
     /// The engine listening, or holding the take on show, read for
@@ -852,6 +953,7 @@ impl TimegrapherApp {
         if let Some(l) = &mut self.bench.recording.live {
             l.set_escapement(escapement);
             self.bench.take.rev.settings += 1;
+            self.reread_finished_test();
         }
     }
 
@@ -860,6 +962,9 @@ impl TimegrapherApp {
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.set_lift(lift);
         }
+        // The Stop read's engine too, before a table is worked out from it
+        // or a save writes its figures (#4195).
+        self.poll_stop_read();
         // The guided test follows at once, the charts once they are read
         // again in the background ([`Self::refresh_trend_shown`]).
         self.reread_guided();
@@ -873,9 +978,12 @@ impl TimegrapherApp {
         }
     }
 
+    /// Another calibre: the take is read for its escapement, not the last
+    /// one's the take was saved with.
     pub(super) fn put_calibre(&mut self, name: String) {
         if name != self.bench.take.calibre {
             self.bench.take.calibre = name;
+            self.bench.take.escapement_set = None;
             self.bench.take.rev.settings += 1;
         }
     }
@@ -915,6 +1023,9 @@ impl TimegrapherApp {
         breaks: Option<Vec<timegrapher_core::breaks::Break>>,
         unlisted: Option<timegrapher_core::breaks::Unlisted>,
     ) {
+        if breaks.is_none() {
+            self.bench.take.recordings = Vec::new();
+        }
         self.bench.take.take_breaks = breaks;
         self.bench.take.take_unlisted = unlisted;
         self.bench.take.rev.breaks += 1;
@@ -942,26 +1053,37 @@ impl TimegrapherApp {
         }
         // The watch settings only; `set_info` keeps the device's.
         let info = self.info("", 0, 0);
+        let settle_s = self.settle_taken_with();
         // Kept in memory and written next time if this write fails; the
         // last good session.json stays as it was (#1639).
-        let written = self
-            .bench
-            .session
-            .recorder
-            .as_mut()
-            .map(|r| r.set_info(info));
+        let written = self.bench.session.recorder.as_mut().map(|r| {
+            r.set_settle_s(settle_s);
+            r.set_info(info)
+        });
         if let Some(Err(e)) = written {
             self.session_write_failed(&e);
         }
+    }
+
+    /// The Settle the take on show is taken with: its test's own, or its
+    /// cycled run's, which the pane's can differ from by the time the take
+    /// is saved; else the pane's.
+    fn settle_taken_with(&self) -> f64 {
+        let test = &self.bench.test;
+        let cycle = test.reserve.as_ref().and_then(|t| t.cycle.as_ref());
+        (test.guided.as_ref().map(|t| t.settle_s))
+            .or_else(|| cycle.map(|c| c.settle_s()))
+            .unwrap_or_else(|| self.bench.session.settle_read())
     }
 }
 
 /// What the status bar says of the watches a calibre renamed or deleted
 /// couldn't be followed in, each with why: the watches, then each reason
-/// once on a line of its own (Hugh 211 on #3556).
-fn not_followed_words(failed: &[(String, String)]) -> String {
+/// once on a line of its own (Hugh 211 on #3556). None where there is none.
+fn not_followed_words(failed: &[(String, String)]) -> Option<String> {
     let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
-    let mut words = match names[..] {
+    let words = match names[..] {
+        [] => return None,
         [one] => format!("Couldn't update {one}'s calibre"),
         _ => format!(
             "Couldn't update the calibre of {} watches: {}",
@@ -969,6 +1091,28 @@ fn not_followed_words(failed: &[(String, String)]) -> String {
             names.join(", ")
         ),
     };
+    Some(with_reasons(words, failed))
+}
+
+/// What the status bar says of the watches, or Unsorted Takes, with a take
+/// that couldn't be given the escapement of its co-axial calibre, renamed
+/// or deleted (#4263), as [`not_followed_words`] does. None where there is
+/// none.
+fn not_kept_words(failed: &[(String, String)]) -> Option<String> {
+    let place = |name: &str| match name {
+        timegrapher_core::library::UNSORTED => "Unsorted Takes".to_string(),
+        _ => name.to_string(),
+    };
+    let places: Vec<String> = failed.iter().map(|f| place(&f.0)).collect();
+    let words = format!(
+        "Couldn't keep every take a co-axial's in {}",
+        places.join(", ")
+    );
+    (!failed.is_empty()).then(|| with_reasons(words, failed))
+}
+
+/// `words`, then each reason in `failed` once on a line of its own.
+fn with_reasons(mut words: String, failed: &[(String, String)]) -> String {
     let mut said: Vec<&str> = Vec::new();
     for (_, why) in failed {
         if !said.contains(&why.as_str()) {

@@ -43,6 +43,7 @@ fn log(scatter_s: f64) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -51,6 +52,7 @@ fn reading(log: &BeatLog, bph_set: Option<u32>) -> Reading {
         bph_set,
         bph_set_from: None,
         run: None,
+        complication: None,
         label: "DU.wav".into(),
         position: Position::CH,
         wind_h: None,

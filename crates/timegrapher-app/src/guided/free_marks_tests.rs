@@ -107,6 +107,7 @@ fn dial_up_read() -> FreeTable {
         })
         .collect();
     FreeTable {
+        estimate_note: None,
         rows,
         mean: [None; 3],
         largest: [None; 3],
@@ -125,6 +126,7 @@ fn dial_up_read() -> FreeTable {
 fn settling(p: session::Position, left_s: f64) -> FreeMarks {
     FreeMarks {
         settling: Some((p, left_s)),
+        uncounted: false,
         ended: Vec::new(),
         settle_s: 30.0,
         stand_notes: Vec::new(),
@@ -268,6 +270,7 @@ fn a_free_poise_table_says_each_stops_state() {
     let (now, ended, short) = (order[0].core(), order[1].core(), order[2].core());
     let m = FreeMarks {
         settling: Some((now, 7.5)),
+        uncounted: false,
         ended: vec![(10.0, 20.0, ended)],
         settle_s: 30.0,
         stand_notes: Vec::new(),
@@ -320,6 +323,7 @@ fn a_poise_stops_state_is_the_first_that_holds() {
     let label = Kind::Poise.row_label(p);
     let mut m = FreeMarks {
         settling: Some((p, 3.0)),
+        uncounted: false,
         ended: vec![(1.0, 2.0, p)],
         settle_s: 20.0,
         stand_notes: Vec::new(),
@@ -367,6 +371,7 @@ fn poise_stop_read() -> Vec<Reading> {
         bph_set: None,
         bph_set_from: None,
         run: None,
+        complication: None,
         measurement: m,
         cycles: Vec::new(),
         shape: None,
@@ -508,6 +513,34 @@ fn the_countdowns_hover_is_cores() {
     // Away from it, no such hover.
     let texts = inked(|ui| free_grid_marked(ui, &t, &m), Some(egui::Pos2::ZERO));
     assert!(!texts.iter().any(|x| x.0 == hover), "{texts:?}");
+}
+
+/// While the stand turns or is held, the hover of a settling row says the
+/// settle isn't counted yet, in This Take and in Dynamic Poise, in a stop
+/// read before too; the row still shows the Settle (#3975).
+#[test]
+fn a_settle_not_counted_yet_says_so_on_hover() {
+    let (left, stop) = (20.0, Kind::Poise.order()[0].core());
+    let mark = |p| FreeMarks {
+        uncounted: true,
+        ..settling(p, left)
+    };
+    let words = settling_cell(left).0;
+    let hovered = |draw: &dyn Fn(&mut egui::Ui)| {
+        let at = rect_of(&drawn(draw), &words).center();
+        let texts = inked(draw, Some(at));
+        let said = |s: &str| texts.iter().any(|x| x.0 == s);
+        assert!(said(measure::SETTLE_NOT_COUNTED), "{texts:?}");
+        assert!(!said(&settling_cell(left).1), "{texts:?}");
+    };
+    let t = dial_up_read();
+    let m = mark(session::Position::CB);
+    hovered(&|ui| free_grid_marked(ui, &t, &m));
+    let m = mark(stop);
+    hovered(&|ui| poise_table(ui, &[], (&[], Some(&m))));
+    let read = poise_stop_read();
+    let m = mark(read[0].position);
+    hovered(&|ui| poise_table(ui, &read, (&[], Some(&m))));
 }
 
 /// The stand's notes kept with a take show under This Take, after

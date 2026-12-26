@@ -123,7 +123,28 @@ pub(super) enum TakePick {
     Watch(String),
 }
 
+/// The tab that said a message: its station, by number so a new name
+/// follows, or the name of a take's own tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct TabOf {
+    pub(super) station: usize,
+    pub(super) take: Option<String>,
+}
+
 impl TimegrapherApp {
+    /// The tab of `b`, for a message it says.
+    pub(super) fn tab_of(&self, b: &bench::Bench) -> TabOf {
+        TabOf {
+            station: b.station,
+            take: b.take_only.then(|| self.name_of_tab(b)),
+        }
+    }
+
+    /// The name `tab` goes by now.
+    pub(super) fn name_of(&self, tab: &TabOf) -> String {
+        (tab.take.clone()).unwrap_or_else(|| self.station_title(tab.station))
+    }
+
     /// Bench `i` in tab order, the one on show among them.
     pub(super) fn bench_at(&self, i: usize) -> &bench::Bench {
         match i == self.shown_at {
@@ -136,7 +157,10 @@ impl TimegrapherApp {
     /// tab, the take's folder or file name, or the plan whose run is open
     /// there (#3437).
     pub(super) fn tab_name(&self, i: usize) -> String {
-        let b = self.bench_at(i);
+        self.name_of_tab(self.bench_at(i))
+    }
+
+    fn name_of_tab(&self, b: &bench::Bench) -> String {
         if !b.take_only {
             return self.station_title(b.station);
         }
@@ -172,7 +196,7 @@ impl TimegrapherApp {
         }
         match self.mic_label(b.station) {
             m if m == stations::CHOOSE_MIC => {
-                format!("Pick {station}'s microphone in Settings › Stations. Not listening.")
+                format!("{} Not listening.", stations::pick_mic_words(&station))
             }
             m => format!("{station} on {m}. Not listening."),
         }
@@ -557,7 +581,7 @@ impl TimegrapherApp {
     /// "+" › Open a Take: the watches in the Watches list's order, then
     /// Unsorted Takes, each a menu of its latest takes
     /// ([`Self::watch_takes_menu`]). Greyed with no Watches folder.
-    fn take_menu(&self, ui: &mut egui::Ui) -> Option<TakePick> {
+    pub(super) fn take_menu(&self, ui: &mut egui::Ui) -> Option<TakePick> {
         let Ok(Some(l)) = &self.library else {
             ui.add_enabled(false, egui::Button::new(OPEN_A_TAKE))
                 .on_disabled_hover_text(NO_WATCHES_FOLDER);
@@ -566,13 +590,15 @@ impl TimegrapherApp {
         let mut pick = None;
         ui.menu_button(OPEN_A_TAKE, |ui| {
             theme::submenu_on_top(ui);
-            for e in watches::shown(l, "", self.watches_view.watch_sort) {
-                pick = pick.take().or(self.watch_takes_menu(ui, e, &e.watch.name));
-            }
-            ui.separator();
-            pick = pick
-                .take()
-                .or(self.watch_takes_menu(ui, &l.unsorted, UNSORTED_TAKES));
+            theme::long_menu(ui, |ui| {
+                for e in watches::shown(l, "", self.watches_view.watch_sort) {
+                    pick = pick.take().or(self.watch_takes_menu(ui, e, &e.watch.name));
+                }
+                ui.separator();
+                pick = pick
+                    .take()
+                    .or(self.watch_takes_menu(ui, &l.unsorted, UNSORTED_TAKES));
+            });
         });
         pick
     }
@@ -658,12 +684,8 @@ impl TimegrapherApp {
     pub(super) fn open_take_tab(&mut self, take: PathBuf) {
         let back = (self.shown_at, self.watches_view.view);
         self.watches_view.view = View::Bench;
-        let held = (0..self.bench_count()).find(|&i| {
-            let b = self.bench_at(i);
-            b.take_on_show().as_ref() == Some(&take) || b.take_held().as_ref() == Some(&take)
-        });
-        if let Some(i) = held {
-            return self.show_bench(i);
+        if let Some((i, held)) = self.tab_with(&take) {
+            return self.show_tab_with(i, &take, &held);
         }
         let i = self.add_take_bench(&take);
         self.show_bench(i);
@@ -672,13 +694,63 @@ impl TimegrapherApp {
         self.take_tab_settled();
     }
 
+    /// The tab that already has the take at `path`, showing it or saving
+    /// into it, the one on show first, and that take as the tab has it.
+    /// Two tabs with one take would each save its marks over the other's
+    /// ([`timegrapher_core::take_path::shares_marks`], #3943).
+    fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
+        let on_show = std::iter::once(self.shown_at);
+        on_show
+            .chain((0..self.bench_count()).filter(|&i| i != self.shown_at))
+            .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
+    }
+
+    /// The take here whose read failed ([`Bench::take_not_read`]), to be read
+    /// again. Opened in another tab since, it is that tab's (#4152).
+    pub(super) fn take_to_read_again(&self) -> Option<PathBuf> {
+        let waits = self.bench.take_not_read();
+        waits.filter(|t| self.tab_with(t).is_none())
+    }
+
+    /// Show tab `i`, which has `held`, asked for `path`. Where one is only
+    /// a recording in the other, the status line says so, in words that stay
+    /// so on any tab turned to since.
+    fn show_tab_with(&mut self, i: usize, path: &Path, held: &Path) {
+        self.show_bench(i);
+        let (asked, held_name) = (capture_label(path), capture_label(held));
+        match (path.is_dir(), held.is_dir()) {
+            (false, true) => self.info_msg(format!(
+                "\"{asked}\" is part of \"{held_name}\", which is already open."
+            )),
+            (true, false) => self.info_msg(format!(
+                "\"{held_name}\", a recording in \"{asked}\", is already open."
+            )),
+            _ => {}
+        }
+    }
+
+    /// Whether another tab already has the take at `path`: that tab shows,
+    /// and nothing is opened (#3943). A take the tab on show has is opened
+    /// there again.
+    pub(super) fn goes_to_its_tab(&mut self, path: &Path) -> bool {
+        match self.tab_with(path) {
+            Some((i, held)) if i != self.shown_at => {
+                self.watches_view.view = View::Bench;
+                self.show_tab_with(i, path, &held);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A take's own tab holds its take, or a plan run opened over it, and
     /// nothing else, so a take tab with neither on show and nothing left that could open one (no read
     /// under way, no Open question, no add to a watch, no question asked
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
     /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
-    /// it is read, which keeps nothing of a read whole. One that never
+    /// it is read, which keeps nothing of a read whole. One whose take was
+    /// shown and then failed to be read again stays (#4061). One that never
     /// showed its take brings back the tab and view shown before it; any
     /// other closes as × closes it, and the tab on show stays. Each frame,
     /// for every bench.
@@ -687,7 +759,10 @@ impl TimegrapherApp {
             let b = self.bench_at(i);
             let k = &b.keeping;
             let asked = i == self.shown_at && self.confirm.is_some();
+            // Shown before, it waits for a beat rate that reads it (#4061).
+            let waits = b.back_to.is_none() && b.take_not_read().is_some();
             b.take_only
+                && !waits
                 && b.take_on_show().is_none()
                 && b.recording.batch.is_none()
                 && b.test.run_down.is_none()
@@ -711,6 +786,9 @@ impl TimegrapherApp {
         }
         let (shown, view) = (self.shown_at, self.watches_view.view);
         self.show_bench(i);
+        // Its message names no tab: this one goes.
+        let gone = self.tab_of(&self.bench);
+        self.message_from.take_if(|f| *f == gone);
         let back = self.bench.back_to.take();
         self.close_bench_now(true);
         match back {
@@ -778,10 +856,11 @@ impl TimegrapherApp {
             return self.remove_station(i);
         };
         self.show_bench(tab);
+        self.look_at_saved_copy();
         self.station_removing = Some(i);
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
-            false => self.close_bench_now(true),
+            false => self.close_bench_now(false),
         }
     }
 
@@ -804,7 +883,7 @@ impl TimegrapherApp {
         self.station_removing = None;
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
-            false => self.close_bench_now(true),
+            false => self.close_bench_now(false),
         }
     }
 
@@ -827,9 +906,17 @@ impl TimegrapherApp {
         let station = self.shown_station();
         let i = self.shown_at;
         let name = self.tab_name(i);
-        // A plan under way ends with it as Stop Plan ends it.
+        // A plan under way ends with it as Stop Plan ends it, and a run
+        // keeping its analysis alone as Stop Test does (#3896).
         if self.plan_running() {
             self.stop_plan();
+        } else if self.running() {
+            self.kept_run_ends();
+        }
+        // One that couldn't be written is written again in a minute, so the
+        // station stays until it is.
+        if self.wait_for_kept() && !answered {
+            return;
         }
         self.bench_exit(answered);
         self.show_bench(if i > 0 { i - 1 } else { 1 });
