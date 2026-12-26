@@ -861,6 +861,46 @@ fn a_silence_in_a_take_that_hears_a_watch_names_no_rate() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// Listening at a set 25,200 to a 28,800 watch, the cards name the rate
+/// heard for as long as the status bar does, never a beat still being
+/// found: the wait it says ends never (#4354).
+#[test]
+fn a_rate_named_while_listening_is_never_said_to_be_found() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-rate-finding-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(25_200));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let mut finding = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    for (k, samples) in audio.samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        // Read here, not when a busy machine's background read ends.
+        (app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+        let named = app.status_limits();
+        if named.iter().any(|(short, _)| short == "28800 bph heard") {
+            finding += usize::from(app.card_reading().is_some_and(|r| r.finding_beat));
+            seen.insert(app.cards_unheard().map(|w| w.0));
+        }
+    }
+    assert!(finding > 0, "no beat said to be found");
+    assert_eq!(Vec::from_iter(seen), [Some("28800 bph Heard".to_string())]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Listening at another beat rate than the watch's, once that rate is named
 /// the strip and the cards say so with what to do, never that no beats are
 /// heard yet; a masked moment still says Masked (#4059).

@@ -754,7 +754,7 @@ struct Heard {
     usb_clock: Option<UsbClock>,
     /// The beats after any lead of noise are enough to judge and fall on
     /// every place of the rate's
-    /// ([`crate::measure::skipped_places::holds_every_place`]).
+    /// ([`crate::measure::skipped_places::holds_every_beat`]).
     every_place: bool,
 }
 
@@ -859,7 +859,7 @@ fn hear(
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
         every_place: no_watch != Some(NoWatchReason::SkipsPlaces)
-            && crate::measure::skipped_places::holds_every_place(beats, from_s),
+            && crate::measure::skipped_places::holds_every_beat(beats, from_s, bph),
     }
 }
 

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 /// are 1:2, 2:3, 3:4, 4:5 and 5:6 (18,000 to 21,600), and repeat within 5
 /// oscillations of one side. A watch read at 25,200 takes 7
 /// ([`LONGEST_HALF_SKIPPED`]). Some pairs take more and are not found
-/// here: read at 19,800, a watch at 28,800 takes 11.
+/// here: read at 19,800, a watch at 28,800 takes 11 ([`two_thirds`]).
 pub const LONGEST_CYCLE: i64 = 5;
 
 /// The longest cycle looked for, in oscillations, where one side skips
@@ -76,8 +76,7 @@ pub const SHORT_BY_SD: f64 = 2.5;
 /// [`SHORT_BY_SD`] standard deviations or more (Norm 142 on #2904: no false
 /// alarm on a watch at the rate read at, down to 6 dB). Each beat's side
 /// and oscillation come from its number ([`Beat::index`]). `beats` are in
-/// time order. The one rule every reader's verdict takes
-/// ([`super::no_watch_reason_of`]).
+/// time order.
 ///
 /// The beats are judged together, and in pieces of [`PIECE_S`]: where more
 /// than half of the pieces that hold beats skip places, so do the beats
@@ -97,6 +96,88 @@ pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
         2 * skipping > all
     };
     skips(beats) || in_pieces()
+}
+
+/// Whether the beats of `beats` from `from_s` on, read at `bph`, are those
+/// of a watch beating at another rate: they skip places ([`skips_places`]),
+/// or come as one's at 3/2 of the rate do ([`two_thirds`]). The one rule
+/// every reader's verdict takes ([`super::no_watch_reason_of`]).
+pub fn another_rates(beats: &[Beat], from_s: f64, bph: u32) -> bool {
+    skips_places(beats, from_s) || two_thirds(beats, from_s, bph)
+}
+
+/// How far from even two beats of a watch read at two thirds of its rate
+/// come, of the beat read at: they are 1 and 2 of its own beats apart in
+/// turn, 2/3 and 4/3 of the beat read at, a third off either way.
+const THIRD_OFF: f64 = 1.0 / 3.0;
+
+/// How near [`THIRD_OFF`] the beats must come. No running watch gets there
+/// at its own rate: at an amplitude A, with the balance's rest point d away
+/// from the middle, its beats come (2/pi) asin(d/A) off even, which reaches
+/// 0.293 only 89 degrees out of beat at 200 degrees of amplitude (Norm 263
+/// on #4345). On his corpus takes they came at most 0.018 off at their own
+/// rate, and between 0.324 and 0.340 at two thirds of it.
+const THIRD_OFF_WITHIN: f64 = 0.04;
+
+/// How much of a lock's latest sound, in seconds, live asks
+/// [`another_rates`] of, so a reading a day in costs no more than one early
+/// on: 1,200 beats or more at any standard rate.
+pub(crate) const LATEST_S: f64 = 300.0;
+
+/// Whether the beats of `beats` from `from_s` on, read at `bph`, are those
+/// of a watch beating at 3/2 of that, a standard rate (#4345): 28,800 read
+/// at 19,800, whose fit then settles at 19,200, or 21,600 at 14,400. Such a
+/// watch has a beat for every one of the slower rate's, so it skips no
+/// place ([`skips_places`]), but one beat after another comes a third of a
+/// beat early or late, as no watch at the rate read at beats.
+///
+/// Where only one side is held ([`one_sided`]), as with a watch whose other
+/// side is lost, they are another's only if the rate they fit is out of
+/// reach of `bph` ([`crate::timing::in_standard_reach`]). So 21,600 read at
+/// 14,400 with one side held is not told from 14,400 with a side lost.
+pub(crate) fn two_thirds(beats: &[Beat], from_s: f64, bph: u32) -> bool {
+    let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
+    let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+    let [first, .., last] = good[..] else {
+        return false;
+    };
+    let beat_s = (last.time - first.time) / (last.index - first.index) as f64;
+    let at = 3600.0 / beat_s;
+    let near = |rate: f64, of: u32| {
+        crate::timing::in_standard_reach((rate / f64::from(of) - 1.0) * 86_400.0)
+    };
+    if !crate::beats::STANDARD_BPH
+        .iter()
+        .any(|&n| near(1.5 * at, n))
+    {
+        return false;
+    }
+    if one_sided(&good) {
+        return !near(at, bph);
+    }
+    let off = following(&good).map(|w| ((w[1].time - w[0].time) / beat_s - 1.0).abs());
+    off.clone().count() >= crate::beats::RETURN_MIN_BEATS
+        && crate::dsp::median_of(off).is_some_and(|off| (off - THIRD_OFF).abs() < THIRD_OFF_WITHIN)
+}
+
+/// The pairs of `good` beats numbered one after the other.
+fn following(good: &[Beat]) -> impl Iterator<Item = &[Beat]> + Clone {
+    good.windows(2).filter(|w| w[1].index == w[0].index + 1)
+}
+
+/// Whether the `good` beats ([`Beat::is_good`]) hold one side alone, with
+/// no more than noise in its gaps: those that follow one another are fewer
+/// than half of them (Norm 263 on #4345).
+pub fn one_sided(good: &[Beat]) -> bool {
+    2 * following(good).count() < good.len()
+}
+
+/// Whether the beats of `beats` from `from_s` on, read at `bph`, are known
+/// to be the beats of that rate, one for one: they hold every place
+/// ([`holds_every_place`]), and not as another rate's do
+/// ([`another_rates`]), whose fit at `bph` is no rate it beats at (#3703).
+pub fn holds_every_beat(beats: &[Beat], from_s: f64, bph: u32) -> bool {
+    holds_every_place(beats, from_s) && !another_rates(beats, from_s, bph)
 }
 
 /// The one rule of [`skips_places`] on the good beats `held` of `beats`;
@@ -739,5 +820,69 @@ mod tests {
         running.count(&good, 0..0);
         running.count(&good, 0..good.len());
         assert_eq!(running.told(&good), Some(false));
+    }
+
+    /// The good beats `of` numbers and times, for 60 s.
+    fn heard(of: impl Fn(i64) -> Option<(i64, f64)>) -> Vec<Beat> {
+        let beat = |(index, time)| Beat {
+            index,
+            time,
+            quality: 5.0,
+        };
+        let beats = (0..).map_while(|i| (i < 480).then(|| of(i)));
+        beats.flatten().map(beat).collect()
+    }
+
+    /// A watch at 3/2 of the rate read at, by its own beats: the slower
+    /// grid's beat after beat nearest two of every three. Refused at a
+    /// rate in reach of the one read at and out of it, and taken as holding
+    /// every place by the places alone (#4345, #3703).
+    #[test]
+    fn beats_a_third_off_in_turn_are_another_watchs() {
+        let both = |bph: u32| {
+            let own_s = 3600.0 / f64::from(bph);
+            heard(|i| (i % 3 != 2).then(|| (i / 3 * 2 + i % 3, i as f64 * own_s)))
+        };
+        for (bph, set) in [(21_600, 14_400), (28_800, 19_800)] {
+            let beats = both(bph);
+            assert!(!skips_places(&beats, 0.0), "{bph} at {set}");
+            assert!(another_rates(&beats, 0.0, set), "{bph} at {set}");
+            assert!(holds_every_place(&beats, 0.0), "{bph} at {set}");
+            assert!(!holds_every_beat(&beats, 0.0, set), "{bph} at {set}");
+        }
+    }
+
+    /// One side alone, with a few beats of noise in its gaps, is the watch
+    /// at 3/2 only where the rate its beats fit is out of reach of the one
+    /// read at (Norm 263 on #4345): 19,200 at a set 19,800. At a set 14,400
+    /// it may be a 14,400 watch with a side lost.
+    #[test]
+    fn one_side_with_noise_in_its_gaps_goes_by_its_rate() {
+        let one_side = |bph: f64| {
+            let beat_s = 3600.0 / bph;
+            // One gap in 15 filled, at any distance.
+            let stray = |i: i64| 0.4 * ((i * 7 % 11) as f64 / 11.0 - 0.5);
+            heard(|i| match (i % 2, i % 30) {
+                (0, _) => Some((i, i as f64 * beat_s)),
+                (_, 7 | 23) => Some((i, (i as f64 + stray(i)) * beat_s)),
+                _ => None,
+            })
+        };
+        assert!(two_thirds(&one_side(19_200.0), 0.0, 19_800));
+        assert!(!two_thirds(&one_side(14_400.0), 0.0, 14_400));
+        // With no such rate three halves up, whatever is set.
+        assert!(!two_thirds(&one_side(18_500.0), 0.0, 19_800));
+    }
+
+    /// A watch at the rate read at is kept with a beat error of 30 ms, and
+    /// with one side lost: 28,800, whose 3/2 is a standard rate too.
+    #[test]
+    fn a_large_beat_error_is_no_third_of_a_beat() {
+        let late = |i: i64| if i % 2 == 1 { 0.030 } else { 0.0 };
+        let beats = heard(|i| Some((i, i as f64 * 0.125 + late(i))));
+        assert!(!another_rates(&beats, 0.0, 28_800));
+        assert!(holds_every_beat(&beats, 0.0, 28_800));
+        let side = heard(|i| (i % 2 == 0).then_some((i, i as f64 * 0.125)));
+        assert!(!another_rates(&side, 0.0, 28_800));
     }
 }
