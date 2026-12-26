@@ -408,7 +408,9 @@ pub enum InputGain {
     /// `wpctl`, or PulseAudio (or PipeWire's stand-in for it) through
     /// `pactl`.
     SoundServer { server: String },
-    /// An ALSA card's capture control, through `amixer`.
+    /// An ALSA card opened directly: the sound server's volume for that
+    /// card where a server keeps one ([`server_source`]), else the card's
+    /// capture control, through `amixer`.
     Alsa { card: String },
 }
 
@@ -457,7 +459,7 @@ impl InputGain {
         agc_of(self.card().and_then(|c| read_alsa(&c)).as_ref())
     }
 
-    /// The level as it stands, and the card's automatic gain switch. The
+    /// The level as it stands, and the card's automatic gain switch. A
     /// sound server's level is read through `wpctl` or `pactl`, which wait
     /// for as long as the server is stuck: never read it on a window's
     /// frame (#2736).
@@ -472,13 +474,12 @@ impl InputGain {
                         output(&["pactl", "get-source-volume", "@DEFAULT_SOURCE@"])
                             .and_then(|t| parse_pactl_volume(&t))
                     })?;
-                Some(GainState {
-                    level: level.clamp(0.0, 1.0),
-                    text: format!("{:.0}%", level * 100.0),
-                    agc,
-                })
+                Some(server_level(level, agc))
             }
-            InputGain::Alsa { .. } => {
+            InputGain::Alsa { card } => {
+                if let Some(source) = server_source(card) {
+                    return Some(server_level(source.level, agc));
+                }
                 let m = mixer?;
                 let c = m.capture_level()?;
                 let (cur, lo, hi) = c.capture?;
@@ -506,6 +507,10 @@ impl InputGain {
                 })
             }
             InputGain::Alsa { card } => {
+                if let Some(source) = server_source(card) {
+                    let p = format!("{:.0}%", level * 100.0);
+                    return run(&["pactl", "set-source-volume", &source.name, &p]);
+                }
                 let m = read_alsa(card).ok_or("can't read the sound card's mixer")?;
                 let c = m.capture_level().ok_or("the card has no capture level")?;
                 let (_, lo, hi) = c.capture.ok_or("the card has no capture level")?;
@@ -531,6 +536,62 @@ impl InputGain {
 /// The automatic gain switch of `mixer`, when it has one.
 fn agc_of(mixer: Option<&Mixer>) -> Option<bool> {
     mixer.and_then(|m| m.agc()).and_then(|c| c.switch)
+}
+
+/// A level kept by the sound server, as its own settings show it.
+fn server_level(level: f64, agc: Option<bool>) -> GainState {
+    GainState {
+        level: level.clamp(0.0, 1.0),
+        text: format!("{:.0}%", level * 100.0),
+        agc,
+    }
+}
+
+/// A sound server's input, and its volume (1 is 100%).
+#[derive(Debug, Clone, PartialEq)]
+struct ServerSource {
+    name: String,
+    level: f64,
+}
+
+/// The running sound server's input on ALSA `card` (its number or id),
+/// where its volume is the card's own gain. PipeWire writes the volume it
+/// keeps back onto the card whenever headphones or a microphone are
+/// plugged in or unplugged, even while a program has the card open
+/// directly, and 100% when it keeps none (#4519). It doesn't keep a gain
+/// set on the card itself, so the gain is set here instead.
+fn server_source(card: &str) -> Option<ServerSource> {
+    sound_server()?;
+    let number = match card.parse::<u32>() {
+        Ok(n) => n,
+        Err(_) => alsa_cards().into_iter().find(|c| c.1 == card)?.0,
+    };
+    // Its words are translated otherwise.
+    let out = Command::new("pactl")
+        .env("LC_ALL", "C")
+        .args(["list", "sources"])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| parse_pactl_sources(&String::from_utf8_lossy(&out.stdout), number))?
+}
+
+/// The input on ALSA card `number` in what `pactl list sources` prints, if
+/// its volume is the card's own (`HW_VOLUME_CTRL`): a volume the server
+/// only works out itself never reaches a card opened directly.
+fn parse_pactl_sources(text: &str, number: u32) -> Option<ServerSource> {
+    let card = format!("alsa.card = \"{number}\"");
+    text.split("Source #").skip(1).find_map(|source| {
+        let line = |key: &str| source.lines().find_map(|l| l.trim().strip_prefix(key));
+        let ours = source.lines().any(|l| l.trim() == card)
+            && line("Monitor of Sink:")?.trim() == "n/a"
+            && line("Flags:")?.contains("HW_VOLUME_CTRL");
+        ours.then_some(ServerSource {
+            name: line("Name:")?.trim().to_string(),
+            level: parse_pactl_volume(line("Volume:")?)?,
+        })
+    })
 }
 
 /// `wpctl get-volume` prints `Volume: 0.62`, with ` [MUTED]` when muted.
@@ -758,6 +819,54 @@ Simple mixer control 'Auto Gain Control',0
                 card: "Device".into()
             })
         );
+    }
+
+    // `pactl list sources` of PipeWire 1.6.2, cut to the lines read: the
+    // monitor of card 0's output, a card whose volume the server works out
+    // itself, then card 0's own input.
+    const SOURCES: &str = "\
+Source #43
+\tName: alsa_output.pci-0000_00_04.0.analog-stereo.monitor
+\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB
+\tMonitor of Sink: alsa_output.pci-0000_00_04.0.analog-stereo
+\tFlags: HARDWARE HW_VOLUME_CTRL DECIBEL_VOLUME LATENCY\u{20}
+\tProperties:
+\t\talsa.card = \"0\"
+Source #45
+\tName: alsa_input.usb-stand.mono-fallback
+\tVolume: mono: 65536 / 100% / 0.00 dB
+\tMonitor of Sink: n/a
+\tFlags: HARDWARE DECIBEL_VOLUME LATENCY\u{20}
+\tProperties:
+\t\talsa.card = \"1\"
+Source #44
+\tName: alsa_input.pci-0000_00_04.0.analog-stereo
+\tVolume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB
+\t        balance 0.00
+\tBase Volume: 20724 /  32% / -30.00 dB
+\tMonitor of Sink: n/a
+\tFlags: HARDWARE HW_MUTE_CTRL HW_VOLUME_CTRL DECIBEL_VOLUME LATENCY\u{20}
+\tProperties:
+\t\tapi.alsa.card = \"0\"
+\t\talsa.card = \"0\"
+";
+
+    /// A card opened directly has its gain set where the sound server
+    /// keeps it, so plugging in headphones doesn't put 100% back (#4519):
+    /// on the card's input, not on its output's monitor, and only where
+    /// that volume is the card's own gain.
+    #[test]
+    fn a_direct_cards_gain_is_the_one_the_server_keeps() {
+        assert_eq!(
+            parse_pactl_sources(SOURCES, 0),
+            Some(ServerSource {
+                name: "alsa_input.pci-0000_00_04.0.analog-stereo".into(),
+                level: 0.4,
+            })
+        );
+        assert_eq!(parse_pactl_sources(SOURCES, 1), None, "not the card's own");
+        assert_eq!(parse_pactl_sources(SOURCES, 2), None, "no such card");
+        assert_eq!(parse_pactl_sources("", 0), None);
     }
 
     #[test]
