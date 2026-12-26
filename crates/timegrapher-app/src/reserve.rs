@@ -364,18 +364,19 @@ pub fn pane(
     (info, shown): (bool, [bool; 3]),
 ) {
     let set_up = set_up_words(card, None);
-    pane_first(ui, test, free, watch, (ready, &set_up), (info, shown));
+    pane_first(ui, test, free, watch, (ready, &set_up), (info, shown, true));
 }
 
 /// [`pane`], `set_up` the line before a run: [`set_up_words`], or why the
-/// run set up can't start.
+/// run set up can't start; `hide` whether the charts leave outlying hours
+/// off their scale (#4520).
 pub fn pane_first(
     ui: &mut egui::Ui,
     test: Option<&Test>,
     free: Option<(u64, u64)>,
     watch: &str,
     (ready, set_up): (bool, &str),
-    (info, shown): (bool, [bool; 3]),
+    (info, shown, hide): (bool, [bool; 3], bool),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let Some(t) = test else {
@@ -416,7 +417,7 @@ pub fn pane_first(
         },
         |ui| {
             if !hours.is_empty() {
-                hour_area(ui, hours, t.running(), shown, None);
+                hour_area(ui, hours, t.running(), (shown, hide), None);
             } else if let Some(words) = t.results.as_ref().and_then(Results::left_out_words) {
                 let words = RichText::new(words);
                 ui.add(egui::Label::new(words.color(pal.text_secondary)).wrap());
@@ -428,14 +429,15 @@ pub fn pane_first(
 /// The pane on a plan run's takes read as one run-down (#3272, Hugh
 /// 199): its caption from core (or, while it is read, core's reading
 /// line alone), the steps it doesn't read, then each take's hours placed at their hours since the
-/// wind, the gaps between takes left as gaps.
+/// wind, the gaps between takes left as gaps. `charts` are those shown,
+/// and whether they leave outlying hours off their scale.
 pub fn run_down_pane(
     ui: &mut egui::Ui,
     caption: &str,
     unread: &[String],
     hours: &[power_reserve::Hour],
     placed: Option<&Placed>,
-    shown: [bool; 3],
+    charts: ([bool; 3], bool),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let pal = theme::pal(ui);
@@ -444,7 +446,7 @@ pub fn run_down_pane(
         ui.add(egui::Label::new(theme::caption(l).color(pal.text_secondary)).wrap());
     }
     if let (false, Some(placed)) = (hours.is_empty(), placed) {
-        hour_area(ui, hours, false, shown, Some(placed));
+        hour_area(ui, hours, false, charts, Some(placed));
     }
 }
 
@@ -717,16 +719,17 @@ fn kept_words(name: &str, alone: Option<bool>) -> String {
 /// The hour charts and table, taking the rest of the pane and scrolling
 /// in it, their bar drawn at rest, from the top each time the pane is
 /// shown; `so_far` while the run goes on, its newest hour still filling.
+/// The charts `shown` leave outlying hours off their scale with `hide`.
 fn hour_area(
     ui: &mut egui::Ui,
     hours: &[power_reserve::Hour],
     so_far: bool,
-    shown: [bool; 3],
+    (shown, hide): ([bool; 3], bool),
     placed: Option<&Placed>,
 ) {
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let whole = charted_hours(hours, so_far);
-    let charts = reserve_charts(&hours[..whole], shown);
+    let charts = reserve_charts(&hours[..whole], shown, hide);
     let charts: Vec<&hour_steps::Chart> = charts.iter().collect();
     let spans: Vec<(f64, f64)> = match placed {
         Some(p) => p.spans[..whole].to_vec(),
@@ -884,11 +887,18 @@ fn charted_kinds(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<SeriesK
 
 /// The Power Reserve charts `shown` of rate, amplitude and beat error,
 /// each hour's figure and ± as its table row gives it, grey where its cell
-/// is (#1729); a kind with no figure has none ([`charted_kinds`]).
-fn reserve_charts(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<hour_steps::Chart> {
+/// is (#1729); a kind with no figure has none ([`charted_kinds`]). With
+/// `hide`, outlying hours are left off the scale (core
+/// [`power_reserve::chart_scale`], #4520).
+fn reserve_charts(
+    hours: &[power_reserve::Hour],
+    shown: [bool; 3],
+    hide: bool,
+) -> Vec<hour_steps::Chart> {
     use hour_steps::{Chart, Step};
-    let step = |k: SeriesKind, h: &power_reserve::Hour| -> Option<Step> {
+    let step = |k: SeriesKind, h: &power_reserve::Hour, off| -> Option<Step> {
         Some(Step {
+            off,
             v: h.value(k)?,
             hover: h.hover_text(k)?,
             band: h.band(k),
@@ -897,14 +907,29 @@ fn reserve_charts(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<hour_s
     };
     charted_kinds(hours, shown)
         .into_iter()
-        .map(|kind| Chart {
-            kind,
-            steps: hours.iter().map(|h| step(kind, h)).collect(),
-            unit: timegrapher_core::position_line::unit_of(kind),
-            signed: kind == SeriesKind::Rate,
-            axis: power_reserve::chart_axis(hours, kind),
+        .filter_map(|kind| {
+            let scale = power_reserve::chart_scale(hours, kind, hide)?;
+            let steps = hours.iter().zip(&scale.off);
+            Some(Chart {
+                kind,
+                steps: steps.map(|(h, &off)| step(kind, h, off)).collect(),
+                unit: timegrapher_core::position_line::unit_of(kind),
+                signed: kind == SeriesKind::Rate,
+                off_words: scale.off_words(),
+                axis: Some(scale.axis),
+            })
         })
         .collect()
+}
+
+/// Whether any chart drawn of `hours`, of those `shown`, has an hour far
+/// off the rest, for Hide Outliers to act on
+/// ([`power_reserve::has_outliers`]).
+pub fn has_outliers(hours: &[power_reserve::Hour], so_far: bool, shown: [bool; 3]) -> bool {
+    let charted = &hours[..charted_hours(hours, so_far)];
+    charted_kinds(charted, shown)
+        .into_iter()
+        .any(|kind| power_reserve::has_outliers(charted, kind))
 }
 
 /// The least height the pane's run needs under its toolbar once it has

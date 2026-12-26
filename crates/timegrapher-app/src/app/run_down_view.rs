@@ -252,7 +252,8 @@ impl TimegrapherApp {
     /// The Power Reserve pane on the run-down, where one is open: whether
     /// it drew it. While it is read, the pane says so and nothing else.
     pub(super) fn run_down_pane(&mut self, ui: &mut eframe::egui::Ui) -> bool {
-        let shown = self.bench.panes_view.reserve_series;
+        let v = &self.bench.panes_view;
+        let charts = (v.reserve_series, v.reserve_hide_outliers);
         let Some(caption) = self.run_down_caption().map(str::to_string) else {
             return false;
         };
@@ -261,7 +262,7 @@ impl TimegrapherApp {
             Some(s) => (&s.read.unread[..], &s.hours[..], Some(s.placed(names))),
             None => (&[][..], &[][..], None),
         };
-        reserve::run_down_pane(ui, &caption, unread, hours, placed.as_ref(), shown);
+        reserve::run_down_pane(ui, &caption, unread, hours, placed.as_ref(), charts);
         true
     }
 }

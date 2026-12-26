@@ -996,6 +996,9 @@ pub fn power_reserve(card: &str) -> Vec<String> {
         "- Beats that come back sooner join the run, and the pane says how many times they \
      stopped and came back."
             .to_string(),
+        "- Hide Outliers scales each chart to the run. Hours far off the rest are marked at \
+     the chart's edge and counted over it; the table still gives their figures."
+            .to_string(),
         "## While It Runs".to_string(),
         "- The computer is kept awake whatever Keep Awake is set to. If the system refuses, \
      Settings > General says so under Keep Awake."

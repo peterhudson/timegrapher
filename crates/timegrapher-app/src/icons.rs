@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 94] = [
+const ALL: [Icon; 95] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -103,6 +103,7 @@ const ALL: [Icon; 94] = [
     Icon::Cradle,
     Icon::ServoStand,
     Icon::OnDrawing,
+    Icon::HideOutliers,
 ];
 
 /// The drawing behind each icon, with the pun it makes.
@@ -465,6 +466,9 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::OnDrawing => {
             r#"<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M6 11.2h7M6 14.2h5M6 17.2h7"/><circle cx="16.8" cy="8.2" r="1.7"/>"#
         }
+        // A level line with an arrow leaving it: the hours far off the rest
+        // go off the scale.
+        Icon::HideOutliers => r#"<path d="M3 15h9V6M9 8.5L12 5l3 3.5M16 15h5M3 20h18"/>"#,
         // The standard "i" in a circle: Info, the findings in full.
         Icon::Info => timegrapher_core::icons::INFO,
     }

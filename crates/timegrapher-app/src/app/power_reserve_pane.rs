@@ -7,6 +7,10 @@ use super::*;
 const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, the beats' \
      pauses and what the grey cells mean.";
 
+/// Hide Outliers' hover (#4520).
+const HIDE_OUTLIERS_HINT: &str = "Scale each chart to the run, with hours far off it marked at \
+     the chart's edge. Off, every hour is on the scale.";
+
 /// A run's hours to be read, here or in the background.
 pub(super) type ReadHours = Box<dyn FnOnce() -> Option<power_reserve::Results> + Send>;
 
@@ -24,14 +28,42 @@ impl TimegrapherApp {
         let help = help::power_reserve(self.bench.test.position_card_title);
         let help: Vec<&str> = help.iter().map(String::as_str).collect();
         let mut info = self.bench.panes_view.reserve_info;
+        let outliers = self.reserve_has_outliers();
         theme::pane_toolbar_info(ui, title, &help, (&mut info, RESERVE_INFO_HINT), |ui| {
             // The quantities first, at the left, as on every pane that
             // plots them; all off leaves the table (#1852).
             steady::chart_switches(ui, &mut self.bench.panes_view.reserve_series);
+            theme::tool_switch_unless(
+                ui,
+                theme::Icon::HideOutliers,
+                theme::pal(ui).accent,
+                "Hide Outliers",
+                &mut self.bench.panes_view.reserve_hide_outliers,
+                HIDE_OUTLIERS_HINT,
+                (!outliers).then_some("No hour here is far off the rest"),
+            );
             theme::bar_gap(ui);
             self.reserve_settings(ui);
         });
         self.bench.panes_view.reserve_info = info;
+    }
+
+    /// Whether a chart the pane draws has an hour far off the rest, on a
+    /// run-down, a run in progress or an ended one alike (#4520).
+    pub(super) fn reserve_has_outliers(&self) -> bool {
+        let shown = self.bench.panes_view.reserve_series;
+        let (hours, so_far) = if self.bench.test.run_down.is_some() {
+            (self.run_down_read().map(|s| &s.hours), false)
+        } else {
+            let t = self.bench.test.reserve.as_ref();
+            let running = t.is_some_and(|t| t.running());
+            let hours = t.and_then(|t| match running {
+                true => Some(&t.so_far),
+                false => t.results.as_ref().map(|r| &r.hours),
+            });
+            (hours, running)
+        };
+        hours.is_some_and(|h| reserve::has_outliers(h, so_far, shown))
     }
 
     /// Whether the pane holds a Power Reserve Test, under way or ended,
@@ -1094,7 +1126,11 @@ impl TimegrapherApp {
             free,
             &watch,
             (self.ready_test() == Some(NewTake::PowerReserve), &set_up),
-            (self.bench.panes_view.reserve_info, shown),
+            (
+                self.bench.panes_view.reserve_info,
+                shown,
+                self.bench.panes_view.reserve_hide_outliers,
+            ),
         );
     }
 }
