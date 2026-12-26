@@ -64,7 +64,7 @@ pub use recorded::{
     auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
     SavedRange, MOVED_TO,
 };
-pub(crate) use recorded::{heard_longest, put_key};
+pub(crate) use recorded::{heard_longest, put_key, rate_marked};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
 pub(crate) use settle::once_let_go;

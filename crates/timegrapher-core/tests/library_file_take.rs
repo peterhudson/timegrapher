@@ -47,7 +47,7 @@ fn a_take_not_recorded_on_auto_keeps_its_session_json() {
         take(&dir, "watch = \"Pepsi\"\nbph = 21600\n", json);
         assert!(!recorded_on_auto(&dir), "{json}");
         assert_eq!(
-            file_take_under(&dir, &own(28_800), &user),
+            file_take_under(&dir, None, &own(28_800), &user),
             Ok(true),
             "{json}"
         );
@@ -74,18 +74,21 @@ fn a_take_recorded_on_auto_is_marked_with_its_watchs_rate() {
         r#"{"watch": "Pepsi", "lift_deg": 52.0, "bph": null}"#,
     );
     assert!(recorded_on_auto(&dir));
-    assert_eq!(file_take_under(&dir, &own(17_280), &user), Ok(true));
+    assert_eq!(file_take_under(&dir, None, &own(17_280), &user), Ok(true));
     assert!(!recorded_on_auto(&dir));
     let json = std::fs::read_to_string(dir.join(RECORD)).unwrap();
     assert!(json.contains(WATCH_RATE_KEY), "{json}");
-    assert_eq!(file_take_under(&dir, &own(17_280), &user), Ok(false));
+    assert_eq!(file_take_under(&dir, None, &own(17_280), &user), Ok(false));
     // A watch that sets no rate leaves it on Auto.
     take(
         &dir,
         "bph = 17280\n",
         r#"{"watch": "Pepsi", "lift_deg": 52.0, "bph": null}"#,
     );
-    assert_eq!(file_take_under(&dir, &Watch::new("Own"), &user), Ok(false));
+    assert_eq!(
+        file_take_under(&dir, None, &Watch::new("Own"), &user),
+        Ok(false)
+    );
     assert!(recorded_on_auto(&dir));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -103,7 +106,7 @@ fn a_kept_take_recorded_on_auto_keeps_its_session_json() {
     std::fs::write(dir.join(DIR).join(HEADER), "{}").unwrap();
     assert!(recorded_on_auto(&dir));
     let user = UserCalibres::default();
-    assert_eq!(file_take_under(&dir, &own(28_800), &user), Ok(false));
+    assert_eq!(file_take_under(&dir, None, &own(28_800), &user), Ok(false));
     assert_eq!(std::fs::read_to_string(dir.join(RECORD)).unwrap(), json);
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
     assert!(
@@ -138,7 +141,7 @@ fn a_user_calibres_wheels_go_with_the_take() {
     );
     let mut w = Watch::new("Own");
     w.calibre = Some("Own 1".into());
-    assert_eq!(file_take_under(&dir, &w, &user), Ok(true));
+    assert_eq!(file_take_under(&dir, None, &w, &user), Ok(true));
     let m: timegrapher_core::session::Manifest =
         toml::from_str(&std::fs::read_to_string(dir.join(MANIFEST)).unwrap()).unwrap();
     assert_eq!(m.calibre.as_deref(), Some("Own 1"));
@@ -187,12 +190,12 @@ fn a_take_goes_back_to_unsorted_with_no_watchs_name() {
     assert_eq!(lib.unfile_take(&to), Ok(to.clone()));
     let text = || std::fs::read_to_string(to.join(MANIFEST)).unwrap();
     assert!(text().contains("watch = \"Own\""));
-    unname_take(&to).unwrap();
+    unname_take(&to, None, &UserCalibres::default()).unwrap();
     assert_eq!(text(), "# kept\nbph = 28800\nlift = 55\n");
-    unname_take(&to).unwrap();
+    unname_take(&to, None, &UserCalibres::default()).unwrap();
     // No session file: nothing to change.
     std::fs::remove_file(to.join(MANIFEST)).unwrap();
-    assert_eq!(unname_take(&to), Ok(()));
+    assert_eq!(unname_take(&to, None, &UserCalibres::default()), Ok(false));
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -305,7 +308,11 @@ fn a_take_written_with_lift_angle_still_opens_once_moved() {
         take(&dir, before, "{}");
         let mut w = Watch::new("Own");
         w.lift = lift;
-        assert_eq!(file_take_under(&dir, &w, &user), Ok(changed), "{lift:?}");
+        assert_eq!(
+            file_take_under(&dir, None, &w, &user),
+            Ok(changed),
+            "{lift:?}"
+        );
         let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
         let want = match changed {
             true => before
@@ -404,7 +411,7 @@ fn a_comment_stays_when_what_is_under_it_goes() {
         &format!("# mine\nwatch = \"Own\"\n# two\ncalibre = \"X\"\nbph = 18000\n\n# last\n{entry}"),
         json,
     );
-    unname_take(&dir).unwrap();
+    unname_take(&dir, None, &UserCalibres::default()).unwrap();
     assert_eq!(
         text(),
         format!("# mine\n# two\ncalibre = \"X\"\nbph = 18000\n\n# last\n{entry}")
@@ -592,7 +599,7 @@ fn a_take_filed_under_a_watch_keeps_its_calibres_escapement() {
     for (calibre, kept) in [("Mine", true), ("Omega 3861", false)] {
         let mut w = Watch::new("Own");
         w.calibre = Some(calibre.into());
-        assert_eq!(file_take_under(&dir, &w, &user), Ok(true));
+        assert_eq!(file_take_under(&dir, None, &w, &user), Ok(true));
         let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
         assert_eq!(text.contains("escapement = \"co-axial\""), kept, "{text}");
     }
@@ -625,5 +632,141 @@ fn a_calibre_picked_for_a_take_keeps_its_escapement() {
     assert!(!picked("Omega 3861"), "the table gives it");
     assert!(picked("Mine"));
     assert!(!picked(""), "no calibre");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn manifest(dir: &Path) -> timegrapher_core::session::Manifest {
+    toml::from_str(&std::fs::read_to_string(dir.join(MANIFEST)).unwrap()).unwrap()
+}
+
+/// What the take in `dir` is read with: calibre, lift angle and whether it
+/// is known, beat rate (none on Auto).
+fn read_at(dir: &Path) -> (Option<String>, Option<f64>, bool, Option<u32>) {
+    let m = manifest(dir);
+    let s = timegrapher_core::library::own_settings(&m).unwrap();
+    let a = timegrapher_core::set_rate::as_recorded(dir, &s)
+        .stream
+        .analysis;
+    (m.calibre, m.lift, a.lift_known, a.bph)
+}
+
+fn wrong() -> Watch {
+    let mut w = Watch::new("Wrong");
+    w.calibre = Some("Rolex 3235".into());
+    w
+}
+
+/// A take moved to a wrong watch and on, to its own watch or to Unsorted
+/// Takes, is read as it was recorded, not with the wrong watch's calibre,
+/// lift angle and beat rate (#4268). What was picked for it meanwhile stays.
+#[test]
+fn what_a_wrong_watch_set_goes_when_the_take_leaves_it() {
+    let dir = scratch("wrong");
+    let user = UserCalibres::default();
+    let (tank, wrong) = (Watch::new("Tank"), wrong());
+    let entry = "\n[[recording]]\nfile = \".\"\n";
+    let auto = r#"{"watch": "Tank", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+    let set = r#"{"watch": "Tank", "calibre": "Unitas 6497-2", "escapement": "co-axial",
+                  "lift_deg": 44.0, "bph": 18000, "first_position": "DU"}"#;
+    // On Auto, though its calibre gives a rate.
+    let auto_cal = r#"{"watch": "Tank", "calibre": "Unitas 6497-2", "lift_deg": 44.0,
+                       "bph": null, "first_position": "DU"}"#;
+    let cal = "calibre = \"Unitas 6497-2\"\nlift = 44.0\nlift_known = true\n";
+    let old = r#"{"watch": "Tank", "lift_deg": 52.0, "bph": 21600}"#;
+    let own = "calibre = \"Unitas 6497-2\"\nescapement = \"co-axial\"\nbph = 18000\nlift = 44.0\n";
+    for (toml, json) in [
+        ("lift = 52.0\nlift_known = false\n", auto),
+        (cal, auto_cal),
+        (own, set),
+        ("calibre = \"Rolex 3235\"\nbph = 21600\n", old),
+    ] {
+        take(&dir, &format!("watch = \"Tank\"\n{toml}{entry}"), json);
+        let first = read_at(&dir);
+        assert_eq!(file_take_under(&dir, None, &wrong, &user), Ok(true));
+        assert_eq!(
+            read_at(&dir),
+            (Some("Rolex 3235".into()), Some(55.0), true, Some(28_800))
+        );
+        assert_eq!(file_take_under(&dir, Some(&wrong), &tank, &user), Ok(true));
+        if json == old {
+            // It doesn't say whether it had a calibre, so that stays.
+            let kept = (Some("Rolex 3235".into()), Some(52.0), true, Some(21_600));
+            assert_eq!(read_at(&dir), kept);
+            continue;
+        }
+        assert_eq!(read_at(&dir), first);
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert_eq!(text.contains("co-axial"), json == set, "{text}");
+        // By way of a watch with a lift angle alone (#4318).
+        let mut slim = Watch::new("Slim");
+        slim.lift = Some(41.0);
+        file_take_under(&dir, Some(&tank), &slim, &user).unwrap();
+        assert_eq!(read_at(&dir).1, Some(41.0));
+        file_take_under(&dir, Some(&slim), &tank, &user).unwrap();
+        assert_eq!(read_at(&dir), first);
+        // By way of Unsorted Takes.
+        file_take_under(&dir, Some(&tank), &wrong, &user).unwrap();
+        assert_eq!(unname_take(&dir, Some(&wrong), &user), Ok(true));
+        assert_eq!(read_at(&dir), first);
+        // Into the watch it is in: nothing written.
+        file_take_under(&dir, None, &wrong, &user).unwrap();
+        let files = || [MANIFEST, RECORD].map(|f| std::fs::read(dir.join(f)).unwrap());
+        let before = files();
+        assert_eq!(
+            file_take_under(&dir, Some(&wrong), &wrong, &user),
+            Ok(false)
+        );
+        assert_eq!(files(), before);
+        // A lift angle and a beat rate picked there are the take's own.
+        let pick = TakePick {
+            lift: Some((48.0, true)),
+            bph: Some(Some(19_800)),
+            ..Default::default()
+        };
+        keep_take_pick(&dir, &pick, &user).unwrap();
+        file_take_under(&dir, Some(&wrong), &tank, &user).unwrap();
+        let (calibre, lift, known, bph) = read_at(&dir);
+        assert_eq!(calibre, first.0);
+        assert_eq!((lift, known, bph), (Some(48.0), true, Some(19_800)));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take `timegrapher record --watch` filed, a session folder with a take
+/// folder for each position, moved: each of its session files gets the new
+/// watch's name and settings, or loses the name (#4309), and all go back to
+/// what was recorded, which only the takes inside say (#4268).
+#[test]
+fn a_move_reaches_the_takes_in_a_session_folder() {
+    let dir = scratch("session-folder");
+    let user = UserCalibres::default();
+    let (tank, wrong) = (Watch::new("Tank"), wrong());
+    let head = "watch = \"Tank\"\nlift = 52.0\nlift_known = false\n";
+    let entry = |f: &str| format!("\n[[recording]]\nfile = \"{f}\"\n");
+    let inner = ["a_DU", "a_DD"].map(|n| dir.join(n));
+    for i in &inner {
+        std::fs::create_dir(i).unwrap();
+        let json = r#"{"watch": "Tank", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+        take(i, &format!("{head}{}", entry(".")), json);
+    }
+    let list = format!("{head}{}{}", entry("a_DU"), entry("a_DD"));
+    std::fs::write(dir.join(MANIFEST), list).unwrap();
+    let all = || [&dir, &inner[0], &inner[1]];
+    let first = all().map(|d| read_at(d));
+    let named = |d: &Path| manifest(d).watch;
+    assert_eq!(file_take_under(&dir, Some(&tank), &wrong, &user), Ok(true));
+    for d in all() {
+        let sub = (Some("Rolex 3235".into()), Some(55.0), true, Some(28_800));
+        assert_eq!(read_at(d), sub, "{}", d.display());
+        assert_eq!(named(d).as_deref(), Some("Wrong"));
+    }
+    assert_eq!(unname_take(&dir, Some(&wrong), &user), Ok(true));
+    assert_eq!(all().map(|d| read_at(d)), first);
+    assert_eq!(all().map(|d| named(d)), [None, None, None]);
+    // One of them can't be read: nothing is written.
+    std::fs::write(inner[1].join(MANIFEST), "lift = = 1\n").unwrap();
+    let before = std::fs::read(dir.join(MANIFEST)).unwrap();
+    assert!(file_take_under(&dir, None, &wrong, &user).is_err());
+    assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), before);
     let _ = std::fs::remove_dir_all(&dir);
 }

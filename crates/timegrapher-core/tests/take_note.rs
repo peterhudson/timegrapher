@@ -75,7 +75,7 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
     // Moved to another watch, and filed under it with its settings: the
     // note goes with the take.
     let moved = lib.move_take(&t, &b.id).unwrap();
-    library::file_take_under(&moved, &b, &UserCalibres::default()).unwrap();
+    library::file_take_under(&moved, None, &b, &UserCalibres::default()).unwrap();
     assert_eq!(
         notes(&mut lib, "Explorer"),
         [Some("New balance complete.\nRoom 21 °C".to_string())]

@@ -654,9 +654,11 @@ impl TimegrapherApp {
             return self.info_msg(busy.why);
         }
         let mut filed = false;
+        let mut from = None;
         let moved = match &mut self.library {
             Ok(Some(l)) => {
                 filed = l.is_unsorted(take);
+                from = l.watch_of(take).map(|w| w.watch.clone());
                 match id.is_empty() {
                     true => l.unfile_take(take),
                     false => l.move_take(take, id),
@@ -668,7 +670,7 @@ impl TimegrapherApp {
             Ok(to) => {
                 self.take_moved(take, &to);
                 if id.is_empty() {
-                    return self.unfiled(&to);
+                    return self.unfiled(&to, from.as_ref());
                 }
                 let watch = match &self.library {
                     Ok(Some(l)) => l.watch_of(&to).map(|w| w.watch.clone()),
@@ -676,11 +678,9 @@ impl TimegrapherApp {
                 };
                 let mut name = String::new();
                 if let Some(w) = watch {
-                    let under = library::file_take_under(&to, &w, &self.cal.user);
+                    let under = library::file_take_under(&to, from.as_ref(), &w, &self.cal.user);
                     if under != Ok(false) {
-                        for i in 0..self.bench_count() {
-                            self.with_bench(i, |a| a.read_moved_again(&to, &w, under.is_ok()));
-                        }
+                        self.read_moved_everywhere(&to, &w, under.is_ok());
                     }
                     name = w.name;
                     if let Err(e) = under {
@@ -701,6 +701,13 @@ impl TimegrapherApp {
         }
     }
 
+    /// [`Self::read_moved_again`] on every bench.
+    fn read_moved_everywhere(&mut self, to: &Path, w: &library::Watch, filed: bool) {
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| a.read_moved_again(to, w, filed));
+        }
+    }
+
     /// The bench's take, moved to `to` in the watch `w`, read again with
     /// that watch's settings where the bench shows it: opened, by its folder
     /// or a sound file in it (#4096), or the session's own, stopped (#1978).
@@ -712,7 +719,7 @@ impl TimegrapherApp {
         let opened = self.take_on_show().filter(|t| t.starts_with(to));
         let session = !self.running() && self.bench.session.saved_to() == Some(to);
         if let Some(t) = opened.as_deref().filter(|_| filed && self.marks_unsaved()) {
-            self.put_watch_settings(w);
+            self.put_file_settings(t);
             self.read_on_show_again(t);
         } else if session && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved()) {
             self.put_watch_settings(w);
@@ -745,14 +752,19 @@ impl TimegrapherApp {
 
     /// The take now at `to`, moved back to Unsorted Takes (#3506): it
     /// names no watch any more, and the next Listen is a Quick Listen.
-    pub(super) fn unfiled(&mut self, to: &Path) {
+    /// What the watch it left, `from`, had set in it is gone too (#4268).
+    pub(super) fn unfiled(&mut self, to: &Path, from: Option<&library::Watch>) {
         let shown = self.take_on_show().or_else(|| self.take_held());
         if shown.is_some_and(|t| t.starts_with(to)) {
             self.watches_view.quick_defaults = true;
         }
         let name = file_name(to);
-        match library::unname_take(to) {
-            Ok(()) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
+        let unnamed = library::unname_take(to, from, &self.cal.user);
+        if unnamed == Ok(true) {
+            self.read_moved_everywhere(to, &library::Watch::new(""), true);
+        }
+        match unnamed {
+            Ok(_) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
             Err(e) => self.error(format!(
                 "\"{name}\" is in Unsorted Takes, but still names its watch\n{e}"
             )),
