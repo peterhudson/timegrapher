@@ -495,3 +495,38 @@ fn paint_past_where_a_take_stops_being_read_opens_again_as_it_showed() {
     let second = ("DD".to_string(), 20.0, Some(34.0), 5.0, 24.0);
     assert_eq!(saved.last(), Some(&second));
 }
+
+/// Masks on a take of several files, listed as the WAVs they were before
+/// they were kept as FLAC, open again as they were saved, each file's over
+/// its own sound, from the folder and from one file named (#4504).
+#[test]
+fn masks_on_wavs_kept_as_flac_are_saved_and_opened() {
+    let dir = std::env::temp_dir().join(format!("otg-kept-marks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["du", "dd"] {
+        let wav = dir.join(name).with_extension("wav");
+        let sound = timegrapher_core::audio::Audio {
+            samples: vec![0.0; 80_000],
+            sample_rate: 8_000,
+        };
+        timegrapher_core::audio::write_wav(&wav, &sound).unwrap();
+        timegrapher_core::flac::encode_wav(&wav, &wav.with_extension("flac")).unwrap();
+        std::fs::remove_file(&wav).unwrap();
+    }
+    let text = "[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n\n\
+                [[recording]]\nfile = \"dd.wav\"\nposition = \"DD\"\n";
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    let masked = |path: &Path| marks_in(path).map(|m| m.masks);
+
+    save_marks_to_take(&dir, &[[2.0, 3.0], [14.0, 15.0]], None, &[]).unwrap();
+    assert_eq!(masked(&dir), Some(vec![(2.0, 3.0), (14.0, 15.0)]));
+    let dd = dir.join("dd.flac");
+    assert_eq!(masked(&dd), Some(vec![(4.0, 5.0)]), "in its own seconds");
+
+    save_marks_to_take(&dd, &[[6.0, 7.0]], None, &[]).unwrap();
+    assert_eq!(masked(&dir), Some(vec![(2.0, 3.0), (16.0, 17.0)]));
+    let now = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    assert!(now.contains("file = \"du.wav\"") && now.contains("file = \"dd.wav\""));
+    let _ = std::fs::remove_dir_all(&dir);
+}

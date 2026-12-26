@@ -3,6 +3,7 @@
 use super::take_io::{folder_layout, listed_in, manifest_masks, manifest_positions};
 use super::*;
 use timegrapher_core::take_context::{in_files, EntryWindow, FilePart};
+use timegrapher_core::take_path::same;
 
 /// The marks a take's session file holds, to tell a change made by another
 /// copy of the app from one made here (#3999).
@@ -199,10 +200,6 @@ impl Marks<'_> {
     /// take, those over it, cut at its ends and in seconds into it; else
     /// every mask, in the strip's seconds.
     fn masked_in(&self, file: &str) -> Vec<[f64; 2]> {
-        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        };
         let named = self.dir.join(file);
         let at = self
             .files
