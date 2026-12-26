@@ -108,6 +108,9 @@ impl TimegrapherApp {
         if let Some(p) = self.reserve_cycle_left() {
             return p;
         }
+        if let Some(p) = self.opened_settling_in() {
+            return p;
+        }
         let at = self.latest_s();
         self.bench
             .session
@@ -2027,9 +2030,8 @@ impl TimegrapherApp {
                 .map(|s| s.0)
                 .or_else(|| timegrapher_core::power_reserve::cycle::read_before_settle(visits, t));
         }
-        self.bench
-            .session
-            .settles()
+        // A test's by its marks, so its take opened says so too (#4406).
+        self.settles_apart()
             .into_iter()
             .find(|s| t >= s.0 && t < s.1)
             .map(|s| s.0)

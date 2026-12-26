@@ -736,7 +736,7 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
 
 /// A take stopped 0.3 s after a turn, or inside the Settle after it,
 /// opened: the cards' figures are the last position's, and the Rate card
-/// says "Before the Move", on a cycled run (#3681) as on a take moved by
+/// says "Before the Settle", on a cycled run (#3681) as on a take moved by
 /// hand.
 #[test]
 fn an_opened_take_stopped_after_a_turn_says_its_figures_are_from_before() {

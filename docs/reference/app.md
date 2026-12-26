@@ -4144,8 +4144,8 @@ such a take: it has no sound to keep. A folder
 another copy of the app is recording into is never offered. The
 microphone's own settings are kept aside while recordings are open and
 come back with the next take on the microphone.
-Stopped during a move's settling time, the rate card gives the reading
-from before the move and says so.
+Stopped while the watch settles, the Rate card gives the reading from
+before the settle and says so.
 
 **The cards keep their height.** Every card is 134 points tall at every
 window width, whatever it shows: its three rows have their places whether
@@ -4197,7 +4197,10 @@ cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
 Stopped during a settle, a cycled run's turn included (#3681), the cards
-read up to the move and the Rate card says "Before the Move".
+read up to where it began and the Rate card says "Before the Settle", a
+guided test's take opened again too, with Current Position the one it was
+settling in (#4406). In the first settle, with nothing before it, they say
+"Ended in Settle".
 With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
