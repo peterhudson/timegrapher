@@ -1308,7 +1308,7 @@ pub(crate) fn move_menu(
         ui.menu_button(words, |ui| {
             crate::theme::long_menu(ui, |ui| {
                 for (id, name) in cx.others {
-                    if crate::theme::menu_name(ui, name, true).clicked() {
+                    if theme::menu_name(ui, name, |ui, n| ui.button(n)).clicked() {
                         to = Some(id.clone());
                         ui.close();
                     }
@@ -2185,10 +2185,13 @@ fn add_question(
     theme::row(ui, "Watch", Some("The watch the take is added to"), |ui| {
         egui::ComboBox::from_id_salt(("add to watch", watches.len()))
             .width(ui.available_width())
+            .truncate()
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 for (id, name) in watches {
-                    ui.selectable_value(watch, Some(id.clone()), name);
+                    theme::menu_name(ui, name, |ui, n| {
+                        ui.selectable_value(watch, Some(id.clone()), n)
+                    });
                 }
             });
     });

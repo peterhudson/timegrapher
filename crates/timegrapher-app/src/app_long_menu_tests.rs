@@ -483,7 +483,8 @@ fn cuts(draw: &mut dyn FnMut(&mut egui::Ui), opener: Option<&str>, long: &str) {
 }
 
 /// So do a test's Keep in a Watch…, the Save icon's Keep in a Watch, and
-/// "+" › Open a Take, for a watch with a take and one with none (#4434).
+/// "+" › Open a Take, for a watch with a take and one with none, and the
+/// Watch lists of Open and Add to a Watch (#4434).
 #[test]
 fn every_menu_of_watches_cuts_a_very_long_name_short() {
     let long = |of: &str| format!("{of} with a long name, ").repeat(5);
@@ -516,6 +517,30 @@ fn every_menu_of_watches_cuts_a_very_long_name_short() {
     let mut test =
         |ui: &mut egui::Ui| dialogs::test_keep_buttons(ui, &watches, &mut answer, &mut new);
     cuts(&mut test, Some("Keep in a Watch…"), &names[0]);
+    // The dialogs' lists, before the watch is picked and once it is.
+    let mut ask = open_ask();
+    let mut add = watches::Ask::Add {
+        from: "/nowhere/a take".into(),
+        watch: None,
+        keep_original: true,
+    };
+    for opener in ["Choose a Watch", &names[0]] {
+        let mut open = |ui: &mut egui::Ui| {
+            // As wide as the dialog.
+            ui.allocate_ui(Vec2::new(420.0, 60.0), |ui| {
+                dialogs::open_ask_watch(ui, &mut ask, &watches);
+            });
+        };
+        cuts(&mut open, Some(opener), &names[0]);
+        ask.watch = Some("id".into());
+        let mut to_watch = |ui: &mut egui::Ui| {
+            watches::ask_dialog(ui.ctx(), &mut add, &watches);
+        };
+        cuts(&mut to_watch, Some(opener), &names[0]);
+        if let watches::Ask::Add { watch, .. } = &mut add {
+            *watch = Some("id".into());
+        }
+    }
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -648,11 +673,9 @@ fn the_watches_to_add_to_grow() {
     grows(&mut to_watch, ["Choose a Watch"; 2], &name(6));
 }
 
-/// The Watch list of Open Recording….
-#[test]
-fn the_watches_to_open_into_grow() {
-    let watches = |more| listed(if more { 6 } else { 1 });
-    let mut ask = OpenAsk {
+/// What Open asks of a recording, with no watch picked yet.
+fn open_ask() -> OpenAsk {
+    OpenAsk {
         path: "/nowhere/a recording.wav".into(),
         add: true,
         watch: None,
@@ -667,7 +690,14 @@ fn the_watches_to_open_into_grow() {
         started: String::new(),
         error: None,
         keeping: false,
-    };
+    }
+}
+
+/// The Watch list of Open Recording….
+#[test]
+fn the_watches_to_open_into_grow() {
+    let watches = |more| listed(if more { 6 } else { 1 });
+    let mut ask = open_ask();
     let mut to_open = |ui: &mut egui::Ui, more: bool| {
         dialogs::open_ask_watch(ui, &mut ask, &watches(more));
     };

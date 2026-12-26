@@ -3309,14 +3309,18 @@ pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// The widest a watch's name runs in a menu before it is cut short, points:
-/// at 800 wide, a menu of them still fits on one side of the menu it opens
-/// from.
+/// at 800 wide, a menu of them is narrow enough for one side of the menu it
+/// opens from.
 pub const MENU_NAME_W: f32 = 300.0;
 
-/// A watch's `name` as an item of a menu: a very long one is cut short, and
-/// whole in its hover (#4434).
-pub fn menu_name(ui: &mut Ui, name: &str, enabled: bool) -> Response {
-    let item = ui.add_enabled(enabled, egui::Button::new(name.atom_max_width(MENU_NAME_W)));
+/// A watch's `name` as an item of a menu, drawn by `item`: a very long one
+/// is cut short, and whole in its hover (#4434).
+pub fn menu_name<'a>(
+    ui: &mut Ui,
+    name: &'a str,
+    item: impl FnOnce(&mut Ui, egui::Atom<'a>) -> Response,
+) -> Response {
+    let item = item(ui, name.atom_max_width(MENU_NAME_W));
     let cut = item.intrinsic_size.is_some_and(|s| s.x > item.rect.width());
     match cut {
         true => item.on_hover_text(name),
