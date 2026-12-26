@@ -1052,10 +1052,12 @@ impl TimegrapherApp {
         // The watch settings only; `set_info` keeps the device's.
         let info = self.info("", 0, 0);
         let settle_s = self.settle_taken_with();
+        let wind_h = self.wind_h_from_watch();
         // Kept in memory and written next time if this write fails; the
         // last good session.json stays as it was (#1639).
         let written = self.bench.session.recorder.as_mut().map(|r| {
             r.set_settle_s(settle_s);
+            r.set_wind_h_from_watch(wind_h);
             r.set_info(info)
         });
         if let Some(Err(e)) = written {

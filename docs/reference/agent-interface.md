@@ -828,8 +828,9 @@ A take `record --watch` filed is a folder of takes, and each one's
 `session.toml` is written too (#4309). A take begun with no watch, and
 with no `wind_h`, gets its hours since the watch's full wind, where that
 came before the take, and lets go of them when it is moved out of that
-watch; if that watch was wound again in between, they no longer match
-and stay. A take in Unsorted whose `session.toml` names a watch of the
+watch; its `session.json` keeps them as `wind_h_from_watch` meanwhile. A
+`wind_h` given by hand stays, though it is what the watch gives too
+(#4509). A take in Unsorted whose `session.toml` names a watch of the
 library leaves that watch (#4344). `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`
 of its `session.toml`, the rest of the file kept, as the app's Note…
