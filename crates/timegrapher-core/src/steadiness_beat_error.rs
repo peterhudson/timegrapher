@@ -150,13 +150,16 @@ pub(super) fn grid(
     let in_span = |w: &crate::amplitude::AmplitudeWindow| {
         span.is_none_or(|(from, to)| cuts.window_in(w, from, to))
     };
-    let selected = crate::session::select_window_beat_errors(
-        cuts.amplitude_windows(&log.amplitude_windows)
-            .into_iter()
-            .filter(|w| in_span(w)),
-        log.escapement,
-    );
     let turned = crate::longrun::beat_error_turns(log, clock, breaks);
+    let selected = BeatErrorSelection {
+        turned,
+        ..crate::session::select_window_beat_errors(
+            cuts.amplitude_windows(&log.amplitude_windows)
+                .into_iter()
+                .filter(|w| in_span(w)),
+            log.escapement,
+        )
+    };
     let grid = windows_grid(log, clock, breaks, &|w| {
         if !in_span(w) {
             return None;

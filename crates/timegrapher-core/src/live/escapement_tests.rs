@@ -45,6 +45,16 @@ fn figures(
     )
 }
 
+/// The figures of `r` are `want`, the unlock's beat error within a short
+/// reading's tolerance: the beats timed before the change stay as timed
+/// (Norm on #2616).
+fn assert_reads_as(r: &LiveReading, want: &LiveReading) {
+    let (got, want) = (figures(r), figures(want));
+    let gap = got.1.unwrap() - want.1.unwrap();
+    assert!(gap.abs() <= 0.05, "{got:?}, not {want:?}");
+    assert_eq!((got.0, got.2, got.3), (want.0, want.2, want.3));
+}
+
 /// Set while the first chunk is being read again with the template built
 /// from it, the reread is read for the new escapement, so the readings
 /// once it takes over are the new escapement's.
@@ -69,7 +79,7 @@ fn the_templates_reread_is_read_for_the_escapement_set() {
     assert!(l.template_switch_s().is_some(), "the reread took over");
     let r = l.reading(20.0);
     assert_eq!(r.beat_error_source, Some(BeatErrorSource::Unlock));
-    assert_eq!(figures(&r), figures(&want.reading(20.0)));
+    assert_reads_as(&r, &want.reading(20.0));
 }
 
 /// With the figures read as a file in the background, the newest read is
@@ -88,8 +98,8 @@ fn the_newest_read_as_a_file_is_read_for_the_escapement_set() {
         assert_eq!(l.read_state(), (false, true));
         l
     };
-    let want = figures(&landed(Escapement::CoAxial).reading(20.0));
-    assert_eq!(want.2, Some(BeatErrorSource::Unlock));
+    let want = landed(Escapement::CoAxial).reading(20.0);
+    assert_eq!(want.beat_error_source, Some(BeatErrorSource::Unlock));
     let mut l = landed(Escapement::SwissLever);
     assert_eq!(
         l.reading(20.0).beat_error_source,
@@ -97,7 +107,7 @@ fn the_newest_read_as_a_file_is_read_for_the_escapement_set() {
     );
     l.set_escapement(Escapement::CoAxial);
     assert_eq!(l.read_state(), (false, true), "no new read started");
-    assert_eq!(figures(&l.reading(20.0)), want);
+    assert_reads_as(&l.reading(20.0), &want);
 }
 
 /// Set while a reading is held from before a rate change, the held
@@ -108,8 +118,8 @@ fn a_held_reading_is_read_for_the_escapement_set() {
     let sound = watch(20.0);
     let mut want = LiveAnalyzer::new(48_000, config(Escapement::CoAxial));
     want.push(&sound);
-    let want = figures(&want.reading(20.0));
-    assert_eq!(want.2, Some(BeatErrorSource::Unlock));
+    let want = want.reading(20.0);
+    assert_eq!(want.beat_error_source, Some(BeatErrorSource::Unlock));
     let mut l = LiveAnalyzer::new(48_000, config(Escapement::SwissLever));
     l.push(&sound);
     assert!(!l.set_bph(Some(25_200)));
@@ -120,7 +130,7 @@ fn a_held_reading_is_read_for_the_escapement_set() {
         l.config().analysis.amplitude.escapement,
         Escapement::CoAxial
     );
-    assert_eq!(figures(&l.reading(20.0)), want);
+    assert_reads_as(&l.reading(20.0), &want);
 }
 
 /// A co-axial reading whose sides are not yet told apart again, after a
@@ -147,4 +157,13 @@ fn a_co_axial_reading_with_its_sides_unknown_says_nothing_of_its_beat_error() {
     );
     assert_eq!(r.beat_error_unlock_ms, None);
     assert!(!said(&r), "{:?}", r.caveats);
+}
+
+/// A lock by timing on a lever keeps each side's template too, for a
+/// co-axial set after it (#2616).
+#[test]
+fn a_lock_by_timing_keeps_each_sides_template() {
+    let mut l = LiveAnalyzer::new(48_000, config(Escapement::SwissLever));
+    l.lock_by_timing(&watch(12.0), 21_600, 12.0);
+    assert!(l.template.expect("locked").sides.is_some());
 }

@@ -361,7 +361,7 @@ fn mark(
     let to_ms = |s: f64| (s - origin as f64) / fs * 1000.0;
     let quiet = ((0.003 * fs) as usize).min(curve.len());
     p.floor = crate::dsp::median_f32(&mut curve[..quiet].to_vec());
-    let e = edges_guided(curve, fs, origin, cfg.onset_fraction, guide);
+    let e = edges_guided(curve, fs, origin, cfg.onset_fraction, guide, cfg.escapement);
     let sh = e.and_then(|e| shape::measure(curve, fs, origin, &ShapeConfig::default(), e));
     let from_unlock = |t: Option<f64>| -> Option<f64> { Some(sh.as_ref()?.unlock_at_ms + t?) };
     let late = |u: f64| guide.is_some_and(|g| later_sound(u / fs, g / fs));
