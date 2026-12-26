@@ -60,7 +60,8 @@ fn one_side_alone_is_said_until_the_other_is_back() {
                     assert!(r.rate_s_per_day.is_some() && !one_side, "{at}");
                 }
                 // Over 60 s it still reaches both sides at first.
-                if (104.0..=130.0).contains(&t) || (t >= 64.0 && t <= 130.0 && average_s < 60.0) {
+                if (104.0..=130.0).contains(&t) || ((64.0..=130.0).contains(&t) && average_s < 60.0)
+                {
                     assert!(one_side, "{at}");
                 }
             }
@@ -76,8 +77,10 @@ fn a_file_with_one_side_alone_says_so() {
         samples,
         sample_rate: 48_000,
     };
-    let mut cfg = crate::analysis::AnalysisConfig::default();
-    cfg.bph = Some(21_600);
+    let cfg = crate::analysis::AnalysisConfig {
+        bph: Some(21_600),
+        ..Default::default()
+    };
     let a = crate::analysis::analyze(&audio, &cfg);
     let reason = measure::no_watch_reason_in(&a.summary.caveats);
     assert_eq!(

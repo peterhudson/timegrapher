@@ -372,15 +372,9 @@ impl LiveAnalyzer {
         let take_rate = take_rate.as_deref().unwrap_or(&rate_windows);
         let take_amp = self.take_amplitude_windows(&st, end_s);
         let (amplitude_se, unlock_se) = read_from.pms(&take_amp);
-        let verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
-        let (mut watch_heard, mut finding_beat, mut fit_waiting) =
-            self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
-        // One side alone brings no figures however long the wait (#4355).
-        let one_side = verdict.no_watch == Some(NoWatchReason::EverySecondBeat)
-            || ((finding_beat || fit.is_none()) && self.one_side_heard(bph, end_s));
-        if one_side {
-            (watch_heard, finding_beat, fit_waiting) = (false, false, false);
-        }
+        let mut verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
+        let (watch_heard, finding_beat, fit_waiting) =
+            self.heard_sides(&mut verdict, &fit, (end_s, average_s), &st, fit_span);
         let listening = self.listening_at(watch_heard && verdict.awaiting, end_s);
         let read = watch_heard && listening.is_none();
         let heard = |v: Option<f64>| v.filter(|_| read);
@@ -413,9 +407,6 @@ impl LiveAnalyzer {
             read,
         );
         say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
-        if one_side {
-            measure::say_no_watch(&mut caveats, NoWatchReason::EverySecondBeat);
-        }
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
@@ -621,6 +612,30 @@ impl LiveAnalyzer {
         let from_s = heard_since.max(end_s - SCATTER_LOOKBACK_S);
         let beats = &self.beats[..self.beats.partition_point(|b| b.time <= end_s)];
         bph.is_some_and(|b| measure::one_side::heard(beats, from_s, b))
+    }
+
+    /// [`Self::heard_fitted`], unless one side of the watch alone is heard
+    /// ([`Self::one_side_heard`]) with no figures or none yet: it brings
+    /// none however long the wait, so `verdict` is that and nothing is
+    /// waited for (#4355).
+    fn heard_sides(
+        &self,
+        verdict: &mut Verdict,
+        fit: &Option<crate::timing::TimingFit>,
+        (end_s, average_s): (f64, f64),
+        st: &Stretch,
+        fit_span: bool,
+    ) -> (bool, bool, bool) {
+        let one_side = Some(NoWatchReason::EverySecondBeat);
+        let said = self.heard_fitted(verdict, fit.as_ref(), (end_s, average_s), st, fit_span);
+        let no_figures = said.1 || fit.is_none();
+        if no_figures && self.one_side_heard(self.numbered_bph_at(end_s), end_s) {
+            verdict.no_watch = one_side;
+        }
+        if verdict.no_watch == one_side {
+            return (false, false, false);
+        }
+        said
     }
 
     /// [`Self::heard_or_found`], where `fit_span`, with a long reading on a
