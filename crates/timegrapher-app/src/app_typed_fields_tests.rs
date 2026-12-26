@@ -390,8 +390,15 @@ fn nothing_clicked_before_an_e_stop_waits_until_after_it() {
     with_esc.push(esc.clone());
     assert_eq!(hook(with_esc), both, "the click goes with Esc's frame");
     assert_eq!(hook(vec![]), [], "none is left");
-    // A release kept back goes with the Esc after it.
-    assert_eq!(hook(both), [press]);
-    assert_eq!(hook(vec![esc]), [release]);
-    assert_eq!(hook(vec![]), []);
+    // A release kept back goes with the Esc after it, and before a move of
+    // the mouse after it (Vernon 421).
+    let moved = egui::Event::PointerMoved(egui::pos2(900.0, 400.0));
+    for (next, given) in [
+        (esc, vec![release.clone()]),
+        (moved.clone(), vec![release, moved]),
+    ] {
+        assert_eq!(hook(both.clone()), std::slice::from_ref(&press));
+        assert_eq!(hook(vec![next]), given);
+        assert_eq!(hook(vec![]), []);
+    }
 }
