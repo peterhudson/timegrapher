@@ -3029,7 +3029,8 @@ rate's map, the timing's swing at each period, not a rate in s/d;
 dotted across it and named a word to a line (**Fourth Wheel**, **Escape
 Wheel**) in a narrow lane right of the map, each level with its line, sliding
 apart where two would touch, with the full name and period on the
-pointer; **dB Scale** in the toolbar
+pointer; where the pane is too short for every name, some are left out, a
+mesh's before a wheel's, and the pointer on the line still gives it; **dB Scale** in the toolbar
 colours the sizes in decibels below the brightest, over the map's own
 range up to 300 to 1, so the key reads from 0 dB down to at most about
 −50 dB (a swing is a size, so twenty times its log), titled in dB, with

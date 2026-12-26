@@ -604,6 +604,33 @@ pub fn stack(names: &[(f32, f32, Rank)], top: f32, bottom: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Whether each of `names` (as [`stack`] takes them) has a place in a
+/// column `room` tall: where they don't all fit, some are left out so the
+/// rest are whole (#4347). A faint name goes before a strong one, and of
+/// those the one whose neighbours' lines are nearest each other, so the
+/// lines still named are spread over the plot.
+fn fitting(names: &[(f32, f32, Rank)], room: f32) -> Vec<bool> {
+    let clear = timegrapher_core::chart_scale::NAME_CLEAR as f32;
+    let mut kept: Vec<usize> = (0..names.len()).collect();
+    kept.sort_by(|&a, &b| names[a].0.total_cmp(&names[b].0));
+    while kept.iter().map(|&i| names[i].1 + clear).sum::<f32>() - clear > room {
+        // The first and the last have a neighbour on one side only.
+        let y = |k: Option<usize>| k.and_then(|k| kept.get(k)).map(|&i| names[i].0);
+        let apart = |k: usize| match (y(k.checked_sub(1)), y(Some(k + 1))) {
+            (Some(a), Some(b)) => b - a,
+            _ => f32::INFINITY,
+        };
+        let strong = |k: usize| names[kept[k]].2 == Rank::Strong;
+        let out = (0..kept.len()).min_by(|&a, &b| {
+            let by_rank = strong(a).cmp(&strong(b));
+            by_rank.then(apart(a).total_cmp(&apart(b)))
+        });
+        let Some(out) = out else { break };
+        kept.remove(out);
+    }
+    (0..names.len()).map(|i| kept.contains(&i)).collect()
+}
+
 /// A line across a plot, named: where it runs (screen y), its short
 /// name, rank and colour, and what its hover says.
 pub struct Across {
@@ -636,6 +663,8 @@ pub fn side_width(ui: &egui::Ui, names: &[(String, Rank)]) -> f32 {
 /// Lines across a plot (`frame`), named in a column right of it, as
 /// [`stack`] places them: each name joined to its line by a short tick of
 /// the line's colour, with an angled leader where it had to slide.
+/// Where the column can't hold every name, some are left out ([`fitting`])
+/// and only their lines' hovers name them.
 /// Nothing is drawn over the plot itself. `id` keys the hovers, each the
 /// line and its name together. Whether the pointer is on one, so the plot
 /// can leave out its own hover there.
@@ -650,32 +679,34 @@ pub fn lane_right(ui: &egui::Ui, frame: egui::Rect, lines: &[Across], id: egui::
         .map(|(l, g)| (l.y, g.size().y, l.rank))
         .collect();
     let mut on = false;
+    // Nor past the pane's top, where a name would be cut (#4347).
+    let top = (frame.top() - ROW_H / 2.0).max(ui.max_rect().top());
+    let bottom = frame.bottom() + ROW_H / 2.0;
+    let named = fitting(&names, bottom - top);
+    let shown: Vec<_> = (names.iter().zip(&named))
+        .filter_map(|(n, &shown)| shown.then_some(*n))
+        .collect();
     // Names of several lines, the gap between names clear (#1764).
-    let tops = stack(
-        &names,
-        frame.top() - ROW_H / 2.0,
-        frame.bottom() + ROW_H / 2.0,
-    );
+    let mut tops = stack(&shown, top, bottom).into_iter();
     let right = frame.right();
     let painter = ui.painter_at(egui::Rect::from_min_max(
         egui::pos2(right, frame.top() - ROW_H),
         egui::pos2(ui.max_rect().right(), frame.bottom() + ROW_H),
     ));
-    for ((l, &top), g) in lines.iter().zip(&tops).zip(galleys) {
-        let y = top + g.size().y / 2.0;
-        let mut pts = vec![egui::pos2(right, l.y), egui::pos2(right + TICK, l.y)];
-        pts.push(egui::pos2(right + SIDE_GAP - 2.0, y));
-        painter.add(egui::Shape::line(pts, egui::Stroke::new(1.0_f32, l.ink)));
-        let rect = egui::Rect::from_min_size(egui::pos2(right + SIDE_GAP, top), g.size());
-        painter.galley(rect.min, g, Color32::PLACEHOLDER);
+    for ((l, g), named) in lines.iter().zip(galleys).zip(named) {
         // The line runs the map's width, so its hover opens by the pointer
         // rather than under the target's left end.
-        let line = egui::Rect::from_x_y_ranges(frame.left()..=right, l.y - 3.0..=l.y + 3.0);
-        let r = ui.interact(
-            rect.union(line),
-            id.with(("line", &l.name)),
-            egui::Sense::hover(),
-        );
+        let mut hit = egui::Rect::from_x_y_ranges(frame.left()..=right, l.y - 3.0..=l.y + 3.0);
+        if let Some(top) = named.then(|| tops.next()).flatten() {
+            let y = top + g.size().y / 2.0;
+            let mut pts = vec![egui::pos2(right, l.y), egui::pos2(right + TICK, l.y)];
+            pts.push(egui::pos2(right + SIDE_GAP - 2.0, y));
+            painter.add(egui::Shape::line(pts, egui::Stroke::new(1.0_f32, l.ink)));
+            let rect = egui::Rect::from_min_size(egui::pos2(right + SIDE_GAP, top), g.size());
+            painter.galley(rect.min, g, Color32::PLACEHOLDER);
+            hit = hit.union(rect);
+        }
+        let r = ui.interact(hit, id.with(("line", &l.name)), egui::Sense::hover());
         on |= r.hovered();
         r.on_hover_text_at_pointer(&l.hover);
     }
