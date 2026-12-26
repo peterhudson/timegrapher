@@ -1439,6 +1439,30 @@ mod tests {
         assert_eq!(said(SkipsPlaces, true, other), Some(SkipsPlaces));
     }
 
+    /// A read that hears one side alone where live hears a watch says that,
+    /// as live's own reading would: no beat still being found (#4462).
+    #[test]
+    fn a_read_of_one_side_alone_says_so() {
+        use super::super::one_side_tests::tock_silent;
+        let sound = |back_s| tock_silent(28_800, (25.0, 7), (0.0, back_s, 20.0));
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        live.push(&sound(0.0));
+        let config = live.stream_config();
+        live.set_view(crate::stream::analyze_samples(
+            &sound(20.0),
+            48_000,
+            &config,
+        ));
+        live.as_file.on_ask = false;
+        let r = live.reading(10.0);
+        let reason = measure::no_watch_reason_in(&r.caveats);
+        let one_side = measure::NoWatchReason::EverySecondBeat;
+        assert_eq!(reason, Some(one_side), "{r:?}");
+        assert!(!r.watch_heard && !r.finding_beat && !r.no_beat(), "{r:?}");
+    }
+
     /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital
     /// silence after it.
     fn stopping(bph: u32) -> Vec<f32> {
