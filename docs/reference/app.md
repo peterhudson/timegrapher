@@ -574,7 +574,7 @@ asked about first (#1303, #3104). A recording opened from outside the
 Watches folder stays on show, to be kept in the watch picked (#1966),
 and one that names its own watch keeps that name on both (#3049). A station is **free** when its bench neither listens nor reads a
 take, nor (when not on show) has a test set up waiting for Start Test,
-and it has a microphone picked (the bench on show's station may listen to the System Default with none); the first free station is the bench on
+and it has a microphone picked (the only station may listen to the System Default with none); the first free station is the bench on
 show's, then the stations with a tab in tab order, then the rest in
 station order (app `free_station`). Its toolbar has, left to right, **New Watch…**
 (a watch and a plus), a search (a loupe; in the name, calibre, notes and
@@ -971,7 +971,12 @@ from the File menu, analysed all at once. While a recording is being
 analysed the Paper Strip shows how far the analysis has got, in hours of sound and time
 left, with **Cancel**; a problem shows in the status bar behind a red
 failure icon, its
-whole message and Dismiss a click away, so nothing in the window moves. A recording that can't be opened leaves the one
+whole message and Dismiss a click away, so nothing in the window moves. The status bar holds one message for every
+tab, led by its station's name on the others'; but why a station's
+listening stopped by itself (its input went, its stand couldn't turn, no
+beat heard) stays on its own tab, any other station's message, or its own
+"Saved", after it,
+until something else is said or done there (#4372). A recording that can't be opened leaves the one
 shown in place. The app follows the
 desktop's light or dark setting (Appearance, in Settings, overrides it),
 and uses the Inter typeface with figures of even width, so readings don't
@@ -3190,7 +3195,7 @@ light or dark setting; Light and Dark override it.
 supports, which briefly opens it and can disturb another program recording
 from the same microphone (a long take running beside the app, say). So the
 app lists them only when a microphone menu opens, **Rescan** in it is
-picked, listening starts, or a station's card opens a USB microphone whose
+picked, Add Station is pressed, listening starts, or a station's card opens a USB microphone whose
 name on Linux may be another's now (#4116); until then the menu names the microphone kept from
 last time, or System Default. Analysing a recording never touches an
 input. Once the microphone is set up, the app starts listening as it
@@ -3424,7 +3429,11 @@ Test ends it, its analysis kept in its watch or in Unsorted Takes, and where
 that can't be written the station stays until it is (#3896): pressed again,
 it says the analysis hasn't been saved, and **Save** tries that again. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
-has, none when every one is taken or none are listed yet. Under it,
+has, none when every one is taken. On Linux the system default may be the
+microphone another station has, so a station beside others is given it only
+where no microphone is listed by name (#4370). With several stations, one
+with no microphone picked doesn't listen: Listen is greyed, its hover
+saying where to pick one (#4376). Under it,
 **Find Stands** opens the pairing screen (Pairing stands, below). Until a
 stand is found or a station keeps one, no Stand row shows. Each station listens in
 its own bench's tab (see The screen), and every station's Microphone

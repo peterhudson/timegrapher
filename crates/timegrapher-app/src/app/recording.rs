@@ -15,8 +15,8 @@ pub(super) struct Recording {
     /// Whether `devices` has been filled. Listing the inputs asks each one
     /// what it supports, which briefly opens it and can disturb another
     /// program recording from it, so the app lists them only when the
-    /// microphone menu opens, Rescan is pressed, listening starts, or a
-    /// station's card opens one whose name may be another's now.
+    /// microphone menu opens, Rescan or Add Station is pressed, listening
+    /// starts, or a station's card opens one whose name may be another's now.
     pub(super) devices_listed: bool,
     pub(super) device: Option<String>,
     /// The station's own microphone, not plugged in, and the one the
