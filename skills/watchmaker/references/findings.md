@@ -193,7 +193,9 @@ timegraphers read it. When the recording carries the USB microphone's
 When `usb_clock` has `withheld` (`usb_lines_implausible`: the lines read
 the card more than 100 ppm off, as through a hub or Thunderbolt dock),
 they correct nothing: `rate_corrected_s_per_day` is `null`. Quote the
-card's-clock rate and give the `usb_lines_not_used` caveat's words.
+card's-clock rate and give the `usb_lines_not_used` caveat's words. On a
+take with a clock log, a `session` reading uses such lines where the log
+measures the card within 5 ppm of them, and has no such caveat.
 For a rate within a few s/d, quote the corrected rate and say so. Name
 the clock with every rate you quote ("on the sound card's clock" or
 "corrected for the card's clock"). When comparing with another

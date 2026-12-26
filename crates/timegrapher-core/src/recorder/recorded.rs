@@ -189,6 +189,26 @@ impl RecordedSetup {
     }
 }
 
+impl Recorder {
+    /// What the `session.json` of a copy saved now says the take was
+    /// recorded with ([`Recorder::copy_info`]), as [`recorded_setup`] reads
+    /// it.
+    pub fn copy_setup(&self) -> RecordedSetup {
+        let (i, marked) = self.copy_info();
+        RecordedSetup {
+            watch: i.watch,
+            position: Some(i.position).filter(|p| !p.trim().is_empty()),
+            lift_deg: input_domain::lift_deg(i.lift_deg).ok(),
+            bph: i.bph,
+            on_auto: i.bph.is_none() && marked != Some(true),
+            calibre: Some(i.calibre).filter(|c| !c.trim().is_empty()),
+            escapement: i.escapement,
+            first_position: Some(self.first_position.clone()),
+            moves: Vec::new(),
+        }
+    }
+}
+
 /// A note as [`Recorder::note`] wrote it, read loosely.
 #[derive(Deserialize)]
 struct WrittenNote {

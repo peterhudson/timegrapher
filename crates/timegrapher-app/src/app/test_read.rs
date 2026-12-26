@@ -22,8 +22,9 @@ pub(super) const SAVED_READ_DONE: &str =
     "Analysed the saved take again: the test's figures are updated.";
 
 /// The marks a take opened keeps of its test, as its file has them, and as
-/// the strip shows them where its positions lie now.
-pub(super) type OpenedMarks = (TestMarks, Vec<(f64, f64, &'static str)>);
+/// the strip shows them where its positions lie now, with the position the
+/// watch was last moved to, as its recording noted it.
+pub(super) type OpenedMarks = (TestMarks, Vec<(f64, f64, &'static str)>, Option<Position>);
 
 /// A finished test's read again from its saved take, under way off the
 /// window's thread.
@@ -61,7 +62,7 @@ pub(super) fn read_entries(
 pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     let read = read_entries(dir, m, settings).into_iter();
     read.map(|r| match r {
-        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Ok(r) => Ok(Ok((r.measurement.measured_s(), r.log.bph, r.measurement))),
         Err(EntryError::NoReading(why)) => Ok(Err(why.to_string())),
         Err(EntryError::Failed(why)) => Err(why),
     })
@@ -394,8 +395,10 @@ impl TimegrapherApp {
             Ok(Some(m)) => {
                 self.bench.test.guided_unused = unused_of(&m);
                 self.bench.test.guided_measured.clone_from(&m.measured);
+                let moves = timegrapher_core::recorder::recorded_setup(dir).map(|r| r.moves);
+                let left_in = moves.and_then(|m| Position::from_name(&m.last()?.1));
                 self.bench.results.bg.opened_marks =
-                    Some((m, self.bench.test.guided_unused.clone()));
+                    Some((m, self.bench.test.guided_unused.clone(), left_in));
             }
             Ok(None) => {}
             Err(e) => self.info_msg(format!("The test's marks weren't read: {e}")),
@@ -412,7 +415,7 @@ impl TimegrapherApp {
         let entries: Vec<_> = (self.opened_entries().into_iter())
             .map(|(start, end, _)| (start.unwrap_or(0.0), end))
             .collect();
-        if let Some((kept, shown)) = self.bench.results.bg.opened_marks.as_mut() {
+        if let Some((kept, shown, _)) = self.bench.results.bg.opened_marks.as_mut() {
             let now = kept.placed(&entries);
             *shown = unused_of(&now);
             self.bench.test.guided_unused.clone_from(shown);
@@ -427,7 +430,16 @@ impl TimegrapherApp {
         self.bench.test.guided.is_none()
             && !self.bench.test.guided_unused.is_empty()
             && (self.bench.results.bg.opened_marks.as_ref())
-                .is_some_and(|(_, marks)| *marks == self.bench.test.guided_unused)
+                .is_some_and(|(_, marks, _)| *marks == self.bench.test.guided_unused)
+    }
+
+    /// On the take of a test stopped while a position settled, opened: that
+    /// position, which its session file doesn't list, as nothing of it was
+    /// measured (#4406).
+    pub(super) fn opened_settling_in(&self) -> Option<Position> {
+        self.opened_as_ran()?;
+        self.stopped_in_settle()?;
+        self.bench.results.bg.opened_marks.as_ref()?.2
     }
 
     /// The Positions Test or Dynamic Poise Test whose take is on show, where
@@ -450,7 +462,7 @@ impl TimegrapherApp {
     /// The test whose take is on show, opened with its marks, while no
     /// position is painted on it.
     fn opened_as_ran(&self) -> Option<test_marks::Test> {
-        let (marks, _) = self.bench.results.bg.opened_marks.as_ref()?;
+        let (marks, ..) = self.bench.results.bg.opened_marks.as_ref()?;
         let ran = self.marks_opened() && self.bench.session.recorded().is_none();
         ran.then_some(marks.test)
     }

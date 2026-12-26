@@ -1268,8 +1268,14 @@ pub enum Caveat {
     /// The sound card's clock is not corrected.
     ClockUnknown,
     /// The recording's USB lines read the card `ppm` fast, past
-    /// [`crate::usbclock::MAX_CARD_PPM`], so they correct nothing (#2283).
-    UsbLinesNotUsed { ppm: f64 },
+    /// [`crate::usbclock::MAX_CARD_PPM`], so they correct nothing (#2283);
+    /// `clock_disagrees` where the take's clock log, long and sure enough
+    /// to judge them, measures the card otherwise (#3920).
+    UsbLinesNotUsed {
+        ppm: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clock_disagrees: bool,
+    },
     /// The recording's USB lines correct the rates, and its clock log, which
     /// would correct them on its own, measures the card differently by
     /// more than its own scatter ([`crate::clock::ClockFit::sources_disagree`]):
@@ -1632,7 +1638,7 @@ impl Caveat {
             Caveat::CoaxialEstimate => COAXIAL_ESTIMATE_SHORT.to_string(),
             Caveat::ClockUnknown => "input clock not corrected".to_string(),
             Caveat::ClockSourcesDisagree { .. } => self.sources_disagree()?.short(),
-            Caveat::UsbLinesNotUsed { ppm } => usb_not_used(*ppm).not_used_short()?,
+            Caveat::UsbLinesNotUsed { ppm, .. } => usb_not_used(*ppm).not_used_short(),
             Caveat::Breaks { count } => format!("{count} break{}", plural(*count)),
             Caveat::BreaksUnlisted { .. } => "breaks from the clock log".to_string(),
             Caveat::PausesUnseen { count } => {
@@ -1708,7 +1714,10 @@ impl Caveat {
                 let note = self.sources_disagree()?.note();
                 format!("{}{}.", note[..1].to_uppercase(), &note[1..])
             }
-            Caveat::UsbLinesNotUsed { ppm } => usb_not_used(*ppm).not_used_text()?,
+            Caveat::UsbLinesNotUsed {
+                ppm,
+                clock_disagrees,
+            } => usb_not_used(*ppm).not_used_words(*clock_disagrees),
             Caveat::Breaks { count } => format!(
                 "{count} break{} in this stretch: a hole in the sound, such as when the \
                  computer slept, or a stumble where the beats stepped off together by more \

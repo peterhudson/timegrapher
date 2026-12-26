@@ -740,6 +740,8 @@ impl TimegrapherApp {
                 Wait::NoRun
             } else if at_end && self.stopped_in_settle().is_some() {
                 Wait::EndedInSettle
+            } else if r.is_some_and(|r| self.masked_to_a_sliver(r)) {
+                Wait::Masked
             } else {
                 Wait::NoBeatsHeard
             };
@@ -837,6 +839,35 @@ impl TimegrapherApp {
         timegrapher_core::session::in_mask(&self.masked_drawn(), self.strip_end_s())
     }
 
+    /// Whether the reading `r` of a sound that is over has no beat because a
+    /// mask leaves too little before the moment it is read at for any fit
+    /// ([`timegrapher_core::timing::fit_min_s`]), so "Masked", never that
+    /// no beats were heard over beats drawn there (#4420). Counted back
+    /// from the last beat found there, as the sound of a take just stopped
+    /// runs on a little past it. A pause after that beat is silence, which
+    /// is no beats heard.
+    fn masked_to_a_sliver(&self, r: &LiveReading) -> bool {
+        let Some(live) = self.bench.recording.live.as_ref() else {
+            return false;
+        };
+        if !self.sound_over() || !no_beat(r) || r.no_run {
+            return false;
+        }
+        let end = match self.bench.panes_view.strip_end {
+            Some(_) => self.strip_end_s(),
+            None => (self.read_to_before_end()).unwrap_or_else(|| live.duration_s()),
+        };
+        let beats = live.beats();
+        let last = beats[..beats.partition_point(|b| b.time < end)].last();
+        let last = last.map(|b| b.time);
+        let last = last.filter(|t| end - t <= timegrapher_core::clean::GAP_S);
+        let bph = r.bph.or_else(|| live.bph());
+        last.zip(bph).is_some_and(|(last, bph)| {
+            let from = last - timegrapher_core::timing::fit_min_s(bph);
+            timegrapher_core::session::masked_within(&self.masked_drawn(), from, last) > 0.0
+        })
+    }
+
     /// That the Rate figure `rate` is on the sound card's clock until the
     /// recording's own is read (#1721): only with a figure it is about,
     /// as a wait has none (Walter on #2036, where a cleared take's clock
@@ -855,11 +886,13 @@ impl TimegrapherApp {
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
             if let Some(s) = self.stopped_take() {
-                return s.usb_not_used.as_ref()?.not_used_text();
+                let timing = s.clock.as_ref().and_then(|c| c.timing());
+                return s.usb_not_used.as_ref()?.not_used_text(timing.as_ref());
             }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
-                lines.not_used_text()
+                let clock = self.bench.take.take_clock.as_ref();
+                lines.not_used_text(clock.and_then(|c| c.timing()).as_ref())
             })
         })
     }
@@ -869,7 +902,7 @@ impl TimegrapherApp {
         let (title, text) = wait_words(measure::Wait::Settling { left_s });
         (
             title,
-            format!("{text}\n\n{}", settle_hint(self.bench.session.settle_len())),
+            format!("{text}\n\n{}", settle_hint(self.settle_shown())),
         )
     }
 
@@ -1185,13 +1218,13 @@ impl TimegrapherApp {
         let off =
             c.r.is_some_and(|r| measure::off_standard(&r.caveats).is_some());
         let status = c.wait(rate.is_some(), off).or_else(|| {
-            self.stopped_in_settle().map(|at| {
+            let at_end = self.bench.panes_view.strip_end.is_none();
+            self.stopped_in_settle().filter(|_| at_end).map(|at| {
                 (
-                    "Before the Move".to_string(),
+                    "Before the Settle".to_string(),
                     format!(
-                        "Stopped while the watch settled in its new position, so \
-                         these are the last readings of the position before it, \
-                         before the move at {}.",
+                        "Stopped before the watch had settled again, so these \
+                         are its last readings before {}.",
                         length_text(at)
                     ),
                 )
@@ -1974,7 +2007,9 @@ impl TimegrapherApp {
     pub(super) fn status_limits(&self) -> Vec<(String, String)> {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
-        let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
+        let shown = self
+            .shown_on_cards()
+            .filter(|r| !self.cards_masked() && !self.masked_to_a_sliver(r));
         // Nor has one with no watch heard, its beat rate known or not
         // ([`heard`] passes one with none): no share of a watch's beats is
         // found in noise (#2968).

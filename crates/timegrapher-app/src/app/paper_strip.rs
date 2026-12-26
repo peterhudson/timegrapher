@@ -1280,13 +1280,10 @@ fn strip_overlays_drawn(
     end: f64,
     pal: &theme::Palette,
 ) -> Vec<strip::Overlay> {
-    let series = |f: fn(&TrendPoint) -> Option<f64>| -> Vec<[f64; 2]> {
-        trend
-            .iter()
-            .filter(|p| p.t >= from && p.t <= end)
-            .filter_map(|p| f(p).map(|v| [p.t, v]))
-            .collect()
-    };
+    let before = |t: f64| trend.partition_point(|p| p.t < t);
+    let first = before(from);
+    let trend = &trend[first..before(end.next_up()).max(first)];
+    let series = |of| charts::line_points(trend, of);
     let mut overlays = Vec::new();
     // Rate, Amplitude, Beat Error, as the toolbar orders them.
     if on[1] {
@@ -1325,11 +1322,7 @@ fn strip_overlays_drawn(
                 pal.trace_beat_error.gamma_multiply(0.6),
             ),
         ] {
-            let points: Vec<_> = trend
-                .iter()
-                .filter(|p| p.t >= from && p.t <= end)
-                .map(|p| [p.t, pick(p).unwrap_or(f64::NAN)])
-                .collect();
+            let points = series(pick);
             if points.iter().any(|p| p[1].is_finite()) {
                 overlays.push(strip::Overlay {
                     name,

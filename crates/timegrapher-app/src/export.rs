@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Shape};
 use eframe::epaint::{ClippedShape, ColorMode, PathStroke, StrokeKind, TextShape};
@@ -77,9 +78,53 @@ pub fn write_png(path: &Path, image: &ColorImage) -> std::io::Result<()> {
     writer.finish().map_err(std::io::Error::other)
 }
 
+/// Where the cells of the picture in `texture` are kept for
+/// [`with_cells`]: egui doesn't give a texture's back.
+pub fn picture_id(texture: egui::TextureId) -> egui::Id {
+    egui::Id::new(("picture cells", texture))
+}
+
+/// `shapes` with each picture whose cells are kept ([`picture_id`]) drawn
+/// as them, which an SVG can hold.
+pub fn with_cells(ctx: &egui::Context, mut shapes: Vec<ClippedShape>) -> Vec<ClippedShape> {
+    for s in &mut shapes {
+        let Shape::Mesh(m) = &s.shape else {
+            continue;
+        };
+        if let Some(image) = ctx.data(|d| d.get_temp::<Arc<ColorImage>>(picture_id(m.texture_id))) {
+            s.shape = cells(m.calc_bounds(), &image);
+        }
+    }
+    shapes
+}
+
+/// `image` over `rect`, a rectangle for each cell that isn't clear. One
+/// runs on half a cell under the next to its right and the next below,
+/// never into a clear one, so no hairline shows between them.
+fn cells(rect: Rect, image: &ColorImage) -> Shape {
+    let [w, h] = image.size;
+    let size = rect.size() / egui::vec2(w as f32, h as f32);
+    let read = |x: usize, y: usize| x < w && y < h && image[(x, y)].a() > 0;
+    let mut out = Vec::new();
+    for y in 0..h {
+        for x in (0..w).filter(|&x| read(x, y)) {
+            let right = read(x + 1, y);
+            let below = read(x, y + 1) && (!right || read(x + 1, y + 1));
+            let on = |under| if under { 1.5 } else { 1.0 };
+            let cell = Rect::from_min_size(
+                rect.min + size * egui::vec2(x as f32, y as f32),
+                size * egui::vec2(on(right), on(below)),
+            );
+            out.push(Shape::rect_filled(cell, 0.0, image[(x, y)]));
+        }
+    }
+    Shape::Vec(out)
+}
+
 /// An SVG drawing of the shapes inside `rect`, on a `background` fill,
 /// one SVG unit to a point. Shapes keep their clipping; images (textured
-/// meshes) and backend callbacks are left out.
+/// meshes) and backend callbacks are left out, a map's drawn before as its
+/// cells ([`with_cells`]).
 pub fn svg(shapes: &[ClippedShape], rect: Rect, background: Color32) -> String {
     let mut out = String::new();
     let _ = writeln!(

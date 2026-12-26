@@ -309,10 +309,11 @@ pub struct Heard {
     pub one_side: bool,
     /// Silences of [`PAUSE_S`] or more inside the run.
     pub pauses: Vec<Pause>,
-    /// Each stretch of the clock with no sound in it, start and end, audio
-    /// seconds, oldest first ([`crate::live::LiveAnalyzer::lost`]; none in
-    /// a saved take, whose audio leaves them out): sound not listened to,
-    /// so no silence (Norm 262 on #3729).
+    /// Each stretch not listened to, start and end, audio seconds, oldest
+    /// first, so no silence (Norm 262 on #3729): the clock with no sound in
+    /// it ([`crate::live::LiveAnalyzer::lost`]; none in a saved take, whose
+    /// audio leaves them out), and in a take read as a run, what was masked
+    /// by hand (#4379).
     pub lost: Vec<(f64, f64)>,
 }
 
@@ -1393,23 +1394,22 @@ fn se(
 /// beats heard ([`heard`], at the take's beat rate), the run from the
 /// first to the last on `clock`, ended [`Ending::Stopped`] when the take
 /// goes on [`STOP_AFTER_S`] past the last beat, else
-/// [`Ending::TakeEnded`], and hour by hour ([`hours`], on the take's
-/// `clock`, `breaks` and `masked` stretches). `positions` are the ones the
-/// take lists. `None` for a take in more than one position (its hours would
+/// [`Ending::TakeEnded`], and hour by hour ([`hours`]). `sound` is masked
+/// by hand alone, those beats out of its log; `settlings` are what the
+/// hours leave out besides, whose beats are the run's still (#1233).
+/// `positions` are the ones the take lists. `None` for a take in more than one position (its hours would
 /// mix them), with no beat heard, or whose run is shorter than
 /// [`LONG_TAKE_S`]. The take's start is not known to be at full wind, so
 /// the results say where they came from ([`Source::LongTake`]).
 pub fn from_long_take(
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    breaks: &[crate::breaks::Break],
-    masked: &[(f64, f64)],
+    sound: &Sound,
+    settlings: &[(f64, f64)],
     positions: &[&str],
     started_utc: &str,
     sound_kept: bool,
 ) -> Option<Results> {
-    let mut r = long_run_of(log, clock, &[], positions, started_utc, sound_kept)?;
-    r.hours = hours(log, clock, breaks, masked, r.first_beat_s, r.last_beat_s);
+    let mut r = long_run_of(sound, positions, started_utc, sound_kept)?;
+    r.hours = run_hours(sound, settlings, &r, 0);
     Some(r)
 }
 
@@ -1424,28 +1424,30 @@ pub fn from_long_take(
 /// the other. Reading every hour again each minute cost more the longer
 /// the take (#3494).
 pub fn from_long_take_so_far(
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    breaks: &[crate::breaks::Break],
-    masked: &[(f64, f64)],
+    sound: &Sound,
+    settlings: &[(f64, f64)],
     lost: &[(f64, f64)],
     positions: &[&str],
     before: Option<&Results>,
 ) -> Option<Results> {
-    let mut r = long_run_of(log, clock, lost, positions, "", true)?;
-    let (first, last) = (r.first_beat_s, r.last_beat_s);
+    // Joined, as a mask can lie over lost sound.
+    let unheard = crate::session::with_holes(sound.masked, lost);
+    let listened = Sound {
+        masked: &unheard,
+        ..*sound
+    };
+    let mut r = long_run_of(&listened, positions, "", true)?;
     r.hours = before
-        .filter(|b| b.first_beat_s == first)
-        .filter(|b| b.hours.iter().all(|h| h.bph == Some(log.bph)))
+        .filter(|b| b.first_beat_s == r.first_beat_s)
+        .filter(|b| b.hours.iter().all(|h| h.bph == Some(sound.log.bph)))
         .map_or_else(Vec::new, Results::settled_hours);
-    let from = |hour| hours_from(log, clock, breaks, masked, first, last, hour);
     let known = r.hours.iter().rposition(|h| h.beat_error_ms.is_some());
     let again = known.and_then(|i| r.hours.drain(i..).next());
-    let mut rest = from(r.hours.len() as u32);
+    let mut rest = run_hours(sound, settlings, &r, r.hours.len() as u32);
     let beat_error = |h: Option<&Hour>| h.and_then(|h| h.beat_error_ms);
     if again.is_some() && beat_error(again.as_ref()) != beat_error(rest.first()) {
         r.hours.clear();
-        rest = from(0);
+        rest = run_hours(sound, settlings, &r, 0);
     }
     r.hours.extend(rest);
     Some(r)
@@ -1458,17 +1460,24 @@ pub fn from_long_take_so_far(
 /// beat, by the rule a test stops by, else [`Ending::RecordingFailed`],
 /// at least as long as heard, never a stop of the watch (Norm).
 pub fn from_parts(
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    breaks: &[crate::breaks::Break],
-    masked: &[(f64, f64)],
+    sound: &Sound,
+    settlings: &[(f64, f64)],
     positions: &[&str],
     started_utc: &str,
 ) -> Option<Results> {
     let unstopped = Ending::RecordingFailed;
-    let mut r = run_of(log, clock, &[], positions, started_utc, false, unstopped)?;
-    r.hours = hours(log, clock, breaks, masked, r.first_beat_s, r.last_beat_s);
+    let mut r = run_of(sound, positions, started_utc, false, unstopped)?;
+    r.hours = run_hours(sound, settlings, &r, 0);
     Some(r)
+}
+
+/// The hours of the run `r` from hour `from` on ([`hours_from`]), its
+/// `settlings` left out as a mask is (#1233).
+fn run_hours(sound: &Sound, settlings: &[(f64, f64)], r: &Results, from: u32) -> Vec<Hour> {
+    let masked = crate::session::with_holes(sound.masked, settlings);
+    let (log, clock, breaks) = (sound.log, sound.clock, sound.breaks);
+    let (first_s, last_s) = (r.first_beat_s, r.last_beat_s);
+    hours_from(log, clock, breaks, &masked, first_s, last_s, from)
 }
 
 /// The run of the take in the folder `take` read whole, as every surface
@@ -1477,41 +1486,36 @@ pub fn from_parts(
 /// here), as a long take ([`from_long_take`]).
 pub fn of_take(
     take: Option<&std::path::Path>,
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    breaks: &[crate::breaks::Break],
-    masked: &[(f64, f64)],
+    sound: &Sound,
+    settlings: &[(f64, f64)],
     positions: &[&str],
     sound_kept: bool,
 ) -> Option<Results> {
     match take.is_some_and(crate::checkpoint::only) {
-        true => from_parts(log, clock, breaks, masked, positions, ""),
-        false => from_long_take(log, clock, breaks, masked, positions, "", sound_kept),
+        true => from_parts(sound, settlings, positions, ""),
+        false => from_long_take(sound, settlings, positions, "", sound_kept),
     }
 }
 
 /// The run of [`from_long_take`], without its hours.
 fn long_run_of(
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    lost: &[(f64, f64)],
+    sound: &Sound,
     positions: &[&str],
     started_utc: &str,
     sound_kept: bool,
 ) -> Option<Results> {
     let ended = Ending::TakeEnded;
-    let mut r = run_of(log, clock, lost, positions, started_utc, sound_kept, ended)?;
+    let mut r = run_of(sound, positions, started_utc, sound_kept, ended)?;
     r.source = Source::LongTake;
     (r.run_s >= LONG_TAKE_S).then_some(r)
 }
 
 /// The run of [`from_long_take`] and [`from_parts`] on `clock`, without
 /// its hours, ended `unstopped` when the watch was still heard at the
-/// log's end.
+/// log's end. What is masked in `sound` is no silence ([`Heard::lost`]):
+/// its beats are out of the log (Norm 262 on #4379).
 fn run_of(
-    log: &crate::stream::BeatLog,
-    clock: Option<&crate::clock::ClockFit>,
-    lost: &[(f64, f64)],
+    sound: &Sound,
     positions: &[&str],
     started_utc: &str,
     sound_kept: bool,
@@ -1522,8 +1526,9 @@ fn run_of(
         Some((p, rest)) if rest.iter().all(|q| q == p) => p,
         Some(_) => return None,
     };
+    let log = sound.log;
     let mut hearing = Hearing::default();
-    hearing.without(lost);
+    hearing.without(sound.masked);
     let heard = hearing.update(&log.beats, beat_s(Some(log.bph)));
     let ending = if heard.stopped(log.duration_s) {
         Ending::Stopped
@@ -1531,7 +1536,7 @@ fn run_of(
         unstopped
     };
     Results::of(&heard, ending, started_utc, position, sound_kept, |s| {
-        clock.map_or(s, |c| c.map(s))
+        crate::clean::true_time(sound.clock, sound.breaks, s)
     })
 }
 
@@ -1976,6 +1981,61 @@ mod chart_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::from_long_take`] with nothing masked by hand: `settlings`
+    /// left out of its hours alone.
+    fn from_long_take(
+        log: &crate::stream::BeatLog,
+        clock: Option<&crate::clock::ClockFit>,
+        breaks: &[crate::breaks::Break],
+        settlings: &[(f64, f64)],
+        positions: &[&str],
+        started_utc: &str,
+        sound_kept: bool,
+    ) -> Option<Results> {
+        let sound = unmasked(log, clock, breaks);
+        super::from_long_take(&sound, settlings, positions, started_utc, sound_kept)
+    }
+
+    /// [`super::from_long_take_so_far`], as [`from_long_take`] here.
+    fn from_long_take_so_far(
+        log: &crate::stream::BeatLog,
+        clock: Option<&crate::clock::ClockFit>,
+        breaks: &[crate::breaks::Break],
+        settlings: &[(f64, f64)],
+        lost: &[(f64, f64)],
+        positions: &[&str],
+        before: Option<&Results>,
+    ) -> Option<Results> {
+        let sound = unmasked(log, clock, breaks);
+        super::from_long_take_so_far(&sound, settlings, lost, positions, before)
+    }
+
+    /// [`super::from_parts`], as [`from_long_take`] here.
+    fn from_parts(
+        log: &crate::stream::BeatLog,
+        clock: Option<&crate::clock::ClockFit>,
+        breaks: &[crate::breaks::Break],
+        settlings: &[(f64, f64)],
+        positions: &[&str],
+        started_utc: &str,
+    ) -> Option<Results> {
+        let sound = unmasked(log, clock, breaks);
+        super::from_parts(&sound, settlings, positions, started_utc)
+    }
+
+    fn unmasked<'a>(
+        log: &'a crate::stream::BeatLog,
+        clock: Option<&'a crate::clock::ClockFit>,
+        breaks: &'a [crate::breaks::Break],
+    ) -> Sound<'a> {
+        Sound {
+            log,
+            clock,
+            breaks,
+            masked: &[],
+        }
+    }
 
     /// One beat lasts 3600 / bph seconds, at the rate heard or, before
     /// one is, at the unheard rate.
@@ -2730,6 +2790,141 @@ mod tests {
         let after = 700.0 + STOP_AFTER_S;
         assert_eq!(read(40.0, after - 1.0, &lost), (0, Ending::TakeEnded));
         assert_eq!(read(40.0, after + 1.0, &lost), (0, Ending::Stopped));
+    }
+
+    /// A stretch masked by hand says nothing of the watch: over good beats
+    /// it is no pause and no stop, in a long take opened, one still heard
+    /// and a test kept in its parts. Ten minutes of silence outside it are
+    /// a stop still, and sound lost under a mask is left out once (#4379).
+    #[test]
+    fn a_mask_is_no_pause_and_no_stop() {
+        let end = 5.0 + LONG_TAKE_S + 1800.0;
+        // Beats to `end`, then `after_s` with none, less those masked.
+        let read = |after_s: f64, masked: &[(f64, f64)], lost: &[(f64, f64)]| {
+            let mut log = take_of(LONG_TAKE_S + 1800.0, after_s);
+            crate::session::mask_log(&mut log, masked);
+            let sound = Sound {
+                masked,
+                ..unmasked(&log, None, &[])
+            };
+            let read = [
+                super::from_long_take(&sound, &[], &["DU"], "", true),
+                super::from_long_take_so_far(&sound, &[], lost, &["DU"], None),
+                super::from_parts(&sound, &[], &["DU"], ""),
+            ];
+            read.map(|r| {
+                r.map(|r| (r.pauses.len(), r.ending, r.last_beat_s))
+                    .unwrap()
+            })
+        };
+        let ran_to = |last_s: f64, r: [(usize, Ending, f64); 3]| {
+            assert!(r.iter().all(|r| r.0 == 0), "{r:?}");
+            assert!(r.iter().all(|r| (r.2 - last_s).abs() < 0.3), "{r:?}");
+            let on = [
+                Ending::TakeEnded,
+                Ending::TakeEnded,
+                Ending::RecordingFailed,
+            ];
+            assert_eq!(r.map(|r| r.1), on);
+        };
+        ran_to(end, read(0.0, &[(1205.0, 1925.0)], &[]));
+        ran_to(end - 720.0, read(0.0, &[(end - 720.0, end)], &[]));
+        // The stop: 5 min of silence, 12 min masked, and silence again.
+        let mask = [(end + 300.0, end + 1020.0)];
+        let all = 720.0 + STOP_AFTER_S;
+        for lost in [&[][..], &[(end + 400.0, end + 900.0)]] {
+            ran_to(end, read(all - 1.0, &mask, lost));
+            let stopped = read(all + 1.0, &mask, lost);
+            assert_eq!(stopped.map(|r| r.1), [Ending::Stopped; 3]);
+        }
+    }
+
+    /// A settling's silence counts, as its beats do: 40 s of it with 20 s
+    /// of settling inside is one pause (Norm 262 on #4379).
+    #[test]
+    fn a_settling_in_a_silence_leaves_it_a_pause() {
+        let mut log = take_of(LONG_TAKE_S + 1800.0, 60.0);
+        log.beats.retain(|b| !(1000.0..1040.0).contains(&b.time));
+        let settling = [(1010.0, 1030.0)];
+        let read = [
+            from_long_take(&log, None, &[], &settling, &["DU"], "", true),
+            from_long_take_so_far(&log, None, &[], &settling, &[], &["DU"], None),
+            from_parts(&log, None, &[], &settling, &["DU"], ""),
+        ];
+        assert_eq!(read.map(|r| r.unwrap().pauses.len()), [1; 3]);
+    }
+
+    /// A run's length is the time its hours add up to, however its clock
+    /// log knows of a break the take lists; one outside the run adds
+    /// nothing (#4380).
+    #[test]
+    fn a_runs_length_is_its_hours_whatever_the_log_says_of_a_break() {
+        let sound_s = LONG_TAKE_S + 1800.0;
+        let log = take_of(sound_s, 60.0);
+        let gap = |audio_s| {
+            [crate::breaks::Break {
+                audio_s,
+                gap_s: 3600.0,
+            }]
+        };
+        // A log with a line each 10 s to `to_s`, `step_s` on from 10,000 s.
+        let clock = |to_s: f64, step_s: f64| {
+            let lines = (0..).map(|i| f64::from(i) * 10.0);
+            let pairs: Vec<(f64, f64)> = (lines.take_while(|t| *t <= to_s))
+                .map(|t| (t, 1.79e9 + t + if t >= 10_000.0 { step_s } else { 0.0 }))
+                .collect();
+            crate::clock::ClockFit::new(&pairs).unwrap()
+        };
+        let (all, mid) = (log.duration_s, gap(10_000.0));
+        for (what, clock, breaks, gap_s) in [
+            ("no log", None, mid, 3600.0),
+            ("a log that shows it", Some(clock(all, 3600.0)), mid, 3600.0),
+            ("a log with no step there", Some(clock(all, 0.0)), mid, 0.0),
+            (
+                "a log that ended first",
+                Some(clock(9_000.0, 0.0)),
+                mid,
+                3600.0,
+            ),
+            ("before the first beat", None, gap(2.0), 0.0),
+            ("after the last beat", None, gap(all - 30.0), 0.0),
+        ] {
+            let clock = clock.as_ref();
+            for r in [
+                from_long_take(&log, clock, &breaks, &[], &["DU"], "", true),
+                from_long_take_so_far(&log, clock, &breaks, &[], &[], &["DU"], None),
+                from_parts(&log, clock, &breaks, &[], &["DU"], ""),
+            ] {
+                let r = r.unwrap();
+                let hours: f64 = r.hours.iter().map(|h| h.span_s).sum();
+                assert!(
+                    (r.run_s - hours).abs() < 1e-3,
+                    "{what}: {} {hours}",
+                    r.run_s
+                );
+                let run_s = sound_s - 0.2 + gap_s;
+                assert!(
+                    (r.run_s - run_s).abs() < 1e-3,
+                    "{what}: {} {run_s}",
+                    r.run_s
+                );
+            }
+        }
+    }
+
+    /// The six hours that make a long take's run are of time passed: a
+    /// listed break counts, a cut with no time in it doesn't (#4380).
+    #[test]
+    fn a_long_takes_six_hours_count_a_listed_break() {
+        let log = take_of(LONG_TAKE_S - 1800.0, 60.0);
+        let read = |gap_s| {
+            let breaks = [crate::breaks::Break {
+                audio_s: 10_000.0,
+                gap_s,
+            }];
+            from_long_take(&log, None, &breaks, &[], &["DU"], "", true)
+        };
+        assert!(read(3600.0).is_some() && read(0.0).is_none());
     }
 
     /// A test kept in parts whose save never finished is read as a test

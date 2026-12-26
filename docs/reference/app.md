@@ -544,7 +544,7 @@ to the watches, such as Customer; the choice is kept between runs, and
 shows the calibre while no watch has that field), how many takes it has and the date of the last, and the space
 they use once it is 1 MB or more; a "—" while the Bench records a take
 into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. Under the rows, a line with a warning mark names
-each watch or take whose folder can't be read (its `watch.toml` damaged, say): "Explorer II can't be read". A
+each watch or take whose folder can't be read (its `watch.toml` damaged or missing, say, or a take's `session.toml`; an empty folder is passed over, #4432): "Explorer II can't be read". A
 search leaves these lines. Its hover gives the file and what is wrong with it, and a click shows the folder, which is left as it is (#4038). While a search is typed, a line under the
 list says how many it shows of how many, "1 of 4 watches", and what it
 found in each row's name and the line under it is in the accent blue.
@@ -1510,7 +1510,9 @@ positions test:
   drawing, the cards and the strip say "Position Not Known" instead.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
-  (#1528). It stays open or shut across launches.
+  (#1528). A test's own table has no Duration, so with one on show the
+  panel leaves that out; for an opened take it gives the settling that
+  take was read with, as the Settle field does (#4369). It stays open or shut across launches.
 - Under the tables is one line, the next thing to do: with nothing yet,
   "New Test leads you through the six positions."; with full-wind
   results loaded, what the next test does with them; after a full-wind
@@ -1978,7 +1980,9 @@ Test… asks with the stretches kept by name ("The 2 stretches measured so
 far (Off, On) are kept."), adding, before the last Off, "On less Off is
 worked out only once the last Off is measured." The
 toolbar has New Test, then Settle and **Each Stretch**, the same two
-values every guided test shares (a change in one pane changes all), then
+values every guided test shares (a change in one pane changes all; on an
+opened test's take Each Stretch is how long its own were read, less
+masked time, #4419), then
 **Copy** and Export…, with **Info** at the right. The banner names each
 stretch ("Complication Off (1 of 3)") and between them says "Turn the
 complication on", with **Start On Measurement**; the strip marks the time
@@ -1986,7 +1990,11 @@ complication on", with **Start On Measurement**; the strip marks the time
 Off, On and Off, with Amplitude first, then Rate and Beat Error, then
 **On less Off** with its ±: core's `complication::change`, the On stretch
 less the two Offs joined in a straight line at its middle (with evenly
-spaced stretches, their mean), so a steady run-down drops out. Beside it,
+spaced stretches, their mean), so a steady run-down drops out. The middles
+are on true time, a pause counted (#4391), and of the sound each figure is
+read from, so a mask on one side of a stretch counts too (#4408). The beat errors, in the rows and
+in On less Off, are all from the unlock, or all from the drop where a
+stretch lacks the unlock's (#4392). Beside it,
 or over it on a narrow pane, three plots share one time axis in min:s,
 Amplitude, Rate and Beat Error: each stretch at its middle with its ±,
 the Offs joined dashed, a ring where On would sit with the complication
@@ -2273,7 +2281,8 @@ step's own choice.
 A take opened whole that isn't a Power Reserve Test, in one position, with
 six hours or more from its first beat heard to its last (core
 `power_reserve::from_long_take`), fills the pane the same way: the stop
-found as a test finds it, else "The take ended while the watch still
+found as a test finds it (a stretch masked by hand counts as no silence,
+#4379), else "The take ended while the watch still
 ran", then the same charts and table. So does a take still listening,
 once it passes six hours in one position, as the Positions Test pane
 fills while listening: its run so far is read in the background once a
@@ -2425,7 +2434,7 @@ timing is only right when the computer's clock is kept by internet time
 gave no USB lines that correct the clock, a chip beside the Rate card's
 title says **Measuring Quartz Correction**, with or without a watch
 (#3916). Its click gives how much of the 20 minutes has been heard, and
-why USB lines that were read are not used. Once timed it says **Quartz
+why USB lines that were read are not used, or that they are being checked. Once timed it says **Quartz
 Correction Ready**, and its click gives the error, what it does to every
 rate and a **Keep** button, the same Keep as the station's card. In less
 room the chip says the share heard (**30%**), then **Keep**. On the
@@ -2462,7 +2471,15 @@ by how many ppm, and what the log measured. Where that log is good enough
 to correct on its own and the two measure the card more than 5 ppm apart
 (and more than twice the log's standard error), the status bar's right
 side warns of it, for instance "USB lines and clock log 100 ppm apart…",
-and a click gives both figures; the rate stays on the USB lines. The lines are read from the
+and a click gives both figures; the rate stays on the USB lines. Lines
+that read the card more than 100 ppm off set the rate only where the
+card's timing against the computer's clock is within 5 ppm of them
+(#3920): live, as timed from 4 minutes of listening on and each minute
+after, and on an opened take, by its clock log. That timing must run 3
+minutes or more, over 10 entries or more, with a standard error of at
+most 2.5 ppm. Until then the Rate's hover says the app is checking; where
+the two don't agree, or there is no log, the lines are not used, and it
+says why. The lines are read from the
 first ten minutes of the take's sound after it opens, and the figures
 and charts follow once they are. In the Watches view, a take's Rate is
 corrected the same way. A log
@@ -2804,7 +2821,8 @@ can't be read (#3757).
   Test, which sets each position itself.
 - Dragging a change of position along the track moves it, brush on or
   off, with its settling; it stops half a second short of the changes
-  either side.
+  either side. A settling it is dragged into ends there, and is whole again
+  once it is dragged back before the take is closed (#4378).
 - What the brush paints is the take's position record, the one the
   Current Position card writes: the track, the charts' marks, the
   Positions Test table and saved takes all read it. Times are
@@ -3030,8 +3048,8 @@ Witschi's: the size of the sine wave at each period, log-log, in the
 series' own units, the rate's as the swing peak to peak it makes in 10 s
 rate readings, in s/d, from 20 s up, worked out from the beat timing's
 spectrum (a timing sine of *a* ms at period *P* swings the rate by
-2·*a*·2π/*P*·86.4 s/d, of which a 10 s reading, a line fitted through
-its beats, keeps 3(sin *x* − *x* cos *x*)/*x*³, *x* = π·10/*P*); **Timing** in its toolbar draws rate as the beat timing's own
+2·*a*·2π/*P*·86.4 s/d, of which a 10 s reading, read from its
+two halves, keeps (sin *x*/*x*)², *x* = π·10/(2·*P*)); **Timing** in its toolbar draws rate as the beat timing's own
 spectrum, in ms, at every period; the wheels' periods are marked and the
 tallest peak labelled: the highest point above both its neighbours, so a
 spectrum still climbing at either end of its axis, as the rate's slow
@@ -4139,8 +4157,8 @@ such a take: it has no sound to keep. A folder
 another copy of the app is recording into is never offered. The
 microphone's own settings are kept aside while recordings are open and
 come back with the next take on the microphone.
-Stopped during a move's settling time, the rate card gives the reading
-from before the move and says so.
+Stopped while the watch settles, the Rate card gives the reading from
+before the settle and says so.
 
 **The cards keep their height.** Every card is 134 points tall at every
 window width, whatever it shows: its three rows have their places whether
@@ -4173,7 +4191,8 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, as the Tick Tock Profile says it; while listening at the newest
+included, as the Tick Tock Profile says it, or, once the sound is over, a
+mask leaves less than six beats' time before the last beat there (#4420); while listening at the newest
 moment too, the settle's count showing once the stand is there or let go
 (#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch
@@ -4192,7 +4211,10 @@ cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
 Stopped during a settle, a cycled run's turn included (#3681), the cards
-read up to the move and the Rate card says "Before the Move".
+read up to where it began and the Rate card says "Before the Settle", a
+guided test's take opened again too, with Current Position the one it was
+settling in (#4406). In the first settle, with nothing before it, they say
+"Ended in Settle".
 With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the

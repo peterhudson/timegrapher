@@ -166,6 +166,12 @@ impl KeptRow {
         self.beat_error_source = x.beat_error_source;
         self.ses = FigureSes::of(x);
     }
+
+    /// Whether its position was read: with too little to read, its row is
+    /// dashes.
+    pub fn has_figures(&self) -> bool {
+        self.rate_s_per_day.is_some() || self.amplitude_deg.is_some()
+    }
 }
 
 /// `unix` seconds as a report or a run file gives a time, UTC.
@@ -508,6 +514,9 @@ pub struct Test {
     /// The Positions Test's list it runs: Six for the other tests.
     list: List,
     pub bph_set: Option<u32>,
+    /// The breaks an opened take lists, with their gaps: empty for a test
+    /// listening, which is read again from its take as saved.
+    pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// The lift angle the readings are read at, for setting them against
     /// a full-wind test read at another (#1884).
     pub lift_deg: Option<f64>,
@@ -647,6 +656,7 @@ impl Test {
             order: ORDER.to_vec(),
             list: List::Six,
             bph_set: None,
+            breaks: Vec::new(),
             lift_deg: None,
             step: 0,
             start: None,
@@ -1553,7 +1563,7 @@ impl Test {
     ) -> Option<Reading> {
         // Cut at every jump in the beats, as the whole take is, so no fit
         // runs across one.
-        let jumps = crate::steady::reading_breaks(Vec::new(), log);
+        let jumps = crate::steady::reading_breaks(self.breaks.clone(), log);
         // A stop too short for its own ± borrows its noise only from the
         // test's stops, never the turns between (core's rule, #1624).
         let mut stops: Vec<(f64, f64)> = self.spans.iter().map(|&(_, a, b)| (a, b)).collect();
@@ -1566,7 +1576,7 @@ impl Test {
         // On Auto, a lock off every standard rate gives no rate in s/d, as
         // `session` reads the saved take's positions (#2253).
         measurement.judge_lock_at(self.bph_set, log, lock_rate);
-        self.reading_of(i, to - from, log.bph, measurement)
+        self.reading_of(i, measurement.measured_s(), log.bph, measurement)
     }
 
     /// Position `i`'s reading: `measurement` over `seconds` at `bph`.
@@ -2825,7 +2835,11 @@ pub fn pane(
     if changed {
         area = area.vertical_scroll_offset(0.0);
     }
-    let lines = info_lines(settle_s);
+    let mut lines = info_lines(settle_s);
+    // Only This Take's table has a Duration column (#4369).
+    if test.is_some() || saved.is_some() || free.is_some_and(|f| f.1.opened_test) {
+        lines.remove(0);
+    }
     let panel = |ui: &mut egui::Ui, h: f32| {
         theme::info_text(
             ui,

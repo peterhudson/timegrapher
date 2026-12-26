@@ -719,8 +719,8 @@ impl TimegrapherApp {
         )
     }
 
-    /// The positions shown and their settling, and those recorded under
-    /// any painting, as the session has them now; while the take is read
+    /// The positions shown and their settling, and those kept under them
+    /// ([`crate::session::Session::under`]), as the session has them now; while the take is read
     /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
         if let Some((now, _)) = &self.bench.take.carried_positions {
@@ -728,7 +728,7 @@ impl TimegrapherApp {
         }
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
-            self.bench.session.recorded(),
+            self.bench.session.under(),
             self.bench.session.ends().clone(),
         )
     }
@@ -2729,8 +2729,10 @@ impl TimegrapherApp {
             &b,
             live.bph(),
         )?;
-        if let Some(t) = self.bench.recording.clock_track.as_mut() {
-            t.push(b.samples.len(), b.at);
+        let clock = self.bench.recording.clock_track.as_mut();
+        let timing = clock.and_then(|t| t.push(b.samples.len(), b.at));
+        if let (Some(u), Some(timing)) = (self.bench.recording.live_usb.as_mut(), timing) {
+            u.timed(timing);
         }
         self.bench.recording.meter.hear(&b.samples);
         self.scopes.hear(card, cap.sample_rate, &b.samples);

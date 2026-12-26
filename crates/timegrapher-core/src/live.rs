@@ -454,6 +454,7 @@ impl LiveReading {
                 span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
+                no_run: whole.no_run(),
                 ..self
             };
         }

@@ -971,6 +971,46 @@ fn a_long_take_keeps_its_first_hours() {
     assert_eq!(app.bench.panes_view.strip.span_s, power_reserve::LIMIT_S);
 }
 
+/// Masks that leave one or two readings: no line crosses one, on the
+/// charts or over the strip, and the pointer in one reads no figure, while
+/// at a reading left it reads that one (#4388).
+#[test]
+fn no_line_or_figure_crosses_a_mask_that_leaves_two_readings() {
+    let mut app = synthetic(180.0, 12.0);
+    app.set_average(30.0);
+    let pal = &theme::DARK;
+    for (masks, left) in [
+        (vec![(28.5, 180.0)], 1),
+        (vec![(28.5, 75.0), (105.0, 180.0)], 2),
+    ] {
+        app.set_masked(masks);
+        app.refresh_trend();
+        let trend = app.bench.results.trend.clone();
+        for reading in steady::SERIES {
+            let (lines, ..) = charts::chart_lines(reading, 30.0, pal);
+            let drawn = app.chart_drawn(reading, &lines, Some((0.0, 180.0)), 900.0);
+            for (l, runs) in lines.iter().zip(&drawn.runs) {
+                // One of beat error's two lines has none.
+                assert!(runs.iter().all(|r| r.len() == 1), "{}: {runs:?}", l.name);
+                assert!([0, left].contains(&runs.len()), "{}: {runs:?}", l.name);
+                let at = |x| value_at(&charts::around(&trend, x, l.of), x);
+                assert_eq!(at(60.0), None, "{}", l.name);
+                for r in runs {
+                    assert_eq!(at(r[0][0]), Some(r[0][1]), "{}", l.name);
+                }
+            }
+            assert!(drawn.runs.iter().any(|r| r.len() == left), "{reading:?}");
+        }
+        app.bench.panes_view.overlays = [true; 3];
+        let (lines, thinned) = app.strip_lines((0.0, 180.0), 900.0, pal);
+        assert!(!thinned && lines.len() >= 3);
+        for l in lines.iter() {
+            let runs = strip::lines::runs(&l.points, 0.0, 180.0);
+            assert!(runs.is_empty(), "{}: {runs:?}", l.name);
+        }
+    }
+}
+
 /// A long take's charts worked out again keep a reading every 20 s or
 /// so, and those read live since come every half second: the line runs
 /// on through both, and the value under the pointer is found in both,
@@ -1387,6 +1427,30 @@ fn silence_after_a_mask_is_not_too_few_beats_in_a_row() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// The same with only 3 s of silence after the mask: under 10 s of it is
+/// silence too, not a mask that leaves too few beats (#4420).
+#[test]
+fn a_few_seconds_of_silence_after_a_mask_are_no_beats_heard() {
+    let base = std::env::temp_dir().join(format!("tg-mask-3s-silence-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 21_600,
+        duration_s: 28.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 5.0);
+    audio.samples[25 * 48_000..].fill(0.0);
+    let mut app = super::whole_tests::stopped_listened(&base, &audio, |_| {});
+    app.mask(20.0, 25.0);
+    app.poll_stop_read();
+    app.bench.take.average_s = 10.0;
+    assert!(app.whole_take().is_some());
+    let words = app.cards_unheard().map(|w| w.0);
+    assert_eq!(words.as_deref(), Some("No Beats Heard"));
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// A take of `seconds` in Unsorted Takes of a new Watches folder, opened
 /// by this copy of the app: the scratch folder, the Watches folder and the
 /// take's.
@@ -1786,6 +1850,27 @@ fn two_rate_changes_keep_the_positions() {
     app.change_bph(Some(28800));
     read_whole(&mut app);
     let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+}
+
+/// The beat rate changed while a dragged change cuts a settling short: it is
+/// whole again once the change is dragged back, with nothing to save (#4378).
+#[test]
+fn a_rate_change_keeps_a_settling_cut_by_a_drag() {
+    let take = two_position_take("cut-settling");
+    let file = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
+    let settled = file.replace("end_s = 15.0", "settle_s = 6.0\nend_s = 15.0");
+    std::fs::write(take.join(MANIFEST), settled + "settle_s = 0.0\n").unwrap();
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    assert_eq!(app.bench.session.settles()[0], (0.0, 6.0));
+    app.move_position_change(15.0, 4.0);
+    assert_eq!(app.bench.session.settles()[0], (0.0, 4.0));
+    app.change_bph(Some(21600));
+    read_whole(&mut app);
+    let _ = std::fs::remove_dir_all(&take);
+    app.move_position_change(4.0, 15.0);
     assert_eq!(app.positions_now(), before);
     assert!(!app.marks_unsaved());
 }

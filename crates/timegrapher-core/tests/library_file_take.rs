@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{
-    file_take_under, keep_take_pick, unname_take, Library, TakePick, Watch, TAKES,
+    file_take_under, keep_take_pick, let_go_of_watch, unname_take, Library, TakePick, Watch, TAKES,
 };
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
@@ -976,4 +976,42 @@ fn a_take_waiting_in_unsorted_lets_go_of_the_watch_its_file_names() {
         }
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
+}
+
+/// What is held for a take and not saved yet goes back as its file does when
+/// the take leaves a wrong watch (#4360), recorded on Auto or at a set rate.
+/// A lift angle picked stays, whether that watch has it too or not, and so
+/// does all of a take kept as its analysis.
+#[test]
+fn settings_not_saved_yet_go_back_as_the_takes_file_does() {
+    let user = UserCalibres::default();
+    let dir = scratch("held");
+    let auto = r#"{"lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+    let set = r#"{"lift_deg": 50.0, "bph": 21600, "calibre": "ETA 2824-2",
+        "first_position": "DU"}"#;
+    let held = "calibre = \"Rolex 3235\"\nlift = 55.0\nlift_known = true\nbph = 28800\n";
+    let eta = Some("ETA 2824-2".to_string());
+    let recorded = || timegrapher_core::recorder::recorded_setup(&dir).unwrap();
+    for (json, want) in [
+        (auto, (None, Some(52.0), Some(false), None)),
+        (set, (eta, Some(50.0), Some(true), Some(21_600))),
+    ] {
+        take(&dir, "lift = 52.0\nlift_known = false\n", json);
+        let now = toml::from_str(held).unwrap();
+        let m = let_go_of_watch(&dir, &recorded(), &wrong(), &now, &user).unwrap();
+        assert_eq!((m.calibre, m.lift, m.lift_known, m.bph), want, "{json}");
+    }
+    let picked = toml::from_str("lift = 47.0\nlift_known = true\n").unwrap();
+    let mut both = Watch::new("Both");
+    both.lift = Some(47.0);
+    take(&dir, "", r#"{"lift_deg": 47.0, "bph": null}"#);
+    for w in [wrong(), both] {
+        assert!(let_go_of_watch(&dir, &recorded(), &w, &picked, &user).is_none());
+    }
+    use timegrapher_core::analysis_take::{DIR, HEADER};
+    std::fs::create_dir_all(dir.join(DIR)).unwrap();
+    std::fs::write(dir.join(DIR).join(HEADER), "{}").unwrap();
+    let now = toml::from_str(held).unwrap();
+    assert!(let_go_of_watch(&dir, &recorded(), &wrong(), &now, &user).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -247,14 +247,14 @@ impl TimegrapherApp {
     /// Whether an input listed, other than `input`, has its name: then a
     /// clock kept by that name alone can't be told to be its (#2406).
     pub(in crate::app) fn has_twin(&self, input: &clockstore::InputId) -> bool {
-        let devices = &self.bench.recording.devices;
+        let devices = &self.devices;
         capture::has_twin(devices, input.id.as_deref(), &input.name)
     }
 
     /// How the microphone menu names `c`, opened as its choice `device`;
     /// the input's own name when the menu doesn't list it.
     fn device_label(&self, c: &Capture, device: Option<&str>) -> String {
-        capture::choices(&self.bench.recording.devices)
+        capture::choices(&self.devices)
             .into_iter()
             .find(|ch| Some(ch.id.as_str()) == device)
             .map_or_else(|| c.label.clone(), |ch| ch.label)
@@ -300,7 +300,7 @@ impl TimegrapherApp {
             port: input.port.clone(),
             shown: label.clone(),
             tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
-            next_s: CLOCK_MEASURE_S,
+            next_s: timegrapher_core::usbclock::TIMED_FROM_S,
             fit: None,
         });
         if let Some(why) = self.watch_only_read() {
@@ -1250,7 +1250,7 @@ mod tests {
         assert!(why.contains("more than one input has that name"), "{why}");
         app.stop();
         // With no twin listed, the clock kept by name is the input's own.
-        app.bench.recording.devices.retain(|d| d.id == "alsa:hw:B");
+        app.devices.retain(|d| d.id == "alsa:hw:B");
         let kept = app.station_kept(0).unwrap();
         assert_eq!(kept.map(|c| c.ppm), Some(20.0));
         let _ = std::fs::remove_dir_all(dir);
@@ -1366,10 +1366,7 @@ mod tests {
             name: usb.into(),
         };
         assert!(!app.has_twin(&one), "one card under several ids");
-        app.bench
-            .recording
-            .devices
-            .push(dev("alsa:hw:CARD=Device_1,DEV=0"));
+        app.devices.push(dev("alsa:hw:CARD=Device_1,DEV=0"));
         assert!(app.has_twin(&one));
         let kept = |id: Option<&str>| clockstore::DeviceClock {
             device: usb.into(),
@@ -1570,7 +1567,7 @@ mod tests {
         );
         // Unplugged, by their whole ids. A name no other kept clock has
         // stays plain where the menu labels its input otherwise.
-        app.bench.recording.devices = vec![input("alsa:hw:CARD=Solo,DEV=0", "Solo Mic")];
+        app.devices = vec![input("alsa:hw:CARD=Solo,DEV=0", "Solo Mic")];
         assert_eq!(
             app.kept_row_names(),
             ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]

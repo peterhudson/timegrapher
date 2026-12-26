@@ -224,8 +224,9 @@ pub struct Session {
     turns: Vec<(f64, f64)>,
     events: Vec<Event>,
     /// The positions and settling as recorded, kept under what the
-    /// Position Brush painted over them: `None` while nothing painted
-    /// shows, when they are the positions in `events`.
+    /// Position Brush painted over them, and under a settling that a
+    /// dragged change cuts short or an entry's end parts (#4378): `None`
+    /// while they are the positions and settling in `events`.
     recorded: Option<Vec<Event>>,
     /// Where an opened take's sound runs from one entry of its session file
     /// into one that says something else, such as another wind: Save keeps
@@ -575,10 +576,10 @@ impl Session {
         let tests = self.tests.clone();
         match self.recorded.as_mut() {
             Some(r) => {
-                redraw_settles(r, s, &tests, turns);
+                redraw_settles(r, s, &tests, turns, false);
                 self.compose();
             }
-            None => redraw_settles(&mut self.events, s, &tests, turns),
+            None => redraw_settles(&mut self.events, s, &tests, turns, true),
         }
         // A settling under way ends where its band now does.
         if under_way {
@@ -635,7 +636,7 @@ impl Session {
         let settles = self.settles();
         let &(from, to) = settles.iter().find(|s| t >= s.0 && t < s.1)?;
         let in_test = self.tests.iter().any(|&(a, b)| from >= a && from < b);
-        let end = if !in_test && self.cut_short(to, &settles) {
+        let end = if !in_test && self.cut_short(to, &self.stretches(), &settles) {
             to.max(settled_after(from, &self.turns) + self.settle_read())
         } else {
             to
@@ -644,9 +645,10 @@ impl Session {
     }
 
     /// Whether the one of `settles` that ends at `to` ended there because
-    /// the watch was moved, by hand or by a stand, or the take stopped.
-    fn cut_short(&self, to: f64, settles: &[(f64, f64)]) -> bool {
-        self.stretches().iter().any(|c| same_time(c.0, to))
+    /// the watch was moved, by hand or by a stand (`changes`), or the take
+    /// stopped.
+    fn cut_short(&self, to: f64, changes: &[(f64, Position)], settles: &[(f64, f64)]) -> bool {
+        changes.iter().any(|c| same_time(c.0, to))
             || settles.iter().any(|s| same_time(s.0, to))
             || self
                 .opened_s
@@ -750,7 +752,9 @@ impl Session {
                         *audio_s = audio;
                     }
                     Event::Settle { from_s, to_s } if same_time(*from_s, was) => {
-                        *from_s += shift;
+                        // Exactly where the change is: a last bit before
+                        // it, the change would part the two (#4378).
+                        *from_s = to;
                         *to_s += shift;
                     }
                     _ => {}
@@ -836,8 +840,21 @@ impl Session {
     /// changes and the settling, as [`Session::stretches`] and
     /// [`Session::settles`] give them; `None` while nothing painted shows.
     pub fn recorded(&self) -> Option<Layer> {
+        self.under().filter(|_| self.painted())
+    }
+
+    /// What is kept under the positions and settling shown, painted or
+    /// not: with it a settling a dragged change cut short is whole again
+    /// once the change is dragged back (#4378).
+    pub fn under(&self) -> Option<Layer> {
         let r = self.recorded.as_deref()?;
         Some((changes_in(r), settles_in(r)))
+    }
+
+    /// Whether other positions show than those recorded.
+    fn painted(&self) -> bool {
+        let recorded = self.recorded.as_deref().map(changes_in);
+        recorded.is_some_and(|r| !same_positions(self.stretches(), r))
     }
 
     /// Before painting: what was recorded, kept to paint over, the watch
@@ -868,7 +885,8 @@ impl Session {
     /// The settling shown, from what was recorded: a recorded settling
     /// stays where the change that began it still shows and nothing is
     /// painted where it starts, cut short at the next change shown. Where
-    /// the positions shown are the recorded ones, the painting is gone.
+    /// the positions and settling shown are the recorded ones, nothing is
+    /// kept under them.
     fn compose(&mut self) {
         let Some(r) = self.recorded.as_deref() else {
             return;
@@ -907,12 +925,7 @@ impl Session {
                 at.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
             })
             .collect();
-        let same = |x: &[(f64, Position)]| {
-            let mut x = x.to_vec();
-            x.dedup_by(|b, a| a.1 == b.1);
-            x
-        };
-        let back = same(&shown) == same(&recorded);
+        let back = shown == recorded && settles == settles_in(r);
         self.events.retain(|e| !matches!(e, Event::Settle { .. }));
         self.events.extend(
             settles
@@ -996,13 +1009,16 @@ impl Session {
     /// turns with it: the watch settled from where each ends, not from
     /// where it began. Its Settle is the middle length of the settlings
     /// not cut short; where each was, the one it was taken with (`kept`),
-    /// else, in a take that keeps none, the middle one all the same.
+    /// else, in a take that keeps none, the middle one all the same. What
+    /// is kept under those shown says it before them: a change dragged into
+    /// a settling and not saved cuts only the one shown (#4438).
     pub fn load_turns(&mut self, masked: &[(f64, f64)], kept: Option<f64>, length_s: f64) {
         self.turns = masked.to_vec();
         self.opened_s = Some(length_s);
-        let settles = self.settles();
+        let shown = || (self.stretches(), self.settles());
+        let (changes, settles) = self.under().unwrap_or_else(shown);
         let whole: Vec<(f64, f64)> = (settles.iter().copied())
-            .filter(|s| !self.cut_short(s.1, &settles))
+            .filter(|s| !self.cut_short(s.1, &changes, &settles))
             .collect();
         let kept = kept.filter(|_| whole.is_empty() && !settles.is_empty());
         let of = if whole.is_empty() { settles } else { whole };
@@ -1087,12 +1103,7 @@ impl Session {
         self.recorded = Some(r);
         // Kept only where it differs from what shows.
         let shown = self.changes(now);
-        let same = |x: Vec<(f64, Position)>| {
-            let mut x = x;
-            x.dedup_by(|b, a| a.1 == b.1);
-            x
-        };
-        if same(shown) == same(stretches.to_vec()) && settles == self.settles() {
+        if same_positions(shown, stretches.to_vec()) && settles == self.settles() {
             self.recorded = None;
         }
     }
@@ -1582,7 +1593,8 @@ impl Session {
     /// [`Session::take_ranges`] gives those shown; `None` while nothing
     /// painted shows.
     pub fn recorded_ranges(&self) -> Option<Vec<Range>> {
-        Some(self.ranges_of(self.recorded.as_deref()?))
+        let r = self.recorded.as_deref().filter(|_| self.painted())?;
+        Some(self.ranges_of(r))
     }
 
     fn ranges_of(&self, events: &[Event]) -> Vec<Range> {
@@ -1629,6 +1641,15 @@ impl Session {
         }
         ranges
     }
+}
+
+/// Whether `a` and `b` put the watch in the same positions at the same
+/// times, wherever one goes on in the same position.
+fn same_positions(mut a: Vec<(f64, Position)>, mut b: Vec<(f64, Position)>) -> bool {
+    for x in [&mut a, &mut b] {
+        x.dedup_by(|b, a| a.1 == b.1);
+    }
+    a == b
 }
 
 /// The changes of position in `events`, oldest first.
@@ -1740,11 +1761,18 @@ fn settled_after(from: f64, turns: &[(f64, f64)]) -> f64 {
 
 /// Every settling in `events` redrawn `s` long from where the watch began
 /// to settle ([`settled_after`] its `turns`), each still ending by the
-/// next change of position. One running right up to the next settling
+/// next change of position where they are `cut` there, not left whole for
+/// [`Session::compose`] to cut. One running right up to the next settling
 /// (a stand's turn in a take kept before #3265, settled again from its
 /// arrival, #3237) keeps its end: redrawn shorter, it would leave the
 /// turn read.
-fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)], turns: &[(f64, f64)]) {
+fn redraw_settles(
+    events: &mut [Event],
+    s: f64,
+    tests: &[(f64, f64)],
+    turns: &[(f64, f64)],
+    cut: bool,
+) {
     let changes: Vec<f64> = changes_in(events).iter().map(|c| c.0).collect();
     let starts: Vec<f64> = settles_in(events).iter().map(|x| x.0).collect();
     let in_test = |t: f64| tests.iter().any(|&(a, b)| t >= a && t < b);
@@ -1759,7 +1787,7 @@ fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)], turns: &[(
             let next = changes
                 .iter()
                 .copied()
-                .find(|&c| c > *from_s + 1e-9)
+                .find(|&c| cut && c > *from_s + 1e-9)
                 .unwrap_or(f64::INFINITY);
             *to_s = (settled_after(*from_s, turns) + s).min(next);
         }
@@ -1898,6 +1926,62 @@ mod tests {
         // The start of the take is not a change.
         s.move_change(0.0, 30.0, DialUp, 600.0);
         assert_eq!(s.stretches()[0], (0.0, DialUp));
+    }
+
+    /// A settling cut short by a change dragged into it is whole again once
+    /// the change is dragged back, moved on itself or set to another Settle
+    /// meanwhile (#4378); nothing is painted, so none of it is listed as
+    /// recorded under painting.
+    #[test]
+    fn a_settling_cut_by_a_drag_comes_back_with_the_change() {
+        use Position::*;
+        let moved = || {
+            let mut s = ten();
+            s.listen();
+            s.move_to(100.0, DialUp, CrownDown).unwrap();
+            s.move_to(200.0, CrownDown, DialUp).unwrap();
+            s.move_change(200.0, 104.0, DialUp, 600.0);
+            assert_eq!(s.settles(), [(100.0, 104.0), (104.0, 114.0)]);
+            assert!(s.recorded().is_none() && s.recorded_ranges().is_none());
+            s
+        };
+        let mut s = moved();
+        s.move_change(104.0, 107.0, DialUp, 600.0);
+        assert_eq!(s.settles(), [(100.0, 107.0), (107.0, 117.0)]);
+        s.move_change(107.0, 200.0, DialUp, 600.0);
+        assert_eq!(s.settles(), [(100.0, 110.0), (200.0, 210.0)]);
+        assert!(s.under().is_none(), "as recorded");
+        // The one cut short dragged itself.
+        let mut s = moved();
+        s.move_change(100.0, 90.0, DialUp, 600.0);
+        assert_eq!(s.settles(), [(90.0, 100.0), (104.0, 114.0)]);
+        // Another Settle while it is cut.
+        let mut s = moved();
+        s.resettle(20.0);
+        assert_eq!(s.settles(), [(100.0, 104.0), (104.0, 124.0)]);
+        s.move_change(104.0, 200.0, DialUp, 600.0);
+        assert_eq!(s.settles(), [(100.0, 120.0), (200.0, 220.0)]);
+        // Painted from inside it meanwhile, and the paint taken off.
+        let mut s = moved();
+        s.paint(102.0, 300.0, CrownLeft, DialUp, 600.0);
+        assert_eq!(s.settles(), [(100.0, 102.0)]);
+        s.remove_painting(150.0, DialUp, 600.0);
+        s.move_change(104.0, 200.0, DialUp, 600.0);
+        assert_eq!(s.settles(), [(100.0, 110.0), (200.0, 210.0)]);
+    }
+
+    /// A change dragged keeps its settling wherever it lands: worked out by
+    /// the shift, the settling began a last bit before the change, which
+    /// then parted the two (Norm 268 on #4378).
+    #[test]
+    fn a_dragged_change_and_its_settling_begin_together() {
+        use Position::*;
+        let mut s = ten();
+        s.listen();
+        s.move_to(25.0, DialUp, CrownDown).unwrap();
+        s.move_change(25.0, 3.2, CrownDown, 600.0);
+        assert_eq!(s.settles().len(), 1, "{:?}", s.settles());
+        assert_eq!(s.settles()[0].0, s.stretches()[1].0);
     }
 
     /// Painting over recorded switches (the design guide's marks 49 to
@@ -2634,6 +2718,33 @@ mod tests {
         s.analyse();
         s.stop(5.0).unwrap().unwrap();
         assert_eq!(s.state(), State::Idle);
+    }
+
+    /// The Settle of a take opened with other positions over those recorded
+    /// is that of the settling recorded, before the one kept, and stays so
+    /// once they are taken off (#4438).
+    #[test]
+    fn an_opened_takes_settle_is_read_from_under_a_cut_one() {
+        use Position::*;
+        let recorded = [(0.0, DialUp), (30.0, DialDown), (90.0, DialUp)];
+        for kept in [None, Some(45.0)] {
+            let mut s = Session::default();
+            let shown = [(0.0, DialUp), (30.0, DialDown), (34.0, DialUp)];
+            s.load(&shown, &[(30.0, 34.0)]);
+            s.load_recorded(&recorded, &[(30.0, 50.0)], DialUp);
+            s.load_turns(&[], kept, 95.0);
+            assert_eq!(s.settle_read(), 20.0, "{kept:?}");
+            s.remove_painting(60.0, DialUp, 95.0);
+            assert_eq!(s.settles(), [(30.0, 50.0)]);
+            assert_eq!(s.settle_read(), 20.0, "{kept:?}");
+        }
+        // One a move recorded cut short, painted over since, is still that.
+        let mut s = Session::default();
+        s.load(&recorded, &[(30.0, 40.0)]);
+        let moved = [recorded[0], recorded[1], (40.0, CrownUp), recorded[2]];
+        s.load_recorded(&moved, &[(30.0, 40.0)], DialUp);
+        s.load_turns(&[], Some(45.0), 95.0);
+        assert_eq!(s.settle_read(), 45.0);
     }
 
     /// An opened take's Settle: the settlings no move, arrival or Stop cut

@@ -494,6 +494,9 @@ struct Said {
     /// (Norm on #2100).
     lead: String,
     wheel: String,
+    /// What a rate cycle may owe to the amplitude
+    /// ([`session::amplitude_swings_too`]).
+    note: Option<&'static str>,
 }
 
 impl Said {
@@ -509,6 +512,7 @@ impl Said {
         Said {
             lead,
             wheel: longterm::wheel_note(c, wheels),
+            note: None,
         }
     }
 }
@@ -559,9 +563,10 @@ fn component(
         "" => String::new(),
         w => format!(" {}.", esc(&capitalise(w))),
     };
+    let note = said.note.map_or(String::new(), |n| format!(" {}", esc(n)));
     format!(
         r#"<div class="component"><h3>{kind}: {} s cycle</h3>
-<p>{}; false-alarm chance {}; period known to ±{} s.{wheel}</p>
+<p>{}; false-alarm chance {}; period known to ±{} s.{wheel}{note}</p>
 <h4>One cycle, averaged over {rows} cycles</h4>{}
 {}</div>"#,
         fixed_text(c.period_s, 2),
@@ -735,7 +740,10 @@ fn rate_cycles(body: &mut String, r: &LongReport, wheels: &[Wheel]) {
     }
     for c in &r.rate_components {
         let (size, unit) = c.size();
-        let said = |swing: String| Said::of(&c.component, wheels, swing, false);
+        let said = |swing: String| Said {
+            note: session::amplitude_swings_too(r, &c.component),
+            ..Said::of(&c.component, wheels, swing, false)
+        };
         // A cycle too short for a rate reading is drawn as timing, in ms.
         if unit == "ms" {
             let ms = |v: &[f64]| v.iter().map(|x| x * 1000.0).collect::<Vec<_>>();
@@ -757,7 +765,7 @@ fn rate_cycles(body: &mut String, r: &LongReport, wheels: &[Wheel]) {
             &c.component,
             "Rate",
             said(format!(
-                "The rate itself swings {} peak to peak (10 s rate readings show less)",
+                "The rate read from the beats swings {} peak to peak (10 s rate readings show less)",
                 session::size_text(size, unit)
             )),
             &c.rate_shape,

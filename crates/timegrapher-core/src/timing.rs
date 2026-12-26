@@ -109,6 +109,12 @@ fn side(index: i64) -> f64 {
 /// The fewest good beats a rate's fit is solved over.
 const FIT_MIN_BEATS: usize = 6;
 
+/// The seconds the fewest beats a fit is solved over take at `bph`: sound
+/// shorter than this gives no fit, however clean its beats.
+pub fn fit_min_s(bph: u32) -> f64 {
+    FIT_MIN_BEATS as f64 * beat_period_s(None, bph)
+}
+
 /// Least-squares fit of `t = a + b*k + c*s` over the selected beats.
 fn solve(beats: &[&Beat]) -> Option<[f64; 3]> {
     if beats.len() < FIT_MIN_BEATS {
@@ -511,6 +517,17 @@ fn fitted_span_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
         .filter_map(crate::measure::fit_span::fitted_ends)
         .map(|(a, b)| b - a)
         .reduce(|a, b| a + b)
+}
+
+/// The mean time of the good beats [`fit_pieces`] over `beats` reads: when
+/// the rate it gives is of, where the rate drifts steadily (#4408).
+pub(crate) fn fitted_mean_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
+    let read = match cuts {
+        [] => vec![beats],
+        _ => read_pieces(beats, cuts),
+    };
+    let good = read.into_iter().flatten().filter(|b| b.is_good());
+    crate::dsp::mean_of(good.map(|b| b.time))
 }
 
 /// Whether [`fit_pieces`] over `beats`, a reading over `over_s` seconds,

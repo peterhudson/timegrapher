@@ -16,14 +16,16 @@ states of wind.
 ## How It Is Worked Out
 
 **Pairs.** Each 10 s rate reading is paired with an amplitude for the
-same span. A rate reading is the slope of a line fitted through its
-beats, and such a fit weighs the beats near the middle of the span most:
-6u(1 − u) at the fraction u of the way through. So the paired amplitude
-is the mean of the reading's 2 s windows, each weighted the same way:
+same span. A rate reading is read from the two halves of its beats (M2),
+and that weighs the rate near the middle of the span most: 4u at the
+fraction u of the way through, up to the middle, and 4(1 − u) after it. So
+the paired amplitude is the mean of the reading's 2 s windows, each
+weighted the same way:
 
 ```text
-weight of a window from u₀ to u₁ = F(u₁) − F(u₀),   F(u) = 3u² − 2u³
-five windows: 0.104, 0.248, 0.296, 0.248, 0.104
+weight of a window from u₀ to u₁ = F(u₁) − F(u₀)
+F(u) = 2u² up to the middle, 1 − 2(1 − u)² after it
+five windows: 0.08, 0.24, 0.36, 0.24, 0.08
 ```
 
 A short event inside a reading then moves the amplitude it is paired
@@ -46,7 +48,7 @@ it (errors in variables, Fuller 1987):
 
 ```text
 σ_w²   = (1.4826 × MAD of neighbouring window differences ÷ √2)²
-noise  = σ_w² × Σ w²                (about 0.232 σ_w² for five windows)
+noise  = σ_w² × Σ w²                (about 0.258 σ_w² for five windows)
 λ      = 1 − noise ÷ variance of the paired amplitudes
 slope  = least-squares slope ÷ λ
 ```
@@ -75,7 +77,7 @@ weighted by their counts.
   swing of amplitude still counts.
 - **The noise correction:** without it a noisy amplitude would make any
   watch look more isochronous than it is.
-- **Weights matching the rate's fit:** a median or a plain mean of the
+- **Weights matching the rate's own:** a median or a plain mean of the
   windows moves less than the rate does in a short event, and biases the
   slope by about 10% on a rub of 8 s in 10 (the project's
   [series notes](../reference/series.md)).

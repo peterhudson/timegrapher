@@ -6,22 +6,27 @@
 //! host's clock, so where they land on the card's clock gives the card's
 //! error with no system-clock log at all. On the stored takes the lines
 //! from 3 to 10 kHz agree with one another within 0.1 ppm and with the
-//! NTP clock logs within about 1 ppm (0.1 s/d), the host's own crystal
-//! error. A card with no such lines (a non-USB input, a clean supply) gives
-//! no answer.
+//! NTP clock logs within about 1 ppm (0.1 s/d). That is true of those takes
+//! only: the lines always carry the host crystal's own error, which internet
+//! time doesn't correct, and two other computers' ran 11 to 12 and 54 ppm
+//! fast (#4356). A card with no such lines (a non-USB input, a clean supply)
+//! gives no answer.
 //!
 //! The lines time the card against whichever crystal makes the 1 ms
 //! frames: behind a hub, dock or Thunderbolt device with its own USB
-//! controller, that one's, not the computer's. A reading no sound card's
-//! crystal could give ([`MAX_CARD_PPM`]) is kept, but not applied
-//! ([`UsbClock::applies`], #2283).
+//! controller, that one's, not the computer's. A reading past most
+//! sound cards' crystals ([`MAX_CARD_PPM`]) is kept, but applied only where
+//! the card's timing against the computer's clock agrees with it
+//! ([`UsbClock::applies`], #2283, #3920).
 
+use crate::clock::{ClockFit, Timing, DISAGREE_PPM, DISAGREE_SE, MIN_POINTS};
 use realfft::num_complex::Complex;
 use rustfft::FftPlanner;
 use serde::Serialize;
 
 /// The card's error from the USB lines. Written with a `withheld` reason,
-/// [`IMPLAUSIBLE`], when it is not applied ([`UsbClock::applies`]).
+/// [`IMPLAUSIBLE`], when the sound alone doesn't let it be applied
+/// ([`UsbClock::withheld`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UsbClock {
     /// Positive: the card's clock runs fast, as in [`crate::clockstore`].
@@ -33,14 +38,29 @@ pub struct UsbClock {
 }
 
 /// Largest sound-card clock error, ppm either way, the USB lines are
-/// applied with (Norm on #2283): an ordinary crystal's tolerance,
+/// applied with on their own (Norm on #2283): an ordinary crystal's tolerance,
 /// temperature and ageing approach but stay under it, where cards are
 /// typically 10 to 50 ppm off ([`crate::clock`]). A reading past it times
 /// the card against another crystal, such as a hub's or a Thunderbolt
 /// device's USB controller (#2291 read +151.1 ppm through one; #2292, the
 /// same microphone plugged in direct, +9.3 ppm). It lies inside the
-/// search, the ±200 ppm `SEARCH_PPM`.
+/// search, the ±200 ppm `SEARCH_PPM`. A card can be that far off too, so
+/// one past it applies where the card's timing agrees
+/// ([`UsbClock::applies`], #3920).
 pub const MAX_CARD_PPM: f64 = 100.0;
+
+/// Seconds the card must be timed against the computer's clock before that
+/// can say whether lines past [`MAX_CARD_PPM`] are the card's own (Norm on
+/// #3920): of the stored clock logs' 3-minute windows, 413 of the 420 sure
+/// enough lie within [`DISAGREE_PPM`] of the hours round them, and waiting
+/// longer gains almost nothing.
+pub const TIMED_MIN_S: f64 = 180.0;
+
+/// Seconds of listening before a live card is first timed, each minute
+/// after: the minute after [`TIMED_MIN_S`], since the timing's entries end a
+/// second short of the sound heard. [`LiveClock::read_note`] says "4 minutes
+/// or more": an unsure timing takes longer.
+pub const TIMED_FROM_S: f64 = TIMED_MIN_S + 60.0;
 
 /// Why a USB-line reading is not applied: it is past [`MAX_CARD_PPM`].
 pub const IMPLAUSIBLE: &str = "usb_lines_implausible";
@@ -60,22 +80,62 @@ impl Serialize for UsbClock {
     }
 }
 
+/// What the card's timing against the computer's clock says of a USB-line
+/// reading ([`UsbClock::judged`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Judged {
+    /// Within [`MAX_CARD_PPM`]: it applies, whatever the timing.
+    Within,
+    /// Past it, and the timing agrees: the card really is that far off.
+    Agrees,
+    /// Past it, and the timing doesn't agree, as behind a hub.
+    Apart,
+    /// Past it, with no timing long and sure enough to say.
+    Unsettled,
+}
+
 impl UsbClock {
+    /// The reading judged by `timing`, the card's against the computer's
+    /// clock (Norm on #3920). The lines time the card against the USB
+    /// clock, so behind a hub with a crystal of its own the two differ by
+    /// that crystal's error. A timing says only from [`TIMED_MIN_S`] and
+    /// [`MIN_POINTS`] entries on, and with [`DISAGREE_SE`] of its standard
+    /// errors within [`DISAGREE_PPM`]. How far apart they may be never
+    /// widens with that error, or a poor timing would agree with anything.
+    pub fn judged(&self, timing: Option<&Timing>) -> Judged {
+        if self.ppm.abs() <= MAX_CARD_PPM {
+            return Judged::Within;
+        }
+        let sure = |t: &&Timing| {
+            t.span_s >= TIMED_MIN_S
+                && t.points >= MIN_POINTS
+                && DISAGREE_SE * t.ppm_sd <= DISAGREE_PPM
+        };
+        match timing.filter(sure) {
+            Some(t) if (self.ppm - t.ppm).abs() <= DISAGREE_PPM => Judged::Agrees,
+            Some(_) => Judged::Apart,
+            None => Judged::Unsettled,
+        }
+    }
+
     /// Whether the reading corrects the rates: the one check every surface
-    /// takes it through, live and saved alike (#2283). Kept within
-    /// [`MAX_CARD_PPM`] either way, exactly at it included.
-    pub fn applies(&self) -> bool {
-        self.ppm.abs() <= MAX_CARD_PPM
+    /// takes it through, live and saved alike (#2283). It does within
+    /// [`MAX_CARD_PPM`] either way, exactly at it included, and past it
+    /// where `timing` agrees ([`UsbClock::judged`]).
+    pub fn applies(&self, timing: Option<&Timing>) -> bool {
+        matches!(self.judged(timing), Judged::Within | Judged::Agrees)
     }
 
     /// The reading when it applies ([`UsbClock::applies`]).
-    pub fn applied(self) -> Option<UsbClock> {
-        self.applies().then_some(self)
+    pub fn applied(self, timing: Option<&Timing>) -> Option<UsbClock> {
+        self.applies(timing).then_some(self)
     }
 
-    /// Why the reading is not applied, [`IMPLAUSIBLE`]; `None` when it is.
+    /// Why the reading is not applied on the sound alone, with no timing of
+    /// its card, [`IMPLAUSIBLE`]; `None` when it is.
     pub fn withheld(&self) -> Option<&'static str> {
-        (!self.applies()).then_some(IMPLAUSIBLE)
+        (!self.applies(None)).then_some(IMPLAUSIBLE)
     }
 
     /// The card's error read, whole ppm, with no sign; one within half a
@@ -92,22 +152,50 @@ impl UsbClock {
     }
 
     /// What a reader is told of a reading not applied, in a line (Hugh on
-    /// #2283); `None` when it applies.
-    pub fn not_used_short(&self) -> Option<String> {
-        self.withheld()?;
-        Some(format!(
-            "USB lines not used: card read {} ppm off",
-            self.whole_ppm()
-        ))
+    /// #2283).
+    pub(crate) fn not_used_short(&self) -> String {
+        format!("USB lines not used: card read {} ppm off", self.whole_ppm())
     }
 
-    /// [`UsbClock::not_used_short`] in full, with what the user can do.
-    pub fn not_used_text(&self) -> Option<String> {
-        self.withheld()?;
-        Some(format!(
-            "The USB lines read the card {} ppm off, more than a sound card's clock should be, so they are not used. If the mic is plugged into a hub, dock or Thunderbolt device, plug it straight into the computer.",
+    /// Why a reading judged by `timing` is not applied, in full, with what
+    /// the user can do (Hugh on #2283, #3920); `None` when it applies.
+    pub fn not_used_text(&self, timing: Option<&Timing>) -> Option<String> {
+        let judged = self.judged(timing);
+        matches!(judged, Judged::Apart | Judged::Unsettled)
+            .then(|| self.not_used_words(judged == Judged::Apart))
+    }
+
+    /// The caveat of a reading not applied to a take on the clock `fit`,
+    /// which says what the take's clock log measured.
+    pub(crate) fn not_used(&self, fit: Option<&ClockFit>) -> crate::measure::Caveat {
+        let timing = fit.and_then(ClockFit::timing);
+        crate::measure::Caveat::UsbLinesNotUsed {
+            ppm: self.ppm,
+            clock_disagrees: self.judged(timing.as_ref()) == Judged::Apart,
+        }
+    }
+
+    /// [`UsbClock::not_used_text`]'s words, where the computer's clock says
+    /// otherwise (`apart`) or there is nothing to say.
+    pub(crate) fn not_used_words(&self, apart: bool) -> String {
+        let why = if apart {
+            ", and the computer's clock doesn't agree"
+        } else {
+            ", more than a sound card's clock should be"
+        };
+        format!(
+            "The USB lines read the card {} ppm off{why}, so they are not used. If the mic is plugged into a hub, dock or Thunderbolt device, plug it straight into the computer.",
             self.whole_ppm()
-        ))
+        )
+    }
+
+    /// What a live rate says of lines past [`MAX_CARD_PPM`] until the card
+    /// has been timed long and surely enough to judge them (Hugh on #3920).
+    fn checking_text(&self) -> String {
+        format!(
+            "The USB lines read the card {} ppm off, more than is usual. The app is checking that against the computer's clock, which takes 4 minutes or more.",
+            self.whole_ppm()
+        )
     }
 
     /// The correction and source text used in analysis documents.
@@ -130,16 +218,21 @@ const SEARCH_PPM: f64 = 200.0;
 /// A line counts when its peak is this far above the median of its search
 /// range, dB.
 const MIN_SNR_DB: f64 = 20.0;
-/// Where the sound beside a line is heard, Hz from it. Each standard beat
-/// with two harmonics on whole kilohertz has one here too, about as strong
-/// ([`crate::STANDARD_BPH`]; #3857).
-const BESIDE_HZ: [i32; 4] = [-240, -120, 120, 240];
+/// Where the sound beside a line is heard, Hz from it, within
+/// [`SEARCH_PPM`] of each place. Wherever two harmonics of a standard beat
+/// lie as lines do, it has one here too, about as strong: 280 is for
+/// 19,800 and 25,200 bph, which can have none at 120 or 240
+/// ([`crate::beats::STANDARD_BPH`]; #3857, #4394).
+const BESIDE_HZ: [i32; 6] = [-280, -240, -120, 120, 240, 280];
 /// Least median lead of the agreeing lines, dB, for them to be the USB
 /// bus's and not the harmonics of a steady watch's beat, which stand on
 /// whole kilohertz too, off by the watch's rate. A line's lead is its
-/// height less the highest at [`BESIDE_HZ`]. On the corpus's microphones
-/// USB lines lead by 14.0 dB or more, a watch's own beat by 3.0 at most
-/// (Norm 263 on #3857).
+/// height less the highest near [`BESIDE_HZ`]. On the corpus's takes
+/// outside the holdout the lines of a whole file lead by 17.3 dB or more,
+/// of 60 s by 7.8 (one piece of 313 is under 8) and of 30 s by 7.7 (one of
+/// 844): those read once more sound is heard. The beats of 3,600 made-up
+/// watches, 1,119 of them clear and agreeing as lines do, lead by 5.3 at
+/// most, on an even noise floor (Norm 262 on #4394).
 const MIN_LEAD_DB: f64 = 8.0;
 /// Lines further than this from their median are dropped, ppm.
 const AGREE_PPM: f64 = 1.0;
@@ -215,8 +308,8 @@ struct Near {
     /// Where on the grid the sound is strongest, in steps from `f0`;
     /// `None` when that is an end of the search.
     peak: Option<i64>,
-    /// The median power on the grid.
-    floor: f64,
+    /// The height of the strongest sound on the grid above its median, dB.
+    top_db: f64,
 }
 
 impl Near {
@@ -254,6 +347,7 @@ impl Near {
         }
         let i = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b]))?;
         let peak = (i > 0 && i + 1 < p.len()).then_some(i as i64 - m);
+        let top = p[i];
         let floor = crate::dsp::upper_median(&mut p);
         (floor > 0.0).then_some(Near {
             f0: f64::from(f0),
@@ -261,7 +355,7 @@ impl Near {
             dt,
             step,
             peak,
-            floor,
+            top_db: 10.0 * (top / floor).log10(),
         })
     }
 
@@ -282,11 +376,6 @@ impl Near {
             .sum()
     }
 
-    /// The height of the sound `df` Hz from `f0` above the noise, dB.
-    fn height_db(&self, df: f64) -> f64 {
-        10.0 * (self.power(df) / self.floor).log10()
-    }
-
     /// The strongest line: its frequency offset as the card's error, ppm,
     /// and its height above the noise, dB.
     fn line(&self) -> Option<(f64, f64)> {
@@ -302,17 +391,17 @@ impl Near {
         // ([`crate::clock::card_scale`]), so df / f0 is card_scale − 1,
         // which is −ppm × 1e-6: taken from df directly, with no 1 + df / f0
         // to round.
-        Some((-df / self.f0 * 1e6, self.height_db(at(i))))
+        Some((-df / self.f0 * 1e6, self.top_db))
     }
 }
 
 /// A line's lead, dB ([`MIN_LEAD_DB`]): the height `db` of the one at
-/// `f0`, read at `ppm`, less the highest of the sound beside it.
-fn lead_db(parts: &[&[f32]], fs: u32, f0: u32, ppm: f64, db: f64) -> f64 {
+/// `f0`, less the highest of the sound beside it.
+fn lead_db(parts: &[&[f32]], fs: u32, f0: u32, db: f64) -> f64 {
     let beside = BESIDE_HZ
         .iter()
         .filter_map(|&d| Near::read(parts, fs, f0.saturating_add_signed(d)))
-        .map(|n| n.height_db(-ppm * 1e-6 * n.f0))
+        .map(|n| n.top_db)
         .fold(f64::NEG_INFINITY, f64::max);
     db - beside
 }
@@ -380,8 +469,7 @@ pub fn measure_parts(parts: &[&[f32]], fs: u32) -> Option<UsbClock> {
     if lines.len() < 2 {
         return None;
     }
-    let mut leads =
-        crate::cores::on_every_core(&lines, |&(f0, p, db)| lead_db(&read, fs, f0, p, db));
+    let mut leads = crate::cores::on_every_core(&lines, |&(f0, _, db)| lead_db(&read, fs, f0, db));
     if crate::dsp::median(&mut leads) < MIN_LEAD_DB {
         return None;
     }
@@ -420,14 +508,51 @@ pub enum LiveClock {
     /// [`MAX_CARD_PPM`]: kept, and not applied, as a take saved then
     /// keeps them (#2283).
     Implausible { clock: UsbClock, over_s: f64 },
+    /// Such lines while the card is timed against the computer's clock
+    /// ([`LiveClock::timed`]): applied where the two agree (#3920).
+    Timed {
+        clock: UsbClock,
+        over_s: f64,
+        judged: Judged,
+    },
 }
 
 impl LiveClock {
+    /// The lines, whether they apply or not, once they were found.
+    pub fn lines(&self) -> Option<UsbClock> {
+        match *self {
+            LiveClock::Measured { clock, .. }
+            | LiveClock::Implausible { clock, .. }
+            | LiveClock::Timed { clock, .. } => Some(clock),
+            LiveClock::NotMeasured { .. } | LiveClock::NoLines { .. } => None,
+        }
+    }
+
+    /// The lines when they were found and apply.
+    pub fn applied(&self) -> Option<UsbClock> {
+        self.lines().filter(|_| match self {
+            LiveClock::Timed { judged, .. } => *judged == Judged::Agrees,
+            LiveClock::Implausible { .. } => false,
+            _ => true,
+        })
+    }
+
     /// The lines' correction, ppm, when they were found and apply.
     pub fn usb_ppm(&self) -> Option<f64> {
+        self.applied().map(|c| c.ppm)
+    }
+
+    /// Lines past [`MAX_CARD_PPM`] judged by the card's `timing` so far, as
+    /// a take saved now judges them by its clock log
+    /// ([`UsbClock::judged`]); any other clock as it is.
+    pub fn timed(self, timing: Option<&Timing>) -> LiveClock {
         match self {
-            LiveClock::Measured { clock, .. } => Some(clock.ppm),
-            _ => None,
+            LiveClock::Implausible { clock, over_s } => LiveClock::Timed {
+                clock,
+                over_s,
+                judged: clock.judged(timing),
+            },
+            c => c,
         }
     }
 
@@ -455,13 +580,15 @@ impl LiveClock {
         match *self {
             LiveClock::Measured { over_s, .. }
             | LiveClock::NoLines { over_s }
-            | LiveClock::Implausible { over_s, .. } => Some(over_s),
+            | LiveClock::Implausible { over_s, .. }
+            | LiveClock::Timed { over_s, .. } => Some(over_s),
             LiveClock::NotMeasured { .. } => None,
         }
     }
 
     /// What a live rate must say beside it once the lines are read (#2283):
-    /// for lines not applied, [`UsbClock::not_used_text`]; for lines that
+    /// for lines not applied, [`UsbClock::not_used_text`], or that they are
+    /// being checked against the computer's clock (#3920); for lines that
     /// put the rate on another clock than `kept_ppm`'s (the correction
     /// kept for the input, or none: the card's own), by how much the shown
     /// rate moved, when that is 0.1 s/d or more as written. `None` before
@@ -469,17 +596,25 @@ impl LiveClock {
     /// lines, or when the rate stays where it was.
     pub fn read_note(&self, kept_ppm: Option<f64>) -> Option<String> {
         match self {
-            LiveClock::Implausible { clock, .. } => clock.not_used_text(),
-            LiveClock::Measured { clock, .. } => step_note(clock.ppm, kept_ppm),
-            _ => None,
+            LiveClock::Implausible { clock, .. } => clock.not_used_text(None),
+            LiveClock::Measured { clock, .. } => step_note(clock.ppm, "", kept_ppm),
+            LiveClock::Timed { clock, judged, .. } => match judged {
+                Judged::Unsettled => Some(clock.checking_text()),
+                Judged::Apart => Some(clock.not_used_words(true)),
+                Judged::Within | Judged::Agrees => {
+                    step_note(clock.ppm, ", and the computer's clock agrees", kept_ppm)
+                }
+            },
+            LiveClock::NotMeasured { .. } | LiveClock::NoLines { .. } => None,
         }
     }
 }
 
 /// [`LiveClock::read_note`] for lines read at `ppm` fast, after a rate on
-/// `kept_ppm`'s clock: the card's error whole and signed, and the shown
-/// rate's move, signed, at the rate's place ([`crate::figure_text`]).
-fn step_note(ppm: f64, kept_ppm: Option<f64>) -> Option<String> {
+/// `kept_ppm`'s clock: the card's error whole and signed, with `agrees`
+/// after it, and the shown rate's move, signed, at the rate's place
+/// ([`crate::figure_text`]).
+fn step_note(ppm: f64, agrees: &str, kept_ppm: Option<f64>) -> Option<String> {
     use crate::clock::rate_error_s_per_day;
     use crate::figure_text::{base_digits, figure, is_zero_text, signed_text};
     // A rate corrected by a clock moves by minus its rate error.
@@ -489,7 +624,7 @@ fn step_note(ppm: f64, kept_ppm: Option<f64>) -> Option<String> {
         return None;
     }
     Some(format!(
-        "USB lines corrected the clock (card {} ppm), moving the rate by {moved} s/d",
+        "USB lines corrected the clock (card {} ppm{agrees}), moving the rate by {moved} s/d",
         signed_text(ppm, 0)
     ))
 }
@@ -597,8 +732,9 @@ impl Live {
 }
 
 /// [`measure_parts`] on `parts`, the unbroken stretches of the first
-/// `over_s` of a reading's sound, as a [`LiveClock`], judged by
-/// [`UsbClock::applies`] as a saved take's is.
+/// `over_s` of a reading's sound, as a [`LiveClock`], judged on the sound
+/// alone ([`UsbClock::applies`]); [`LiveClock::timed`] then judges it by
+/// the card's timing.
 pub fn measure_at(parts: &[&[f32]], fs: u32, over_s: f64) -> LiveClock {
     judged(measure_parts(parts, fs), over_s)
 }
@@ -606,7 +742,7 @@ pub fn measure_at(parts: &[&[f32]], fs: u32, over_s: f64) -> LiveClock {
 /// A measurement of the first `over_s` of sound as a [`LiveClock`].
 fn judged(clock: Option<UsbClock>, over_s: f64) -> LiveClock {
     match clock {
-        Some(clock) if clock.applies() => LiveClock::Measured { clock, over_s },
+        Some(clock) if clock.applies(None) => LiveClock::Measured { clock, over_s },
         Some(clock) => LiveClock::Implausible { clock, over_s },
         None => LiveClock::NoLines { over_s },
     }
@@ -731,10 +867,10 @@ mod tests {
     /// A reading `ppm` off that applies, live and saved alike.
     fn assert_kept(ppm: f64) {
         let c = at(ppm);
-        assert!(c.applies(), "{ppm}");
-        assert_eq!(c.applied(), Some(c));
+        assert!(c.applies(None), "{ppm}");
+        assert_eq!(c.applied(None), Some(c));
         assert_eq!(c.withheld(), None);
-        assert_eq!(c.not_used_text(), None);
+        assert_eq!(c.not_used_text(None), None);
         let live = judged(Some(c), 30.0);
         assert_eq!(
             live,
@@ -753,8 +889,8 @@ mod tests {
     /// applied nowhere, live and saved alike.
     fn assert_withheld(ppm: f64) {
         let c = at(ppm);
-        assert!(!c.applies(), "{ppm}");
-        assert_eq!(c.applied(), None);
+        assert!(!c.applies(None), "{ppm}");
+        assert_eq!(c.applied(None), None);
         assert_eq!(c.withheld(), Some(IMPLAUSIBLE));
         let live = judged(Some(c), 30.0);
         assert_eq!(
@@ -784,8 +920,8 @@ mod tests {
             )
         );
         assert_eq!(
-            c.not_used_short().as_deref(),
-            Some("USB lines not used: card read 101 ppm off")
+            c.not_used_short(),
+            "USB lines not used: card read 101 ppm off"
         );
     }
 

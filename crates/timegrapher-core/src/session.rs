@@ -425,6 +425,21 @@ impl Reference {
     }
 }
 
+/// When a stretch's figures are of, true seconds from the start of the
+/// recording: each at the time of what it is read from, so a break or a mask
+/// inside the stretch counts (Norm 262 on #4391 and #4408). The stretch's
+/// middle where nothing was read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReadAt {
+    /// The rate and the drop's beat error: the mean of the good beats the
+    /// fit reads.
+    pub fit_s: f64,
+    /// The amplitude: the median middle of the windows that gave one.
+    pub amplitude_s: f64,
+    /// The unlock's beat error: the same, of the windows that gave one.
+    pub unlock_s: f64,
+}
+
 /// Rate, amplitude and beat error over the measured part of a recording.
 #[derive(Debug, Clone, Serialize)]
 pub struct Measurement {
@@ -437,6 +452,9 @@ pub struct Measurement {
     /// the sound card's clock.
     pub start_s: f64,
     pub end_s: f64,
+    /// When its figures are of ([`ReadAt`]). Not written out.
+    #[serde(skip)]
+    pub read_at: ReadAt,
     /// Pauses and resumes within the stretch; rate and beat error are
     /// fitted on each side of them apart.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1376,6 +1394,18 @@ pub(crate) fn measure_reading_joined(
     let cells = window_cells(&holes, log.duration_s, part, from_s, to_s);
     let figures = floor_figures(figures, &amp, cells);
     let amps: Vec<f64> = amp.iter().filter_map(|w| w.mean()).collect();
+    let read_at = {
+        let middle = map((from_s + to_s) / 2.0);
+        let of = |read: fn(&AmplitudeWindow) -> bool| {
+            let read = amp.iter().filter(|w| read(w));
+            median_of(read.map(|w| holes.window_middle(w))).unwrap_or(middle)
+        };
+        ReadAt {
+            fit_s: timing::fitted_mean_s(&beats, &cuts).unwrap_or(middle),
+            amplitude_s: of(|w| w.mean().is_some()),
+            unlock_s: of(|w| w.beat_error_unlock_ms.is_some()),
+        }
+    };
     // On true time, as the rate samples are, so a pause is a hole in the
     // two-state blocks.
     let amp_samples: Vec<twostate::Sample> = amp
@@ -1456,6 +1486,7 @@ pub(crate) fn measure_reading_joined(
         recordings: Vec::new(),
         start_s: from_s,
         end_s: to_s,
+        read_at,
         breaks: breaks
             .iter()
             .filter(|b| b.audio_s > from_s && b.audio_s < to_s)
@@ -1697,8 +1728,8 @@ mod session_cycles;
 #[cfg(test)]
 pub(crate) use session_cycles::wheel_fraction;
 pub use session_cycles::{
-    cycles, long_timing_swing_note, size_text, size_words, timing_swing_note, timing_swing_text,
-    Cycle, RATE_SHARE_NOTE, RATE_SHARE_WHY,
+    amplitude_swings_too, cycles, long_timing_swing_note, size_text, size_words, timing_swing_note,
+    timing_swing_text, Cycle, RATE_SHARE_NOTE, RATE_SHARE_WHY,
 };
 use session_cycles::{folded_into, harmonic_parent};
 

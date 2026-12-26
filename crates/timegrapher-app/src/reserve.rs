@@ -330,6 +330,12 @@ impl Test {
         }
     }
 
+    /// The silences inside the run: its results' once it has them, as an
+    /// opened run has nothing heard (#4429).
+    fn pauses(&self) -> &[power_reserve::Pause] {
+        (self.results.as_ref()).map_or(&self.heard.pauses, |r| &r.pauses)
+    }
+
     /// Seconds from the first beat heard to now, or to the last beat once
     /// ended, in audio seconds.
     pub fn run_so_far_s(&self) -> f64 {
@@ -457,7 +463,7 @@ pub(crate) fn run_title(t: &Test) -> String {
 }
 
 fn run_words(t: &Test) -> String {
-    let restarts = t.heard.pauses.len();
+    let restarts = t.pauses().len();
     if t.running() {
         let state = match t.heard.silent_s(t.now_s) {
             None => "Waiting for the first beats".to_string(),
@@ -581,7 +587,7 @@ pub(crate) fn info_lines_in(
             lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
         }
     }
-    let n = t.heard.pauses.len();
+    let n = t.pauses().len();
     if n > 0 {
         lines.push(format!(
             "Beats stopped and came back {n} time{} on the way. {}.",
