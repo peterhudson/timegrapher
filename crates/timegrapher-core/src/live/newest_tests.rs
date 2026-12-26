@@ -100,8 +100,15 @@ fn a_rate_window_is_fitted_once_for_the_readings_that_take_it() {
         assert_eq!(format!("{:?}", read(&l, t)), format!("{of_its_own:?}"));
     }
     assert_eq!(fitted(&l), n, "a window was fitted again");
-    // Taken away, the windows are missed: they are the ones read.
     let mut kept = l.newest.rate_fits.0.lock().unwrap();
+    for ((bph, start, _), fit) in kept.iter() {
+        let from = f64::from_bits(*start);
+        let at = |t: f64| l.beats.partition_point(|b| b.time < t);
+        let own = &l.beats[at(from)..at(from + RATE_W)];
+        let own = crate::timing::window_fit(own, *bph, from + RATE_W / 2.0);
+        assert_eq!(format!("{fit:?}"), format!("{own:?}"), "from {from} s");
+    }
+    // Taken away, the windows are missed: they are the ones read.
     kept.values_mut().for_each(|f| *f = None);
     drop(kept);
     assert_eq!(read(&l, 38.0).rate_own_values, 0);
