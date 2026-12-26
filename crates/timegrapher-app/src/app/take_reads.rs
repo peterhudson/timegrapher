@@ -755,13 +755,40 @@ impl TimegrapherApp {
     /// yet among them, as the engine masks them ([`Self::mask_engine`]);
     /// none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
+        self.as_read_with(stretches, &self.bench.take.masked)
+    }
+
+    /// How long each stretch of the take on show was read as its session
+    /// file has it, with no change since that isn't saved: what results
+    /// read from the file were measured over (#4390).
+    pub(super) fn lengths_as_saved(&self) -> Option<Vec<f64>> {
+        let take = &self.bench.take;
+        let (shown, under, ends) = take.opened_positions.clone()?;
+        let mut saved = crate::session::Session::default();
+        let now = super::take_io::load_positions(
+            &mut saved,
+            &shown.0,
+            &shown.1,
+            (under, ends),
+            self.read_end(self.bench.recording.live.as_ref()?),
+            take.position,
+        );
+        let (read, masked) =
+            self.as_read_with(stretches_in(&saved, now), take.opened_masks.as_ref()?)?;
+        let of = |s: &(_, f64, f64)| core_session::settled_s(&masked, s.1, s.2);
+        Some(read.iter().map(of).collect())
+    }
+
+    /// [`Self::as_read`] with `by_hand` masked by hand.
+    fn as_read_with(
+        &self,
+        stretches: Vec<(core_session::Position, f64, f64)>,
+        by_hand: &[(f64, f64)],
+    ) -> Option<TakeSpans> {
         let live = self.bench.recording.live.as_ref()?;
         let end = self.read_end(live);
         let masked = core_session::masked_spans(
-            &self
-                .bench
-                .take
-                .masked
+            &by_hand
                 .iter()
                 .copied()
                 .chain(self.e_stop_masked())

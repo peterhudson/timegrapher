@@ -718,8 +718,8 @@ impl TimegrapherApp {
         )
     }
 
-    /// The positions shown and their settling, and those recorded under
-    /// any painting, as the session has them now; while the take is read
+    /// The positions shown and their settling, and those kept under them
+    /// ([`crate::session::Session::under`]), as the session has them now; while the take is read
     /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
         if let Some((now, _)) = &self.bench.take.carried_positions {
@@ -727,7 +727,7 @@ impl TimegrapherApp {
         }
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
-            self.bench.session.recorded(),
+            self.bench.session.under(),
             self.bench.session.ends().clone(),
         )
     }

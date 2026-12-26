@@ -624,7 +624,14 @@ pub(super) mod tests {
             assert_ne!(now, was, "its stretch is another");
         }
         assert_eq!(kept(&dir).unwrap(), mine, "its file");
+        // Dragged back or masked, and not saved: beside those figures still.
+        let again = Some(fields::duration_range(24.0, 46.0));
+        assert_eq!(each(&app), again, "as read again");
         app.move_position_change(46.0, 40.0);
+        app.set_masked(vec![(0.0, 9.0)]);
+        assert_eq!(app.positions_saved(), Some(&dragged), "until it is saved");
+        assert_eq!(each(&app), again, "beside the figures read again (#4390)");
+        app.set_masked(Vec::new());
         app.save_marks();
         assert!(!outdated(&dir), "dragged back");
         assert_eq!(read(&mut app).as_ref(), Some(&mine));
