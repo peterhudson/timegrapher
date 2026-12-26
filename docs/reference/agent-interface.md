@@ -265,8 +265,8 @@ settings. An explicit unknown calibre is an error, and so is one several
 calibres share; an unknown manifest
 calibre remains a descriptive label and supplies no assumed catalogue data,
 and one several share is read as the first in the table, with a note on
-stderr naming the others. `record --watch NAME` without a folder reads a
-shared name in the library watch's own file the same way.
+stderr naming the others. `record --watch NAME` without a folder reads
+the calibre in the library watch's own file the same way.
 Regression benchmarks deliberately use only the shipped catalogue, so the
 machine's custom entries or malformed user store cannot alter the benchmark.
 
@@ -784,11 +784,17 @@ another watch, filing one from Unsorted, and writes into its
 rate the watch sets, as the app's move does (core
 `library::file_take_under`); a take recorded on Auto moved into a watch
 that sets a beat rate is read at that rate from then on, and a take kept
-as its analysis alone keeps what it was measured with. A take begun with
-no watch, and with no `wind_h`, gets its hours since the watch's full wind,
-where that came before the take, and lets go of them when it is moved
-out of that watch; if that watch was wound again in between, they no
-longer match and stay. `note` writes
+as its analysis alone keeps what it was measured with. What the watch it
+leaves had set in it goes: where the new watch leaves one of those unset,
+the take is read with what its `session.json` says it was recorded with
+(#4268). A value in the take that isn't the one that watch sets now stays:
+one picked for the take there, or one the watch had before it was edited.
+A take `record --watch` filed is a folder of takes, and each one's
+`session.toml` is written too (#4309). A take begun with no watch, and
+with no `wind_h`, gets its hours since the watch's full wind, where that
+came before the take, and lets go of them when it is moved out of that
+watch; if that watch was wound again in between, they no longer match
+and stay. `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`
 of its `session.toml`, the rest of the file kept, as the app's Note…
 does (core `take_note::set_take_notes`); with no TEXT, or one of only

@@ -422,7 +422,9 @@ Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
 would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
 changes for every tab where a take or a test of it hasn't started yet
-(#4201). Lines too long for the card end in "…", with
+(#4201). With an opened take's sound out of reach, as with its drive
+unplugged, a beat rate or calibre picked waits and the figures stay
+(#4331). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their
@@ -758,8 +760,9 @@ its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Keep Analysis Only…**, **Move To** (the other watches, then
-**Unsorted Takes**, where the take names no watch and keeps the calibre,
-lift angle and beat rate it had, #3506), **Set Wind**,
+**Unsorted Takes**, where the take names no watch, and each calibre, lift
+angle or beat rate that its watch sets goes back to the one it was
+recorded with, #3506, #4268), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
@@ -799,7 +802,7 @@ name and the calibre, lift angle and beat rate the watch has set (the
 calibre's own where the table gives them, as a new take of the watch
 starts with), and the take on show, on any station, is read again with
 them. Sound, marks and positions not saved yet stay, and the station takes
-the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset stays as recorded, and a take kept as its analysis
+the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset goes back to what the take was recorded with, where the take has it as the watch it leaves sets it (#4268); any other value stays, picked for the take or set by that watch before it was edited. A take kept as its analysis
 alone keeps what it was measured with. A Quick Listen's take with no
 wind also takes its hours since the watch's full wind, where that came
 before the take, and lets go of them when it leaves that watch (#4236). Keep
@@ -3870,7 +3873,8 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     are read (the beat error is the unlock's alone; the amplitude is an
     estimate). The Positions table, the saved CSV of a test and
     `timegrapher session` say once, under the figures, that the amplitude
-    is an estimate, in the Amplitude card's words (#4226). A pin lever or detent calibre is not measured yet: "Not
+    is an estimate, in the Amplitude card's words (#4226); the Power
+    Reserve and Complication panes say it in their Info (#4286). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Open Timegrapher measures Swiss lever escapements only (#1872, #2331).

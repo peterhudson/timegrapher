@@ -262,7 +262,7 @@ the first and how many more ("12 s of Beats +1").
 | **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: the Unlock's Signs Disagree Beyond Their Spread**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **1 Faint Side Left Out**, **2 Sides Left Out, Drop Not Distinct** | Beats whose unlock was too faint, or whose drop ran into another sound, are left out ([M4](m4-amplitude-and-lift-angle.md)). | Nothing for a few. For many, improve the contact. |
-| **First 12 s Left Out** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
+| **12 s of Noise Left Out Before the Watch** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
 
 On a stopped or opened take, a card may show **21600 bph Heard** where its
 figure would be: the beats there are another watch's, at a beat rate

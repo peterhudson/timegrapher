@@ -441,6 +441,25 @@ fn thin_figures_are_grey_and_keyed() {
     );
 }
 
+/// The pane's Info says once that a co-axial's hours are estimates, and a
+/// lever's never (#4286).
+#[test]
+fn info_says_a_co_axials_amplitude_is_an_estimate() {
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    let mut t = finished_run(3);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let times = |t: &Test| {
+        let drawn = drawn_texts(&ctx, t, true);
+        drawn.iter().filter(|(l, _)| l == said).count()
+    };
+    assert_eq!(times(&t), 0);
+    for h in &mut t.results.as_mut().unwrap().hours {
+        h.caveats = vec![timegrapher_core::measure::Caveat::CoaxialEstimate];
+    }
+    assert_eq!(times(&t), 1);
+}
+
 /// The texts the pane draws for `t` at 900 x 900, with the Info panel
 /// open (`info`) or not, and each one's colour.
 fn drawn_texts(ctx: &egui::Context, t: &Test, info: bool) -> Vec<(String, Option<egui::Color32>)> {

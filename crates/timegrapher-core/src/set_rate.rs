@@ -194,6 +194,13 @@ pub fn mark_watch_rate(dir: &std::path::Path) -> Result<bool, String> {
     crate::recorder::put_key(dir, WATCH_RATE_KEY, true.into())
 }
 
+/// Take [`mark_watch_rate`]'s mark off the take in `dir`: the watch that
+/// set its beat rate is no longer its own, so it is read on Auto again, as
+/// recorded (#4268). Whether it was taken off now.
+pub(crate) fn unmark_watch_rate(dir: &std::path::Path) -> Result<bool, String> {
+    crate::recorder::put_key(dir, WATCH_RATE_KEY, serde_json::Value::Null)
+}
+
 /// The beat rate `bph` picked for the take in `dir` once it was opened,
 /// none for Auto, as its `session.json` says it (#4225): a rate stands
 /// although the take was recorded on Auto ([`mark_watch_rate`]), and Auto
