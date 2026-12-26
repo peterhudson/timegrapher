@@ -604,12 +604,12 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
             reads_once_set_to(&mut app, Some(28_800));
         }
     }
-    // At 19,800 the whole take reads as a watch at another rate than its
-    // own, which the cards don't tell anyone to set.
+    // At 19,800, two thirds of its rate, the whole take is no watch at that
+    // rate either, and the cards name its own (#4345).
     let near = stopped_listened(&base.join("near"), &audio, |a| a.put_bph(Some(19_800)));
-    assert!(near.whole_take().unwrap().m.watch_heard);
+    assert!(!near.whole_take().unwrap().m.watch_heard);
     let said = near.cards_unheard().map(|w| w.0);
-    assert!(!said.is_some_and(|w| w.ends_with("bph Heard")));
+    assert_eq!(said.as_deref(), Some("28800 bph Heard"));
     let right = stopped_listened(&base.join("right"), &audio, |a| a.put_bph(Some(28_800)));
     assert!(right.whole_take().is_some());
     assert_eq!(right.cards_unheard(), None);
@@ -842,19 +842,28 @@ fn a_take_naming_another_watchs_part_is_not_listened_to_again() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// A take that hears a watch at the rate set, though its lock was on
-/// another (#3703), says no beats were heard in a silence in it, not to set
-/// the other (Vernon 407 on #3725).
+/// A take that hears a watch at the rate set, though far from it and named
+/// at its own, says no beats were heard in a silence in it, not to set the
+/// other (Vernon 407 on #3725).
 #[test]
 fn a_silence_in_a_take_that_hears_a_watch_names_no_rate() {
     let base = folder("silence-in-heard");
-    let mut audio = a_minute_at_28_800();
+    let cfg = SynthConfig {
+        bph: 18_000,
+        rate_s_per_day: -2_059.0,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 280.0, |_| 0.0);
     audio.samples[..15 * 48_000].fill(0.0);
-    let mut app = stopped_listened(&base, &audio, |a| a.put_bph(Some(19_800)));
+    let mut app = stopped_listened(&base, &audio, |a| a.put_bph(Some(18_000)));
     app.bench.take.average_s = 2.0;
     let m = app.whole_take().expect("the whole take").m;
     let named = |c: &Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
     assert!(m.watch_heard && m.caveats.iter().any(named), "{m:?}");
+    // Among its beats too the cards tell nobody to set the other.
+    let said = app.cards_unheard().map(|w| w.0);
+    assert!(!said.is_some_and(|w| w.ends_with("bph Heard")));
     app.bench.panes_view.strip_end = Some(12.0);
     let said = app.cards_unheard().map(|w| w.0);
     assert_eq!(said.as_deref(), Some("No Beats Heard"));
