@@ -154,8 +154,9 @@ fn an_opened_test_of_ten_keeps_its_stops_and_greys_a_drop_beat_error() {
 
 /// A test of positions picked, opened again, says under its table why a
 /// position has no figures, as it did while on the Bench: one masked to
-/// under 10 s, one silent, and a 45° stop masked whole; the one read has
-/// no line (#4235).
+/// under 10 s, one silent, and a 45° stop masked whole. Those
+/// lines come before the stand's notes, and a position with a saved figure
+/// has none, not even masked to under 10 s since (#4235).
 #[test]
 fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
     let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 0), ("7H30", 28_800)];
@@ -176,10 +177,12 @@ fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
         ("CD", None, &[]),
         ("7H30", None, &[[75.0, 100.0]]),
     ];
+    let mut positions = rows.map(kept).to_vec();
+    positions[1].stand_notes = vec!["DD moved".into()];
     let results = guided::FullWind {
         bph: Some(28_800),
         lift_angle_deg: Some(52.0),
-        positions: rows.map(kept).to_vec(),
+        positions,
         stops: [P::CH, P::CB, P::H9, P::H7h30].map(Into::into).to_vec(),
         ..plan_run::tests::full_wind(0.0)
     };
@@ -191,14 +194,21 @@ fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
     let notes = guided::saved_test_table(&saved, Some(&t)).notes;
     let short = "The sound is under the 10 s needed to judge whether it has a regular beat.";
     let half_hour = guided::Kind::Positions.row_label(P::H7h30);
-    assert_eq!(notes[0], format!("Dial Down (DD): {short}"));
-    assert_eq!(notes.last(), Some(&format!("{half_hour}: {short}")));
-    let silent = &notes[1..notes.len() - 1];
+    let (stand, why) = notes.split_last().unwrap();
+    assert_eq!(stand, "DD moved");
+    assert_eq!(why[0], format!("Dial Down (DD): {short}"));
+    assert_eq!(why.last(), Some(&format!("{half_hour}: {short}")));
+    let silent = &why[1..why.len() - 1];
     let crown_down = |n: &String| n.starts_with("Crown Down (CD, 9H): ");
     assert!(!silent.is_empty(), "{notes:?}");
     assert!(silent.iter().all(crown_down), "{notes:?}");
     let drawn = draw(&mut app, Pane::PositionsTest);
     assert!(drawn.contains(&notes[0]), "{drawn}");
+    app.bench.take.masked.push((0.0, 20.0));
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let unread = |r: &(String, f64, guided::FreeCell, _)| r.2 == guided::FreeCell::Short;
+    assert!(unread(&t.rows[0]), "{:?}", t.rows[0]);
+    assert_eq!(guided::saved_test_table(&saved, Some(&t)).notes, notes);
 }
 
 /// `dir`'s session file with each of its entries' Settle set, in turn.
