@@ -3,7 +3,7 @@
 //! why a position has no figures (#2348, #2835, #2844).
 
 use super::poise_tests::draw;
-use super::tests::reopened;
+use super::tests::{reopened, themed};
 use super::*;
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::session::{BeatErrorSource, Position as P};
@@ -715,6 +715,17 @@ fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
         let mut app = reopened(&saved);
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(says(&app), want, "opened, {length_s} s");
+        // Moved back, the strip's edge is no longer at that move.
+        let ctx = themed();
+        for (edge, says_so) in [(None, moved.is_some()), (Some(45.0), false)] {
+            app.bench.panes_view.strip_end = edge;
+            let drawn = super::readouts_tests::cards_text(&app, &ctx).replace('\n', " ");
+            assert_eq!(
+                drawn.contains("Before the Move"),
+                says_so,
+                "{edge:?}: {drawn}"
+            );
+        }
         let now = app.bench.take.position;
         let end = f64::from(length_s);
         app.bench

@@ -1180,7 +1180,8 @@ impl TimegrapherApp {
         let off =
             c.r.is_some_and(|r| measure::off_standard(&r.caveats).is_some());
         let status = c.wait(rate.is_some(), off).or_else(|| {
-            self.stopped_in_settle().map(|at| {
+            let at_end = self.bench.panes_view.strip_end.is_none();
+            self.stopped_in_settle().filter(|_| at_end).map(|at| {
                 (
                     "Before the Move".to_string(),
                     format!(
