@@ -30,7 +30,9 @@ pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
 /// Whether the results kept with the take in `dir` were read at another
 /// lift angle, beat rate or escapement than its session file gives now, or
 /// with other masks, or over other stretches than its test marks say it
-/// measured. Not where a file can't be read, or doesn't say.
+/// measured. Not where a file can't be read, or doesn't say, nor for times
+/// moved with other positions listed ([`lists_same`]): they can't be read
+/// as the test's.
 pub(super) fn outdated(dir: &Path) -> bool {
     let (Ok(full), Ok(Some((m, _)))) = (kept(dir), read_manifest(dir)) else {
         return false;
@@ -48,8 +50,16 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
     let auto = full.bph.is_some() && recorder::auto_picked(dir);
     let escapement = then.amplitude.escapement != now.amplitude.escapement;
-    let moved = matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m.recordings));
+    let moved = lists_same(&full, &m)
+        && matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m.recordings));
     lift || bph || auto || masked || escapement || moved
+}
+
+/// Whether session file `m` lists the positions the test measured, in order.
+fn lists_same(full: &guided::FullWind, m: &Manifest) -> bool {
+    let parsed = |p: &str| timegrapher_core::session::Position::parse(p);
+    let listed = m.recordings.iter().map(|e| e.position.as_deref());
+    (full.positions.iter().map(|k| parsed(&k.position))).eq(listed.map(|p| p.and_then(parsed)))
 }
 
 /// Note in `full` the masks session file `m` gives each of its positions,
@@ -70,11 +80,7 @@ pub(super) fn read_again(
     settings: &EntrySettings,
 ) -> Result<guided::FullWind, String> {
     let mut full = kept(dir)?;
-    let listed = m.recordings.iter().map(|e| e.position.as_deref());
-    let parsed = |p: &str| timegrapher_core::session::Position::parse(p);
-    let same =
-        (full.positions.iter().map(|k| parsed(&k.position))).eq(listed.map(|p| p.and_then(parsed)));
-    if !same {
+    if !lists_same(&full, m) {
         return Err("its session file lists other stretches than the test measured".into());
     }
     let read = test_read::read_entries(dir, m, settings);
@@ -614,7 +620,18 @@ pub(super) mod tests {
         app.move_position_change(46.0, 40.0);
         app.save_marks();
         assert!(!outdated(&dir), "dragged back");
-        assert_eq!(read(&mut app), Some(mine));
+        assert_eq!(read(&mut app).as_ref(), Some(&mine));
+        // Other positions listed at other times, as painting them leaves it:
+        // not the test's to read again, so its own table stays.
+        app.bench.take.brush = Some(Position::CrownLeft);
+        for (a, b) in [(50.0, 80.0), (10.0, 20.0)] {
+            app.paint_position(a, b);
+            app.save_marks();
+            let now = read_manifest(&dir).unwrap().unwrap().0;
+            assert!(!lists_same(&mine, &now), "{:?}", now.recordings);
+            assert_eq!(read(&mut app).as_ref(), Some(&mine), "painted");
+            assert!(app.message.as_ref().is_none_or(|m| !m.1));
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }
