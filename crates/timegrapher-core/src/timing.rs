@@ -90,7 +90,8 @@ pub struct TimingFit {
     /// Daily rate in seconds per day; positive means the watch gains.
     pub rate_s_per_day: f64,
     /// Signed beat error in milliseconds (even beats late is positive).
-    pub beat_error_ms: f64,
+    /// None where only one side is heard ([`both_sides_heard`]).
+    pub beat_error_ms: Option<f64>,
     /// Fitted beat period, seconds.
     pub period_s: f64,
     /// Robust standard deviation of the residuals, microseconds.
@@ -292,7 +293,7 @@ pub const fn period_s(nominal: f64, rate_s_per_day: f64) -> f64 {
 /// Fit rate and beat error to a run of beats.
 pub fn fit(beats: &[Beat], bph: u32) -> Option<TimingFit> {
     let (coef, sel) = fit_coef(beats)?;
-    Some(fit_of(&coef, &sel, coef[1], bph))
+    Some(fit_of((beats, &sel), &coef, coef[1], bph))
 }
 
 /// A lock's rate, s/d read at `bph` on the card's clock: the fit over
@@ -317,13 +318,14 @@ pub fn lock_rate(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<f64> {
     (used > 0).then(|| sum / used as f64)
 }
 
-/// The fit `coef` of the beats `sel`, its rate read from `period` s.
-fn fit_of(coef: &[f64; 3], sel: &[&Beat], period: f64, bph: u32) -> TimingFit {
+/// The fit `coef` of the run `beats`, over those of them it kept, `sel`,
+/// its rate read from `period` s.
+fn fit_of((beats, sel): (&[Beat], &[&Beat]), coef: &[f64; 3], period: f64, bph: u32) -> TimingFit {
     let nominal = 3600.0 / bph as f64;
     let res: Vec<f64> = sel.iter().map(|b| residual(b, coef)).collect();
     TimingFit {
         rate_s_per_day: (nominal / period - 1.0) * 86400.0,
-        beat_error_ms: coef[2] * 1000.0,
+        beat_error_ms: both_sides_heard(beats).then_some(coef[2] * 1000.0),
         period_s: period,
         jitter_us: robust_sd(&res) * 1e6,
         beats_used: sel.len(),
@@ -365,7 +367,7 @@ pub fn window_fit(beats: &[Beat], bph: u32, middle: f64) -> Option<TimingFit> {
     let mean = |h: [f64; 3], k: usize| h[k] / h[2];
     let beats_apart = mean(late, 0) - mean(early, 0);
     let period = coef[1] + (mean(late, 1) - mean(early, 1)) / beats_apart;
-    let mut f = fit_of(&coef, &sel, period, bph);
+    let mut f = fit_of((beats, &sel), &coef, period, bph);
     if let Some((c, took)) = took {
         let res: Vec<f64> = took.iter().map(|b| residual(b, &c)).collect();
         f.jitter_us = robust_sd(&res) * 1e6;
@@ -376,6 +378,29 @@ pub fn window_fit(beats: &[Beat], bph: u32, middle: f64) -> Option<TimingFit> {
 /// Signed beat error alone, ms, for runs too short to need the rate.
 pub fn beat_error_ms(beats: &[Beat]) -> Option<f64> {
     fit_coef(beats).map(|(c, _)| c[2] * 1000.0)
+}
+
+/// Whether both sides of the watch are heard in `beats`: the side with
+/// fewer good beats ([`Beat::is_good`]) has at least two thirds of the
+/// other's. A beat error or an amplitude needs both, where a rate does not:
+/// with one side silent, noise in its place is numbered as its beats (Norm
+/// 268 on #4407). In 28 real takes the weaker side had at least 0.91 of the
+/// stronger's in every 20 s, and a silent one at most 0.52.
+pub(crate) fn both_sides_heard(beats: &[Beat]) -> bool {
+    let good = beats.iter().filter(|b| b.is_good());
+    let (even, odd): (Vec<&Beat>, Vec<&Beat>) = good.partition(|b| b.index.rem_euclid(2) == 0);
+    let (even, odd) = (even.len(), odd.len());
+    3 * even.min(odd) >= 2 * even.max(odd)
+}
+
+/// [`both_sides_heard`] over the [`MIN_PIECE_S`] about a window of `beats`
+/// (sorted by time) from `from_s` to `to_s`: the window's own 2 s hold too
+/// few beats to say, as a knock can take four of one side's (#4407).
+pub(crate) fn both_sides_heard_about(beats: &[Beat], from_s: f64, to_s: f64) -> bool {
+    let about_s = (MIN_PIECE_S - (to_s - from_s)).max(0.0) / 2.0;
+    let lo = beats.partition_point(|b| b.time < from_s - about_s);
+    let hi = beats.partition_point(|b| b.time < to_s + about_s);
+    both_sides_heard(&beats[lo..hi])
 }
 
 fn residual(b: &Beat, c: &[f64; 3]) -> f64 {
@@ -466,8 +491,8 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// across a break, and the fits are combined weighted by the beats each
 /// used: a beat-weighted mean of the stretches' fits, not the time gained
 /// over the time heard (that is [`rate_over_run`]).
-/// The beat error is combined as [`signed_across`] says. Stretches
-/// shorter than [`MIN_PIECE_S`], or with too few of their beats found
+/// The beat error is combined as [`signed_across`] says, over the stretches
+/// that have one. Stretches shorter than [`MIN_PIECE_S`], or with too few of their beats found
 /// ([`MIN_PIECE_FOUND`]), are left out. With no cuts this is [`fit`].
 pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     if cuts.is_empty() {
@@ -490,9 +515,9 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
         beat_error_ms: signed_across(
             &fits
                 .iter()
-                .map(|f| (f.beat_error_ms, f.beats_used as f64))
+                .filter_map(|f| Some((f.beat_error_ms?, f.beats_used as f64)))
                 .collect::<Vec<_>>(),
-        )?,
+        ),
         period_s: period_s(3600.0 / bph as f64, rate),
         jitter_us: mean(&|f| f.jitter_us),
         beats_used: n,
@@ -616,8 +641,7 @@ pub fn signed_across(parts: &[(f64, f64)]) -> Option<f64> {
 pub fn sign_turns(beats: &[Beat], bph: u32, cuts: &[f64]) -> bool {
     let be: Vec<f64> = read_pieces(beats, cuts)
         .into_iter()
-        .filter_map(|p| fit(p, bph))
-        .map(|f| f.beat_error_ms)
+        .filter_map(|p| fit(p, bph)?.beat_error_ms)
         .collect();
     be.iter().any(|&v| v > 0.0) && be.iter().any(|&v| v < 0.0)
 }
@@ -1132,7 +1156,8 @@ mod tests {
             "{}",
             f.rate_s_per_day
         );
-        assert!((f.beat_error_ms - 0.3).abs() < 0.01, "{}", f.beat_error_ms);
+        let be = f.beat_error_ms.unwrap();
+        assert!((be - 0.3).abs() < 0.01, "{be}");
         let r = residuals_pieces(&skewed, &cuts).unwrap();
         let short = skewed
             .iter()

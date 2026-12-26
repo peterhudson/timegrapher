@@ -1203,7 +1203,7 @@ fn live_reads_its_latest_run_as_a_saved_reading_of_it() {
         assert_eq!(r.rate_s_per_day, Some(whole.rate_s_per_day));
         assert_eq!(
             r.beat_error_ms.map(f64::abs),
-            Some(whole.beat_error_ms.abs())
+            whole.beat_error_ms.map(f64::abs)
         );
     }
 }

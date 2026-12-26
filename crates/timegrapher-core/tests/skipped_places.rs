@@ -480,7 +480,10 @@ fn a_clock_ticking_beside_a_14400_watch_keeps_its_figures() {
     let s = timegrapher_core::analysis::analyze(&a, &cfg).summary;
     assert!(s.watch_heard, "{:?}", s.caveats);
     let rate = s.rate_s_per_day.expect("a rate");
-    let be = s.overall.map(|o| o.beat_error_ms).expect("a beat error");
+    let be = s
+        .overall
+        .and_then(|o| o.beat_error_ms)
+        .expect("a beat error");
     let amp = s.amplitude_deg.expect("an amplitude");
     assert!((rate - 5.006).abs() < 0.01, "{rate}");
     assert!((be.abs() - 0.400).abs() < 0.005, "{be}");

@@ -65,7 +65,7 @@ fn figures(s: &Summary) -> [f64; 3] {
     [
         fit.rate_s_per_day,
         s.amplitude_deg.expect("an amplitude"),
-        fit.beat_error_ms,
+        fit.beat_error_ms.expect("a beat error"),
     ]
 }
 
