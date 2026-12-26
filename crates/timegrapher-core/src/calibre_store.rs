@@ -246,8 +246,11 @@ impl UserCalibres {
         });
         for c in &mut custom {
             let of = |u: &Self| named(u, &c.name).map(|i| u.custom[i].wheels.clone());
-            if let (Some(now), Some(was), Some(mine)) = (of(&now), of(was), of(&mine)) {
-                c.wheels = changed_over(now, &was, &mine, |w| w.name.clone());
+            match (of(&now), of(was), of(&mine)) {
+                (Some(now), Some(was), Some(mine)) if was != mine => {
+                    c.wheels = changed_over(now, &was, &mine, |w| w.name.clone());
+                }
+                _ => {}
             }
         }
         UserCalibres {
@@ -882,6 +885,7 @@ mod tests {
         for name in ["Grandad", "Renamed", "Deleted"] {
             was.put_custom(CustomCalibre {
                 name: name.into(),
+                notes: Some("Bench".into()),
                 ..store().custom[0].clone()
             });
             was.set_wheel(name, "third wheel", 500.0, None);
@@ -897,6 +901,8 @@ mod tests {
         mine.custom[0].set_bph(Some(19_800));
         mine.clear_wheel("Grandad", "third wheel");
         mine.set_count("Grandad", "fourth wheel", None, Some(10));
+        // Emptied here.
+        assert!(mine.custom[0].notes.take().is_some());
         for name in ["Renamed", "Deleted"] {
             mine.set_wheel(name, "third wheel", 400.0, None);
             mine.set_count(name, "third wheel", Some(75), None);
@@ -904,7 +910,7 @@ mod tests {
         let all = mine.over(&was, theirs.clone());
         let c = &all.custom[0];
         assert_eq!((c.bph, c.lift_angle_deg), (Some(19_800), Some(49.0)));
-        assert_eq!(c.maker, None);
+        assert_eq!((&c.maker, &c.notes), (&None, &None));
         let wheel = |name: &str| c.wheels.iter().find(|w| w.name == name);
         assert_eq!(wheel("barrel").map(|w| w.period_s), Some(9.0));
         assert_eq!(wheel("third wheel"), None);
@@ -912,6 +918,13 @@ mod tests {
         let counts = [("Grandad", Some(80), Some(10))];
         let kept = all.counts.iter().map(|c| (&*c.calibre, c.teeth, c.leaves));
         assert_eq!(kept.collect::<Vec<_>>(), counts);
+        // Two of one name, as a file edited by hand may hold, keep each
+        // its own wheels (Felix 97 on #4555).
+        let mut twice = theirs.clone();
+        let mut second = twice.custom[0].clone();
+        second.wheels.clear();
+        twice.custom.push(second);
+        assert_eq!(was.over(&was, twice.clone()), twice);
     }
 
     #[test]

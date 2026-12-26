@@ -160,6 +160,7 @@ fn stations_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scope::Zoom;
     use crate::settings::Station;
     use crate::settings_file::{open, save};
     use std::path::PathBuf;
@@ -346,12 +347,15 @@ mod tests {
         a.save();
         let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
         let (strip, sound) = (a.s.view.strip, a.s.view.sound);
+        assert_ne!((a.s.view.scope.zoom, a.s.view.scope.ring), (Zoom::Ms5, 7));
         a.s.view.strip.horizontal = !strip.horizontal;
         a.s.view.sound.edges = !sound.edges;
+        a.s.view.scope.zoom = Zoom::Ms5;
         a.s.view.steady_shown[0].1 = [false, true, false];
         a.save();
         b.s.view.strip.clock = !strip.clock;
         b.s.view.sound.sounds = !sound.sounds;
+        b.s.view.scope.ring = 7;
         b.s.view.steady_shown[0].1 = [false, false, true];
         b.save();
         a.save();
@@ -364,6 +368,7 @@ mod tests {
             (k.sound.edges, k.sound.sounds),
             (!sound.edges, !sound.sounds)
         );
+        assert_eq!((k.scope.zoom, k.scope.ring), (Zoom::Ms5, 7));
         assert_eq!(k.steady_shown, [(View::Stft, [false, false, true])]);
         // One picked in a copy stays when the other turns another pane's
         // switch (Vernon 421 on #4555).

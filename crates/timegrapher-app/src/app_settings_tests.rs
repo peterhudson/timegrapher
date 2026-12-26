@@ -2334,6 +2334,14 @@ fn two_copies_of_the_app_keep_each_others_settings() {
     }
     let next = opened();
     assert_eq!((next.stations.len(), next.no_beat_stop_min), (2, 17));
+    // Nor does a copy's next save put back what the other changed: what a
+    // save took in from the file is no change of its own (Vernon 421 on
+    // #4555).
+    one.no_beat_stop_min = 23;
+    eframe::App::save(&mut one, &mut Kept(None));
+    eframe::App::save(&mut two, &mut Kept(None));
+    let next = opened();
+    assert_eq!((next.stations.len(), next.no_beat_stop_min), (2, 23));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

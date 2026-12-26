@@ -2358,6 +2358,79 @@ fn a_change_to_a_calibre_renamed_in_another_copy_is_said_not_kept() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// So is a wheel's turn, or its teeth; a table calibre's is always kept.
+#[test]
+fn a_wheel_of_a_calibre_renamed_in_another_copy_is_said_not_kept() {
+    let (dir, path) = store_fixture("wheel-renamed-there");
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("teeth and leaves open", "manager")), true));
+    // Type in the `nth` text that is `shown`, then Enter.
+    let type_into = |c: &mut Calibres, name: &str, (shown, nth): (&str, usize)| {
+        let mut kept = false;
+        let mut frame = |events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 1400.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| kept |= c.wheels_part(ui, name, "manager"));
+            })
+        };
+        // The rows settle in the first frames.
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let drawn = frame(vec![]);
+        let box_at = |s: &egui::epaint::ClippedShape| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == shown => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        };
+        let at = drawn
+            .shapes
+            .iter()
+            .filter_map(box_at)
+            .nth(nth)
+            .expect("a box");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at), press(true)]);
+        frame(vec![press(false)]);
+        frame(Typing::key(egui::Key::A, egui::Modifiers::COMMAND));
+        frame(vec![egui::Event::Text("72".into())]);
+        frame(Typing::key(egui::Key::Enter, egui::Modifiers::NONE));
+        kept
+    };
+    // An empty box of the new calibre, and one the table fills. The first
+    // "Teeth" is the column's name.
+    for (empty, filled) in [(("Not Known", 0), ("3600", 0)), (("Teeth", 1), ("105", 0))] {
+        let _ = std::fs::remove_file(&path);
+        let mut one = Calibres::open(Some(path.clone()));
+        let name = one.new_custom("Grandad");
+        let mut two = Calibres::open(Some(path.clone()));
+        one.user.rename_custom(&name, "New Name");
+        assert!(one.save());
+        assert!(!type_into(&mut two, &name, empty));
+        assert_eq!(two.problem, Some(gone_words(&name)), "{empty:?}");
+        assert_eq!(two.user, one.user);
+        assert!(type_into(&mut two, "Rolex 4130", filled));
+        assert_eq!(two.problem, None);
+        let kept = Calibres::open(Some(path.clone())).user;
+        assert_eq!(kept, two.user);
+        assert_eq!(kept.wheels.len() + kept.counts.len(), 1, "{filled:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// "Couldn't be saved" is never hidden by the line on a calibre gone in
 /// another copy: what is only in memory is saved first, and where it can't
 /// be, that is what is said (Vernon 421 on #4555).
