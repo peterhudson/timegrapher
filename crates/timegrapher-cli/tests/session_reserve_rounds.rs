@@ -381,3 +381,77 @@ fn an_older_coaxial_runs_hours_are_known_to_be_one() {
         std::fs::rename(&aside, &wav).unwrap();
     }
 }
+
+/// A run whose take has an hour's sound gone from its start or its middle
+/// keeps the hours of its file while it is read as they were; read at
+/// another lift angle, they are left out and the text says why, never read
+/// on another hour's sound. With only its last hour gone, they are read
+/// again where they were (#4254). So too in a folder of its own.
+#[test]
+fn hours_with_sound_gone_are_left_out_at_another_lift() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-hours-gone-{}", std::process::id())));
+    for (gone, inside) in [(1, false), (2, false), (3, false), (2, true)] {
+        let _ = std::fs::remove_dir_all(&dir.0);
+        let take = dir.0.join(if inside { "run" } else { "" });
+        std::fs::create_dir_all(&take).unwrap();
+        let files = [1, 2, 3].map(|i| format!("audio-00{i}.wav"));
+        for (name, amplitude) in files.iter().zip(["300", "250", "200"]) {
+            let wav = take.join(name).to_str().unwrap().to_string();
+            tg(&["synth", &wav, "--duration=20", "--amplitude", amplitude]);
+        }
+        let paused = [1, 2].map(|i| serde_json::json!({"segment": files[i], "frame": 960_000 * i}));
+        let about = serde_json::json!({"sample_rate": 48_000, "segments": files, "breaks": paused});
+        std::fs::write(take.join("session.json"), about.to_string()).unwrap();
+        let started = "2026-12-26T00:00:00Z";
+        let heard = Heard {
+            first_s: Some(0.1),
+            last_s: Some(59.0),
+            one_side: false,
+            pauses: Vec::new(),
+            lost: Vec::new(),
+        };
+        let kept = Results::of(&heard, Ending::ByHand, started, "DU", true, |s| s).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
+        let hour = |n: u32, deg: f64| {
+            serde_json::json!({ "hour": n, "span_s": 3600.0, "rate_s_per_day": 6.0,
+                "amplitude_deg": deg, "beat_error_ms": 0.1, "read_s": 3600.0 })
+        };
+        kept["hours"] = serde_json::json!([hour(0, 299.0), hour(1, 199.0)]);
+        kept["read_at"] = serde_json::json!({ "lift_deg": 52.0, "escapement": "swiss lever" });
+        let text = kept.to_string();
+        std::fs::write(dir.0.join(FILE), &text).unwrap();
+        std::fs::remove_file(take.join(&files[gone - 1])).unwrap();
+        for lift in [52.0, 44.0] {
+            let file = if inside { "run" } else { "." };
+            let session = format!(
+                "bph = 28800\nlift = {lift}\n\n[[recording]]\nfile = \"{file}\"\n\
+                 position = \"DU\"\nsettle_s = 0\ndate = \"{started}\"\n"
+            );
+            std::fs::write(dir.0.join("session.toml"), session).unwrap();
+            let doc = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+            let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+            let run = &doc["power_reserve"];
+            let said = tg(&["session", dir.0.to_str().unwrap()]);
+            let said = said.contains(timegrapher_core::power_reserve::HOURS_OFF_SOUND);
+            let name = format!("{gone} gone, inside {inside}, at {lift}: {run}");
+            let hours = run["hours"].as_array().unwrap();
+            if lift == 52.0 {
+                let deg: Vec<_> = hours.iter().map(|h| h["amplitude_deg"].as_f64()).collect();
+                assert_eq!(deg, [Some(299.0), Some(199.0)], "{name}");
+                assert!(!said, "{name}");
+            } else if gone == 3 {
+                let read = hours[0]["amplitude_deg"].as_f64().unwrap();
+                assert!((200.0..260.0).contains(&read) && !said, "{name}");
+                assert_eq!(run["read_at"]["lift_deg"], 44.0);
+            } else {
+                assert!(hours.is_empty() && said, "{name}");
+                assert_eq!(run["read_at"]["lift_deg"], 52.0, "what its file's were");
+            }
+            if !inside {
+                let step = timegrapher_core::plan::run_down::open(0, &dir.0).unwrap();
+                assert_eq!(step.hours.len(), hours.len(), "the run-down's, {name}");
+            }
+        }
+        assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
+    }
+}

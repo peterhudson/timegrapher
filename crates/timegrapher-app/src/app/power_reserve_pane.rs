@@ -649,10 +649,25 @@ impl TimegrapherApp {
     /// from the opened take's beats, ready for the background, or those of
     /// an ended run whose lift angle, say, has changed since
     /// ([`Self::reserve_outdated`]), read as at its end: none when the
-    /// pane's run has its hours.
+    /// pane's run has its hours. With sound gone from its take they can't
+    /// be (#4254): those kept show at what they were read on, else none.
     pub(super) fn old_hours_reader(&self) -> Option<ReadHours> {
+        let t = self.bench.test.reserve.as_ref()?;
+        let off = |d: &&PathBuf| timegrapher_core::recorder::off_its_sound(d);
         if self.reserve_outdated() {
-            let mut r = self.bench.test.reserve.as_ref()?.results.clone()?;
+            let mut r = t.results.clone()?;
+            if let (Some(dir), Some(on)) = (t.saved.as_ref().filter(off), &t.kept_on) {
+                let kept = (*on == self.reserve_reads_on())
+                    .then(|| power_reserve::read_in(dir).ok().flatten());
+                if let Some(kept) = kept.flatten() {
+                    return Some(Box::new(move || Some(kept)));
+                }
+                r.leave_out(power_reserve::ReadAt {
+                    lift_deg: on.lift_deg,
+                    escapement: on.escapement,
+                });
+                return Some(Box::new(move || Some(r)));
+            }
             let (log, fit, breaks) = self.reserve_inputs()?;
             let masked = self.bench.take.masked.clone();
             return Some(Box::new(move || {
@@ -665,8 +680,10 @@ impl TimegrapherApp {
                 Some(r)
             }));
         }
-        let mut r = (self.bench.test.reserve.as_ref()?.results.clone())
-            .filter(power_reserve::Results::hours_left_out)?;
+        let mut r = (t.results.clone()).filter(power_reserve::Results::hours_left_out)?;
+        if t.saved.as_ref().filter(off).is_some() {
+            return None;
+        }
         let live = self.bench.recording.live.clone()?;
         let take = &self.bench.take;
         let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());

@@ -1718,11 +1718,13 @@ impl TimegrapherApp {
         let position = Position::from_name(named).unwrap_or(self.bench.take.position);
         // Moved to a watch with another lift angle or escapement: its hours
         // are read again once the take's beats are in ([`reserve_again`],
-        // #4289).
-        let hours_due = r.leave_out_unless(power_reserve::ReadAt {
+        // #4289), but for a take with sound gone.
+        let now = power_reserve::ReadAt {
             lift_deg: self.bench.take.lift_deg,
             escapement: self.escapement(),
-        });
+        };
+        let off = timegrapher_core::recorder::off_its_sound(dir);
+        let hours_due = r.to_read_again(Some(now), off);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());

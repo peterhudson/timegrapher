@@ -910,13 +910,21 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
 /// keeps them from before #3430 ([`Results::hours_left_out`]), or where the
 /// take is read at another lift angle or for another escapement now
 /// ([`Results::leave_out_unless`]), nothing written into the take. A take
-/// that can't be opened leaves them out.
+/// that can't be opened leaves them out, and so does one with sound gone
+/// from before its last hour ([`Results::to_read_again`]).
 pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let mut results = read_in(dir)?;
     if let Some(r) = results.as_mut() {
-        let own = crate::library::manifest_of(dir).and_then(|m| ReadAt::own(&m));
-        let moved = own.is_ok_and(|now| r.leave_out_unless(now));
-        if moved || r.hours_left_out() {
+        let m = crate::library::manifest_of(dir).ok();
+        let own = m.as_ref().and_then(|m| ReadAt::own(m).ok());
+        // A run `timegrapher record` kept is in a folder of its own inside.
+        let inside = m.iter().flat_map(|m| &m.recordings);
+        let mut takes = inside
+            .filter(|e| e.date.as_deref() == Some(&r.started_utc))
+            .map(|e| dir.join(&e.file));
+        let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
+        let off = off(dir) || takes.any(|d| off(&d));
+        if r.to_read_again(own, off) {
             if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
                 r.read_hours_in(&ctx, &log);
             }
@@ -924,6 +932,11 @@ pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
     }
     Ok(results)
 }
+
+/// What is said of hours that would have to be read again, with sound gone
+/// from before the take's last hour (#4254).
+pub const HOURS_OFF_SOUND: &str =
+    "Some of the take's sound is gone, so its hours can't be read again. They are left out.";
 
 /// What a run's amplitudes rest on beside its sound: the lift angle and the
 /// escapement they were read for, both of which a move to another watch can
@@ -1098,15 +1111,19 @@ impl Results {
         self.mean_over().is_some() && self.hours_read.is_none()
     }
 
-    /// What its hours are, in words, for a run turned through several
-    /// positions: the mean of them, or why they are left out.
+    /// Why its hours are left out, in words; none where they aren't.
+    pub fn left_out_words(&self) -> Option<&'static str> {
+        if self.hours_left_out() {
+            return Some(rounds::OLD_HOURS);
+        }
+        (self.hours.is_empty() && self.read_at.is_some()).then_some(HOURS_OFF_SOUND)
+    }
+
+    /// What its hours are, in words: why they are left out, or for a run
+    /// turned through several positions, the mean of them.
     pub fn hours_words(&self) -> Option<String> {
-        let positions = self.mean_over()?;
-        Some(if self.hours_left_out() {
-            rounds::OLD_HOURS.to_string()
-        } else {
-            rounds::hours_words(positions)
-        })
+        let left_out = self.left_out_words().map(String::from);
+        left_out.or_else(|| self.mean_over().map(rounds::hours_words))
     }
 
     /// With what its hours were read at, for a file kept before it said
@@ -1128,6 +1145,27 @@ impl Results {
             self.read_at = None;
         }
         other
+    }
+
+    /// Whether its hours are to be read again from its take, read at `now`
+    /// where that is known; they are left out until then. Never where the
+    /// take's times are `off` its sound ([`crate::recorder::off_its_sound`]):
+    /// each hour would be read on another's sound (#4254). They stay left
+    /// out, and `read_at` still says what they were read at, which is how
+    /// [`Self::left_out_words`] knows.
+    pub fn to_read_again(&mut self, now: Option<ReadAt>, off: bool) -> bool {
+        let was = self.read_at;
+        let other = now.is_some_and(|now| self.leave_out_unless(now));
+        if let Some(was) = was.filter(|_| other && off) {
+            self.leave_out(was);
+        }
+        (other || self.hours_left_out()) && !off
+    }
+
+    /// Leave its hours, read at `was`, out for good.
+    pub fn leave_out(&mut self, was: ReadAt) {
+        self.hours.clear();
+        self.read_at = Some(was);
     }
 
     /// Read its hours from the take's `sound` ([`hours_of_run`]).
