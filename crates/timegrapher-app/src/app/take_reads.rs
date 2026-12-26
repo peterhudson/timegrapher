@@ -375,10 +375,10 @@ impl TimegrapherApp {
     }
 
     /// What the beat rate heard is listened for in, for the whole reading
-    /// `w` of `key`: where it hears no watch at a rate set and names no
-    /// other watch's. None where no sound is kept.
+    /// `w` of `key`: where it hears no watch at a rate set, unless core says
+    /// not to ask (`take::no_other_rate_asked`). None where no sound is kept.
     fn other_rate_key(&self, key: &WholeKey, w: &WholeTake) -> Option<OtherRateKey> {
-        if w.m.watch_heard || timegrapher_core::take::names_other_rate(&w.m) {
+        if w.m.watch_heard || timegrapher_core::take::no_other_rate_asked(&w.m) {
             return None;
         }
         let (files, live) = match (self.stopped_take(), &self.bench.session.recorder) {

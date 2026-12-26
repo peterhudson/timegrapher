@@ -242,7 +242,8 @@ fn a_whole_fraction_of_the_rate_set_is_not_named() {
     assert_eq!(got, [None, Some(14_400)]);
 }
 
-/// A loud watch set to twice its rate by mistake is told its own.
+/// Listened for, half the rate set is named where the sound is loud. A take
+/// whose reading says every second beat is heard isn't asked (#4472).
 #[test]
 fn a_loud_watch_at_half_the_rate_set_is_named() {
     let p = written(&watch(14_400, 30.0, 1, 40.0), "loud-half");
