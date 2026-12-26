@@ -299,3 +299,37 @@ fn every_pixel_of_a_thinned_line_shows_its_readings_whole_range() {
         assert!(differ * 50 < inked, "{differ} pixels of {inked} differ");
     }
 }
+
+/// One reading missing in every nine breaks the whole line too shortly to
+/// see, so it doesn't break the thinned one, which then would hold every
+/// reading (#4264).
+#[test]
+fn breaks_too_short_to_see_are_thinned_too() {
+    let mut points = readings(49.0);
+    let mut i = 0;
+    points.retain(|_| {
+        i += 1;
+        i % 9 != 0
+    });
+    let thin = thinned(&points, column_s(49.0 * 3600.0, 860.0));
+    assert!(thin.len() <= 860 * 16, "{}", thin.len());
+    assert!(thin.iter().all(|p| p[1].is_finite()));
+}
+
+/// A thinned line is painted whole, though what is left of its readings is
+/// unevenly spaced.
+#[test]
+fn a_thinned_line_is_painted_without_holes() {
+    let ctx = egui::Context::default();
+    let span = 49.0 * 3600.0;
+    let overlays = amplitude(thinned(&readings(49.0), column_s(span, 860.0)));
+    let painted = |overlays: &[Overlay]| {
+        let extras = Extras {
+            overlays,
+            thinned: true,
+            ..Extras::default()
+        };
+        drawn(&ctx, &beats(1.0), (span, span), &extras).0
+    };
+    assert_eq!(painted(&overlays) - painted(&[]), overlays[0].points.len());
+}

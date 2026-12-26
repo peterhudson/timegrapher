@@ -6,7 +6,7 @@
 
 use crate::settings::{self, Settings};
 use std::path::{Path, PathBuf};
-use timegrapher_core::{clockstore, library};
+use timegrapher_core::{clockstore, library, recorder};
 
 /// Where the settings are kept.
 pub fn path() -> Option<PathBuf> {
@@ -99,7 +99,7 @@ fn kept_words(file: &Path, kept: &std::io::Result<PathBuf>) -> String {
 
 /// The settings in `file`; none with no file there.
 fn read(file: &Path) -> Result<Option<settings::Whole>, String> {
-    let text = match std::fs::read_to_string(file) {
+    let text = match recorder::read_settled(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", file.display())),
@@ -121,7 +121,7 @@ fn aside(file: &Path) -> std::io::Result<PathBuf> {
         part(file.extension())
     );
     let to = file.with_file_name(name);
-    std::fs::rename(file, &to)?;
+    recorder::rename_settled(file, &to)?;
     Ok(to)
 }
 
@@ -161,7 +161,7 @@ fn keep(file: &Path, s: &Settings) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// eframe's storage, and the folder both files are in.
@@ -411,5 +411,41 @@ mod tests {
         // One that can't be written says so.
         assert!(keep(&old.join("settings.json"), &named("Three")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file `p` held open as a virus scan holds one, sharing it as
+    /// `share` says but never letting it be moved, for 0.3 s.
+    #[cfg(windows)]
+    pub(crate) fn held_for_a_moment(p: &Path, share: u32) -> std::thread::JoinHandle<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut o = std::fs::OpenOptions::new();
+        let held = o.read(true).share_mode(share).open(p).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        })
+    }
+
+    /// A virus scan holding the settings as the app opens is waited for:
+    /// good ones are read, never moved aside as unread, and ones that
+    /// can't be read are moved aside (#4258).
+    #[cfg(windows)]
+    #[test]
+    fn settings_held_open_for_a_moment_are_waited_for() {
+        let dir = folder("scan");
+        let file = dir.join("settings.json");
+        keep(&file, &named("Bench Right")).unwrap();
+        let held = held_for_a_moment(&file, 0);
+        let o = open(None, Some(file.clone()), None);
+        held.join().unwrap();
+        assert_eq!((second(&o), &o.said), (Some("Bench Right"), &None));
+        assert!(asides(&dir).is_empty());
+        std::fs::write(&file, "{").unwrap();
+        // FILE_SHARE_READ: it can be read meanwhile.
+        let held = held_for_a_moment(&file, 1);
+        let o = open(None, Some(file.clone()), None);
+        held.join().unwrap();
+        assert_eq!((o.file, asides(&dir).len()), (Some(file), 1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -2299,3 +2299,245 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
     assert_eq!(bytes(&app), before + grew);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take opened from the Watches folder keeps a beat rate, Auto and a
+/// calibre picked on the Calibre card, as it does a lift angle: it opens
+/// with them again and its row reads with them (Walter 303, #4225). One
+/// outside the folder stays as it was measured, and one being copied is
+/// not changed.
+#[test]
+fn a_rate_or_calibre_picked_on_an_opened_take_is_the_takes() {
+    for folder in ["Timegrapher Data/Unsorted/takes", "elsewhere"] {
+        let (mut app, base) = two("picked-rate");
+        let take = base.join(folder).join("old one");
+        drop(super::tests::opened_recording(
+            &take,
+            "take_part01-001.wav",
+            10.0,
+        ));
+        let entry = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"DU\"\n";
+        // Saved at a rate the watch doesn't beat at.
+        let file = format!("bph = 18000\nlift = 52.0\nlift_known = false\n\n{entry}");
+        std::fs::write(take.join("session.toml"), file).unwrap();
+        let json = r#"{"watch": "", "lift_deg": 52.0, "bph": 18000}"#;
+        std::fs::write(take.join("session.json"), json).unwrap();
+        app.scan_library();
+        let settle = |app: &mut TimegrapherApp| {
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+        };
+        let open = |app: &mut TimegrapherApp| {
+            app.new_session();
+            app.open_recording(&take, false);
+            settle(app);
+            let t = &app.bench.take;
+            (t.bph, t.calibre.clone(), t.lift_deg)
+        };
+        let row = || library::reading(&take).unwrap().rate_s_per_day;
+        let kept = folder != "elsewhere";
+        let was = (Some(18_000), String::new(), 52.0);
+        assert_eq!(open(&mut app), was, "{folder}");
+        assert_eq!(row(), None, "{folder}");
+        app.pick_bph(Some(28_800));
+        settle(&mut app);
+        let picked = (Some(28_800), String::new(), 52.0);
+        assert_eq!(row().is_some(), kept, "{folder}");
+        let now = open(&mut app);
+        assert_eq!(now, if kept { picked } else { was.clone() }, "{folder}");
+        // Its beat rate and lift angle with it.
+        app.pick_calibre("ETA 2824-2".into());
+        settle(&mut app);
+        let t = &app.bench.take;
+        let picked = (t.bph, t.calibre.clone(), t.lift_deg);
+        assert_eq!((picked.0, picked.1.as_str()), (Some(28_800), "ETA 2824-2"));
+        let now = open(&mut app);
+        assert_eq!(now, if kept { picked } else { was.clone() }, "{folder}");
+        // Another's lift takes the place of one that was known.
+        if kept {
+            app.pick_calibre("Unitas 6497-2".into());
+            settle(&mut app);
+            let other = (Some(21_600), "Unitas 6497-2".to_string(), 44.0);
+            assert_eq!(open(&mut app), other);
+            let text = std::fs::read_to_string(take.join("session.toml")).unwrap();
+            assert!(text.contains("lift = 44.0"), "{text}");
+            app.pick_calibre("ETA 2824-2".into());
+            settle(&mut app);
+        }
+        app.pick_bph(None);
+        settle(&mut app);
+        let now = open(&mut app).0;
+        assert_eq!(now, if kept { None } else { was.0 }, "{folder}");
+        assert_eq!(row().is_some(), kept, "{folder}");
+        let file = || std::fs::read_to_string(take.join("session.toml")).unwrap();
+        let before = file();
+        app.bench.keeping.take_keep = Some((
+            take.clone(),
+            String::new(),
+            AnalysisSave {
+                rx: std::sync::mpsc::channel().1,
+                progress: Default::default(),
+                cancel: Default::default(),
+                total_s: 1.0,
+            },
+        ));
+        if kept {
+            let shown = app.bench.take.bph;
+            app.pick_bph(Some(21_600));
+            app.pick_calibre("Unitas 6497-2".into());
+            assert_eq!(app.bench.take.bph, shown);
+            assert_eq!(app.bench.take.calibre, "ETA 2824-2");
+            let said = app.message.as_ref().map(|(m, _)| m.clone()).unwrap();
+            assert!(said.contains("The calibre can't change yet"), "{said}");
+        }
+        assert_eq!(file(), before);
+        app.bench.keeping.take_keep = None;
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Edit Watch on the watch `id`: its lift angle and beat rate set, saved.
+fn edit_watch(app: &mut TimegrapherApp, id: &str, lift: f64, bph: u32) {
+    let Ok(Some(l)) = &app.library else { panic!() };
+    let entry = l.watches.iter().find(|e| e.watch.id == id).unwrap();
+    let mut watch = entry.watch.clone();
+    (watch.lift, watch.bph) = (Some(lift), Some(bph));
+    app.watches_view.watch_form = Some(watches::Form {
+        watch,
+        new: false,
+        error: None,
+    });
+    app.save_watch_form();
+    assert!(app.watches_view.watch_form.is_none());
+}
+
+/// A test waiting for Start Test follows its watch when another tab
+/// changes it, in Edit Watch or on an older take's card, so it starts and
+/// is saved with the watch's details as they are then; a take opened on a
+/// tab keeps its own (#4201).
+#[test]
+fn a_test_set_up_follows_its_watch_changed_on_another_tab() {
+    let (mut app, base) = two("set-up-follows");
+    let pepsi = watch_id(&app, "Pepsi");
+    let edit = |app: &mut TimegrapherApp, lift, bph| edit_watch(app, &pepsi, lift, bph);
+    let has = |app: &TimegrapherApp| (app.bench.take.lift_deg, app.bench.take.bph);
+    edit(&mut app, 52.0, 28_800);
+    app.list_pick(pepsi.clone());
+    app.new_take(NewTake::Positions, false);
+    assert_eq!(has(&app), (52.0, Some(28_800)));
+
+    // The other tab shows an older take of the watch.
+    app.add_station();
+    app.add_bench(1);
+    app.show_bench(1);
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let old = has(&app);
+    edit(&mut app, 44.0, 21_600);
+    assert_eq!(has(&app), old, "a take opened keeps its own");
+    app.show_bench(0);
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    assert_eq!(has(&app), (44.0, Some(21_600)));
+
+    // A beat rate picked on the older take's card is the watch's too.
+    app.show_bench(1);
+    app.pick_bph(Some(18_000));
+    app.show_bench(0);
+    assert_eq!(app.bench.take.bph, Some(18_000));
+
+    // The test begun is saved with them.
+    edit(&mut app, 44.0, 21_600);
+    app.start_ready_test();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.begin_guided_test(guided::Kind::Positions, None, true);
+    let m = app.take_manifest();
+    assert_eq!(
+        (m.lift, m.bph, m.lift_known),
+        (Some(44.0), Some(21_600), Some(true))
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch changed on one tab leaves another alone where it has another
+/// watch's test set up, runs a test of the watch, reads a take of it, or
+/// shows one it couldn't read (#4201).
+#[test]
+fn a_watch_changed_on_another_tab_leaves_other_watches_and_takes_alone() {
+    let (mut app, base) = two("left-alone");
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    edit_watch(&mut app, &pepsi, 52.0, 28_800);
+    edit_watch(&mut app, &seiko, 50.0, 18_000);
+    app.add_bench(1);
+    app.show_bench(0);
+    let has = |app: &TimegrapherApp| {
+        let t = &app.bench.take;
+        (t.watch.clone(), t.lift_deg, t.bph)
+    };
+    // Pepsi changed on the other tab, then this one shown again.
+    let changed = |app: &mut TimegrapherApp, lift, bph| {
+        let before = has(app);
+        app.show_bench(1);
+        edit_watch(app, &pepsi, lift, bph);
+        app.show_bench(0);
+        (before, has(app))
+    };
+
+    app.list_pick(seiko);
+    app.new_take(NewTake::Positions, false);
+    let (before, after) = changed(&mut app, 44.0, 21_600);
+    assert_eq!(before, ("Seiko".into(), 50.0, Some(18_000)));
+    assert_eq!(after, before, "another watch's test");
+    app.leave_ready_test();
+
+    app.list_pick(pepsi.clone());
+    app.new_take(NewTake::Positions, false);
+    app.start_ready_test();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.begin_guided_test(guided::Kind::Positions, None, true);
+    let (before, after) = changed(&mut app, 45.0, 19_800);
+    assert_eq!(before, ("Pepsi".into(), 44.0, Some(21_600)));
+    assert_eq!(after, before, "a test begun");
+    app.new_session();
+
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    let of_pepsi = |app: &TimegrapherApp| {
+        assert_eq!(app.watches_view.watch_open.as_ref(), Some(&pepsi));
+        assert!(app.bench.recording.live.is_none() && !app.running());
+    };
+    of_pepsi(&app);
+    assert!(app.bench.recording.batch.is_some(), "being read");
+    let (before, after) = changed(&mut app, 46.0, 21_600);
+    assert_eq!(after, before, "a take being read");
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+
+    app.change_bph(Some(25_200));
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    of_pepsi(&app);
+    assert_eq!(app.bench.take_not_read(), Some(take));
+    let (before, after) = changed(&mut app, 47.0, 28_800);
+    assert_eq!(after, before, "a take not read");
+    let _ = std::fs::remove_dir_all(&base);
+}

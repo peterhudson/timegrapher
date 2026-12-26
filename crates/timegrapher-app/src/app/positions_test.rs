@@ -391,17 +391,28 @@ impl TimegrapherApp {
     /// Results the take isn't read as any more are read again first
     /// ([`results_again`], #3696).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
+        self.load_saved_results(dir);
+        self.saved_test_wind(dir);
+        self.load_test_marks(dir);
+    }
+
+    /// Its results alone, as its take is read now: once masks are saved
+    /// into it too (#4223).
+    pub(super) fn load_saved_results(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
+        self.bench.results.bg.results_on_auto = false;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir, None);
+            // At what is on show for an opened take: a beat rate or Auto
+            // just picked is written to the take only after this starts.
+            let opened = !self.bench.keeping.opened_path.is_empty();
+            let at = opened.then(|| self.at_on_show());
+            self.read_results_again(dir, at);
         }
-        self.saved_test_wind(dir);
-        self.load_test_marks(dir);
     }
 
     /// The Positions Test, if that is the guided test on the Bench.
@@ -938,7 +949,7 @@ impl TimegrapherApp {
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_lift())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_settings())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,
@@ -1157,9 +1168,11 @@ impl TimegrapherApp {
 
     /// Whether the take a guided test on the Bench ran in can carry on
     /// listening, noted on the test for its banner each frame, before the
-    /// panes draw (#3012).
+    /// panes draw (#3012). Not while a plan runs: its step is over, and a
+    /// position measured again hours into the wait would count as measured
+    /// at full wind (#4246).
     fn note_take_carries_on(&mut self) {
-        let on = self.can_resume();
+        let on = self.can_resume() && !self.plan_running();
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.take_carries_on = on;
         }

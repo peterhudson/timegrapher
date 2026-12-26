@@ -828,6 +828,9 @@ impl TimegrapherApp {
                 }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
+                if self.bench.test.guided.is_none() {
+                    self.load_saved_results(take_dir(&path).unwrap_or(&path));
+                }
                 // Where their positions are to be read, the reading takes them
                 // up: not before, or a take that can't be read has its next
                 // save over them (#3999).
@@ -855,20 +858,21 @@ impl TimegrapherApp {
     }
 
     /// The take on show, opened from the Watches folder: it keeps a lift
-    /// angle picked for it. A recording from outside stays as it was
-    /// measured until it is kept in a watch (#1966).
-    fn keeps_lift(&self) -> Option<PathBuf> {
+    /// angle, beat rate or calibre picked for it. A recording from outside
+    /// stays as it was measured until it is kept in a watch (#1966).
+    fn keeps_picks(&self) -> Option<PathBuf> {
         let (take, root) = (self.take_on_show()?, self.watches_root()?);
         library::not_already_in(&take, &root)
             .is_err()
             .then_some(take)
     }
 
-    /// Whether no lift angle can be picked for the moment, which is said:
-    /// the take that keeps it is moving, or being copied. The card keeps
-    /// its own, so the same one can be picked again (Felix 88 on #4210).
-    pub(super) fn lift_waits(&mut self) -> bool {
-        let Some(take) = self.keeps_lift() else {
+    /// Whether `what`, such as "lift angle", can't be picked for the
+    /// moment, which is said: the take that keeps it is moving, or being
+    /// copied. The card keeps its own, so the same one can be picked again
+    /// (Felix 88 on #4210).
+    pub(super) fn pick_waits(&mut self, what: &str) -> bool {
+        let Some(take) = self.keeps_picks() else {
             return false;
         };
         if self.moving_refuses(&take) {
@@ -877,27 +881,26 @@ impl TimegrapherApp {
         let why = self.any_bench(|a| a.copying(&take));
         if let Some(why) = why {
             self.error(format!(
-                "The lift angle can't change yet: {why}. Pick it again once that is done."
+                "The {what} can't change yet: {why}. Pick it again once that is done."
             ));
         }
         why.is_some()
     }
 
-    /// The lift angle on show, written to the take that keeps it, so it
-    /// reopens and its row reads with it.
-    pub(super) fn keep_lift_in_take(&mut self) {
-        let Some(take) = self.keeps_lift() else {
+    /// `pick` written to the take that keeps it, so it reopens and its row
+    /// reads with it.
+    pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
+        let Some(take) = self.keeps_picks() else {
             return;
         };
-        let (lift, known) = (self.bench.take.lift_deg, self.lift_known());
         let kept = match (self.only_reads(&take), take_dir(&take)) {
             (Some(why), _) => Err(why),
-            (None, Some(dir)) => library::keep_take_lift(dir, lift, known),
+            (None, Some(dir)) => library::keep_take_pick(dir, &pick, &self.cal.user),
             (None, None) => return,
         };
         match kept {
             Ok(()) => self.scan_library(),
-            Err(e) => self.error(format!("Couldn't save the lift angle to the take: {e}")),
+            Err(e) => self.error(format!("Couldn't save the {what} to the take: {e}")),
         }
     }
 
@@ -1226,7 +1229,9 @@ impl TimegrapherApp {
         let about = self.guided_about();
         let mut files = Vec::new();
         let guided = self.bench.test.guided.as_ref();
-        if let Some(k) = guided.and_then(|t| t.kept_so_far(&about)) {
+        if let Some(mut k) = guided.and_then(|t| t.kept_so_far(&about)) {
+            // A mask changed reads the test again, so its figures are on these.
+            results_again::note_masks(&mut k, &self.take_manifest());
             let text = serde_json::to_string_pretty(&k)
                 .map_err(|e| format!("Couldn't prepare {}: {e}", guided::RESULTS_FILE))?;
             files.push((guided::RESULTS_FILE, (text + "\n").into_bytes()));
@@ -2495,7 +2500,7 @@ impl TimegrapherApp {
     }
 
     /// Say that a stand's or the input's failure stopped what listened,
-    /// and why, or that the reading crashed as listening ended (#4097).
+    /// and why, or that a test plan stopped (#4158), or that the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());

@@ -201,3 +201,31 @@ fn long_gives_no_figure_where_the_stretch_read_holds_no_watch() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One reading that passes in 5 minutes of noise doesn't leave out the
+/// rest: `long` and `series` say no regular beat was found, as the whole
+/// take reads. A watch on for 45 s of it is read alone (#4248).
+#[test]
+fn one_reading_heard_in_noise_is_no_watch() {
+    let dir = folder("chance");
+    let long = || {
+        let out = run(&dir, &["long", "w.wav", "--bph", "28800", "--out", "out"]);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    watch_with(&dir, 300, (0.0, 286.0), 8000);
+    let series = run(&dir, &["series", "w.wav", "--bph", "28800"]);
+    let series = String::from_utf8_lossy(&series.stdout).into_owned();
+    for text in [long(), series] {
+        assert!(
+            text.contains("No regular beat found (timing scatter"),
+            "{text}"
+        );
+        assert!(!text.contains("s/d over the run"), "{text}");
+        assert!(!text.contains("left out) at"), "{text}");
+    }
+    watch_with(&dir, 300, (0.0, 255.0), 8000);
+    let text = long();
+    assert!(text.contains("s/d over the run"), "{text}");
+    assert!(text.contains("left out) at"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

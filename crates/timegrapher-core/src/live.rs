@@ -301,16 +301,29 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
-    /// after a mask (Norm 260 on #3363). One read at a rate only guessed
-    /// gives no beat rate, but its beats were found, and its own reason
-    /// says why it has no figures (Walter 303 on #4115).
+    /// after a mask (Norm 260 on #3363). One read as no watch at a rate
+    /// only guessed gives no beat rate, but its beats were found, and its
+    /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
-        let guessed =
-            measure::no_watch_reason_in(&self.caveats) == Some(NoWatchReason::RateGuessed);
+        let judged = measure::no_watch_reason_in(&self.caveats).is_some();
         no_beat(
-            self.bph.or(guessed.then_some(0)),
+            self.bph.or(judged.then_some(0)),
             usize::from(self.finding_beat).max(self.beats_used),
         )
+    }
+
+    /// Why this reading's no-watch reason means no watch
+    /// ([`NoWatchReason::why_text`], #2119), and at a rate only guessed
+    /// what would help ([`measure::GUESSED_RATE_HELP`], #4143).
+    pub fn no_watch_why(&self) -> Option<String> {
+        let reason = measure::no_watch_reason_in(&self.caveats).unwrap_or_default();
+        let why = reason.why_text()?;
+        Some(match self.bph {
+            None if self.beats_used > 0 && reason != NoWatchReason::RateGuessed => {
+                format!("{why} {}", measure::GUESSED_RATE_HELP)
+            }
+            _ => why,
+        })
     }
 
     /// What the figures of a reading ending in another watch's part of its
@@ -358,6 +371,25 @@ impl LiveReading {
         measure::add(&mut self.caveats, Caveat::OffStandardRate(o));
     }
 
+    /// Whether `whole` ends at `time_s`, and whether `average_s` before
+    /// then holds the whole stretch it reads.
+    fn ends_and_holds(
+        whole: &crate::session::Measurement,
+        time_s: f64,
+        average_s: f64,
+    ) -> (bool, bool) {
+        let ends = whole.end_s == time_s;
+        (ends, ends && whole.start_s >= time_s - average_s)
+    }
+
+    /// Whether [`Self::at_whole_end`] may give `whole`'s figures for a
+    /// reading at `time_s` over `average_s`. Where not, the reading would
+    /// stand as it is, so it need not be worked out to ask (#4274).
+    pub fn may_be_whole(whole: &crate::session::Measurement, time_s: f64, average_s: f64) -> bool {
+        let (ends, holds) = Self::ends_and_holds(whole, time_s, average_s);
+        holds || (ends && !whole.watch_heard)
+    }
+
     /// This reading, at a take's end, as the take's whole reading `whole`
     /// (`session`'s, [`crate::session::measure_together`]) gives it, where
     /// `whole` ends where this reading does and the averaging time
@@ -383,8 +415,7 @@ impl LiveReading {
     /// read as its own span's saved read gives it ([`Self::read_as_saved`]).
     #[must_use]
     pub fn at_whole_end(self, whole: &crate::session::Measurement, average_s: f64) -> Self {
-        let ends = whole.end_s == self.time_s;
-        let holds = ends && whole.start_s >= self.time_s - average_s;
+        let (ends, holds) = Self::ends_and_holds(whole, self.time_s, average_s);
         // A whole that hears no watch reads no run anywhere in it, so no
         // shorter span of it reads one either, whatever live last said
         // there (Norm's ruling and Walter 46 on #2311).
@@ -485,12 +516,22 @@ impl LiveReading {
     }
 }
 
+/// The newest readings worked out since the analyzer last changed, each
+/// with the time averaged over (its bits), the first one asked for.
+#[derive(Debug, Clone, Default)]
+struct Newest {
+    /// [`LiveAnalyzer::reading`]'s.
+    listening: std::sync::OnceLock<(u64, LiveReading)>,
+    /// [`LiveAnalyzer::stopped_reading_at`]'s.
+    stopped: std::sync::OnceLock<(u64, Option<(f64, LiveReading)>)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct LiveAnalyzer {
-    /// The newest reading and the time averaged over (its bits), kept as
-    /// a window asks for it some twenty times a frame (#3494). Every
-    /// `pub` method that changes the analyzer drops it.
-    newest: std::sync::OnceLock<(u64, LiveReading)>,
+    /// The newest readings, kept as a window asks for one some twenty
+    /// times a frame (#3494, #4274). Every `pub` method that changes the
+    /// analyzer drops them.
+    newest: Newest,
     fs: f64,
     cfg: LiveConfig,
     /// The filter the beats are read through (#3015,
@@ -1112,6 +1153,7 @@ impl LiveAnalyzer {
     /// given to a copy whose clock is not there yet, or past it.
     fn break_at(&mut self, t: f64) {
         if !self.breaks.contains(&t) {
+            self.newest = Default::default();
             self.breaks.push(t);
             self.breaks.sort_by(f64::total_cmp);
         }
@@ -2347,7 +2389,7 @@ impl LiveAnalyzer {
     /// Readings over the last `average_s` seconds of settled beats.
     pub fn reading(&self, average_s: f64) -> LiveReading {
         let key = average_s.to_bits();
-        let (of, r) = (self.newest).get_or_init(|| (key, self.read_newest(average_s)));
+        let (of, r) = (self.newest.listening).get_or_init(|| (key, self.read_newest(average_s)));
         if *of == key {
             // Every test that reads twice looks for a change that kept it.
             #[cfg(test)]

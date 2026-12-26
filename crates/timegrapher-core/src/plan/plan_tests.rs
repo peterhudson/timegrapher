@@ -1447,3 +1447,31 @@ fn a_run_of_a_watch_that_went_is_not_made_again() {
     assert!(store::update_run(&p, |_| Ok(())).is_err());
     assert!(!d.exists(), "made again");
 }
+
+/// A test plan started while a virus scan holds its new file is kept all
+/// the same (#4258). The run's own lock holds it back until the file is
+/// held.
+#[cfg(windows)]
+#[test]
+fn a_run_whose_new_file_is_held_for_a_moment_is_kept() {
+    let d = scratch("run-held");
+    fs::create_dir_all(&d).unwrap();
+    let mut run = run_of(&morning(), None);
+    run.id = store::new_run_id();
+    let p = store::run_path(&d, &run.id).unwrap();
+    let part = p.with_file_name(format!(".{}.json.part", run.id));
+    let lock = crate::temp_lock::file("plan-run", &p).unwrap();
+    std::thread::scope(|s| {
+        let kept = s.spawn(|| store::create_run(&d, &run));
+        while !part.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let held = crate::library::tests::held_for_a_moment(&part);
+        drop(lock);
+        assert_eq!(kept.join().unwrap(), Ok(p.clone()));
+        held.join().unwrap();
+    });
+    assert_eq!(store::load_run(&p).unwrap(), run);
+    assert!(!part.exists());
+    fs::remove_dir_all(&d).unwrap();
+}

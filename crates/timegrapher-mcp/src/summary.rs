@@ -97,8 +97,11 @@ fn watch(doc: &Value) -> String {
     if only > 0 {
         s += &format!(", {only} kept as their analysis only");
     }
-    if let Some(t) = takes.first().and_then(|t| t["started_utc"].as_str()) {
+    let newest = takes.first().unwrap_or(&Value::Null);
+    if let Some(t) = newest["started_utc"].as_str() {
         s += &format!("; the newest started {t}");
+    } else if let Some(t) = newest["named_start"].as_str() {
+        s += &format!("; the newest started {t} by its folder's name");
     }
     s += ".";
     s + &unreadable(doc)
@@ -1536,6 +1539,13 @@ mod tests {
             "Pepsi: 2 takes, 1 kept as their analysis only; the newest started \
              2026-10-20T21:32:00Z.",
             "an older app's archived mark is not stated"
+        );
+        let copied = json!({"schema": "timegrapher.watch/1", "name": "Pepsi", "unsorted": false,
+            "takes": [{"audio": true, "started_utc": null, "named_start": "2026-12-20T09:00"},
+                {"audio": true, "started_utc": "2026-10-20T21:32:00Z"}]});
+        assert_eq!(
+            lead(&copied).unwrap(),
+            "Pepsi: 2 takes; the newest started 2026-12-20T09:00 by its folder's name."
         );
         let unsorted = json!({"schema": "timegrapher.watch/1", "name": "Unsorted",
             "unsorted": true, "takes": []});

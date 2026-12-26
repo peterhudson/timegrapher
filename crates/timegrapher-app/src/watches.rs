@@ -104,14 +104,6 @@ pub fn local_minute(utc: &str) -> Option<String> {
     )
 }
 
-/// When a watch's newest take started, in UTC as `session.json` has it.
-fn last_take(e: &WatchEntry) -> Option<&str> {
-    e.takes
-        .iter()
-        .filter_map(|t| t.started_utc.as_deref())
-        .max()
-}
-
 /// The watches to list: those matching `search` (in the name, the calibre,
 /// the notes or a field's value, ignoring case), in `sort`'s order. A
 /// watch an older version marked Archived is listed like any other.
@@ -133,7 +125,7 @@ pub fn shown<'a>(lib: &'a Library, search: &str, sort: Sort) -> Vec<&'a WatchEnt
     match sort {
         // The library keeps them by name.
         Sort::Name => {}
-        Sort::LastTake => v.sort_by(|a, b| last_take(b).cmp(&last_take(a))),
+        Sort::LastTake => v.sort_by_cached_key(|e| std::cmp::Reverse(e.last_start())),
         Sort::Size => v.sort_by_key(|e| std::cmp::Reverse(e.bytes())),
     }
     v
@@ -402,7 +394,8 @@ pub fn list(
             below.push(c);
         }
         below.push(count(e.takes.len(), "take", "takes"));
-        if let Some(t) = last_take(e).and_then(timegrapher_core::library::date_text) {
+        let last = e.last_start().map(|t| t.to_rfc3339());
+        if let Some(t) = last.and_then(|t| timegrapher_core::library::date_text(&t)) {
             below.push(format!("last {t}"));
         }
         let (size, hover) = crate::size_wait::size_or_wait(
@@ -1286,7 +1279,7 @@ pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
 /// A take's menu's Move To: the other watches, then Unsorted Takes
 /// (#3506); in Unsorted Takes, File Under a Watch. Greyed while the take
 /// can't be changed, with why in `fixed`.
-fn move_menu(
+pub(crate) fn move_menu(
     ui: &mut egui::Ui,
     dir: &Path,
     cx: &TakesContext,
@@ -1300,22 +1293,24 @@ fn move_menu(
     };
     ui.add_enabled_ui(fixed.is_none() && !no_watch, |ui| {
         ui.menu_button(words, |ui| {
-            for (id, name) in cx.others {
-                if ui.button(name).clicked() {
-                    to = Some(id.clone());
-                    ui.close();
+            crate::theme::long_menu(ui, |ui| {
+                for (id, name) in cx.others {
+                    if ui.button(name).clicked() {
+                        to = Some(id.clone());
+                        ui.close();
+                    }
                 }
-            }
-            if !cx.unsorted {
-                if !cx.others.is_empty() {
-                    ui.separator();
+                if !cx.unsorted {
+                    if !cx.others.is_empty() {
+                        ui.separator();
+                    }
+                    // Its entry's id (core `Library::unsorted`).
+                    if ui.button("Unsorted Takes").clicked() {
+                        to = Some(String::new());
+                        ui.close();
+                    }
                 }
-                // Its entry's id (core `Library::unsorted`).
-                if ui.button("Unsorted Takes").clicked() {
-                    to = Some(String::new());
-                    ui.close();
-                }
-            }
+            });
         })
         .response
         .on_disabled_hover_text(match no_watch {
@@ -3250,6 +3245,7 @@ mod tests {
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         };
         let full = crate::guided::FullWind {
             wind_h: None,
@@ -3323,7 +3319,7 @@ mod tests {
                 .position(|e| e.watch.name == name)
                 .unwrap()
         };
-        let (ia, ib) = (at("Alpha"), at("Bravo"));
+        let (ia, ib, ic) = (at("Alpha"), at("Bravo"), at("Charlie"));
         lib.watches[ia].takes = vec![take(Some("2026-11-01T09:00:00Z"), 900)];
         lib.watches[ib].takes = vec![
             take(Some("2026-10-01T09:00:00Z"), 100),
@@ -3343,6 +3339,16 @@ mod tests {
         assert!(names("Omega", Sort::Name).is_empty());
         assert_eq!(names("", Sort::LastTake), ["Bravo", "Alpha", "Charlie"]);
         assert_eq!(names("", Sort::Size), ["Alpha", "Bravo", "Charlie"]);
+        // A take with no session.json counts by its folder's name (#4266).
+        lib.watches[ic].takes = vec![Take {
+            named_start: timegrapher_core::library::named_start("2026-11-03 09.00 Dial Up"),
+            ..take(None, 100)
+        }];
+        let order: Vec<&str> = shown(&lib, "", Sort::LastTake)
+            .iter()
+            .map(|e| e.watch.name.as_str())
+            .collect();
+        assert_eq!(order, ["Bravo", "Charlie", "Alpha"]);
         drop(lib);
         let _ = std::fs::remove_dir_all(&root);
     }

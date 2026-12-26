@@ -1,5 +1,5 @@
-//! The newest reading is kept between two changes (#3494), and every
-//! change drops it: a kept one is never stale.
+//! The newest reading, and a stopped take's, are kept between two changes
+//! (#3494, #4274), and every change drops them: a kept one is never stale.
 
 use super::*;
 use crate::synth::{generate, SynthConfig};
@@ -41,8 +41,110 @@ fn a_stale_newest_reading_is_caught() {
     let l = heard();
     let mut stale = l.read_newest(10.0);
     stale.beats_used += 1;
-    l.newest.set((10f64.to_bits(), stale)).unwrap();
+    l.newest.listening.set((10f64.to_bits(), stale)).unwrap();
     l.reading(10.0);
+}
+
+/// A stopped take's reading too.
+#[test]
+#[should_panic(expected = "a stale stopped reading")]
+fn a_stale_stopped_reading_is_caught() {
+    let l = heard();
+    let (at, mut stale) = l.read_stopped(10.0).expect("a watch");
+    stale.beats_used += 1;
+    let kept = (10f64.to_bits(), Some((at, stale)));
+    l.newest.stopped.set(kept).unwrap();
+    l.stopped_reading_at(10.0);
+}
+
+/// A stopped take's readings worked out now, whatever is kept.
+fn stopped_worked_out(l: &LiveAnalyzer) -> Vec<String> {
+    AVERAGES
+        .map(|s| format!("{:?}", l.read_stopped(s)))
+        .to_vec()
+}
+
+fn read_stopped(l: &LiveAnalyzer) -> Vec<String> {
+    AVERAGES
+        .map(|s| format!("{:?}", l.stopped_reading_at(s)))
+        .to_vec()
+}
+
+/// Asked for again with nothing changed, a stopped take's reading is the
+/// one kept, not worked out again (#4274).
+#[test]
+fn a_stopped_reading_is_kept() {
+    let l = heard();
+    let first = l.stopped_reading_at(10.0);
+    let kept = l.newest.stopped.get().expect("kept");
+    assert_eq!(kept.0, 10f64.to_bits());
+    assert_eq!(format!("{:?}", kept.1), format!("{first:?}"));
+}
+
+/// Everything a stopped take's reading rests on, changed on a take
+/// already read: over each average, the reading asked for next is the one
+/// worked out afresh, and not the one before (#4274).
+#[test]
+fn every_change_drops_the_stopped_reading() {
+    type Change = (&'static str, fn(&mut LiveAnalyzer));
+    let changes: [Change; 13] = [
+        ("sound", |l| {
+            l.push(&watch(2.0));
+        }),
+        ("lift angle", |l| l.set_lift(40.0)),
+        ("escapement", |l| {
+            l.set_escapement(crate::escapement::Escapement::CoAxial);
+        }),
+        ("beat rate", |l| {
+            l.set_bph(Some(21_600));
+        }),
+        ("beat rate set, the one heard", |l| {
+            l.set_bph(Some(28_800));
+        }),
+        ("what is known", |l| l.set_known(true, true)),
+        ("clock", |l| {
+            l.set_rate_clock(Some(&crate::clock::ClockFit::fixed(50.0, 40.0)));
+        }),
+        ("mask", |l| l.set_masked(&[(30.0, 36.0)])),
+        ("settling", |l| l.set_masked_and_holes(&[], &[(30.0, 36.0)])),
+        ("breaks", |l| l.set_breaks(vec![36.0])),
+        ("cut", |l| l.cut_at(36.0)),
+        ("sound read again", |l| {
+            let mut again = LiveAnalyzer::new(FS, LiveConfig::default());
+            again.push(&watch(30.0));
+            l.put_read(&again, |t| t);
+        }),
+        ("restart", LiveAnalyzer::restart),
+    ];
+    for (name, change) in changes {
+        let mut l = heard();
+        let before = read_stopped(&l);
+        change(&mut l);
+        let after = read_stopped(&l);
+        assert_eq!(after, stopped_worked_out(&l), "{name}");
+        assert_ne!(after, before, "{name} moves nothing here");
+    }
+}
+
+/// Each change taken back brings the first reading back: a mask, the clock.
+#[test]
+fn a_change_taken_back_gives_the_first_stopped_reading() {
+    type Change = fn(&mut LiveAnalyzer);
+    let there_and_back: [(Change, Change); 2] = [
+        (|l| l.set_masked(&[(30.0, 36.0)]), |l| l.set_masked(&[])),
+        (
+            |l| l.set_rate_clock(Some(&crate::clock::ClockFit::fixed(50.0, 40.0))),
+            |l| l.set_rate_clock(None),
+        ),
+    ];
+    let mut l = heard();
+    let first = read_stopped(&l);
+    for (there, back) in there_and_back {
+        there(&mut l);
+        assert_ne!(read_stopped(&l), first);
+        back(&mut l);
+        assert_eq!(read_stopped(&l), first);
+    }
 }
 
 /// What is read after each change is what working it out again gives, over
@@ -50,7 +152,7 @@ fn a_stale_newest_reading_is_caught() {
 #[test]
 fn every_change_drops_the_newest_reading() {
     type Change = (&'static str, fn(&mut LiveAnalyzer));
-    let changes: [Change; 14] = [
+    let changes: [Change; 15] = [
         ("profile span", |l| l.set_profile_span(5.0)),
         ("sound", |l| {
             l.push(&watch(2.0));
@@ -71,6 +173,7 @@ fn every_change_drops_the_newest_reading() {
         }),
         ("mask", |l| l.set_masked(&[(30.0, 36.0)])),
         ("breaks", |l| l.set_breaks(vec![36.0])),
+        ("cut", |l| l.cut_at(36.0)),
         ("new stretch", LiveAnalyzer::new_stretch),
         ("time skipped", |l| l.skip(5.0)),
         ("restart", LiveAnalyzer::restart),

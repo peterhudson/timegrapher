@@ -449,7 +449,8 @@ fn comparison(
     out
 }
 
-/// The notes under a table: the beat error's source, then each
+/// The notes under a table: the beat error's source, that a co-axial's
+/// amplitudes are estimates ([`estimate_note`]), then each
 /// condition found in a position's sound, a bullet each, the position
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
@@ -464,6 +465,7 @@ fn notes_with(
     name: &dyn Fn(Position) -> String,
 ) -> String {
     let mut lines = ix.beat_error_lines(name);
+    lines.extend(estimate_note(readings).map(String::from));
     lines.extend(left_out.map(String::from));
     lines.extend(crate::take::run_note(readings).map(String::from));
     for r in readings {
@@ -477,6 +479,12 @@ fn notes_with(
         out += &wrap(&l, "- ");
     }
     out
+}
+
+/// The note under a table of `readings` where any amplitude in it is a
+/// co-axial's ([`crate::measure::coaxial_estimate_note`]).
+pub fn estimate_note(readings: &[Reading]) -> Option<&'static str> {
+    crate::measure::coaxial_estimate_note(readings.iter().flat_map(|r| &r.measurement.caveats))
 }
 
 /// The conditions found in one position's measurement, as plain facts:

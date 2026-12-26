@@ -274,6 +274,15 @@ pub(crate) fn heard_longest(dir: &Path) -> Option<u32> {
     input_domain::bph(w.bph_heard_longest.as_u64()?).ok()
 }
 
+/// Whether Auto was picked for the take in `dir` once it was saved,
+/// whatever it was recorded at: its `session.json` says so with
+/// [`crate::set_rate::WATCH_RATE_KEY`] `false` (#4225).
+pub fn auto_picked(dir: &Path) -> bool {
+    let text = read_settled(&dir.join(take::RECORD)).ok();
+    text.and_then(|t| serde_json::from_str::<Written>(&t).ok())
+        .is_some_and(|w| w.bph == Some(None) && w.bph_from_watch == serde_json::Value::Bool(false))
+}
+
 /// The key [`Recorder::set_settle_s`] is kept under.
 const SETTLE_KEY: &str = "settle_s";
 

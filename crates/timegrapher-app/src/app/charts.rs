@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::strength::{self, Grid, Strength};
+use std::sync::Arc;
 use timegrapher_core::figure_text::{base_digits, figure, true_minus};
 
 impl TimegrapherApp {
@@ -93,10 +94,9 @@ impl TimegrapherApp {
             .zip(self.bench.panes_view.chart_series)
             .filter(|&(_, on)| on)
             .any(|(k, _)| {
-                chart_lines(k, &self.bench.results.trend, average, pal)
-                    .0
-                    .iter()
-                    .any(|l| !l.pts.is_empty())
+                let lines = chart_lines(k, average, pal).0;
+                let mut trend = self.bench.results.trend.iter();
+                trend.any(|p| lines.iter().any(|l| (l.of)(p).is_some()))
             })
     }
 
@@ -138,7 +138,9 @@ impl TimegrapherApp {
         // start to its end or now, not each chart's own first and last
         // reading, so their times line up (Hugh, #1252).
         let take = self.take_span();
-        let (series, unit, decimals) = chart_lines(reading, self.trend_in_span(take), average, pal);
+        let (series, unit, decimals) = chart_lines(reading, average, pal);
+        let px = f64::from(ui.available_width() * ui.ctx().pixels_per_point());
+        let drawn = self.chart_drawn(reading, &series, take, px);
         let (mut plot, grid) = chart_plot(reading, theme::time_gutter(ui.ctx()));
         if let Some((t0, t1)) = take {
             plot = plot.include_x(t0).include_x(t1);
@@ -148,28 +150,33 @@ impl TimegrapherApp {
         if let Some(w) = theme::time_width(ui.ctx(), ui.cursor().left()) {
             plot = plot.width(w.clamp(64.0, ui.available_width()));
         }
-        // Scale to hold every point of the lines: the whole take.
-        let all: Vec<[f64; 2]> = series.iter().flat_map(|s| s.pts.iter().copied()).collect();
-        let y_range = data_range(&all);
-        if let Some((lo, hi)) = y_range {
+        if let Some((lo, hi)) = drawn.y_range {
             plot = plot.default_y_bounds(lo, hi);
         }
         let ends = self.bench.panes_view.strip_end.is_some();
         let marker = ends.then(|| self.strip_end_s());
-        let lookup = series.clone();
         let colour = series.first().map_or(pal.text_secondary, |l| l.key);
         let to_live = self.bench.panes_view.charts_to_live_now;
         // A new averaging time spreads the values wider or narrower, so the
         // scale follows it, keeping the time shown.
-        let drawn = &mut self.bench.panes_view.chart_average_drawn;
-        let was = drawn.insert(steady::title(reading), average);
+        let was =
+            (self.bench.panes_view.chart_average_drawn).insert(steady::title(reading), average);
         let rescale = was.is_some_and(|was| was != average);
         let follow = self.bench.panes_view.charts_follow;
         let resp = plot.show(ui, |p| {
             grid.draw(p, pal);
-            draw_chart(p, series, take, (to_live, follow), (y_range, rescale))
+            draw_chart(p, (&series, &drawn), take, (to_live, follow), rescale)
         });
         let (click, hover, moved, at_newest) = resp.inner;
+        // Panned or zoomed past what its lines were thinned for, they are
+        // thinned again for the next frame.
+        let bounds = resp.transform.bounds();
+        if let Some(kept) = &mut self.bench.results.chart_kept[reading as usize] {
+            kept.shown = (bounds.min()[0], bounds.max()[0]);
+            if !kept.serves(px) {
+                ui.ctx().request_repaint();
+            }
+        }
         // The moment shown and the pointer's time, painted over the plot
         // rather than added to it: a plot line counts towards the automatic
         // bounds, so one under the pointer near the edge widened the chart
@@ -186,24 +193,69 @@ impl TimegrapherApp {
         );
         let (at, trend) = (
             hover.or(self.bench.panes_view.charts_over),
-            &self.bench.results.trend,
+            self.trend_in_span(take),
         );
-        let values = at.map_or_else(Vec::new, |x| {
-            lane_values(&lookup, (x, trend), (reading, unit, decimals), pal)
+        let mut values = at.map_or_else(Vec::new, |x| {
+            lane_values(&series, (x, trend), (reading, unit, decimals), pal)
         });
-        let only = steady::SERIES.map(|k| k == reading);
+        if drawn.crowded {
+            values.iter_mut().for_each(|(_, c, u, _)| solid_mark(c, u));
+        }
+        let key = self.drawn_key(steady::SERIES.map(|k| k == reading), pal);
         paint_lane(
             ui,
             lane,
             (steady::title(reading), colour, font),
             (hover.map(length_text), &values),
-            &chart_key(only, pal),
+            &key,
         );
+        self.paint_over_chart(ui, &painter, &t, hover, marker);
+        if let Some(at) = click {
+            if at.x > 0.0 {
+                self.bench.panes_view.strip_fit = false;
+                self.bench.panes_view.strip_end = Some(at.x);
+            }
+        }
+        (moved, hover, at_newest)
+    }
+
+    /// [`chart_key`], its marks as the charts `shown` last drew their lines:
+    /// solid where crowded.
+    pub(super) fn drawn_key(
+        &self,
+        shown: [bool; 3],
+        pal: &theme::Palette,
+    ) -> Vec<(&'static str, Color32, Option<Color32>)> {
+        let mut all = Vec::new();
+        for reading in steady::SERIES {
+            let only = steady::SERIES.map(|k| k == reading && shown[k as usize]);
+            let mut key = chart_key(only, pal);
+            let kept = &self.bench.results.chart_kept[reading as usize];
+            if kept.as_ref().is_some_and(|k| k.drawn.crowded) {
+                key.iter_mut().for_each(|(_, c, u)| solid_mark(c, u));
+            }
+            all.extend(key);
+        }
+        all
+    }
+
+    /// What is painted over a chart's lines: a test's phases, the positions'
+    /// bands, the moment shown (`marker`) and the pointer's time.
+    fn paint_over_chart(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        t: &egui_plot::PlotTransform,
+        hover: Option<f64>,
+        marker: Option<f64>,
+    ) {
+        let pal = theme::pal(ui);
+        let frame = *t.frame();
         let at = |x| egui::pos2(t.position_from_point_x(x), frame.top());
         let test = self.in_test();
         if test {
             strip::paint_phases(
-                &painter,
+                painter,
                 frame,
                 &self.strip_settles(),
                 &self.bench.test.guided_measured,
@@ -213,7 +265,7 @@ impl TimegrapherApp {
             );
         }
         strip::paint_bands(
-            &painter,
+            painter,
             frame,
             &self.position_bands(),
             at,
@@ -231,16 +283,142 @@ impl TimegrapherApp {
         let lines = [(marker, Strength::CallOut), (cursor, Strength::Axis)];
         for (x, strength) in lines {
             if let Some(x) = x {
-                strength::time_line(&painter, &resp.transform, x, strength, pal);
+                strength::time_line(painter, t, x, strength, pal);
             }
         }
-        if let Some(at) = click {
-            if at.x > 0.0 {
-                self.bench.panes_view.strip_fit = false;
-                self.bench.panes_view.strip_end = Some(at.x);
-            }
-        }
-        (moved, hover, at_newest)
+    }
+}
+
+/// A line's unbroken runs of points.
+pub(super) type Runs = Vec<Vec<[f64; 2]>>;
+
+/// Make a dashed line's mark, `color` over `under`, that of the same line
+/// drawn solid: its key's colour alone.
+fn solid_mark(color: &mut Color32, under: &mut Option<Color32>) {
+    *color = under.take().unwrap_or(*color);
+}
+
+/// The time `lo..hi` and half as much again either side.
+fn with_room((lo, hi): (f64, f64)) -> (f64, f64) {
+    let room = 0.5 * (hi - lo);
+    (lo - room, hi + room)
+}
+
+/// What a chart draws: its lines about the time it shows.
+pub(super) struct ChartDrawn {
+    /// Each line's runs.
+    pub(super) runs: Vec<Runs>,
+    /// Whether the time shown has more readings than are drawn whole.
+    pub(super) crowded: bool,
+    /// The scale that holds every point of the lines, in the time shown or
+    /// not.
+    pub(super) y_range: Option<(f64, f64)>,
+}
+
+/// A chart's [`ChartDrawn`], and what it was worked out for.
+pub(super) struct ChartKept {
+    /// [`super::results::Results::trend_run`], how many of its readings, and
+    /// the last one's time.
+    of: (u64, usize, f64),
+    /// The time shown when last drawn.
+    pub(super) shown: (f64, f64),
+    /// The time the lines reach over: what was shown, and room either side
+    /// to pan in.
+    over: (f64, f64),
+    column: f64,
+    drawn: Arc<ChartDrawn>,
+}
+
+impl ChartKept {
+    /// Whether the lines do for the time shown over `px` pixels: over all
+    /// of it, and not far past it since it was zoomed in.
+    fn serves(&self, px: f64) -> bool {
+        let ((lo, hi), (from, to)) = (self.shown, self.over);
+        let (least, most) = with_room(with_room(self.shown));
+        let near = least <= from && from <= lo && hi <= to && to <= most;
+        near && self.column == strip::lines::column_s(hi - lo, px)
+    }
+}
+
+impl TimegrapherApp {
+    /// What a chart of `lines` draws over `px` pixels. A time with far more
+    /// readings than the chart can show is thinned to what it can, as the
+    /// strip's lines are, and stands until it is read again, another time is
+    /// shown or new readings have moved it far enough to see: gone through
+    /// whole for every frame, two days of readings left the window well
+    /// behind the mouse. Past the time shown there is nothing to draw:
+    /// zoomed to seconds of two days, the dashes there took all the
+    /// computer's memory (#4264).
+    pub(super) fn chart_drawn(
+        &mut self,
+        reading: SeriesKind,
+        lines: &[ChartLine],
+        take: Option<(f64, f64)>,
+        px: f64,
+    ) -> Arc<ChartDrawn> {
+        let kept = self.bench.results.chart_kept[reading as usize].take();
+        let trend = self.trend_in_span(take);
+        let of = (
+            self.bench.results.trend_run,
+            trend.len(),
+            trend.last().map_or(0.0, |p| p.t),
+        );
+        let whole = take.unwrap_or((0.0, of.2));
+        let shown = kept.as_ref().map_or(whole, |k| k.shown);
+        let long = shown.1 - shown.0;
+        let stands = match self.running() {
+            true => strip::stands_s(long, px),
+            false => 0.0,
+        };
+        let holds = |k: &ChartKept| {
+            k.of == of || (k.of.0 == of.0 && k.of.1 < of.1 && of.2 - k.of.2 <= stands)
+        };
+        let kept = kept
+            .filter(|k| holds(k) && k.serves(px))
+            .unwrap_or_else(|| {
+                let over = with_room(shown);
+                let column = strip::lines::column_s(long, px);
+                let before = |t: f64| trend.partition_point(|p| p.t < t);
+                let count = before(shown.1) - before(shown.0);
+                let crowded = count as f64 > strip::lines::most_whole(px);
+                let mut reach = Vec::new();
+                let runs = lines.iter().map(|l| {
+                    let point = |p: &TrendPoint| (l.of)(p).map(|v| [p.t, v]);
+                    let points: Vec<[f64; 2]> = trend.iter().filter_map(point).collect();
+                    let v = |p: &&[f64; 2]| p[1];
+                    reach.extend(points.iter().min_by(|a, b| v(a).total_cmp(&v(b))));
+                    reach.extend(points.iter().max_by(|a, b| v(a).total_cmp(&v(b))));
+                    // Three points past either end, which a gap there is told
+                    // by, so a line leaves the chart as the whole one does.
+                    let from = points.partition_point(|p| p[0] < over.0).saturating_sub(3);
+                    let to = points.partition_point(|p| p[0] <= over.1) + 3;
+                    let points = &points[from..to.min(points.len())];
+                    if !crowded {
+                        return segments(points);
+                    }
+                    strip::lines::thinned(points, column)
+                        .split(|p| !p[1].is_finite())
+                        .filter(|run| !run.is_empty())
+                        .map(<[_]>::to_vec)
+                        .collect()
+                });
+                let runs = runs.collect();
+                let y_range = data_range(&reach);
+                ChartKept {
+                    of,
+                    shown,
+                    over,
+                    column,
+                    drawn: Arc::new(ChartDrawn {
+                        runs,
+                        crowded,
+                        y_range,
+                    }),
+                }
+            });
+        let drawn = kept.drawn.clone();
+        self.bench.results.chart_kept[reading as usize] = Some(kept);
+        drawn
     }
 }
 
@@ -262,22 +440,15 @@ pub(super) fn stacked_h(ui: &egui::Ui, n: usize, least: f32) -> f32 {
 /// A click on a chart, the time under the pointer, whether it was moved
 /// off the whole session, and whether, so moved, it ends at the newest
 /// reading.
-type ChartInput = (Option<egui_plot::PlotPoint>, Option<f64>, bool, bool);
+pub(super) type ChartInput = (Option<egui_plot::PlotPoint>, Option<f64>, bool, bool);
 
 /// The lines of one reading's chart over the session, each in its reading's
 /// colour, with the unit and decimals its values show with.
-fn chart_lines(
+pub(super) fn chart_lines(
     reading: SeriesKind,
-    trend: &[TrendPoint],
     average: f64,
     pal: &theme::Palette,
 ) -> (Vec<ChartLine>, &'static str, usize) {
-    let pick = |f: fn(&TrendPoint) -> Option<f64>| -> Vec<[f64; 2]> {
-        trend
-            .iter()
-            .filter_map(|p| f(p).map(|v| [p.t, v]))
-            .collect()
-    };
     // Each line in its reading's colour, as on the strip and in the
     // distributions. Tick's amplitude dashes violet over blue and Tock's
     // violet over deep orange, the key drawn the same; beat error from the
@@ -290,7 +461,7 @@ fn chart_lines(
                     "Rate in seconds per day, {} average",
                     fields::duration(average)
                 ),
-                pts: pick(|p| p.rate_s_per_day),
+                of: |p| p.rate_s_per_day,
                 se: |p| p.rate_error_s_per_day,
                 color: pal.trace_rate,
                 style: solid,
@@ -305,7 +476,7 @@ fn chart_lines(
             vec![
                 ChartLine {
                     name: "Average Amplitude".into(),
-                    pts: pick(|p| p.amplitude_deg),
+                    of: |p| p.amplitude_deg,
                     se: |p| p.amplitude_error_deg,
                     color: pal.trace_amplitude,
                     style: solid,
@@ -315,7 +486,7 @@ fn chart_lines(
                 },
                 ChartLine {
                     name: "Amplitude from Tick".into(),
-                    pts: pick(|p| p.amplitude_even_deg),
+                    of: |p| p.amplitude_even_deg,
                     se: |p| p.amplitude_error_deg,
                     color: pal.trace_amplitude,
                     style: LineStyle::Dashed { length: 6.0 },
@@ -325,7 +496,7 @@ fn chart_lines(
                 },
                 ChartLine {
                     name: "Amplitude from Tock".into(),
-                    pts: pick(|p| p.amplitude_odd_deg),
+                    of: |p| p.amplitude_odd_deg,
                     se: |p| p.amplitude_error_deg,
                     color: pal.trace_amplitude,
                     style: LineStyle::Dashed { length: 6.0 },
@@ -341,7 +512,7 @@ fn chart_lines(
             vec![
                 ChartLine {
                     name: "From the Unlock".into(),
-                    pts: pick(|p| p.beat_error_unlock_ms.map(f64::abs)),
+                    of: |p| p.beat_error_unlock_ms.map(f64::abs),
                     se: |p| p.beat_error_unlock_error_ms,
                     color: pal.trace_beat_error,
                     style: solid,
@@ -351,7 +522,7 @@ fn chart_lines(
                 },
                 ChartLine {
                     name: "From the Drop".into(),
-                    pts: pick(|p| p.beat_error_ms.map(f64::abs)),
+                    of: |p| p.beat_error_ms.map(f64::abs),
                     se: |_| None,
                     color: pal.trace_beat_error.gamma_multiply(0.6),
                     style: LineStyle::dashed_dense(),
@@ -413,17 +584,17 @@ fn chart_plot(reading: SeriesKind, gutter: f32) -> (Plot<'static>, Grid) {
 /// Draw a chart's lines, broken where there is no reading, and return a
 /// click, the time under the pointer and whether the chart was moved off
 /// the whole session.
-fn draw_chart(
+pub(super) fn draw_chart(
     p: &mut egui_plot::PlotUi<'_>,
-    series: Vec<ChartLine>,
+    (series, drawn): (&[ChartLine], &ChartDrawn),
     take: Option<(f64, f64)>,
     (to_live, follow): (bool, bool),
-    (y_range, rescale): (Option<(f64, f64)>, bool),
+    rescale: bool,
 ) -> ChartInput {
     if to_live {
         p.set_auto_bounds([true, true]);
     }
-    if let (Some((lo, hi)), true) = (y_range, rescale) {
+    if let (Some((lo, hi)), true) = (drawn.y_range, rescale) {
         p.set_plot_bounds_y(lo..=hi);
     }
     let panned = pan_and_zoom(p, take);
@@ -440,22 +611,35 @@ fn draw_chart(
         // Judged from the bounds a pan has settled into, the frame after.
         at_newest = !panned && (follow || hi >= newest);
     }
-    for l in series {
+    let mut lines: Vec<_> = series.iter().zip(&drawn.runs).collect();
+    // Crowded, each line is solid in its key's colour, the reading's own on
+    // top, and none see-through, as strokes over one another filled it up: a line drawn whole filled its own dashes, going over each pixel
+    // many times; thinned it would leave holes, a highest reading in one of
+    // them (#4264).
+    if drawn.crowded {
+        lines.reverse();
+    }
+    let card = theme::palette(p.ctx().style().visuals.dark_mode).card;
+    for (l, runs) in lines {
+        let (color, style) = match drawn.crowded {
+            true => (card.blend(l.key), LineStyle::Solid),
+            false => (l.color, l.style),
+        };
         let w = if l.main { 1.8_f32 } else { 1.2_f32 };
         // Broken where there is no reading (a masked stretch, a
         // pause, beats not found), not drawn straight across.
-        for seg in segments(&l.pts) {
+        for seg in runs.iter().cloned() {
             // A reading alone is a dot: egui_plot draws a line of one
             // point 0.9 pt across, too small to see (#2183).
             if let [one] = seg[..] {
                 p.points(
                     Points::new(l.name.clone(), vec![one])
-                        .color(l.color)
+                        .color(color)
                         .radius(w * 1.5),
                 );
                 continue;
             }
-            if let Some(c) = l.under {
+            if let Some(c) = l.under.filter(|_| !drawn.crowded) {
                 p.line(
                     Line::new(format!("{} gaps", l.name), seg.clone())
                         .color(c)
@@ -464,8 +648,8 @@ fn draw_chart(
             }
             p.line(
                 Line::new(l.name.clone(), seg)
-                    .color(l.color)
-                    .style(l.style)
+                    .color(color)
+                    .style(style)
                     .width(w),
             );
         }
@@ -507,10 +691,13 @@ fn pan_and_zoom(p: &mut egui_plot::PlotUi<'_>, take: Option<(f64, f64)>) -> bool
     }
     let b = p.plot_bounds();
     let (mut lo, mut hi) = (b.min()[0], b.max()[0]);
+    // To no less than the strip shows: its readings are half a second apart.
+    let most = ((hi - lo) / strip::StripView::MIN_SPAN_S).max(1.0);
+    let zoom = f64::from(zoom).min(most);
     if zoom != 1.0 {
         let at = p.pointer_coordinate().map_or((lo + hi) / 2.0, |c| c.x);
-        lo = at + (lo - at) / f64::from(zoom);
-        hi = at + (hi - at) / f64::from(zoom);
+        lo = at + (lo - at) / zoom;
+        hi = at + (hi - at) / zoom;
     }
     let dt = -f64::from(shift / px) * (hi - lo);
     let Some(take) = take else {
@@ -561,6 +748,21 @@ pub(super) fn line_value(
     Some(true_minus(&figure(v, se, base, signed)))
 }
 
+/// The points of `of` in `trend` about `x`, three either side: as many as
+/// [`nearest_at`] goes by, without going through a long take's.
+pub(super) fn around(
+    trend: &[TrendPoint],
+    x: f64,
+    of: fn(&TrendPoint) -> Option<f64>,
+) -> Vec<[f64; 2]> {
+    let (before, after) = trend.split_at(trend.partition_point(|p| p.t < x));
+    let point = |p: &TrendPoint| of(p).map(|v| [p.t, v]);
+    let mut pts: Vec<_> = before.iter().rev().filter_map(point).take(3).collect();
+    pts.reverse();
+    pts.extend(after.iter().filter_map(point).take(3));
+    pts
+}
+
 /// Each of `lines`' values at `x` for a chart's lane, written as its
 /// card writes the reading, in the line's colour.
 fn lane_values(
@@ -573,7 +775,7 @@ fn lane_values(
     lines
         .iter()
         .filter_map(|l| {
-            let v = line_value(&l.pts, l.se, (x, trend), base, signed)?;
+            let v = line_value(&around(trend, x, l.of), l.se, (x, trend), base, signed)?;
             Some((format!("{v}{unit}"), l.color, l.under, pal.axis_ink(l.key)))
         })
         .collect()

@@ -184,8 +184,10 @@ pub fn positions_listed(
     );
     let run = crate::take::run_note(readings).map(String::from);
     let left_out = pf.left_out.map(String::from);
+    let estimate = text_report::estimate_note(readings).map(String::from);
     for n in notes
         .chain(ix.beat_error_note(label))
+        .chain(estimate)
         .chain(left_out)
         .chain(run)
     {
@@ -215,7 +217,8 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
-    if let Some(n) = crate::take::run_note(readings) {
+    let estimate = text_report::estimate_note(readings);
+    for n in estimate.into_iter().chain(crate::take::run_note(readings)) {
         out += &line(&[n.into()], sep);
     }
     out

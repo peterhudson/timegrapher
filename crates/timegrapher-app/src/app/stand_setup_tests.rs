@@ -320,6 +320,33 @@ fn arrow_keys_jog_while_held_and_the_e_stop_stops_it() {
     assert!(app.stands.setup.is_some(), "Esc never closes it");
 }
 
+/// Behind a question an arrow key moves nothing (#4230), and one held as
+/// the question opened still lets go.
+#[test]
+fn an_arrow_key_behind_a_question_moves_nothing_and_lets_go() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (s, asked, _answer) = at_match();
+    app.stands.setup = Some(s);
+    let asking = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let _ = ctx.run(input, |ctx| {
+            app.stand_setup_dialog(ctx);
+            crate::theme::sheet(egui::Id::new("question")).show(ctx, |ui| ui.label("Quit?"));
+            crate::theme::popups_above_dialogs(ctx);
+        });
+    };
+    for _ in 0..3 {
+        asking(&mut app, vec![]);
+    }
+    asking(&mut app, vec![key(egui::Key::ArrowRight, true)]);
+    assert!(asks(&asked).is_empty(), "moved behind the question");
+    let s = app.stands.setup.as_mut().unwrap();
+    s.press(Role::Rotation, 1.0, By::Key(egui::Key::ArrowRight));
+    asking(&mut app, vec![key(egui::Key::ArrowRight, false)]);
+    assert!(app.stands.setup.as_ref().unwrap().held.is_none(), "let go");
+}
+
 /// A frame of Set Up with `events`, its Esc caught first as the app does.
 fn esc_frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Event>) {
     let input = egui::RawInput { events, ..screen() };

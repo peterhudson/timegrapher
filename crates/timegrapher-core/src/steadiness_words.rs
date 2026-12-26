@@ -122,6 +122,26 @@ pub(super) fn shifts_text(s: &SeriesCheck) -> String {
     )
 }
 
+/// The trend `t` in words where it is a curve that turns inside the take,
+/// not a slide; none where it is a slide.
+pub(super) fn curve_text(k: SeriesKind, t: &Trend) -> Option<String> {
+    let (at, v) = t.turn.filter(|_| t.curve_explained > t.explained + 0.05)?;
+    // The curve's turn is its top or bottom, never a change at that time
+    // (Norm, #1984).
+    let side = if v >= t.start.max(t.end) {
+        "highest"
+    } else {
+        "lowest"
+    };
+    Some(format!(
+        "changes slowly along a curve: from {}, {side} at {} ({}), to {} at the end",
+        k.fmt(t.start),
+        every_text(at),
+        k.fmt(v),
+        k.fmt(t.end)
+    ))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "over the limit before it was set; split it (architecture guide, section 12)"
@@ -211,21 +231,8 @@ pub(super) fn lead_text(s: &SeriesCheck, mean: f64) -> String {
         Lead::StepOrSlide => step_or_slide_text(s, &cap),
         Lead::Drifting => {
             let t = s.trend.as_ref().unwrap();
-            if let Some((at, v)) = t.turn.filter(|_| t.curve_explained > t.explained + 0.05) {
-                // The curve's turn is its top or bottom, never a change
-                // at that time (Norm, #1984).
-                let side = if v >= t.start.max(t.end) {
-                    "highest"
-                } else {
-                    "lowest"
-                };
-                return format!(
-                    "{cap} changes slowly along a curve: from {}, {side} at {} ({}), to {} at the end.",
-                    k.fmt(t.start),
-                    every(at),
-                    k.fmt(v),
-                    k.fmt(t.end)
-                );
+            if let Some(curve) = curve_text(k, t) {
+                return format!("{cap} {curve}.");
             }
             format!(
                 "{cap} slides from {} to {} ({} per hour).",

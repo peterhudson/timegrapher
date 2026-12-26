@@ -107,6 +107,7 @@ fn dial_up_read() -> FreeTable {
         })
         .collect();
     FreeTable {
+        estimate_note: None,
         rows,
         mean: [None; 3],
         largest: [None; 3],
