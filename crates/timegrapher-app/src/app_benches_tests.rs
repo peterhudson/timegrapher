@@ -1915,7 +1915,8 @@ fn a_move_while_a_settling_is_cut_says_the_whole_one() {
 /// change, is still said, and saved with the take, once the take is read
 /// again: at another beat rate, and at a third before that reading is in,
 /// then in another watch. The one the take was taken with, where it keeps
-/// one, is not said in its place (#4443).
+/// one, is not said in its place (#4443). One set while the take is read
+/// is the take's once it is in, and the next Listen's.
 #[test]
 fn a_settle_set_on_an_opened_take_outlasts_a_reading() {
     use timegrapher_core::recorder::settle_kept;
@@ -1973,6 +1974,17 @@ fn a_settle_set_on_an_opened_take_outlasts_a_reading() {
         app.open_recording(&moved, false);
         read(&mut app);
         assert_eq!(said(&app), set, "{name}: opened again");
+        app.bench.session.resettle(18.0);
+        app.change_bph(Some(21_600));
+        assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+        app.bench.session.resettle(12.0);
+        read(&mut app);
+        let typed = (12.0, 12.0, Some(11.0));
+        assert_eq!(said(&app), typed, "{name}: set while it was read");
+        let read_from = app.bench.recording.live.as_ref().unwrap().breaks();
+        assert!(read_from.contains(&12.0), "{name}: {read_from:?}");
+        let next = app.bench.session.settle_len();
+        assert_eq!(next, 12.0, "{name}: the next Listen's");
     }
     let _ = std::fs::remove_dir_all(&b);
 }

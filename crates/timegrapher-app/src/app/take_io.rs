@@ -743,6 +743,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take on show read again, the Settle set on it before, `s`, is its
+    /// Settle still (#4443); one set while it was read is set on it now.
+    fn put_settle_back(&mut self, s: f64) {
+        let set = self.bench.session.settle_len();
+        if set == s {
+            return self.bench.session.keep_settle_reset();
+        }
+        self.bench.session.resettle(set);
+        self.positions_moved(self.bench.take.position);
+    }
+
     /// The positions as recorded under the painting of the recording
     /// opened from disk, as [`Self::opened_entries`] lists those shown;
     /// empty while nothing painted shows.
@@ -3190,7 +3201,7 @@ impl TimegrapherApp {
                     if let Some((_, opened, settle_set)) = carried {
                         self.bench.take.opened_positions = opened;
                         if let Some(s) = settle_set {
-                            self.bench.session.keep_settle_reset(s);
+                            self.put_settle_back(s);
                         }
                     }
                     // A take with no sound shows the profiles it kept,
