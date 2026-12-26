@@ -456,7 +456,7 @@ fn a_pick_waits_while_an_opened_takes_sound_cant_be_read() {
         app.message = None;
         pick(&mut app);
         let (said, error) = app.message.clone().expect("said");
-        let words = format!("The {what} can't change yet: the take's sound can't be read.");
+        let words = format!("The take's sound can't be read, so the {what} can't change yet.");
         assert!(error && said.starts_with(&words), "{said}");
         assert!(said.contains(&capture_label(&dir)), "names it: {said}");
         let t = &app.bench.take;

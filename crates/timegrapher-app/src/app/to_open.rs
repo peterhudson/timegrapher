@@ -88,8 +88,8 @@ impl TimegrapherApp {
 
     fn say_unread(&mut self, what: &str, why: &str) {
         self.error(format!(
-            "The {what} can't change yet: the take's sound can't be read. Pick it again once it \
-             can.\n{why}"
+            "The take's sound can't be read, so the {what} can't change yet. Pick it again once \
+             it can.\n{why}"
         ));
     }
 }

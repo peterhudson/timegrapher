@@ -1560,7 +1560,7 @@ fn a_rate_waits_while_a_stopped_takes_saved_sound_is_away() {
     app.pick_bph(Some(21_600));
     let (said, error) = app.message.clone().expect("said");
     assert!(
-        error && said.starts_with("The beat rate can't change yet"),
+        error && said.starts_with("The take's sound can't be read"),
         "{said}"
     );
     app.message = None;
