@@ -385,12 +385,13 @@ pub fn beat_error_ms(beats: &[Beat]) -> Option<f64> {
 /// other's. A beat error or an amplitude needs both, where a rate does not:
 /// with one side silent, noise in its place is numbered as its beats (Norm
 /// 268 on #4407). In 28 real takes the weaker side had at least 0.91 of the
-/// stronger's in every 20 s, and a silent one at most 0.52.
+/// stronger's in every 20 s.
 pub(crate) fn both_sides_heard(beats: &[Beat]) -> bool {
-    let good = beats.iter().filter(|b| b.is_good());
-    let (even, odd): (Vec<&Beat>, Vec<&Beat>) = good.partition(|b| b.index.rem_euclid(2) == 0);
-    let (even, odd) = (even.len(), odd.len());
-    3 * even.min(odd) >= 2 * even.max(odd)
+    let mut good = [0usize; 2];
+    for b in beats.iter().filter(|b| b.is_good()) {
+        good[b.index.rem_euclid(2) as usize] += 1;
+    }
+    3 * good[0].min(good[1]) >= 2 * good[0].max(good[1])
 }
 
 /// [`both_sides_heard`] over the [`MIN_PIECE_S`] about a window of `beats`
@@ -492,8 +493,9 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// used: a beat-weighted mean of the stretches' fits, not the time gained
 /// over the time heard (that is [`rate_over_run`]).
 /// The beat error is combined as [`signed_across`] says, over the stretches
-/// that have one. Stretches shorter than [`MIN_PIECE_S`], or with too few of their beats found
-/// ([`MIN_PIECE_FOUND`]), are left out. With no cuts this is [`fit`].
+/// that have one. Stretches shorter than [`MIN_PIECE_S`], or with too few
+/// of their beats found ([`MIN_PIECE_FOUND`]), are left out. With no cuts
+/// this is [`fit`].
 pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     if cuts.is_empty() {
         return fit(beats, bph);

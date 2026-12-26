@@ -3153,8 +3153,10 @@ fn a_co_axial_heard_on_both_sides_keeps_its_figures() {
     let take = two_minutes("omega3861_coaxial_DU_10min", Escapement::CoAxial);
     let Some((_, _, log)) = take else { return };
     let m = whole(&log);
-    eprintln!(
-        "ZZ {:?} {:?} {:?} {:?} {:?}",
-        m.rate_s_per_day, m.amplitude_deg, m.beat_error_unlock_ms, m.beat_error_ms, m.coverage
-    );
+    let near = |a: Option<f64>, b: f64, margin: f64| a.is_some_and(|a| (a - b).abs() < margin);
+    assert!(near(m.rate_s_per_day, -1.23, RATE), "{m:?}");
+    assert!(near(m.amplitude_deg, 320.3, AMPLITUDE), "{m:?}");
+    assert!(near(m.beat_error_unlock_ms, 0.08, BEAT_ERROR), "{m:?}");
+    let used = [m.coverage.amplitude, m.coverage.beat_error].map(|c| c.windows_used);
+    assert_eq!(used, [58; 2], "windows of 60");
 }

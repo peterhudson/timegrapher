@@ -158,15 +158,15 @@ beat error; the separate raw unlock and drop fields retain their meanings.
 The choice and all measured figures are unchanged.
 
 A reading heard on one side of the watch alone gives its rate, but no beat
-error and no amplitude, as those need both sides (#4407): a side counts as
-heard with at least two thirds as many good beats as the other. So the
-drop's beat error is null where the beats its line is fitted on fail that,
-and that line is the only figure left beside the rate: in `analyze` and
-`long`, `overall` is then given with its `beat_error_ms` null, and so is a
-`session` measurement's and a live reading's `beat_error_ms`. A 2 s window
-is judged over the 10 s about it, and gives none of the two where they fail
-it, so a take with a side silent for part of it keeps the unlock's beat
-error and the amplitude of the rest.
+error and no amplitude, as those need both sides (#4407). Both are heard
+where the side with fewer good beats has at least two thirds of the
+other's. Where the beats a rate is fitted on fail that, the beat error from
+the drop is null beside the rate: `overall.beat_error_ms` in `analyze` and
+`long`, and `beat_error_ms` in a `session` measurement and a live reading.
+A 2 s window is judged over the 10 s about it, as much as was heard, and
+gives no beat error and no amplitude where they fail it: a take with a side
+silent for part of it keeps the unlock's beat error and the amplitude of
+the rest.
 
 A drop-derived reading carries `{"code":"beat_error_from_drop"}` in
 `caveats[]`, with `"why":"unlock_inconsistent"` added when the unlock was
