@@ -3087,12 +3087,13 @@ pub struct TakePick<'a> {
 /// measured, so that folder's file and each of its takes' get it too
 /// ([`session_folders`]). Auto is a take's as it was recorded
 /// ([`crate::set_rate::keep_picked_rate`]); one that can't say so, and whose
-/// calibre gives a beat rate, is refused. Refused, nothing is written.
+/// calibre gives a beat rate, is refused. Refused, nothing is written. The
+/// folders whose session files got it.
 pub fn keep_take_pick(
     take: &Path,
     pick: &TakePick,
     user: &crate::calibre_store::UserCalibres,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     let mut edits = Vec::new();
     for dir in session_folders(take)? {
         let file = dir.join(take::MANIFEST);
@@ -3101,13 +3102,15 @@ pub fn keep_take_pick(
             edits.push((dir, file, doc.to_string()));
         }
     }
+    let mut kept = Vec::new();
     for (dir, file, text) in edits {
         write_atomic(&file, text.as_bytes())?;
         if let Some(bph) = pick.bph {
             crate::set_rate::keep_picked_rate(&dir, bph)?;
         }
+        kept.push(dir);
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// The folders whose session files say how the take in `take` is read:

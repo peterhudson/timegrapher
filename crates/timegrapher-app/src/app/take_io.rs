@@ -916,7 +916,8 @@ impl TimegrapherApp {
     }
 
     /// `pick` written to the take that keeps it, so it reopens and its row
-    /// reads with it.
+    /// reads with it, and to the other takes of its session, whose tabs
+    /// follow it.
     pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
         let Some(take) = self.keeps_picks() else {
             return;
@@ -927,8 +928,36 @@ impl TimegrapherApp {
             (None, None) => return,
         };
         match kept {
-            Ok(()) => self.scan_library(),
+            Ok(dirs) => {
+                let shown = self.shown_at;
+                for i in (0..self.bench_count()).filter(|&i| i != shown) {
+                    self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
+                }
+                self.scan_library();
+            }
             Err(e) => self.error(format!("Couldn't save the {what} to the take: {e}")),
+        }
+    }
+
+    /// `pick`, made on another tab and written to the session files in
+    /// `dirs`, put on this bench where its take is read from one of them
+    /// (#4499). For another escapement the take is read again once it is on
+    /// show ([`Self::keep_escapement`]).
+    fn follow_pick(&mut self, dirs: &[PathBuf], pick: &library::TakePick) {
+        use timegrapher_core::take_path::shares_marks;
+        let take = self.take_on_show().or_else(|| self.bench.take_not_read());
+        if !take.is_some_and(|t| dirs.iter().any(|d| shares_marks(d, &t))) {
+            return;
+        }
+        if let Some(c) = pick.calibre {
+            self.put_calibre(c.to_string());
+        }
+        if let Some((lift, known)) = pick.lift {
+            self.set_lift(lift);
+            self.bench.take.lift_context = (lift, known);
+        }
+        if let Some(bph) = pick.bph.filter(|&b| b != self.bench.take.bph) {
+            self.bph_changed(bph);
         }
     }
 

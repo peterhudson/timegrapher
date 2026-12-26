@@ -906,7 +906,8 @@ calibre, lift angle or beat rate set then goes to it and to no other
 written to the take's `session.toml` too, so it reopens and lists with it
 (#4190, #4225); its `session.json` then says that a beat rate was set, or
 Auto. A take `timegrapher record` made is in a session folder that lists it:
-that folder's `session.toml` and its other takes' get the pick too. The table of a
+that folder's `session.toml` and its other takes' get the pick too, and any of
+them open in another tab is read with it (#4499). The table of a
 test kept in it is read again at that lift or beat rate too, "Reading the
 take…" meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
 in the watches leaves the watch picked as it was, to be kept in it (#1966),
@@ -1632,8 +1633,8 @@ Full Wind…** with no watch; a take picked there is read at its
 own beat rate, never the Bench's, and at the lift on show where it is of
 the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879; read
-again once that lift or the watch on show changes, or the take is saved with
-other masks, #2915): the
+again once that lift, the watch on show or one of your calibres changes, or
+the take is saved with other masks or settings, #2915, #4505): the
 pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
 its rows in the order the next test runs them (under another table, in
