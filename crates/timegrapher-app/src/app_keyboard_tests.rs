@@ -7,11 +7,17 @@ use super::*;
 struct Keys {
     app: TimegrapherApp,
     ctx: egui::Context,
+    size: Vec2,
 }
 
 impl Keys {
     fn new(app: TimegrapherApp) -> Self {
-        let mut keys = Self { app, ctx: themed() };
+        Self::sized(app, screen().screen_rect.unwrap().size())
+    }
+
+    fn sized(app: TimegrapherApp, size: Vec2) -> Self {
+        let ctx = themed();
+        let mut keys = Self { app, ctx, size };
         for _ in 0..3 {
             keys.frame(vec![]);
         }
@@ -19,7 +25,11 @@ impl Keys {
     }
 
     fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
-        let input = egui::RawInput { events, ..screen() };
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            ..screen()
+        };
         let mut frame = eframe::Frame::_new_kittest();
         self.ctx.run(input, |ctx| {
             eframe::App::update(&mut self.app, ctx, &mut frame)
@@ -28,13 +38,26 @@ impl Keys {
 
     /// `key` pressed and let go, and the frame after it.
     fn press(&mut self, key: egui::Key) -> egui::FullOutput {
+        self.press_with(key, egui::Modifiers::NONE)
+    }
+
+    /// Tab, or Shift+Tab to go `back`.
+    fn tab(&mut self, back: bool) -> egui::FullOutput {
+        let shift = egui::Modifiers {
+            shift: back,
+            ..Default::default()
+        };
+        self.press_with(egui::Key::Tab, shift)
+    }
+
+    fn press_with(&mut self, key: egui::Key, modifiers: egui::Modifiers) -> egui::FullOutput {
         for pressed in [true, false] {
             self.frame(vec![egui::Event::Key {
                 key,
                 physical_key: None,
                 pressed,
                 repeat: false,
-                modifiers: egui::Modifiers::NONE,
+                modifiers,
             }]);
         }
         self.frame(vec![])
@@ -254,4 +277,273 @@ fn the_ring_stays_inside_a_scrolled_list() {
         "{part:?}"
     );
     assert!(frame(300.0).iter().all(|r| !r.is_positive()));
+}
+
+/// What has the keyboard: where it is, and the part of it on show.
+fn on(keys: &Keys) -> Option<(egui::Rect, egui::Rect)> {
+    let r = keys.ctx.read_response(keys.ctx.memory(|m| m.focused())?)?;
+    Some((r.rect, r.interact_rect))
+}
+
+/// Round every page of Settings, forward and back, in a large window and
+/// the smallest, whatever Tab goes to comes into view, whole but for less
+/// than a point of rounding, so Space never works on a control nobody sees
+/// (#4484).
+#[test]
+fn settings_scrolls_to_whatever_tab_goes_to() {
+    let pages = [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans];
+    let sizes = [Vec2::new(1280.0, 820.0), Vec2::new(800.0, 600.0)];
+    for (tab, size) in pages.iter().flat_map(|t| sizes.map(|s| (*t, s))) {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        (app.setup_sheet, app.setup_tried) = (false, true);
+        app.open_settings(tab);
+        let mut keys = Keys::sized(app, size);
+        for back in [false, true] {
+            for i in 0..60 {
+                keys.tab(back);
+                for _ in 0..2 {
+                    keys.frame(vec![]);
+                }
+                if let Some((at, seen)) = on(&keys) {
+                    let whole = seen.expand(1.0).contains_rect(at);
+                    let press = format!("{tab:?}, {size:?}, press {i}, back {back}");
+                    assert!(whole, "{press}: {seen:?} of {at:?}");
+                }
+            }
+        }
+    }
+}
+
+/// A click on a field cut by its list's edge leaves the list where it is,
+/// under the pointer, though a key was used before it.
+#[test]
+fn a_click_on_a_cut_field_scrolls_nothing() {
+    let ctx = themed();
+    let list = egui::Rect::from_min_size(egui::pos2(20.0, 100.0), Vec2::new(200.0, 90.0));
+    let mut typed = vec![String::new(); 20];
+    let mut frame = |events: Vec<egui::Event>| {
+        let mut top = 0.0;
+        let _ = ctx.run(egui::RawInput { events, ..screen() }, |ctx| {
+            theme::focus_in_view(ctx);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+                theme::scroll(egui::ScrollArea::vertical()).show(&mut ui, |ui| {
+                    for (i, t) in typed.iter_mut().enumerate() {
+                        let size = Vec2::new(150.0, 30.0);
+                        let r = ui.add_sized(size, egui::TextEdit::singleline(t));
+                        if i == 0 {
+                            top = r.rect.top();
+                        }
+                    }
+                });
+            });
+        });
+        top
+    };
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: egui::pos2(60.0, 185.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let top = frame(vec![]);
+    for events in [
+        vec![key(true)],
+        vec![key(false)],
+        vec![egui::Event::PointerMoved(egui::pos2(60.0, 185.0))],
+        vec![button(true)],
+        vec![button(false)],
+        vec![],
+        vec![],
+        vec![],
+        // Nor does a key pressed in it, the keyboard staying there.
+        vec![key(true)],
+        vec![key(false)],
+        vec![],
+        vec![],
+    ] {
+        assert_eq!(frame(events), top);
+    }
+    let field = ctx.read_response(ctx.memory(|m| m.focused()).unwrap());
+    let field = field.unwrap();
+    assert_ne!(field.interact_rect, field.rect, "it is cut");
+}
+
+/// Tab to the Listen card's Listen or Stop.
+fn to_listen(keys: &mut Keys) {
+    let card = keys.at("Listen");
+    for _ in 0..80 {
+        keys.press(egui::Key::Tab);
+        let at = on(keys).map_or(egui::Rect::NOTHING, |(at, _)| at);
+        if at.size() == Vec2::splat(LISTEN_BUTTON) && (at.left() - card.x).abs() < LISTEN_BUTTON {
+            return;
+        }
+    }
+    panic!("Tab doesn't reach it");
+}
+
+/// Space on Listen starts a listen and leaves the keyboard on the button,
+/// now Stop, for as long as the input takes to open and after, so Space
+/// again stops it, and then starts another. Held down, it does so once
+/// (#4485).
+#[test]
+fn space_starts_stops_and_starts_a_listen() {
+    use super::recording::opening::HOLD_OPEN;
+    let dir = std::env::temp_dir().join(format!("otg-keyboard-go-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let root = dir.join("Timegrapher Data");
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    let mut keys = Keys::new(app);
+    to_listen(&mut keys);
+    let button = on(&keys).unwrap().0;
+    HOLD_OPEN.with(|h| h.set(true));
+    let space = |pressed| egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for _ in 0..40 {
+        keys.frame(vec![space(true)]);
+    }
+    keys.frame(vec![space(false)]);
+    assert!(keys.app.opening_input(), "{:?}", keys.app.message);
+    assert_eq!(on(&keys).map(|o| o.0), Some(button), "as it opens");
+    let (capture, _tx) = super::tests::quiet_input(&dir);
+    keys.app.opened_with(capture);
+    keys.frame(vec![]);
+    assert!(keys.app.running(), "{:?}", keys.app.message);
+    assert_eq!(on(&keys).map(|o| o.0), Some(button), "listening");
+    keys.press(egui::Key::Space);
+    assert!(!keys.app.running(), "Space stops it");
+    // Out of use while the take is read, Space pressed again meanwhile,
+    // and then back.
+    let (_tx, rx) = std::sync::mpsc::channel();
+    keys.app.bench.recording.batch = Some(Batch {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        duration_s: None,
+        label: String::new(),
+        started: Instant::now(),
+        files: 1,
+        first: String::new(),
+        last: String::new(),
+        stretches: Vec::new(),
+        settles: Vec::new(),
+        order_note: None,
+    });
+    for _ in 0..5 {
+        keys.frame(vec![]);
+    }
+    keys.press(egui::Key::Space);
+    assert_eq!(on(&keys), None);
+    keys.app.bench.recording.batch = None;
+    for _ in 0..40 {
+        keys.frame(vec![]);
+    }
+    assert_eq!(on(&keys).map(|o| o.0), Some(button), "stopped");
+    keys.press(egui::Key::Space);
+    assert!(keys.app.opening_input(), "Space starts another");
+    HOLD_OPEN.with(|h| h.set(false));
+    keys.app.stop();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A button out of use for a moment has no ring, and has the keyboard again
+/// after, though the key that pressed it is still held; not once another key
+/// was pressed meanwhile (#4485).
+#[test]
+fn a_key_pressed_meanwhile_leaves_the_keyboard_off_the_button() {
+    let ctx = themed();
+    ctx.set_theme(egui::Theme::Light);
+    let mut button = None;
+    let mut frame = |in_use: bool, key: Option<egui::Key>| {
+        let events = key.map(|key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let input = egui::RawInput {
+            events: events.into_iter().collect(),
+            ..screen()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let r = ui.add_enabled(in_use, egui::Button::new("Go"));
+                if button.is_none() {
+                    r.request_focus();
+                    button = Some(r.id);
+                }
+            });
+            theme::keep_focus(ctx);
+            theme::focus_ring(ctx);
+        });
+        rings(&out).len()
+    };
+    let (space, a) = (Some(egui::Key::Space), Some(egui::Key::A));
+    for (meanwhile, after) in [([space, space, None], 1), ([None, a, None], 0)] {
+        frame(true, None);
+        assert_eq!(frame(true, space), 1);
+        for key in meanwhile {
+            assert_eq!(frame(false, key), 0, "out of use");
+        }
+        frame(true, None);
+        assert_eq!(frame(true, None), after, "{meanwhile:?}");
+    }
+}
+
+/// Return ends a field, and the keyboard isn't given back to it.
+#[test]
+fn return_ends_a_field() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    app.open_settings(Tab::Calibres);
+    let mut keys = Keys::new(app);
+    let new = keys.at("New Custom Calibre…");
+    keys.click(new);
+    let given = keys.app.cal.user.custom[0].name.clone();
+    let name = keys.at(&given);
+    keys.click(name);
+    assert!(on(&keys).is_some());
+    for _ in 0..2 {
+        keys.press(egui::Key::Enter);
+        assert_eq!(on(&keys), None);
+    }
+}
+
+/// A pane's picture is taken without its toolbar, and the keyboard is on
+/// its button again after (#4485).
+#[test]
+fn a_panes_picture_leaves_the_keyboard_on_its_button() {
+    let (mut keys, dir, _tx) = listening("picture");
+    let mut seen = 0;
+    for i in 0..80 {
+        keys.press(egui::Key::Tab);
+        let Some((at, _)) = on(&keys) else { continue };
+        let svg = dir.join(format!("{i}.svg"));
+        keys.app.start_export(Pane::Strip, svg.clone());
+        for _ in 0..4 {
+            keys.frame(vec![]);
+        }
+        assert!(svg.exists(), "{:?}", keys.app.message);
+        assert_eq!(on(&keys).map(|o| o.0), Some(at), "Tab {i}");
+        seen += 1;
+    }
+    assert!(seen > 40);
+    let _ = std::fs::remove_dir_all(dir);
 }

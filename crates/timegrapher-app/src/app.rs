@@ -3403,6 +3403,7 @@ impl eframe::App for TimegrapherApp {
         self.reserve_tick(ctx);
         self.run_down_follow();
         self.no_beat_follow();
+        theme::focus_in_view(ctx);
         self.panels(ctx);
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);
@@ -3431,6 +3432,7 @@ impl eframe::App for TimegrapherApp {
         self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
+        theme::keep_focus(ctx);
         // Never in a pane's picture, which is cut from the window.
         if self.bench.panes_view.export.is_none() {
             theme::focus_ring(ctx);

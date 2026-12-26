@@ -3295,6 +3295,81 @@ pub fn focus_ring(ctx: &egui::Context) {
         );
 }
 
+/// The keys that press what has the keyboard, as egui has them.
+pub const GO_KEYS: [egui::Key; 2] = [egui::Key::Space, egui::Key::Enter];
+
+/// Give the keyboard back to a control that lost it by going out of use or
+/// out of sight for a moment, once it is back: Listen while a stop is
+/// taken in, or a toolbar left out of its pane's picture (#4485). Not once
+/// the mouse or a key says where it goes next: any key, as it is lost, as
+/// Return ends a field, and after that any but Space and Return, pressed
+/// again for the control itself. Called once a frame, after everything is
+/// drawn.
+pub fn keep_focus(ctx: &egui::Context) {
+    // What had the keyboard at the last frame's end, and what lost it.
+    let kept = egui::Id::new("keep focus");
+    let (was, lost) = ctx
+        .data(|d| d.get_temp::<(Option<egui::Id>, Option<egui::Id>)>(kept))
+        .unwrap_or_default();
+    let on = ctx.memory(|m| m.focused());
+    let moves = |e: &egui::Event| match e {
+        egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            ..
+        } => was.is_some() || !GO_KEYS.contains(key),
+        egui::Event::PointerButton { .. } => true,
+        _ => false,
+    };
+    let moved = on.is_some() || ctx.input(|i| i.events.iter().any(moves));
+    let lost = was.or(lost).filter(|_| !moved);
+    let back = lost
+        .and_then(|id| ctx.viewport(|v| v.this_pass.widgets.get(id).copied()))
+        .filter(|w| w.enabled && w.sense.is_focusable())
+        .filter(|w| ctx.memory(|m| m.allows_interaction(w.layer_id)));
+    if let Some(w) = back {
+        ctx.memory_mut(|m| m.request_focus(w.id));
+    }
+    ctx.data_mut(|d| d.insert_temp(kept, (back.map_or(on, |w| Some(w.id)), lost)));
+}
+
+/// Bring what the keyboard has just moved to into view, wherever it is
+/// scrolled out of it, so Space never works on a control nobody sees
+/// (#4484). Called once a frame, before anything is drawn: the one place
+/// that does it, for every scrolled page and list. What a click goes to
+/// is under the pointer already, and stays there.
+///
+/// Asked for as a screen reader asks, which egui answers from inside
+/// whatever the control is scrolled in.
+pub fn focus_in_view(ctx: &egui::Context) {
+    // What had the keyboard, and whether a key was the last thing used.
+    let kept = egui::Id::new("focus in view");
+    let (was, by_key) = ctx
+        .data(|d| d.get_temp::<(Option<egui::Id>, bool)>(kept))
+        .unwrap_or_default();
+    let key = |e: &egui::Event| matches!(e, egui::Event::Key { pressed: true, .. });
+    let keyed = ctx.input(|i| !i.pointer.any_pressed() && (by_key || i.events.iter().any(key)));
+    let on = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| d.insert_temp(kept, (on, keyed)));
+    let Some(on) = on.filter(|_| by_key && on != was) else {
+        return;
+    };
+    // Cut by less than a point is only rounding.
+    let hidden = ctx.viewport(|v| {
+        (v.prev_pass.widgets.get(on))
+            .is_some_and(|w| !w.interact_rect.expand(1.0).contains_rect(w.rect))
+    });
+    if hidden {
+        let ask = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::ScrollIntoView,
+            target: on.value().into(),
+            data: None,
+        };
+        ctx.input_mut(|i| i.events.push(egui::Event::AccessKitActionRequest(ask)));
+    }
+}
+
 /// Where the submenus [`popups_above_dialogs`] lifts last are kept for
 /// the frame.
 const SUBMENUS_ON_TOP: &str = "submenus on top";
