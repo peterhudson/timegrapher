@@ -2825,7 +2825,11 @@ pub fn pane(
     if changed {
         area = area.vertical_scroll_offset(0.0);
     }
-    let lines = info_lines(settle_s);
+    let mut lines = info_lines(settle_s);
+    // Only This Take's table has a Duration column (#4369).
+    if test.is_some() || saved.is_some() || free.is_some_and(|f| f.1.opened_test) {
+        lines.remove(0);
+    }
     let panel = |ui: &mut egui::Ui, h: f32| {
         theme::info_text(
             ui,

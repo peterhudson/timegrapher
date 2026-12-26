@@ -1510,7 +1510,9 @@ positions test:
   drawing, the cards and the strip say "Position Not Known" instead.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
-  (#1528). It stays open or shut across launches.
+  (#1528). A test's own table has no Duration, so with one on show the
+  panel leaves that out; for an opened take it gives the settling that
+  take was read with, as the Settle field does (#4369). It stays open or shut across launches.
 - Under the tables is one line, the next thing to do: with nothing yet,
   "New Test leads you through the six positions."; with full-wind
   results loaded, what the next test does with them; after a full-wind

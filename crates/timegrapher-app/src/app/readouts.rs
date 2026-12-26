@@ -869,7 +869,7 @@ impl TimegrapherApp {
         let (title, text) = wait_words(measure::Wait::Settling { left_s });
         (
             title,
-            format!("{text}\n\n{}", settle_hint(self.bench.session.settle_len())),
+            format!("{text}\n\n{}", settle_hint(self.settle_shown())),
         )
     }
 
