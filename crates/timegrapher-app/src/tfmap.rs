@@ -137,6 +137,45 @@ pub fn key_title(m: &TimeFrequency, log: bool) -> String {
     format!("{} ({unit})", measure_name(m))
 }
 
+/// The map's picture as a texture, made again only when the map or its
+/// scale changes, its cells kept for an SVG of the pane
+/// ([`export::with_cells`]).
+fn texture(
+    ui: &egui::Ui,
+    id: egui::Id,
+    m: &TimeFrequency,
+    scale: Scale,
+) -> Option<egui::TextureHandle> {
+    let key = egui::Id::new((id, "tf texture"));
+    let stamp = (
+        m.t_s.len(),
+        m.t_s.last().map(|t| t.to_bits()),
+        scale.hi.to_bits(),
+        scale.lo.to_bits(),
+        scale.log,
+    );
+    let stamp = format!("{stamp:?}");
+    let cached = ui.data(|d| d.get_temp::<(String, egui::TextureHandle)>(key));
+    let replaced = match cached {
+        Some((s, t)) if s == stamp => return Some(t),
+        replaced => replaced,
+    };
+    let img = Arc::new(image(m, scale)?);
+    let t = ui.ctx().load_texture(
+        format!("{key:?}"),
+        img.clone(),
+        egui::TextureOptions::NEAREST,
+    );
+    ui.data_mut(|d| {
+        if let Some((_, old)) = replaced {
+            d.remove::<Arc<egui::ColorImage>>(export::picture_id(old.id()));
+        }
+        d.insert_temp(export::picture_id(t.id()), img);
+        d.insert_temp(key, (stamp, t.clone()));
+    });
+    Some(t)
+}
+
 /// Draw map `m` with `base` (the pane's plot, its axes still to set),
 /// over the session's `0..upto_s`, with the wheels' turns and meshes marked across
 /// it and a key under it.
@@ -162,37 +201,8 @@ pub fn draw(
     let Some(half) = row_half(m) else {
         return;
     };
-    // The picture, made again only when the map or its scale changes, its
-    // cells kept for an SVG of the pane ([`export::with_cells`]).
-    let key = egui::Id::new((id, "tf texture"));
-    let stamp = (
-        m.t_s.len(),
-        m.t_s.last().map(|t| t.to_bits()),
-        scale.hi.to_bits(),
-        scale.lo.to_bits(),
-        log,
-    );
-    let cached = ui.data(|d| d.get_temp::<(String, egui::TextureHandle)>(key));
-    let tex = match cached {
-        Some((s, t)) if s == format!("{stamp:?}") => t,
-        replaced => {
-            let Some(img) = image(m, scale).map(Arc::new) else {
-                return;
-            };
-            let t = ui.ctx().load_texture(
-                format!("{key:?}"),
-                img.clone(),
-                egui::TextureOptions::NEAREST,
-            );
-            ui.data_mut(|d| {
-                if let Some((_, old)) = replaced {
-                    d.remove::<Arc<egui::ColorImage>>(export::picture_id(old.id()));
-                }
-                d.insert_temp(export::picture_id(t.id()), img);
-                d.insert_temp(key, (format!("{stamp:?}"), t.clone()));
-            });
-            t
-        }
+    let Some(tex) = texture(ui, id, m, scale) else {
+        return;
     };
     let top = m.period_s.first().map_or(1.0, |p| p.log10()) + half;
     let bottom = m.period_s.last().map_or(0.0, |p| p.log10()) - half;

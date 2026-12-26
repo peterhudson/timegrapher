@@ -1075,12 +1075,12 @@ fn a_map_is_exported_to_svg_with_its_cells() {
             from.split_once('"').unwrap().0.parse().unwrap()
         };
         let rects = doc.lines().filter(|l| l.starts_with("<rect "));
-        let over = rects.filter(|l| {
+        let mut over = rects.filter(|l| {
             let at = egui::pos2(num(l, "x"), num(l, "y"));
             let size = egui::vec2(num(l, "width"), num(l, "height"));
             egui::Rect::from_min_size(at, size).contains(p) && size.x < picture.width()
         });
-        let fill = over.last()?.split_once("fill=\"").unwrap().1;
+        let fill = over.next_back()?.split_once("fill=\"").unwrap().1;
         Some(fill[..7].to_string())
     };
     let scale = timegrapher_core::timefreq::Scale::of(&m.values, false).unwrap();
