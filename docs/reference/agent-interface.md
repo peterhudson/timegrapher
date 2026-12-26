@@ -166,7 +166,9 @@ the drop is null beside the rate: `overall.beat_error_ms` in `analyze` and
 A 2 s window is judged over the 10 s about it, as much as was heard, and
 gives no beat error and no amplitude where they fail it: a take with a side
 silent for part of it keeps the unlock's beat error and the amplitude of
-the rest.
+the rest. All this is asked at the beat rate the reading is read at: on
+Auto, a watch with one side silent all through can be read at half its beat
+rate, where its one side counts as both, and a beat error is then given.
 
 A drop-derived reading carries `{"code":"beat_error_from_drop"}` in
 `caveats[]`, with `"why":"unlock_inconsistent"` added when the unlock was
