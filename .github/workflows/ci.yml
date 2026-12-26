@@ -653,8 +653,8 @@ jobs:
     permissions:
       contents: read
     # Above the longest step's own limit plus about 6 minutes of setup,
-    # so a hung job still fails within the hour (#2028).
-    timeout-minutes: 60
+    # so a hung job still fails (#2028).
+    timeout-minutes: 70
     env:
       # As in the test job: no debug info in CI's release builds.
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -810,9 +810,9 @@ jobs:
       # analyze_recording, reads what `timegrapher session` reads.
       - name: MCP server against session on every corpus recording
         if: matrix.check == 'mcp' && steps.changes.outputs.full != 'false'
-        # Main's whole-corpus runs took 17 to 21 minutes on 11-18 and 11-19;
-        # a runner about 1.7 times slow ran out 30 (#2028).
-        timeout-minutes: 45
+        # Main's whole-corpus runs took 27 to 44 minutes on 12-25 and 12-26,
+        # by the runner's speed, and one ran out 45 (run 51961822358).
+        timeout-minutes: 60
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-mcp --bins corpus_tests -- --nocapture 2>&1 | tee mcp-corpus.txt
