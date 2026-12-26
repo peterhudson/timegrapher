@@ -801,8 +801,9 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
 
 /// With the app's Settle at 15 s for the next test, a plain take settled
 /// for 10 s says 10 s in the Positions Test's Info panel and in the cards'
-/// words while it settles. An opened test's table has no Duration, whether
-/// read again or as saved, so its Info panel has no line on it (#4369).
+/// words while it settles. A test's table has no Duration, whether opened
+/// and read again, as saved (its sound not read yet) or running, so its
+/// Info panel has no line on it (#4369).
 #[test]
 fn an_opened_take_never_gives_the_next_tests_settle() {
     let stops = [("DU", 28_800), ("DD", 28_800)];
@@ -825,8 +826,9 @@ fn an_opened_take_never_gives_the_next_tests_settle() {
         let mut app = reopened(&dir);
         app.bench.session.set_settle_s(15.0);
         app.bench.panes_view.positions_info = true;
-        let _ = app.free_table(&egui::Context::default()).expect("a table");
-        let _ = std::fs::remove_dir_all(&dir);
+        if saved.is_none() {
+            let _ = app.free_table(&egui::Context::default()).expect("a table");
+        }
         let drawn = draw(&mut app, Pane::PositionsTest);
         assert_eq!(app.positions_saved().is_some(), saved.is_some(), "{name}");
         assert!(drawn.contains("once it has 10 s."), "{name}: {drawn}");
@@ -837,6 +839,10 @@ fn an_opened_take_never_gives_the_next_tests_settle() {
         let (title, text) = app.waiting(app.card_reading().as_ref()).expect("settling");
         assert_eq!(title, "Settling, 5 s", "{name}");
         assert!(text.contains("settles for 10 s (Settle"), "{name}: {text}");
+        app.bench.test.guided = Some(guided::Test::of_positions(&[P::CH]));
+        let drawn = draw(&mut app, Pane::PositionsTest);
+        assert!(!drawn.contains("Duration leaves"), "{name}: {drawn}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
