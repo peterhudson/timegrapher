@@ -3340,6 +3340,7 @@ impl eframe::App for TimegrapherApp {
     /// Esc is caught here, before egui or any widget reads the input: it
     /// is the E-STOP and nothing else (#3285).
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::fields::click_apart(ctx, raw_input);
         self.let_go_at_esc(ctx, raw_input);
         self.catch_esc(raw_input);
     }

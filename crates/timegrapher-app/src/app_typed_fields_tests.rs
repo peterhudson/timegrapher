@@ -1,6 +1,6 @@
 //! What is typed in a field, however the field is left (#4477): through
 //! the app's own window, the mouse pressed and let go in frames of their
-//! own, as a hand does.
+//! own, as a hand does, or in one, as a tap or a slow frame does.
 
 use super::tests::{screen, themed};
 use super::*;
@@ -10,11 +10,17 @@ use crate::settings_window::Tab;
 struct Window {
     app: TimegrapherApp,
     ctx: egui::Context,
+    /// A click comes in one frame.
+    tap: bool,
 }
 
 impl Window {
     fn new(app: TimegrapherApp) -> Self {
-        let mut w = Self { app, ctx: themed() };
+        let mut w = Self {
+            app,
+            ctx: themed(),
+            tap: false,
+        };
         w.app.setup_sheet = false;
         w.app.setup_tried = true;
         w.settle();
@@ -28,7 +34,8 @@ impl Window {
     }
 
     fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
-        let input = egui::RawInput { events, ..screen() };
+        let mut input = egui::RawInput { events, ..screen() };
+        eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut input);
         let mut frame = eframe::Frame::_new_kittest();
         self.ctx.run(input, |ctx| {
             eframe::App::update(&mut self.app, ctx, &mut frame)
@@ -48,19 +55,16 @@ impl Window {
         self.frame(vec![]);
     }
 
-    fn mouse(&mut self, pos: egui::Pos2, pressed: bool) {
-        self.frame(vec![egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        }]);
-    }
-
     fn click(&mut self, at: egui::Pos2) {
         self.frame(vec![egui::Event::PointerMoved(at)]);
-        self.mouse(at, true);
-        self.mouse(at, false);
+        let [press, release] = button(at);
+        if self.tap {
+            self.frame(vec![press, release]);
+        } else {
+            self.frame(vec![press]);
+            self.frame(vec![release]);
+        }
+        self.frame(vec![]);
         self.frame(vec![]);
     }
 
@@ -134,6 +138,16 @@ impl Window {
         self.frame(vec![egui::Event::Text(typed.into())]);
         self.frame(vec![]);
     }
+}
+
+/// The mouse pressed at `pos`, and let go.
+fn button(pos: egui::Pos2) -> [egui::Event; 2] {
+    [true, false].map(|pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    })
 }
 
 /// The window with Settings open at `tab`.
@@ -296,28 +310,88 @@ fn a_field_on_a_listening_bench_keeps_what_was_typed() {
 }
 
 /// Typed on one station, then another station's tab clicked: it is the
-/// first station's, and the other keeps its own.
+/// first station's, and the other keeps its own. So with a tap, which put it
+/// on the other (Walter 307).
 #[test]
 fn what_is_typed_on_one_station_never_reaches_another() {
-    let mut w = on_bench();
-    let own = w.app.bench.take.lift_deg;
-    w.type_in(0, "44");
-    w.click_tab("Station 2");
-    assert_eq!(w.app.shown_at, 1);
-    assert_eq!(w.app.bench.take.lift_deg, own, "Station 2's");
-    w.app.tab_pressed(tabs::TabPress::Bench(0));
-    assert_eq!(w.app.bench.take.lift_deg, 44.0, "Station 1's");
+    for tap in [false, true] {
+        let mut w = on_bench();
+        w.tap = tap;
+        let own = w.app.bench.take.lift_deg;
+        w.type_in(0, "44");
+        w.click_tab("Station 2");
+        assert_eq!(w.app.shown_at, 1, "tap {tap}");
+        assert_eq!(w.app.bench.take.lift_deg, own, "Station 2's, tap {tap}");
+        w.app.tab_pressed(tabs::TabPress::Bench(0));
+        assert_eq!(w.app.bench.take.lift_deg, 44.0, "Station 1's, tap {tap}");
+    }
 }
 
 /// A button clicked straight from a field does what it says, with what was
-/// typed: a plan named, then duplicated, is both.
+/// typed: a plan named, then duplicated, is both. So with a tap.
 #[test]
 fn a_button_clicked_from_a_field_has_what_was_typed() {
     let dir = std::env::temp_dir().join(format!("otg-typed-copy-{}", std::process::id()));
-    let mut w = on_plans(&dir);
-    w.type_in(0, "Evening");
-    w.click_words("Duplicate");
-    let names: Vec<_> = w.app.plans.list().iter().map(|p| &p.name).collect();
-    assert_eq!(names, ["Evening", "Evening copy", "New Plan 2"]);
+    for tap in [false, true] {
+        let mut w = on_plans(&dir);
+        w.tap = tap;
+        w.type_in(0, "Evening");
+        w.click_words("Duplicate");
+        let names: Vec<_> = w.app.plans.list().iter().map(|p| &p.name).collect();
+        assert_eq!(
+            names,
+            ["Evening", "Evening copy", "New Plan 2"],
+            "tap {tap}"
+        );
+    }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A frame so slow that the typing and a click in the next field both come
+/// in it: the text is kept, and the field clicked has the keyboard.
+#[test]
+fn typing_and_a_click_in_one_slow_frame_are_both_done() {
+    let dir = std::env::temp_dir().join(format!("otg-typed-slow-{}", std::process::id()));
+    let mut w = on_plans(&dir);
+    let to = w.fields()[1].1.left_center() + egui::vec2(6.0, 0.0);
+    w.click_field(0);
+    w.key(egui::Key::A, egui::Modifiers::COMMAND);
+    let [press, release] = button(to);
+    let typed = egui::Event::Text("Evening".into());
+    let moved = egui::Event::PointerMoved(to);
+    w.frame(vec![typed, moved, press, release]);
+    w.settle();
+    assert_eq!(w.app.plans.list()[0].name, "Evening");
+    assert_eq!(w.ctx.memory(|m| m.focused()), Some(w.fields()[1].0));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Esc with a click before it in the same frame: nothing of the click waits
+/// to be done after the E-STOP.
+#[test]
+fn nothing_clicked_before_an_e_stop_waits_until_after_it() {
+    let mut w = on_bench();
+    w.type_in(0, "44");
+    let [press, release] = button(egui::pos2(600.0, 400.0));
+    let esc = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut hook = |events| {
+        let mut raw = egui::RawInput { events, ..screen() };
+        eframe::App::raw_input_hook(&mut w.app, &w.ctx, &mut raw);
+        raw.events
+    };
+    let both = vec![press.clone(), release.clone()];
+    let mut with_esc = both.clone();
+    with_esc.push(esc.clone());
+    assert_eq!(hook(with_esc), both, "the click goes with Esc's frame");
+    assert_eq!(hook(vec![]), [], "none is left");
+    // A release kept back goes with the Esc after it.
+    assert_eq!(hook(both), [press]);
+    assert_eq!(hook(vec![esc]), [release]);
+    assert_eq!(hook(vec![]), []);
 }
