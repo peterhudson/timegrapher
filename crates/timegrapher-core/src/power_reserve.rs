@@ -922,8 +922,9 @@ pub fn chart_axis(hours: &[Hour], kind: SeriesKind) -> Option<[f64; 3]> {
     Some([lo, hi, step])
 }
 
-/// What is said of a test whose sound holds no watch ([`of_test`]).
-pub const NO_RUN: &str = "No watch was heard, so there is no power reserve run";
+/// What is said of a test with no run ([`of_test`]): noise alone, a watch
+/// read at another beat rate than its own, or one heard too short a time.
+pub const NO_RUN: &str = "No power reserve run: the sound couldn't be read as a watch's";
 
 /// What a test's run is measured from, as the pane says it under the run.
 pub const RUN_MEASURED: &str = "The run is from the first beat heard to the last, in true time.";

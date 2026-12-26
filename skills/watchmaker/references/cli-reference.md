@@ -245,8 +245,8 @@ measured as `session` measures a stretch). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power
 Reserve", holding its own `session.toml` and `power-reserve.json`. The `--json` document
-adds `power_reserve` with the same contents (null, and no file, where no
-watch was heard: the take is kept, with no run), and `session FOLDER --json`
+adds `power_reserve` with the same contents (null, and no file, where the
+sound couldn't be read as a watch's: the take is kept, with no run), and `session FOLDER --json`
 gives it too whenever the folder holds `power-reserve.json`. Take the values
 from there: for v1.2.1's sake the file itself keeps `plan_ended`,
 `turn_back_failed` and `unlock_too_faint` as `true` beside the nearest value

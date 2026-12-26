@@ -244,24 +244,33 @@ fn a_run_that_ends_in_silence_says_so() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// #4512: noise is no run, on Auto and at a rate given. The report says
-/// that no watch was heard, and the take is kept and listed.
+/// #4512: sound that can't be read as a watch's is no run: noise, on Auto
+/// and at a rate given, a watch at another rate than the one given, and 7 s
+/// of one. The report says so, and not that no watch was heard, which the
+/// last two would contradict (Walter 305 on #4549). The take is kept and
+/// listed.
 #[test]
-fn noise_gives_no_run_and_keeps_its_take() {
-    for (name, rate) in [
-        ("noise-auto", &[][..]),
-        ("noise-given", &["--bph", "28800"]),
+fn sound_that_reads_as_no_watch_gives_no_run_and_keeps_its_take() {
+    let given = &["--bph", "28800"][..];
+    for (name, watch, rate) in [
+        ("noise-auto", None, &[][..]),
+        ("noise-given", None, given),
+        ("other-rate", Some(("60", "21600")), given),
+        ("short", Some(("7", "28800")), given),
     ] {
         let d = folder(name);
-        let noise = d.join("room.wav");
-        room(&noise, 60);
-        let (session, doc, text) = reserve_of(&noise, rate);
+        let sound = d.join("sound.wav");
+        match watch {
+            Some((seconds, bph)) => drop(synth(&d, "sound.wav", seconds, bph)),
+            None => room(&sound, 60),
+        }
+        let (session, doc, text) = reserve_of(&sound, rate);
         let held = doc.as_object().unwrap().get("power_reserve");
         assert_eq!(held, Some(&serde_json::Value::Null), "{doc}");
         assert!(!session.join("power-reserve.json").exists());
         let listed = fs::read_to_string(session.join("session.toml")).unwrap();
         assert_eq!(listed.matches("[[recording]]").count(), 1, "{listed}");
-        let said = "\nNo watch was heard, so there is no power reserve run.\n";
+        let said = "\nNo power reserve run: the sound couldn't be read as a watch's.\n";
         assert!(text.contains(said), "{text}");
         let dir = session.to_str().unwrap();
         let card: serde_json::Value =

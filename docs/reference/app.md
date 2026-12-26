@@ -2168,7 +2168,8 @@ how it ended when the watch didn't stop it ("Stopped by hand while the
 watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran",
 or, with no beat heard for the last 30 s or more it listened, "Stopped by hand, with no beat
 heard for the last 9 min 10 s", and so for each; one kept before the app
-noted that silence, where its take can't give it either, says only "Stopped by hand"),
+noted that silence says only "Stopped by hand", but for one v1.2.1 kept, which
+gets it from its take's `session.json` where no sound was lost),
 and, like a Positions Test's take, without its last window's figures,
 which don't stand for the test.
 Every pane reads the take as any other.

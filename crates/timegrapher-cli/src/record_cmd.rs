@@ -147,7 +147,7 @@ struct Report {
     sample_rate: u32,
     check: Check,
     /// A Power Reserve Test's run, as `power-reserve.json` keeps it: null
-    /// where no watch was heard, left out for any other take.
+    /// where it has none, left out for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     power_reserve: Option<Option<power_reserve::Results>>,
 }
@@ -874,7 +874,7 @@ impl StopWatch {
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
 /// take's escapement ([`Settings::take_stream`], #2345, #2614). None where
-/// no watch was heard, so there is no run (#4512).
+/// there is no run (#4512).
 fn reserve_results(
     dir: &Path,
     started: &str,
