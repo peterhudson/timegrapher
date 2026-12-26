@@ -38,15 +38,16 @@ fn tock_silent(
 /// side is heard, at every Average Over, never a wait or no beats, and has
 /// no figures; once Tock is back its figures are too. At 18,000 the beats
 /// lost to noise in this sound cut the run, where live waited for a beat it
-/// already heard.
+/// already heard, and in the 28,800 one at 20 dB some readings have no
+/// figures though live waits for nothing.
 #[test]
 fn one_side_alone_is_said_until_the_other_is_back() {
-    for (bph, sound) in [
-        (18_000, (20.0, 7)),
-        (18_000, (20.0, 1)),
-        (28_800, (25.0, 7)),
+    for (bph, sound, to_s) in [
+        (18_000, (20.0, 7), 160.0),
+        (28_800, (20.0, 4), 130.0),
+        (28_800, (25.0, 7), 160.0),
     ] {
-        let samples = tock_silent(bph, sound, (40.0, 130.0, 160.0));
+        let samples = tock_silent(bph, sound, (40.0, 130.0, to_s));
         let mut cfg = LiveConfig::default();
         cfg.analysis.bph = Some(bph);
         let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
@@ -127,26 +128,37 @@ fn listened(samples: &[f32], set: u32, mut check: impl FnMut(&LiveReading, &str)
 /// A 28,800 watch at a set 17,280 is named, never said to be one side,
 /// though its beats can be one side's. One at half the rate set gives the
 /// very beats of a watch at that rate with a side lost, so it may be said
-/// so, but no rate not its own is ever named (Norm 263 on #4413).
+/// so, but no rate not its own is ever named, and its own still is where
+/// the beat is being found, as a 17,280 watch at 36,000 (Norm 263 on
+/// #4413).
 #[test]
 fn a_watch_at_another_rate_is_never_named_wrong() {
-    for (bph, set) in [(21_600, 43_200), (28_800, 17_280), (14_400, 28_800)] {
+    for (bph, set) in [
+        (21_600, 43_200),
+        (28_800, 17_280),
+        (14_400, 28_800),
+        (17_280, 36_000),
+    ] {
         let watch = SynthConfig {
             duration_s: 40.0,
             bph,
-            seed: 7,
+            snr_db: 25.0,
+            seed: 1,
             ..Default::default()
         };
         let samples = generate(&watch, |_| 280.0, |_| 0.0).samples;
+        let mut its_own = 0;
         listened(&samples, set, |r, at| {
             let (heard, reason) = named(r);
-            if set == 2 * bph {
+            its_own += usize::from(heard == Some(bph));
+            if set != 17_280 {
                 assert!(heard.is_none_or(|h| h == bph), "{at}");
             } else {
                 assert_eq!(heard, Some(bph), "{at}");
                 assert_ne!(reason, Some(NoWatchReason::EverySecondBeat), "{at}");
             }
         });
+        assert!(its_own > 0 || set == 2 * bph, "{bph} at {set}: never named");
     }
 }
 
