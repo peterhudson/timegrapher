@@ -4,7 +4,7 @@
 
 use super::readouts_tests::cards_text;
 use super::tests::themed;
-use super::whole_tests::stopped_listened;
+use super::whole_tests::{opened_take, stopped_listened};
 use super::*;
 use timegrapher_core::figure_text::{heard_hover_text, heard_line_short, heard_line_text};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -1040,6 +1040,46 @@ fn a_watch_at_half_the_rate_set_is_said_alike_on_the_cards_and_the_strip() {
         );
         let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
         assert_eq!(note, Some(format!("{title}.")), "{what}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Stopped under 10 s in, a watch at half the rate set, whose beats no fit
+/// reads, was heard: the cards say how long, and the strip never says no
+/// beats over its dots (#4439). A silence still has none.
+#[test]
+fn a_short_stop_over_every_second_beat_says_under_10_s() {
+    use timegrapher_core::measure::{HeardSince, Wait};
+    let base = folder("short-half-rate");
+    let short = Wait::ShortHeard {
+        since: HeardSince::Start,
+    };
+    for (bph, set) in [(21_600, 43_200), (14_400, 28_800)] {
+        let watch = SynthConfig {
+            bph,
+            duration_s: 7.0,
+            ..Default::default()
+        };
+        let mut audio = generate(&watch, |_| 280.0, |_| 0.0);
+        for (what, wait) in [("beats", short), ("silence", Wait::NoBeatsHeard)] {
+            let base = base.join(format!("{bph}-{what}"));
+            std::fs::create_dir_all(&base).unwrap();
+            let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(set)));
+            let opened = opened_take(&base.join("live"));
+            for (how, app) in [("stopped", stopped), ("opened", opened)] {
+                // Read whole, as the window reads it in the background.
+                assert!(app.whole_take().is_some(), "{bph}: {what}, {how}");
+                let said = app.cards_unheard();
+                let want = Some((wait.title(), wait.text()));
+                assert_eq!(said, want, "{bph}: {what}, {how}");
+                let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
+                let none = (what == "silence").then(|| "No Beats Heard.".to_string());
+                assert_eq!(note, none, "{bph}: {what}, {how}");
+                let behind = app.rate_beats_behind(app.card_reading().as_ref());
+                assert_eq!(behind, "", "{bph}: {what}, {how}");
+            }
+            audio.samples.fill(0.0);
+        }
     }
     let _ = std::fs::remove_dir_all(base);
 }

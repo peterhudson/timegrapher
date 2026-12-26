@@ -288,6 +288,13 @@ pub struct LiveReading {
     /// `beats_used`. Not saved.
     #[serde(skip)]
     pub no_run: bool,
+    /// Whether this waits for its verdict ([`LiveReading::listening`]) over
+    /// good beats that no fit reads, as one side's alone at half the beat
+    /// rate set: beats all the same ([`Self::no_beat`], #4439). So too where
+    /// the whole take's read fits none: under 10 s heard no run of 10 s can
+    /// be, masked or not (Norm 263 on #4466). Not saved.
+    #[serde(skip)]
+    pub unfitted: bool,
 }
 
 /// Whether a stretch holds no beat at all: no beat rate found, or none
@@ -302,12 +309,15 @@ impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
     /// after a mask (Norm 260 on #3363), and so does one side heard alone,
-    /// which no fit reads (#4355). One read as no watch at a rate
+    /// which no fit reads (#4355), under 10 s of it too
+    /// ([`Self::unfitted`]). One read as no watch at a rate
     /// only guessed gives no beat rate, but its beats were found, and its
     /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
         let reason = measure::no_watch_reason_in(&self.caveats);
-        let unfitted = self.finding_beat || reason == Some(measure::NoWatchReason::EverySecondBeat);
+        let unfitted = self.unfitted
+            || self.finding_beat
+            || reason == Some(measure::NoWatchReason::EverySecondBeat);
         no_beat(
             self.bph.or(reason.map(|_| 0)),
             usize::from(unfitted).max(self.beats_used),
@@ -446,7 +456,7 @@ impl LiveReading {
                 span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
-                no_run: whole.no_run(),
+                unfitted: self.unfitted || whole.no_run(),
                 ..self
             };
         }
@@ -2638,6 +2648,11 @@ impl Stretch {
     /// The fraction of the run's beats that clipped; none with no beats.
     fn clipped_fraction(&self) -> Option<f64> {
         (self.hi > self.lo).then(|| self.clipped_beats as f64 / (self.hi - self.lo) as f64)
+    }
+
+    /// Whether the run holds a good beat, of the take's `beats`.
+    fn holds_good(&self, beats: &[Beat]) -> bool {
+        beats[self.lo..self.hi].iter().any(Beat::is_good)
     }
 }
 

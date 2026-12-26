@@ -5,7 +5,7 @@ use crate::synth::{generate, SynthConfig};
 
 /// A watch at `bph`, `to_s` long, with Tock silent from `from_s` to
 /// `back_s`, and only the noise left in its place, seeded by `seed`.
-fn tock_silent(
+pub(super) fn tock_silent(
     bph: u32,
     (snr_db, seed): (f64, u64),
     (from_s, back_s, to_s): (f64, f64, f64),
@@ -177,4 +177,33 @@ fn a_side_silent_from_the_start_names_no_other_rate() {
         }
     });
     assert!(said > 0, "never said");
+}
+
+/// A side heard whole beside one in five of the other's beats, as another
+/// rate's fall, skips places: that verdict is kept, no side said alone,
+/// though the whole side comes regularly and no other rate is heard (#4462).
+#[test]
+fn places_skipped_are_not_said_to_be_one_side() {
+    let whole = tock_silent(28_800, (25.0, 7), (0.0, 0.0, 80.0));
+    let mut samples = tock_silent(28_800, (25.0, 7), (40.0, 80.0, 80.0));
+    for (i, s) in samples.iter_mut().enumerate() {
+        // The first beat falls at 0.05 s.
+        let beat = ((i as f64 / 48_000.0 - 0.05) * 8.0).round();
+        if beat % 10.0 == 1.0 {
+            *s = whole[i];
+        }
+    }
+    let mut skipped = 0;
+    listened(&samples, 28_800, |r, at| {
+        let (heard, reason) = named(r);
+        if r.time_s >= 72.0 && at.contains("over 20 s") {
+            assert_eq!(
+                (heard, reason),
+                (None, Some(NoWatchReason::SkipsPlaces)),
+                "{at}"
+            );
+            skipped += 1;
+        }
+    });
+    assert_eq!(skipped, 3);
 }
