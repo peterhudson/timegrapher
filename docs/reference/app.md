@@ -4232,7 +4232,9 @@ aren't heard (core's `measure::one_side::heard`), as with one side of the
 watch silent, they say "Every 2nd Beat Heard" instead, and so does the
 strip's note, over the beats it draws (#4355). Listening, a watch at another
 rate gives such beats too, as one at half the rate set does: where its rate is
-named they say that, "21600 bph Heard", as they do after Stop. A regular beat
+named they say that, "21600 bph Heard". Stopped or opened, no rate is named
+from such beats, since one side alone sounds as a watch at half the rate
+(#4472). A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the

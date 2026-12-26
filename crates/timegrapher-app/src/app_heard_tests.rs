@@ -956,9 +956,50 @@ fn one_side_alone_is_said_on_the_cards_and_the_strip() {
     assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."));
 }
 
+/// A take of a watch at the rate set, one side of it silent from start to
+/// end, says that every second beat is heard, as listening does, on the
+/// cards, the strip and the status bar, stopped and opened, never that the
+/// watch beats at half the rate (#4472).
+#[test]
+fn a_take_with_one_side_silent_says_so_once_stopped_and_opened() {
+    let base = folder("one-side-take");
+    let watch = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        odd_gains: Some([0.0; 3]),
+        ..Default::default()
+    };
+    let audio = generate(&watch, |_| 280.0, |_| 0.0);
+    let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(28_800)));
+    let kept = "bph = 28800\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nsettle_s = 0\n";
+    let take = stopped.bench.session.recorder.as_ref().unwrap().dir();
+    std::fs::write(take.join("session.toml"), kept).unwrap();
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.open_recording(&base.join("live"), false);
+    let t = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() {
+        opened.poll();
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+    }
+    assert_eq!(opened.bench.take.bph, Some(28_800));
+    for (what, app) in [("stopped", stopped), ("opened", opened)] {
+        // As the window reads it.
+        assert!(app.whole_take().is_some(), "{what}");
+        let (title, hover) = app.cards_unheard().expect("no figures");
+        assert_eq!(title, "Every 2nd Beat Heard", "{what}");
+        assert!(hover.contains("one side is too quiet to hear"), "{hover}");
+        let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
+        assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."), "{what}");
+        let limits = app.status_limits();
+        assert!(!limits.iter().any(|l| l.0.contains("bph")), "{limits:?}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// A watch at half the rate set gives every second beat of it: listening,
 /// the cards say that or its own rate, and the strip's note says the same;
-/// stopped, both name the rate (Norm 263 and Walter 305 on #4413).
+/// stopped, both say every second beat, as one side alone sounds the same
+/// (Norm 263 and Walter 305 on #4413; #4472).
 #[test]
 fn a_watch_at_half_the_rate_set_is_said_alike_on_the_cards_and_the_strip() {
     use timegrapher_core::capture::{Block, Event};
@@ -992,8 +1033,11 @@ fn a_watch_at_half_the_rate_set_is_said_alike_on_the_cards_and_the_strip() {
     for (what, app) in [("listening", listening), ("stopped", stopped)] {
         let title = app.cards_unheard().expect("no figures").0;
         let named = title == "21600 bph Heard";
-        let either = what == "listening" && title == "Every 2nd Beat Heard";
-        assert!(named || either, "{what}: {title}");
+        let every_2nd = title == "Every 2nd Beat Heard";
+        assert!(
+            every_2nd || (named && what == "listening"),
+            "{what}: {title}"
+        );
         let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
         assert_eq!(note, Some(format!("{title}.")), "{what}");
     }
