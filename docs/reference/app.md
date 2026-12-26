@@ -4065,7 +4065,11 @@ not saved (masks, positions, and a saved take's settings, such as its lift
 angle, beat rate or watch) as about sound: one tab at a time, each shown as
 it is asked about. A take recording into its folder isn't asked about while its
 saves work, as quitting stops it and saves it whole; one whose last save
-failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
+failed, or whose folder has gone, is (#4117). A guided test recording into its
+folder on any tab, which quitting would end, is asked about first, with
+Stop Test…'s question: **Keep Measuring** calls the quit off, and **Stop
+Test** ends that test, and the quit goes on once its take is saved
+(#4457). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on

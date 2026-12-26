@@ -1768,9 +1768,9 @@ pub struct TimegrapherApp {
     station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
-    /// The window's close waits for a test plan to be stopped, or goes on
-    /// with it ([`Self::quit_asks_about_plans`]).
-    quit_stops_plan: bool,
+    /// The window's close waits for a test plan or a guided test to be
+    /// stopped, or goes on with it ([`Self::quit_asks_about_tests`]).
+    quit_stops_test: bool,
     /// Light, dark or following the system, kept for the next start.
     theme: egui::ThemePreference,
 
@@ -2075,7 +2075,7 @@ impl TimegrapherApp {
             confirm: None,
             station_removing: None,
             may_close: false,
-            quit_stops_plan: false,
+            quit_stops_test: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
             agc_on: Vec::new(),
@@ -3269,7 +3269,7 @@ impl TimegrapherApp {
                     .into(),
             );
         }
-        if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
+        if self.library_moving.is_none() && self.quit_asks_about_tests(ctx) {
             return;
         }
         // Changes on the other tabs are asked about before a take recording

@@ -1329,40 +1329,51 @@ impl TimegrapherApp {
         }
     }
 
-    /// The window's close asked for while a plan runs on any station: the
-    /// app closing ends it, so Stop Plan…'s question comes first, on that
-    /// station (#3664). Stopped, and its take kept, the close goes on; kept,
-    /// it is called off. Returns whether the close waits.
-    pub(super) fn quit_asks_about_plans(&mut self, ctx: &egui::Context) -> bool {
+    /// The window's close asked for while a plan or a guided test runs on
+    /// any station: the app closing ends it, so Stop Plan…'s or Stop
+    /// Test…'s question comes first, on that station (#3664, #4457).
+    /// Stopped, and its take kept, the close goes on, to the next station's
+    /// question if one runs there too; kept, it is called off. A test that
+    /// Quit asks about for its sound isn't asked about twice. Returns
+    /// whether the close waits.
+    pub(super) fn quit_asks_about_tests(&mut self, ctx: &egui::Context) -> bool {
         let now = plan_clock();
         let find = |is: &dyn Fn(&Running) -> bool| {
             let run = |i: usize| self.bench_at(i).test.plan_run.as_ref();
             (0..self.bench_count()).find(|&i| run(i).is_some_and(is))
         };
         let stopping = find(&|r| r.stopping.is_some()).is_some();
-        let running = find(&|r| r.runs_at(now));
+        let plan = find(&|r| r.runs_at(now));
         if ctx.input(|i| i.viewport().close_requested()) {
-            if !stopping && running.is_none() {
+            let tests = |a: &mut Self| a.test_listening() && !a.quit_loses();
+            let test = match stopping || plan.is_some() || self.may_close {
+                true => None,
+                false => (0..self.bench_count()).find(|&i| self.with_bench(i, tests) == Some(true)),
+            };
+            if !stopping && plan.is_none() && test.is_none() {
                 return false;
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.quit_stops_plan = true;
-            if let Some(i) = running {
+            self.quit_stops_test = true;
+            if let Some(i) = plan.or(test) {
                 self.show_bench(i);
-                if let Some(r) = self.bench.test.plan_run.as_mut() {
-                    r.stop_ask = true;
+                self.watches_view.view = View::Bench;
+                match self.bench.test.plan_run.as_mut().filter(|_| plan.is_some()) {
+                    Some(r) => r.stop_ask = true,
+                    None => self.bench.test.stop_test_ask = true,
                 }
             }
-        } else if self.quit_stops_plan && !stopping {
-            let asked = self.bench.test.plan_run.as_ref();
-            if !asked.is_some_and(|r| r.stop_ask && r.runs_at(now)) {
-                self.quit_stops_plan = false;
-                if !asked.is_some_and(|r| r.runs_at(now)) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+        } else if self.quit_stops_test && !stopping {
+            let plan = self.bench.test.plan_run.as_ref();
+            let runs = plan.is_some_and(|r| r.runs_at(now));
+            let asks = runs && plan.is_some_and(|r| r.stop_ask) || self.bench.test.stop_test_ask;
+            if !asks {
+                self.quit_stops_test = false;
+                // Once what the stop saves is written.
+                self.bench.keeping.close_after_save = !runs && !self.test_listening();
             }
         }
-        self.quit_stops_plan
+        self.quit_stops_test
     }
 
     /// The status bar's words while a plan runs: core's, naming the step,
