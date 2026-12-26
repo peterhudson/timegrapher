@@ -480,14 +480,18 @@ fn a_record_refused_by_the_librarys_lock_leaves_no_folder() {
     ]);
     let first: Vec<&std::ffi::OsStr> = first.iter().map(AsRef::as_ref).collect();
     let first = start(&config, &first);
-    // Its take folder is made once it holds the lock.
+    // Its take folder is made once it holds the library's lock, then the
+    // take's own lock beside it, there while it records (#4432).
     let t0 = std::time::Instant::now();
-    while entries(&takes).is_empty() {
+    while entries(&takes).len() < 2 {
         assert!(t0.elapsed().as_secs() < 30, "the first record made no take");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let (lib_before, takes_before) = (entries(&lib), entries(&takes));
-    assert_eq!(takes_before.len(), 1, "{takes_before:?}");
+    let take = takes_before[0].clone();
+    let mut lock = take.clone().into_os_string();
+    lock.push(".lock");
+    assert_eq!(takes_before, [take.clone(), lock.into()]);
 
     let second = record(&[]);
     let second: Vec<&std::ffi::OsStr> = second.iter().map(AsRef::as_ref).collect();
@@ -529,5 +533,5 @@ fn a_record_refused_by_the_librarys_lock_leaves_no_folder() {
         .map(|(p, _)| p)
         .collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(entries(&takes), takes_before);
+    assert_eq!(entries(&takes), [take], "the first record left its lock");
 }
