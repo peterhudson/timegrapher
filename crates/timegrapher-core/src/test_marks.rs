@@ -320,6 +320,18 @@ mod tests {
             &[(20.0, 66.0), (94.0, 125.0), (137.0, 160.0)],
         );
         assert_eq!(ran.placed(&now), placed);
+        // A mark whose start is a last bit before its stretch's end goes with
+        // it, and one the next stretch now covers is gone.
+        let bit = SAME_TIME_S / 2.0;
+        let ran = of(
+            &[(60.0 - bit, 70.0, NotUsed), (70.0, 80.0, Settling)],
+            &[(20.0, 60.0), (80.0, 120.0)],
+        );
+        let placed = of(
+            &[(60.0 - bit + 6.0, 74.0, NotUsed)],
+            &[(20.0, 66.0), (74.0, 120.0)],
+        );
+        assert_eq!(ran.placed(&[(20.0, Some(66.0)), (74.0, None)]), placed);
     }
 
     /// A stretch dragged to start or end elsewhere is told from what the
