@@ -2495,8 +2495,15 @@ fn a_setting_saved_while_a_copy_starts_stays() {
     save(&mut disk, Some(&f), &s).unwrap();
     let mut app = TimegrapherApp::opened(None, starting);
     eframe::App::save(&mut app, &mut disk);
-    let kept = open(None, Some(f), None).settings.unwrap();
+    let kept = open(None, Some(f.clone()), None).settings.unwrap();
     assert_eq!(kept.no_beat_stop_min, 60);
+    // Opened on newer ones than the file's, those are this copy's change.
+    let mut newer = open(None, Some(f.clone()), None);
+    newer.settings.as_mut().unwrap().no_beat_stop_min = 20;
+    let mut app = TimegrapherApp::opened(None, newer);
+    eframe::App::save(&mut app, &mut disk);
+    let kept = open(None, Some(f), None).settings.unwrap();
+    assert_eq!(kept.no_beat_stop_min, 20);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
