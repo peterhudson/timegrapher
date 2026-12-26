@@ -406,6 +406,56 @@ fn a_test_cut_short_opens_with_its_positions_as_measured() {
     }
 }
 
+/// The session file kept while a guided test runs, when it can't be
+/// written or can't go: tried again within a few seconds, with nothing
+/// else changed since (#4508).
+#[test]
+fn a_test_so_far_that_could_not_be_kept_is_tried_again() {
+    let base = std::env::temp_dir().join(format!("tg-app-so-far-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (mut app, kept) = two_positions_measured(&base, guided::Test::new());
+    app.poll();
+    let (file, aside) = (kept.join(MANIFEST), kept.join("aside"));
+    let lift = || {
+        let text = std::fs::read_to_string(&file).unwrap();
+        toml::from_str::<Manifest>(&text).unwrap().lift
+    };
+    let later = |app: &mut TimegrapherApp| {
+        let looked = &mut app.bench.keeping.test_kept.as_mut().unwrap().0;
+        *looked = looked.checked_sub(Duration::from_secs(5)).unwrap();
+        app.poll();
+    };
+    // A folder in its place: it can be neither written nor removed.
+    let block = || {
+        std::fs::rename(&file, &aside).unwrap();
+        std::fs::create_dir(&file).unwrap();
+    };
+    let unblock = || {
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&aside, &file).unwrap();
+    };
+    assert_eq!(lift(), Some(52.0));
+    block();
+    app.set_lift(44.0);
+    later(&mut app);
+    later(&mut app);
+    unblock();
+    assert_eq!(lift(), Some(52.0));
+    later(&mut app);
+    assert_eq!(lift(), Some(44.0));
+
+    // Its positions gone, so is the file, once it can be.
+    block();
+    app.bench.test.guided = None;
+    app.poll();
+    unblock();
+    later(&mut app);
+    assert!(!file.exists());
+    app.poll();
+    assert!(app.bench.keeping.test_kept.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The session file kept while a guided test runs says that its times
 /// count from the take's start, so that a last part left alone is known to
 /// need them moved back (#4167); the take saved from it doesn't.
