@@ -2984,7 +2984,8 @@ fn refile(
                 settings_of(&mut doc, w, user);
             }
         }
-        let changed = read_with(&doc) != was;
+        // One just given its session file is read with its clock log now.
+        let changed = text.is_empty() || read_with(&doc) != was;
         edits.push((dir, file, text, doc.to_string(), kept, unmark, changed));
     }
     let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());

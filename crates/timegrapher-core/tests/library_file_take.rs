@@ -1068,11 +1068,12 @@ fn a_take_never_saved_gets_a_session_file_with_its_watch() {
         assert_eq!(e.clock.as_deref(), Some("clock.csv"));
         assert!(e.masked.is_empty());
     }
-    // A watch that sets nothing leaves all as recorded.
+    // A watch that sets nothing leaves all as recorded, but the take is read
+    // with its clock log from now on.
     let set = r#"{"lift_deg": 50.0, "bph": 21600, "calibre": "ETA 2824-2",
         "escapement": "co-axial", "first_position": "DU"}"#;
     let (m, changed) = given(set, &Watch::new("Plain"));
-    assert!(!changed);
+    assert!(changed);
     assert_eq!(m.calibre.as_deref(), Some("ETA 2824-2"));
     assert_eq!((m.lift, m.bph), (Some(50.0), Some(21_600)));
     assert_eq!(m.escapement.map(|e| e.key()), Some("co-axial"));

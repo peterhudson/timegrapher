@@ -3916,27 +3916,31 @@ fn an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row() {
     let mut tank = library::Watch::new("Tank");
     (tank.lift, tank.bph) = (Some(48.0), Some(21_600));
     lib.add(&tank).unwrap();
+    let plain = library::Watch::new("Plain");
+    lib.add(&plain).unwrap();
     drop(lib);
     let cfg = SynthConfig {
         bph: 21_600,
         lift_deg: 48.0,
-        duration_s: 90.0,
+        duration_s: 150.0,
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 284.0, |_| 0.0);
-    for keep_original in [true, false] {
+    // A watch that sets nothing too: the take has its clock log from then on.
+    for (to, keep_original) in [(&tank, true), (&tank, false), (&plain, true)] {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root.clone()));
-        let own = base.join(format!("scratch-{keep_original}"));
+        let own = base.join(format!("scratch-{}-{keep_original}", to.name));
         let mut r = Recorder::start(&own, app.info("", audio.sample_rate, 16)).unwrap();
         let start = std::time::SystemTime::now();
         for (i, samples) in (0..).zip(audio.samples.chunks(audio.sample_rate as usize)) {
-            if i == 45 {
+            if i == 75 {
                 r.note("position CU").unwrap();
             }
             r.write(&timegrapher_core::capture::Block {
                 samples: samples.to_vec(),
-                at: start + Duration::from_secs(i + 1),
+                // The sound card is 200 ppm (17 s/d) off the computer's clock.
+                at: start + Duration::from_secs(i + 1).mul_f64(1.0002),
             })
             .unwrap();
         }
@@ -3947,7 +3951,7 @@ fn an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row() {
         super::take_tab_tests::read_whole(&mut app);
         assert_eq!((app.bench.take.lift_deg, app.bench.take.bph), (52.0, None));
 
-        app.keep_into(&tank.id);
+        app.keep_into(&to.id);
         let Some(watches::Ask::Add { from, watch, .. }) = app.watches_view.take_ask.take() else {
             panic!("not asked");
         };
@@ -3971,14 +3975,20 @@ fn an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row() {
         let e = lib.watch_of(&take).expect("the watch's take is on show");
         let row = e.takes.iter().find(|t| e.take_dir(t) == take).unwrap();
         assert_eq!(row.positions, ["DU", "CU"]);
-        assert_eq!(
-            (app.bench.take.lift_deg, app.bench.take.bph),
-            (48.0, Some(21_600))
-        );
-        let shown = app.whole_take().and_then(|w| w.m.amplitude_deg).unwrap();
+        let shown = app.whole_take().expect("figures on the Bench").m;
         let row = library::reading(&take).expect("figures in its row");
-        for amp in [shown, row.amplitude_deg.unwrap()] {
-            assert!((amp - 284.0).abs() < 3.0, "{amp}");
+        let bench = shown.rate_s_per_day.unwrap();
+        let row_rate = row.rate_s_per_day.unwrap();
+        assert!((bench - row_rate).abs() < 1.0, "{bench} {row_rate}");
+        assert!(row_rate < -10.0, "read on its clock log: {row_rate}");
+        let set = (app.bench.take.lift_deg, app.bench.take.bph);
+        if to.lift.is_some() {
+            assert_eq!(set, (48.0, Some(21_600)));
+            for amp in [shown.amplitude_deg.unwrap(), row.amplitude_deg.unwrap()] {
+                assert!((amp - 284.0).abs() < 3.0, "{amp}");
+            }
+        } else {
+            assert_eq!(set, (52.0, None));
         }
         assert_eq!(row.position.as_deref(), Some("CU"));
     }
