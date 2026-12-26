@@ -199,6 +199,10 @@ pub fn stack(
         return None;
     }
     let end = spans.iter().map(|s| s.1).fold(1.0, f64::max);
+    // The last hour's label is centred on its hour: half of it fits right
+    // of the plot, so a saved picture doesn't cut it (#4287).
+    let half = body_galley(ui, &format!("{end:.0} h")).size().x / 2.0;
+    let rect = rect.with_max_x(rect.right() - half);
     let x_range = hour_range(spans);
     let gutter = shared_gutter(ui, charts);
     // Never shorter than reads: what doesn't fit runs past the rect's

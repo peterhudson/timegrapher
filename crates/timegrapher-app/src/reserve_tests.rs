@@ -1495,6 +1495,35 @@ fn whole_hours(rates: &[f64]) -> Vec<power_reserve::Hour> {
         .collect()
 }
 
+/// The last hour's label is whole inside the pane: a saved picture is cut
+/// at the pane's edge, which went through it (#4287).
+#[test]
+fn the_last_hours_label_is_inside_the_pane() {
+    let hours = whole_hours(&[4.0, 5.0, 6.0]);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(500.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let mut pane = 0.0;
+    let out = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            pane = ui.max_rect().right();
+            charts(ui, &hours, 500.0, None);
+        });
+    });
+    let right = out.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == "3 h" => Some(t.visual_bounding_rect().right()),
+        _ => None,
+    });
+    let right = right.expect("the last hour named");
+    assert!(right <= pane, "{right} past {pane}");
+}
+
 /// One hour hovered in the table or the charts is the same hour in
 /// both: its row outlined, its figures in the charts' title rows, and
 /// the hours under the bottom chart naming it (#1729).
