@@ -654,6 +654,9 @@ fn analyze_read(
     };
     let heard = hear(audio, &beats, at, &fits, (from_s, &others), beat_sound);
     let watch_heard = heard.no_watch.is_none();
+    let (at, run) = ((cfg.bph, bph), (&beats[..], from_s));
+    let one_sides = crate::set_rate::from_one_side(Some(guessed), at, run, &mut 0);
+    let guessed = Some(guessed).filter(|_| !one_sides);
     let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
     let f = &fits.figures;
@@ -882,14 +885,15 @@ fn hear(
 
 /// The beat rate heard that the rate set disagrees with
 /// ([`crate::set_rate::disagrees_with`], Norm on #2326): judged at the rate
-/// set, `bph`, against the rate `guessed` from the sound and the lock's
+/// set, `bph`, against the rate `guessed` from the sound (none where it was
+/// one side's alone, [`crate::set_rate::from_one_side`]) and the lock's
 /// rate `lock_rate` ([`crate::timing::lock_rate`]), only where a watch is
 /// heard, the rate measured first where the beats hold every place
 /// (Norm 142 on #2904); naming the beat rate heard over the whole take
 /// on the clock its rate is read on (its USB lines' where they apply).
 fn set_rate_heard(
     cfg: &AnalysisConfig,
-    (bph, guessed): (u32, u32),
+    (bph, guessed): (u32, Option<u32>),
     fits: &Fits,
     heard: &Heard,
     lock_rate: Option<f64>,
@@ -911,7 +915,7 @@ fn set_rate_heard(
         cfg.bph,
         verdict,
         heard.every_place,
-        Some(guessed),
+        guessed,
         lock_rate,
         measured,
     )

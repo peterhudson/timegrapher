@@ -949,6 +949,66 @@ fn one_side_alone_is_said_on_the_cards_and_the_strip() {
     assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."));
 }
 
+/// Listening with one side silent from the start, the rate guessed from the
+/// other alone is not named beside the figures once both are heard: not in
+/// the status bar, nor on the cards when a side falls silent again (#4424).
+#[test]
+fn a_side_back_leaves_no_other_rate_in_the_status_bar() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-side-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let heard = |gain: f64| {
+        let mut watch = SynthConfig {
+            bph: 28_800,
+            duration_s: 130.0,
+            snr_db: 25.0,
+            seed: 7,
+            ..Default::default()
+        };
+        watch.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&watch, |_| 280.0, |_| 0.0).samples
+    };
+    let (mut samples, hush) = (heard(1.0), heard(0.0));
+    for i in (0..60 * 48_000).chain(100 * 48_000..samples.len()) {
+        // The first beat falls at 0.05 s.
+        if ((i as f64 / 48_000.0 - 0.05) * 8.0).round() % 2.0 != 0.0 {
+            samples[i] = hush[i];
+        }
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(28_800));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let mut figures = 0;
+    for (k, samples) in samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        // Read here, not when a busy machine's background read ends.
+        (app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+        if k + 1 < 80 {
+            continue;
+        }
+        let limits = app.status_limits();
+        assert!(
+            limits.iter().all(|(short, _)| !short.contains("bph heard")),
+            "at {} s: {limits:?}",
+            k + 1
+        );
+        figures += usize::from(
+            app.card_reading()
+                .is_some_and(|r| r.rate_s_per_day.is_some()),
+        );
+    }
+    assert!(figures >= 20, "{figures}");
+    let title = app.cards_unheard().map(|w| w.0);
+    assert_eq!(title.as_deref(), Some("Every 2nd Beat Heard"));
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// A watch at half the rate set gives every second beat of it: listening,
 /// the cards say that or its own rate, and the strip's note says the same;
 /// stopped, both name the rate (Norm 263 and Walter 305 on #4413).

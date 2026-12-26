@@ -22,7 +22,49 @@ pub(crate) fn heard(beats: &[Beat], from_s: f64, bph: u32) -> bool {
         return false;
     }
     let even = good.iter().filter(|b| b.index % 2 == 0).count();
-    let side = i64::from(2 * even < good.len());
+    comes(&good, i64::from(2 * even < good.len()), bph)
+}
+
+/// The length, in seconds, of the pieces [`both_heard`] judges. With 12 and
+/// 15 s, noise on one side of a dying watch passed once each (Norm 263 on
+/// #4424).
+const PIECE_S: f64 = 20.0;
+
+/// How long after one piece the next starts, seconds ([`both_heard`]).
+const PIECE_STEP_S: f64 = 10.0;
+
+/// Whether each side of a watch is heard, read at `bph`: in one piece of
+/// [`PIECE_S`] of `beats`, one starting every [`PIECE_STEP_S`] from `from_s`
+/// on, each side alone comes as [`heard`] asks of one. Noise in the places
+/// of a silent side comes at any time, so it is no side (Norm 263 on #4424).
+/// The newest piece is judged before it is full. `judged` counts the full
+/// pieces, which are not judged again as beats come in. `beats` are in time
+/// order.
+pub(crate) fn both_heard(beats: &[Beat], from_s: f64, bph: u32, judged: &mut u32) -> bool {
+    let Some(last) = beats.last() else {
+        return false;
+    };
+    loop {
+        let start = from_s + f64::from(*judged) * PIECE_STEP_S;
+        if last.time < start + crate::timing::MIN_PIECE_S {
+            return false;
+        }
+        let at = |t: f64| beats.partition_point(|b| b.time < t);
+        let piece = &beats[at(start)..at(start + PIECE_S)];
+        let good: Vec<Beat> = piece.iter().filter(|b| b.is_good()).copied().collect();
+        if (0..2).all(|side| comes(&good, side, bph)) {
+            return true;
+        }
+        if last.time < start + PIECE_S {
+            return false;
+        }
+        *judged += 1;
+    }
+}
+
+/// Whether those of the `good` beats on `side` (0 or 1) are a watch's, by
+/// [`heard`]'s test of one side.
+fn comes(good: &[Beat], side: i64, bph: u32) -> bool {
     let own: Vec<Beat> = (good.iter())
         .filter(|b| b.index.rem_euclid(2) == side)
         .map(|b| Beat {
@@ -74,6 +116,36 @@ mod tests {
             };
             assert!(heard(&beats(noisy), 0.0, 28_800));
         }
+    }
+
+    /// Both sides are heard once each has come for 10 s, however long noise
+    /// filled one before; not with noise there still, nor after 5 s.
+    #[test]
+    fn both_sides_are_heard_once_each_comes() {
+        let run = |back: i64, to: i64| -> Vec<Beat> {
+            let off = |i: i64| match i % 2 == 1 && i < back {
+                true => anywhere(i),
+                false => 0.0,
+            };
+            let beat = |i: i64| Beat {
+                index: i,
+                time: (i as f64 + off(i)) * 0.125,
+                quality: 5.0,
+            };
+            (0..to).map(beat).collect()
+        };
+        let both = |beats: &[Beat]| both_heard(beats, 0.0, 28_800, &mut 0);
+        assert!(both(&run(0, 90)));
+        assert!(!both(&run(0, 76)), "under 10 s");
+        assert!(both(&run(4_800, 5_120)));
+        assert!(!both(&run(4_800, 4_840)), "a side back for 5 s");
+        assert!(!both(&run(4_800, 4_800)), "noise on one side");
+        // Asked as the beats come in, each full piece is judged once.
+        let (beats, mut judged) = (run(4_800, 4_800), 0);
+        for to in (80..=4_800).step_by(80) {
+            assert!(!both_heard(&beats[..to], 0.0, 28_800, &mut judged));
+        }
+        assert_eq!(judged, 58);
     }
 
     /// A clock ticking once a second, read at 14,400: every fourth place,

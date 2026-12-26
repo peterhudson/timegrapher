@@ -162,6 +162,83 @@ fn a_watch_at_another_rate_is_never_named_wrong() {
     }
 }
 
+/// A 28,800 watch, Tock silent from the start to 60 s and again from 100 s
+/// to `to_s`.
+fn tock_back_for_40_s(sound: (f64, u64), to_s: f64) -> Vec<f32> {
+    let mut samples = tock_silent(28_800, sound, (0.0, 60.0, to_s));
+    let again = tock_silent(28_800, sound, (100.0, to_s, to_s));
+    samples.truncate(80 * 48_000);
+    samples.extend(&again[80 * 48_000..]);
+    samples
+}
+
+/// The rate guessed at the lock from one side alone, the other silent from
+/// the start: once both are heard it is named no more, nor when a side falls
+/// silent again (#4424).
+#[test]
+fn a_side_back_names_no_other_rate() {
+    for sound in [(20.0, 4), (25.0, 7), (30.0, 1)] {
+        let samples = tock_back_for_40_s(sound, 140.0);
+        let (mut figures, mut one_side) = (0, 0);
+        listened(&samples, 28_800, |r, at| {
+            if r.time_s >= 80.0 {
+                let (heard, reason) = named(r);
+                assert_eq!(heard, None, "{at}");
+                figures += usize::from(r.rate_s_per_day.is_some());
+                one_side += usize::from(reason == Some(NoWatchReason::EverySecondBeat));
+            }
+        });
+        assert!(figures > 0 && one_side > 0, "{figures} {one_side}");
+    }
+}
+
+/// The same sound as a file, read whole, names no other rate either.
+#[test]
+fn a_file_with_a_side_back_names_no_other_rate() {
+    for sound in [(20.0, 4), (25.0, 7), (30.0, 1)] {
+        let audio = crate::audio::Audio {
+            samples: tock_silent(28_800, sound, (0.0, 60.0, 140.0)),
+            sample_rate: 48_000,
+        };
+        let cfg = crate::analysis::AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let s = crate::analysis::analyze(&audio, &cfg).summary;
+        assert!(s.rate_s_per_day.is_some(), "{sound:?}: {s:?}");
+        assert_eq!(s.bph_heard, None, "{sound:?}: {s:?}");
+    }
+}
+
+/// A 14,400 watch at a set 28,800 keeps its name: at 12 dB it is locked on
+/// to at its own rate, both its sides heard, and at 15 dB noise fills the
+/// side it leaves empty (Norm 263 on #4424).
+#[test]
+fn a_watch_at_half_the_rate_set_stays_named() {
+    for (snr_db, seed, locked) in [(12.0, 1, 14_400), (15.0, 3, 28_800)] {
+        let watch = SynthConfig {
+            duration_s: 60.0,
+            bph: 14_400,
+            snr_db,
+            seed,
+            ..Default::default()
+        };
+        let samples = generate(&watch, |_| 280.0, |_| 0.0).samples;
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for chunk in samples.chunks(4 * 48_000) {
+            live.push(chunk);
+            let t = live.duration_s();
+            if t >= 12.0 {
+                let r = live.reading_at(t, 20.0);
+                assert_eq!(live.lock_bph_at(t), Some(locked), "{snr_db} dB at {t} s");
+                assert_eq!(named(&r).0, Some(14_400), "{snr_db} dB at {t} s: {r:?}");
+            }
+        }
+    }
+}
+
 /// A watch at the rate set, one side silent from the start: the rate
 /// guessed at the lock is then made from that one side, and is never named
 /// once every second beat is said (Norm 263 on #4413).
