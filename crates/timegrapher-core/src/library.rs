@@ -2918,18 +2918,19 @@ fn put_back(
     }
     let lift = number(doc, lift_key(doc));
     if let Some(l) = r.lift_deg {
-        if lift.is_some() && lift == from.take_lift(user) && lift != Some(l) {
+        if lift.is_some() && lift == from.take_lift(user) {
             let m = Manifest {
                 calibre: doc.get("calibre").and_then(|i| i.as_str()).map(Into::into),
                 lift: Some(l),
                 ..Default::default()
             };
             let cal = (m.calibre.as_deref()).and_then(|c| take::calibre_named(c, user));
-            set_lift(
-                doc,
-                l,
-                take::file_lift_known(&m, cal.as_ref()) == Some(true),
-            );
+            let known = take::file_lift_known(&m, cal.as_ref()) == Some(true);
+            // The same angle can have become known in that watch.
+            let said = doc.get("lift_known").and_then(|i| i.as_bool());
+            if lift != Some(l) || said.is_some_and(|k| k != known) {
+                set_lift(doc, l, known);
+            }
         }
     }
     let bph = number(doc, "bph");

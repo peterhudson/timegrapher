@@ -1739,8 +1739,11 @@ fn a_take_moved_by_mistake_and_back_is_read_as_recorded() {
     let mut wrong = library::Watch::new("Wrong");
     wrong.calibre = Some("Rolex 3235".into());
     lib.add(&wrong).unwrap();
+    let mut slim = library::Watch::new("Slim");
+    slim.lift = Some(41.0);
+    lib.add(&slim).unwrap();
     let id = |name: &str| lib.find(name).unwrap().watch.id.clone();
-    let (tank_id, wrong_id) = (id("Tank"), id("Wrong"));
+    let (tank_id, wrong_id, slim_id) = (id("Tank"), id("Wrong"), id("Slim"));
     drop(lib);
     let take = tank.join(library::TAKES).join("a take");
     let mut app = super::tests::opened_recording(&take, "take_part01-001.wav", 20.0);
@@ -1784,6 +1787,15 @@ fn a_take_moved_by_mistake_and_back_is_read_as_recorded() {
         assert_eq!(read(&mut app), first, "{back} {mask}");
         assert_eq!(app.marks_unsaved(), mask);
     }
+    // With Auto's guess for its file's beat rate: on Auto still, in a watch
+    // with a lift angle alone.
+    let on_show = app.take_on_show().unwrap();
+    let file = on_show.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("bph = 28800\n{text}")).unwrap();
+    app.move_take(&on_show, &slim_id);
+    assert_eq!(read(&mut app), (String::new(), 41.0, true, None));
+    assert!(app.marks_unsaved());
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

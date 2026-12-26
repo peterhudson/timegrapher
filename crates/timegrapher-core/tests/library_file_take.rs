@@ -704,6 +704,14 @@ fn what_a_wrong_watch_set_goes_when_the_take_leaves_it() {
         assert_eq!(read_at(&dir).1, Some(41.0));
         file_take_under(&dir, Some(&slim), &tank, &user).unwrap();
         assert_eq!(read_at(&dir), first);
+        // By way of one at the lift angle a take is assumed at.
+        let mut same = Watch::new("Same");
+        same.calibre = Some("Rolex 3135".into());
+        file_take_under(&dir, Some(&tank), &same, &user).unwrap();
+        let (_, lift, known, _) = read_at(&dir);
+        assert_eq!((lift, known), (Some(52.0), true));
+        file_take_under(&dir, Some(&same), &tank, &user).unwrap();
+        assert_eq!(read_at(&dir), first);
         // By way of Unsorted Takes.
         file_take_under(&dir, Some(&tank), &wrong, &user).unwrap();
         assert_eq!(unname_take(&dir, Some(&wrong), &user), Ok(true));
@@ -717,17 +725,16 @@ fn what_a_wrong_watch_set_goes_when_the_take_leaves_it() {
             Ok(false)
         );
         assert_eq!(files(), before);
-        // A lift angle and a beat rate picked there are the take's own.
+        // What is picked there is the take's own.
         let pick = TakePick {
+            calibre: Some("ETA 2824-2"),
             lift: Some((48.0, true)),
             bph: Some(Some(19_800)),
-            ..Default::default()
         };
         keep_take_pick(&dir, &pick, &user).unwrap();
         file_take_under(&dir, Some(&wrong), &tank, &user).unwrap();
-        let (calibre, lift, known, bph) = read_at(&dir);
-        assert_eq!(calibre, first.0);
-        assert_eq!((lift, known, bph), (Some(48.0), true, Some(19_800)));
+        let picked = (Some("ETA 2824-2".into()), Some(48.0), true, Some(19_800));
+        assert_eq!(read_at(&dir), picked);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -763,6 +770,13 @@ fn a_move_reaches_the_takes_in_a_session_folder() {
     assert_eq!(unname_take(&dir, Some(&wrong), &user), Ok(true));
     assert_eq!(all().map(|d| read_at(d)), first);
     assert_eq!(all().map(|d| named(d)), [None, None, None]);
+    // As an earlier version moved it, only the folder's file written.
+    let moved = "watch = \"Wrong\"\ncalibre = \"Rolex 3235\"\nbph = 28800\nlift = 55.0\n\
+                 lift_known = true\n";
+    let list = format!("{moved}{}{}", entry("a_DU"), entry("a_DD"));
+    std::fs::write(dir.join(MANIFEST), list).unwrap();
+    assert_eq!(file_take_under(&dir, Some(&wrong), &tank, &user), Ok(true));
+    assert_eq!(all().map(|d| read_at(d)), first);
     // One of them can't be read: nothing is written.
     std::fs::write(inner[1].join(MANIFEST), "lift = = 1\n").unwrap();
     let before = std::fs::read(dir.join(MANIFEST)).unwrap();
