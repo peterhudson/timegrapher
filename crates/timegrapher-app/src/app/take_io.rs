@@ -1270,6 +1270,9 @@ impl TimegrapherApp {
             .spawn(move || pending.write());
         match spawned {
             Ok(thread) => {
+                if let (Streamed::No, Some(t)) = (streamed, self.bench.test.reserve.as_mut()) {
+                    t.take_bph = t.read_on.as_ref().map(|on| on.bph);
+                }
                 self.bench.keeping.saving = Some(Saving {
                     thread,
                     dest,

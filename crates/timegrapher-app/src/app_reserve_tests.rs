@@ -4635,6 +4635,140 @@ fn a_change_not_saved_keeps_no_run_out_of_its_take() {
     }
 }
 
+/// #4498: another beat rate picked before the run of the one just saved is
+/// read keeps no run out of the take, picked once the save is written or
+/// before it is, that run read already or not, with a lift angle set too.
+/// The question waits for the run and carries on by itself, and a quit that
+/// can't ask waits as well. The take called back has the rate picked.
+#[test]
+fn a_second_beat_rate_keeps_no_run_out_of_its_take() {
+    let ctx = super::tests::themed();
+    let ask = |app: &mut TimegrapherApp| {
+        let out = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        painted_text(&out)
+    };
+    let run_s = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().map_or(0.0, |r| r.run_s)
+    };
+    // Whether the save ends before the pick, and whether the quit asks.
+    for (written, asks) in [(true, true), (true, false), (false, true), (false, false)] {
+        let name = format!("second-{written}-{asks}");
+        let (mut app, base, take) = reserve_kept(&name, |a| a.put_bph(Some(21_600)));
+        app.change_bph(Some(28_800));
+        app.save_again();
+        if written {
+            app.wait_for_save();
+        } else {
+            frames_until(&mut app, |a| run_s(a) > 55.0);
+            assert!(app.bench.keeping.saving.is_some(), "still being written");
+        }
+        app.change_bph(Some(21_600));
+        if !written {
+            app.set_lift(44.0);
+            app.wait_for_save();
+        }
+        // One quit is at once, the take not read at the rate picked yet.
+        if written || asks {
+            frames_until(&mut app, |a| !a.run_waits() && !a.stop_read_to_come());
+            assert!(run_s(&app) < 50.0, "{name}: at the rate picked");
+        }
+        let lacks = power_reserve::read_in(&take).unwrap();
+        assert!(lacks.is_none_or(|r| r.run_s < 50.0), "{name}");
+        if asks {
+            app.confirm = Some(Confirm::Quit);
+            ask(&mut app);
+            // Called off while it waits: as picked, and asked anew.
+            press_in(&mut app, "Quit Without Saving", |a, ctx| {
+                a.confirm_dialog(ctx)
+            });
+            ask(&mut app);
+            let text = ask(&mut app);
+            assert!(text.contains("the beat rate it was saved with"), "{text}");
+            press_in(&mut app, "Cancel", |a, ctx| a.confirm_dialog(ctx));
+            ask(&mut app);
+            assert_eq!(app.bench.take.bph, Some(21_600), "{name}");
+            frames_until(&mut app, |a| !a.run_waits() && !a.stop_read_to_come());
+            assert!(run_s(&app) < 50.0 && !app.may_close, "{name}");
+
+            app.confirm = Some(Confirm::Quit);
+            ask(&mut app);
+            press_in(&mut app, "Quit Without Saving", |a, ctx| {
+                a.confirm_dialog(ctx)
+            });
+            assert!(!app.may_close, "{name}");
+            frames_until(&mut app, |a| !a.saved_run_waits());
+            ask(&mut app);
+            assert!(app.may_close && app.confirm.is_none(), "{name}");
+            assert_eq!(app.bench.take.bph, Some(21_600), "{name}");
+        }
+        app.bench_exit(asks);
+        assert_eq!(library::manifest_of(&take).unwrap().bph, Some(28_800));
+        let run = run_kept(&take);
+        assert!(run.run_s > 55.0, "{name}: {run:?}");
+        let hour = &run.hours[0];
+        let amplitude = hour.amplitude_deg.expect("an amplitude");
+        assert!((amplitude - 280.0).abs() < 4.0, "{name}: {hour:?}");
+        assert_eq!(hour.bph, Some(28_800), "{name}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #4498: the run found while the save is written, another rate picked
+/// before it ends, and the saved one picked back: its run is waited for and
+/// goes into its take (Vernon 412).
+#[test]
+fn a_saved_beat_rate_picked_back_still_has_its_run_written() {
+    let (mut app, base, take) = reserve_kept("picked-back", |a| a.put_bph(Some(21_600)));
+    app.change_bph(Some(28_800));
+    app.save_again();
+    frames_until(&mut app, |a| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
+    });
+    assert!(app.bench.keeping.saving.is_some(), "still being written");
+    app.change_bph(Some(21_600));
+    app.wait_for_save();
+    app.change_bph(Some(28_800));
+    assert!(app.needs_save_confirmation());
+    frames_until(&mut app, |a| !a.needs_save_confirmation());
+    let run = run_kept(&take);
+    assert!(run.run_s > 55.0, "{run:?}");
+    assert_eq!(run.hours[0].bph, Some(28_800));
+    let amplitude = run.hours[0].amplitude_deg.expect("an amplitude");
+    assert!((amplitude - 280.0).abs() < 4.0, "{amplitude}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4498: a run its take has at the rate saved, or a rate saved that finds
+/// none, leaves nothing to wait for when another rate, tried since, is let go.
+#[test]
+fn a_rate_tried_and_let_go_waits_for_no_run_its_take_has() {
+    for (saved, tried) in [(28_800, 21_600), (18_000, 28_800)] {
+        let name = format!("tried-{saved}");
+        let (mut app, base, take) = reserve_kept(&name, |a| a.put_bph(Some(21_600)));
+        app.change_bph(Some(saved));
+        app.save_again();
+        app.wait_for_save();
+        frames_until(&mut app, |a| !a.saved_run_waits());
+        let kept = power_reserve::read_in(&take).unwrap();
+        let found = kept.as_ref().is_some_and(|r| r.run_s > 55.0);
+        assert_eq!(found, saved == 28_800, "{name}");
+        app.change_bph(Some(tried));
+        app.confirm = Some(Confirm::Quit);
+        let ctx = super::tests::themed();
+        let _ = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        press_in(&mut app, "Quit Without Saving", |a, ctx| {
+            a.confirm_dialog(ctx)
+        });
+        assert!(app.may_close, "{name}");
+        assert_eq!(power_reserve::read_in(&take).unwrap(), kept, "{name}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A stopped run whose beat rate is as it was is let go at once, its take
 /// still being read (Vernon 407 on #4114); and one read again at a rate not
 /// saved stays out of its take.

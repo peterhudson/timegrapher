@@ -112,6 +112,9 @@ pub struct Test {
     pub owed: bool,
     /// So read at another beat rate: a run its take doesn't have.
     pub new_run: bool,
+    /// The beat rate the run in its take was read at, once one was written
+    /// there or none was found to write (#4498).
+    pub take_bph: Option<Option<u32>>,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// What those hours were read at, one for them all (#4344).
@@ -176,6 +179,7 @@ impl Test {
             hours_due: false,
             owed: false,
             new_run: false,
+            take_bph: None,
             so_far: Vec::new(),
             so_far_at: None,
             settled: None,

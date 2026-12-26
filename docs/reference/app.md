@@ -2256,6 +2256,9 @@ Session, another take, closing its tab) waits first: "Reading the Run…"
 carries on by itself once it is, or at once with **Don't Wait**, asking then
 about any other change, and Save Analysis Only is put off. A quit that can't
 ask, as Cmd+Q on a Mac, waits for it too, the window standing still (#4087).
+Another beat rate set meanwhile and not saved keeps no run out of the take:
+letting that change go (Quit Without Saving, say) reads the take at the rate it
+was saved with first, waiting the same way (#4498).
 An opened run's table follows a lift angle or a mask
 only on show.
 A stand that can't turn the watch to the first position
