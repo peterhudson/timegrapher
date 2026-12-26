@@ -68,7 +68,8 @@ readings give their own spectrum from 20 s up, tallest at that mesh,
   from their 2 s windows, with the slow change taken off by the same
   30-minute running median, read once more with the cycles the period search
   names out of it. A line it does not name can read too large or too small
-  on takes of 20 minutes or more.
+  on takes of 20 minutes or more. That holds for every rate swing slower
+  than it searches for: one of 420 s on 40 minutes reads 1.9 of its size.
 - **A sine fitted at each period,** together with a constant, to the
   samples present, each weighted by a Hann window over the whole take.
   A period whose cycle the samples cover too thinly is left out. With

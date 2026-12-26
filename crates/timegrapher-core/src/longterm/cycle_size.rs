@@ -47,12 +47,14 @@ pub(crate) struct CycleSines {
 
 impl CycleSines {
     /// The cycle's shape about 0 at the middle of each of `bins` phase
-    /// bins, from its sines `b` ([`sines_fit`]): its own, and each harmonic
-    /// `shows` passes by number and power.
+    /// bins, from its sines `b` ([`fitted`]): its own, and each harmonic
+    /// fitted that `shows` passes by number and power.
     pub fn shape(&self, b: &[f64], bins: usize, shows: impl Fn(usize, f64) -> bool) -> Vec<f64> {
         let mut shape = vec![0.0; bins];
         for (j, &q) in self.periods.iter().enumerate().take(self.own) {
-            let (c, s) = (b[1 + 2 * j], b[2 + 2 * j]);
+            let Some(&[c, s]) = b.get(1 + 2 * j..3 + 2 * j) else {
+                break;
+            };
             let h = (self.period_s / q).round() as usize;
             if h > 1 && !shows(h, c * c + s * s) {
                 continue;
@@ -96,9 +98,6 @@ impl<'a> Sized<'a> {
         let sines_of = |d: &Grid, rest: &Grid| -> Vec<f64> {
             d.y.iter().zip(&rest.y).map(|(a, b)| a - b).collect()
         };
-        let power = |v: &mut dyn Iterator<Item = f64>| -> f64 {
-            v.filter(|x| x.is_finite()).map(|x| x * x).sum()
-        };
         let mut sines = sines_of(&readings, &rest);
         for _ in 0..MAX_PASSES {
             let bare = Grid {
@@ -109,8 +108,8 @@ impl<'a> Sized<'a> {
             readings.y = level.y.iter().zip(&sines).map(|(r, s)| r + s).collect();
             (rest, fits) = fitted(&readings, cycles);
             let now = sines_of(&readings, &rest);
-            let moved = power(&mut now.iter().zip(&sines).map(|(a, b)| a - b));
-            let settled = moved <= SETTLED * SETTLED * power(&mut now.iter().copied());
+            let moved = power(now.iter().zip(&sines).map(|(a, b)| a - b));
+            let settled = moved <= SETTLED * SETTLED * power(now.iter().copied());
             for (s, n) in sines.iter_mut().zip(&now) {
                 *s += STEP * (n - *s);
             }
@@ -128,7 +127,7 @@ impl<'a> Sized<'a> {
 
     /// The shape of cycle `i` about 0 in `bins` phase bins, each harmonic
     /// past its own sine only where it stands out of the noise
-    /// ([`harmonic_shows`]); none where its sines can't be fitted.
+    /// ([`harmonic_shows`]); none where its own sine can't be fitted.
     pub fn shape(&self, i: usize, bins: usize) -> Option<Vec<f64>> {
         let c = &self.cycles[i];
         let shows = harmonic_shows(&self.rest, c.period_s);
@@ -143,18 +142,36 @@ impl<'a> Sized<'a> {
 
 /// `d` less the sines of each of `cycles`, and those sines: each cycle's
 /// fitted by least squares to what the ones before it leave, as the search
-/// takes them out; none where they can't be fitted.
+/// takes them out. Where gaps leave too few readings to tell them all
+/// apart, those its first harmonics can be told by; none where not even its
+/// own sine can.
 fn fitted(d: &Grid, cycles: &[CycleSines]) -> (Grid, Vec<Option<Vec<f64>>>) {
     let mut rest = d.clone();
     let fits = cycles
         .iter()
         .map(|c| {
-            let b = sines_fit(&rest, &c.periods)?;
+            let most = c.periods.len();
+            let (b, periods) = (1..=most).rev().find_map(|n| {
+                let periods = &c.periods[..n];
+                Some((sines_fit(&rest, periods)?, periods))
+            })?;
             for i in 0..rest.y.len() {
-                rest.y[i] -= sines_at(&c.periods, &b, rest.time(i) - rest.t0) - b[0];
+                rest.y[i] -= sines_at(periods, &b, rest.time(i) - rest.t0) - b[0];
             }
             Some(b)
         })
         .collect();
     (rest, fits)
+}
+
+/// How much of `d` the sines of `cycle` take out: the sum of their squares
+/// at its readings.
+pub(crate) fn taken_out(d: &Grid, cycle: &CycleSines) -> f64 {
+    let (rest, _) = fitted(d, std::slice::from_ref(cycle));
+    power(d.y.iter().zip(&rest.y).map(|(a, b)| a - b))
+}
+
+/// The sum of the squares of the finite of `v`.
+fn power(v: impl Iterator<Item = f64>) -> f64 {
+    v.filter(|x| x.is_finite()).map(|x| x * x).sum()
 }

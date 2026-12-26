@@ -24,8 +24,8 @@ struct Swing {
 /// A 28,800 watch heard for `span` seconds: its rate and its amplitude each
 /// hold every one of `swings`, on a rate that climbs 4 s/d and an amplitude
 /// that falls 8° over the take where it is `sloping`, with 60 µs of timing
-/// scatter and 1° of amplitude scatter.
-fn watch(span: f64, swings: &[Swing], sloping: bool, seed: u64) -> BeatLog {
+/// scatter and 1° of amplitude scatter. It loses `loses` s/d throughout.
+fn watch(span: f64, swings: &[Swing], sloping: bool, loses: f64, seed: u64) -> BeatLog {
     let slope = if sloping { 1.0 } else { 0.0 };
     let turn = |w: &Swing| std::f64::consts::TAU / w.period;
     let mut noise = Rng::new(seed);
@@ -35,8 +35,9 @@ fn watch(span: f64, swings: &[Swing], sloping: bool, seed: u64) -> BeatLog {
             let swung = |w: &Swing| {
                 w.size / 2.0 / turn(w) * (w.phase.cos() - (turn(w) * t + w.phase).cos())
             };
-            let gain =
-                slope * (5.0 * t + 2.0 * t * t / span) + swings.iter().map(swung).sum::<f64>();
+            let gain = slope * (5.0 * t + 2.0 * t * t / span)
+                + swings.iter().map(swung).sum::<f64>()
+                - loses * t;
             Beat {
                 index,
                 quality: 1.0,
@@ -92,13 +93,13 @@ fn watch(span: f64, swings: &[Swing], sloping: bool, seed: u64) -> BeatLog {
 /// headline, against the swing there. The headline's is the swing in 10 s
 /// rate readings, which hold (sin x / x)² of it, x = 5π / period: 5.7 of
 /// 6.0 at 40 s.
-fn sizes_are_true(span: f64, period: f64, phase: f64) {
+fn sizes_are_true(span: f64, period: f64, phase: f64, loses: f64) {
     let swing = Swing {
         size: SWING,
         period,
         phase,
     };
-    let log = watch(span, &[swing], true, 7 + (phase * 100.0) as u64);
+    let log = watch(span, &[swing], true, loses, 7 + (phase * 100.0) as u64);
     let cfg = LongConfig::default();
     let long = longrun::analyse_with_breaks(&log, None, &[], &cfg);
     let read = steadiness::check(&log, None, &long, &cfg, &Config::default());
@@ -140,7 +141,7 @@ fn all_true(span: f64) {
     for (i, &period) in PERIODS.iter().enumerate() {
         for quarter in [0, 1] {
             let phase = std::f64::consts::FRAC_PI_4 * (i + 2 * quarter) as f64;
-            sizes_are_true(span, period, phase);
+            sizes_are_true(span, period, phase, 0.0);
         }
     }
 }
@@ -158,6 +159,14 @@ fn a_cycles_size_is_its_swing_on_26_minutes() {
 #[test]
 fn a_cycles_size_is_its_swing_on_an_hour() {
     all_true(3600.0);
+}
+
+#[test]
+fn a_cycles_size_is_its_swing_on_a_watch_far_off_its_rate() {
+    // The search counts on the watch's own clock and the headline on the
+    // readings': losing 300 s/d, they part by a whole turn of a 40 s cycle
+    // in 3 h 12 min. Sized at the search's period the headline read 0.1 of 6.
+    sizes_are_true(11_520.0, 40.0, 0.4, 300.0);
 }
 
 /// The tallest size within a bin or so of `period` in the spectrum of `g`,
@@ -192,8 +201,8 @@ fn a_named_cycle_keeps_its_size_in_the_spectrum() {
                 phase,
             }];
             let seed = (10 * i + j) as u64;
-            let level = drawn(&watch(span, &swing, false, seed));
-            let read = drawn(&watch(span, &swing, true, seed));
+            let level = drawn(&watch(span, &swing, false, 0.0, seed));
+            let read = drawn(&watch(span, &swing, true, 0.0, seed));
             // 1° of scatter moves the amplitude's line by a few percent.
             for ((level, read), within) in level.iter().zip(&read).zip([0.03, 0.05]) {
                 let (truth, got) = (line(&level.grid, period), line(&read.detrended, period));

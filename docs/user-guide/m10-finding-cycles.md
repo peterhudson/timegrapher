@@ -71,7 +71,12 @@ and its cycle is what Cycle folds (chapter 12).
    four times. Four cycles listed are the strongest four, not all there
    are.
 
-7. **Name.** A line matches a wheel when their periods agree to within 1%,
+7. **Size.** The slow change taken off in step 3 can hold part of a cycle,
+   so it is read again with the cycles found out of the readings, and each
+   cycle's size and shape are read from what that leaves. A rate cycle whose
+   size then reads as 0 (step 5) isn't listed.
+
+8. **Name.** A line matches a wheel when their periods agree to within 1%,
    or to the take's resolution, whichever is wider:
 
    ```text
