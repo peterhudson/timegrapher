@@ -677,6 +677,8 @@ impl TimegrapherApp {
                 let mut name = String::new();
                 if let Some(w) = watch {
                     let under = library::file_take_under(&to, &w, &self.cal.user);
+                    // Its row's wind may be the watch's now (#4236).
+                    self.scan_library();
                     if under != Ok(false) {
                         for i in 0..self.bench_count() {
                             self.with_bench(i, |a| a.read_moved_again(&to, &w, under.is_ok()));
@@ -1042,6 +1044,9 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
+                if saved_here {
+                    self.wind_left(from, to);
+                }
                 match p.watch.clone() {
                     Some(id) => self.pick_with_wind(&id),
                     None => self.watches_view.pick(p),
