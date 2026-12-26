@@ -3386,17 +3386,44 @@ fn note_streamed(dir: &Path, take: &Path) {
     }
 }
 
+/// The take noted in the recording folder `dir` ([`note_streamed`]).
+fn noted_take(dir: &Path) -> Option<PathBuf> {
+    let note = std::fs::read_to_string(dir.join(timegrapher_core::recorder::STREAMED_TO)).ok()?;
+    Some(PathBuf::from(note.trim()))
+}
+
+/// Bring the note in the recording folder `dir` along with the folder the
+/// app moved from `from` to `to`, where the take it names was in it
+/// (#4532). Whether it was. Written whole, so a full disk leaves the old one.
+pub(super) fn note_moved(dir: &Path, from: &Path, to: &Path) -> bool {
+    let Some(take) = noted_take(dir) else {
+        return false;
+    };
+    let Ok(rest) = take.strip_prefix(from) else {
+        return false;
+    };
+    // Joined to nothing, a path would gain a "/" at its end.
+    let now = match rest.as_os_str().is_empty() {
+        true => to.to_path_buf(),
+        false => to.join(rest),
+    };
+    let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
+    if let Err(e) = library::write_atomic(&note, now.to_string_lossy().as_bytes()) {
+        applog::warn(&format!("couldn't note where a take moved to: {e}"));
+    }
+    true
+}
+
 /// The take kept sound in `dir` was recording into as it went, which
 /// holds all of it but its last few seconds. A take moved or deleted
 /// since, another put in its place or not, leaves this the only copy, kept
 /// as sound never saved, and the note goes so a move takes none with it.
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
-    let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
-    let take = PathBuf::from(std::fs::read_to_string(&note).ok()?.trim());
+    let take = noted_take(dir)?;
     if take.is_dir() && !timegrapher_core::recorder::is_another_take(dir, &take) {
         return Some(take);
     }
-    let _ = std::fs::remove_file(&note);
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::recorder::STREAMED_TO));
     None
 }
 

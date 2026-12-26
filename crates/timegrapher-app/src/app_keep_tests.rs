@@ -3688,14 +3688,20 @@ fn kept_says(app: &mut TimegrapherApp, button: Option<&str>) -> String {
 /// 52 s left by a crash in `base`, noted as recording into its take, which
 /// holds all of it: what is left, and the take.
 fn left_with_its_take(app: &TimegrapherApp, base: &Path) -> (PathBuf, PathBuf) {
-    let mut r = Recorder::start(&base.join("unsaved"), app.info("A", 8000, 16)).unwrap();
+    left_in(&base.join("unsaved"), app, &base.join("watch"))
+}
+
+/// [`left_with_its_take`], the sound left in `unsaved` and its take in the
+/// folder `takes`.
+fn left_in(unsaved: &Path, app: &TimegrapherApp, takes: &Path) -> (PathBuf, PathBuf) {
+    let mut r = Recorder::start(unsaved, app.info("A", 8000, 16)).unwrap();
     r.write(&timegrapher_core::capture::Block {
         samples: vec![0.1; 8000 * 52],
         at: std::time::SystemTime::now(),
     })
     .unwrap();
     r.flush().unwrap();
-    let take = r.save_copy(&base.join("watch"), "", None).unwrap();
+    let take = r.save_copy(takes, "", None).unwrap();
     let left = r.dir().to_path_buf();
     let note = timegrapher_core::recorder::STREAMED_TO;
     std::fs::write(left.join(note), take.to_string_lossy().as_bytes()).unwrap();
@@ -3753,6 +3759,64 @@ fn an_unsaved_copy_whose_take_has_gone_is_never_called_a_copy() {
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// A take moved in the app, to another watch or with the whole Watches
+/// folder, is still the one the unsaved sound is a copy of (#4532): in the
+/// notice, in the question, and at the next start, Later pressed or not.
+#[test]
+fn an_unsaved_copy_follows_its_take_moved_in_the_app() {
+    let base = std::env::temp_dir().join(format!("otg-copy-follows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Kermit")).unwrap();
+    lib.add(&library::Watch::new("Other")).unwrap();
+    let takes = lib.find("Kermit").unwrap().dir.join("takes");
+    let other = lib.find("Other").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (left, take) = left_in(&scratch_dir(), &app, &takes);
+    app.use_library(Some(root.clone()));
+    // Other tests leave sound in the same folder: this one's alone.
+    let start = |app: &mut TimegrapherApp| {
+        app.last_run.kept = kept_sounds(&scratch_dir());
+        app.last_run.kept.retain(|k| k.dir == left);
+        assert_eq!(app.last_run.kept.len(), 1);
+    };
+    let is_a_copy = |app: &mut TimegrapherApp, when: &str| {
+        let said = kept_says(app, Some("Delete Copy…"));
+        assert!(
+            said.contains("all but its last few seconds"),
+            "{when}: {said}"
+        );
+        let said = kept_says(app, None);
+        assert!(
+            said.contains("Its take keeps all of it but"),
+            "{when}: {said}"
+        );
+        app.last_run.kept_delete_ask = None;
+    };
+    start(&mut app);
+    app.move_take(&take, &other);
+    assert!(!take.exists(), "{:?}", app.message);
+    is_a_copy(&mut app, "moved to another watch");
+    start(&mut app);
+    is_a_copy(&mut app, "at the next start");
+    // Later, then the whole folder moved.
+    kept_says(&mut app, Some("Later"));
+    assert!(app.last_run.kept.is_empty());
+    let moved = base.join("Moved");
+    app.library = Ok(None);
+    std::fs::rename(&root, &moved).unwrap();
+    app.paths_moved(&root, &moved);
+    start(&mut app);
+    is_a_copy(&mut app, "the Watches folder moved");
+    let now = app.last_run.kept[0].streamed_to.clone().unwrap();
+    assert!(now.starts_with(&moved), "{}", now.display());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&left);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// Another recording in the take's place before the app starts (#4493):

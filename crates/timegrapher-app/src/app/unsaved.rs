@@ -208,6 +208,21 @@ impl TimegrapherApp {
         changed
     }
 
+    /// A take, or the whole Watches folder, moved in the app from `from` to
+    /// `to`: unsaved sound that is a copy of a take there stays known as
+    /// one (#4532), after Later and at the next start too.
+    pub(super) fn kept_take_moved(&mut self, from: &Path, to: &Path) {
+        for e in std::fs::read_dir(scratch_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if take_io::note_moved(&e.path(), from, to) {
+                self.look_at_its_take(&e.path());
+            }
+        }
+    }
+
     /// Whether the take `b` has is the one Open was pressed for on the notice.
     fn opens_kept(&self, b: &bench::Bench) -> bool {
         let opening = self.last_run.kept_opening.as_ref();
