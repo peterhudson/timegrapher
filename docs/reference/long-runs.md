@@ -346,12 +346,11 @@ would show. The swing in s/d is that of the rate read from the beats,
 moment to moment through the cycle. Where the amplitude has a cycle of the
 same period, within the search's resolution, `long` says that some or
 all of the swing may not be the rate: a change of amplitude moves the
-drop, and with it the beats. A rate reading is the slope of a line fitted
-through its 10 s of beats, so `series`' cycle (folded from the readings)
+drop, and with it the beats. A rate reading is read from the two
+halves of its 10 s of beats, so `series`' cycle (folded from the readings)
 and the FFT's swing in the readings (`spectra[].reading_swing`) show
-less of it: 3(sin *x* − *x* cos *x*)/*x*³ of it, *x* = π·10/*P*, for a
-sine of period *P* (a plain average over the 10 s would keep sin *x*/*x*,
-which is 18% less at 20 s). The JSON keeps `peak_to_peak` in s/d and adds
+less of it: (sin *x*/*x*)² of it, *x* = π·10/(2·*P*), for a
+sine of period *P*. The JSON keeps `peak_to_peak` in s/d and adds
 `timing_peak_to_peak_ms`, plus `size` and `size_unit` for the figure to
 show.
 

@@ -1182,13 +1182,13 @@ impl TimegrapherApp {
         let off =
             c.r.is_some_and(|r| measure::off_standard(&r.caveats).is_some());
         let status = c.wait(rate.is_some(), off).or_else(|| {
-            self.stopped_in_settle().map(|at| {
+            let at_end = self.bench.panes_view.strip_end.is_none();
+            self.stopped_in_settle().filter(|_| at_end).map(|at| {
                 (
-                    "Before the Move".to_string(),
+                    "Before the Settle".to_string(),
                     format!(
-                        "Stopped while the watch settled in its new position, so \
-                         these are the last readings of the position before it, \
-                         before the move at {}.",
+                        "Stopped before the watch had settled again, so these \
+                         are its last readings before {}.",
                         length_text(at)
                     ),
                 )

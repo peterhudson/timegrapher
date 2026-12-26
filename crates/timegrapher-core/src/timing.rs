@@ -513,6 +513,17 @@ fn fitted_span_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
         .reduce(|a, b| a + b)
 }
 
+/// The mean time of the good beats [`fit_pieces`] over `beats` reads: when
+/// the rate it gives is of, where the rate drifts steadily (#4408).
+pub(crate) fn fitted_mean_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
+    let read = match cuts {
+        [] => vec![beats],
+        _ => read_pieces(beats, cuts),
+    };
+    let good = read.into_iter().flatten().filter(|b| b.is_good());
+    crate::dsp::mean_of(good.map(|b| b.time))
+}
+
 /// Whether [`fit_pieces`] over `beats`, a reading over `over_s` seconds,
 /// rests on enough of them to give its figures
 /// ([`crate::measure::fit_span::enough_s`]): the one rule every reader of a

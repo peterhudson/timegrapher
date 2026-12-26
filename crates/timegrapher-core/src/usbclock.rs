@@ -218,16 +218,21 @@ const SEARCH_PPM: f64 = 200.0;
 /// A line counts when its peak is this far above the median of its search
 /// range, dB.
 const MIN_SNR_DB: f64 = 20.0;
-/// Where the sound beside a line is heard, Hz from it. Each standard beat
-/// with two harmonics on whole kilohertz has one here too, about as strong
-/// ([`crate::STANDARD_BPH`]; #3857).
-const BESIDE_HZ: [i32; 4] = [-240, -120, 120, 240];
+/// Where the sound beside a line is heard, Hz from it, within
+/// [`SEARCH_PPM`] of each place. Wherever two harmonics of a standard beat
+/// lie as lines do, it has one here too, about as strong: 280 is for
+/// 19,800 and 25,200 bph, which can have none at 120 or 240
+/// ([`crate::beats::STANDARD_BPH`]; #3857, #4394).
+const BESIDE_HZ: [i32; 6] = [-280, -240, -120, 120, 240, 280];
 /// Least median lead of the agreeing lines, dB, for them to be the USB
 /// bus's and not the harmonics of a steady watch's beat, which stand on
 /// whole kilohertz too, off by the watch's rate. A line's lead is its
-/// height less the highest at [`BESIDE_HZ`]. On the corpus's microphones
-/// USB lines lead by 14.0 dB or more, a watch's own beat by 3.0 at most
-/// (Norm 263 on #3857).
+/// height less the highest near [`BESIDE_HZ`]. On the corpus's takes
+/// outside the holdout the lines of a whole file lead by 17.3 dB or more,
+/// of 60 s by 7.8 (one piece of 313 is under 8) and of 30 s by 7.7 (one of
+/// 844): those read once more sound is heard. The beats of 3,600 made-up
+/// watches, 1,119 of them clear and agreeing as lines do, lead by 5.3 at
+/// most, on an even noise floor (Norm 262 on #4394).
 const MIN_LEAD_DB: f64 = 8.0;
 /// Lines further than this from their median are dropped, ppm.
 const AGREE_PPM: f64 = 1.0;
@@ -303,8 +308,8 @@ struct Near {
     /// Where on the grid the sound is strongest, in steps from `f0`;
     /// `None` when that is an end of the search.
     peak: Option<i64>,
-    /// The median power on the grid.
-    floor: f64,
+    /// The height of the strongest sound on the grid above its median, dB.
+    top_db: f64,
 }
 
 impl Near {
@@ -342,6 +347,7 @@ impl Near {
         }
         let i = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b]))?;
         let peak = (i > 0 && i + 1 < p.len()).then_some(i as i64 - m);
+        let top = p[i];
         let floor = crate::dsp::upper_median(&mut p);
         (floor > 0.0).then_some(Near {
             f0: f64::from(f0),
@@ -349,7 +355,7 @@ impl Near {
             dt,
             step,
             peak,
-            floor,
+            top_db: 10.0 * (top / floor).log10(),
         })
     }
 
@@ -370,11 +376,6 @@ impl Near {
             .sum()
     }
 
-    /// The height of the sound `df` Hz from `f0` above the noise, dB.
-    fn height_db(&self, df: f64) -> f64 {
-        10.0 * (self.power(df) / self.floor).log10()
-    }
-
     /// The strongest line: its frequency offset as the card's error, ppm,
     /// and its height above the noise, dB.
     fn line(&self) -> Option<(f64, f64)> {
@@ -390,17 +391,17 @@ impl Near {
         // ([`crate::clock::card_scale`]), so df / f0 is card_scale − 1,
         // which is −ppm × 1e-6: taken from df directly, with no 1 + df / f0
         // to round.
-        Some((-df / self.f0 * 1e6, self.height_db(at(i))))
+        Some((-df / self.f0 * 1e6, self.top_db))
     }
 }
 
 /// A line's lead, dB ([`MIN_LEAD_DB`]): the height `db` of the one at
-/// `f0`, read at `ppm`, less the highest of the sound beside it.
-fn lead_db(parts: &[&[f32]], fs: u32, f0: u32, ppm: f64, db: f64) -> f64 {
+/// `f0`, less the highest of the sound beside it.
+fn lead_db(parts: &[&[f32]], fs: u32, f0: u32, db: f64) -> f64 {
     let beside = BESIDE_HZ
         .iter()
         .filter_map(|&d| Near::read(parts, fs, f0.saturating_add_signed(d)))
-        .map(|n| n.height_db(-ppm * 1e-6 * n.f0))
+        .map(|n| n.top_db)
         .fold(f64::NEG_INFINITY, f64::max);
     db - beside
 }
@@ -468,8 +469,7 @@ pub fn measure_parts(parts: &[&[f32]], fs: u32) -> Option<UsbClock> {
     if lines.len() < 2 {
         return None;
     }
-    let mut leads =
-        crate::cores::on_every_core(&lines, |&(f0, p, db)| lead_db(&read, fs, f0, p, db));
+    let mut leads = crate::cores::on_every_core(&lines, |&(f0, _, db)| lead_db(&read, fs, f0, db));
     if crate::dsp::median(&mut leads) < MIN_LEAD_DB {
         return None;
     }
