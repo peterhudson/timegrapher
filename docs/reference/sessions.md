@@ -23,7 +23,8 @@ read, no 45° stop was, or the take is a test of
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
 the Positions Test report sets them against the fullest, with Im and
-Ie. The JSON gives both whole in `text_reports`. A [Complication Test's
+Ie. Its notes, and the CSV's, name each position left out and why, as
+`left_out[]` in the JSON does. The JSON gives both whole in `text_reports`. A [Complication Test's
 take](#a-complication-tests-take) has none of these. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
 #2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening

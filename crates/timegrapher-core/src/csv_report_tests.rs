@@ -80,6 +80,7 @@ fn test_head() -> Head {
         settle_s: Some(20.0),
         measure_s: Some(60.0),
         names: Default::default(),
+        unread: Vec::new(),
     }
 }
 

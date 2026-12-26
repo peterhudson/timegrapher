@@ -2192,6 +2192,7 @@ fn an_opened_takes_table_can_be_saved_and_copied() {
         settle_s: None,
         measure_s: None,
         names: Default::default(),
+        unread: Vec::new(),
     };
     assert!(!about.calibre.contains('°'), "{}", about.calibre);
     let card = guided::card_order();

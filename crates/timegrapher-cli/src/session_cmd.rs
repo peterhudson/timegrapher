@@ -659,6 +659,9 @@ pub struct LeftOut {
     /// entry or core's reason gives it; for the line only, not the JSON.
     #[serde(skip)]
     pub end_s: Option<f64>,
+    /// Its state of wind, for the text and CSV reports, not the JSON.
+    #[serde(skip)]
+    pub wind_h: Option<f64>,
     pub why: String,
 }
 
@@ -681,6 +684,7 @@ impl LeftOut {
             position: position_of(e).ok(),
             start_s,
             end_s,
+            wind_h: e.wind_h,
             why,
         }
     }
@@ -1468,7 +1472,8 @@ fn power_reserve_of(base: &Path) -> Result<Option<power_reserve::Results>, Strin
 /// #2851): the Positions Test's where a horizontal position was read or no
 /// 45° stop was, the Dynamic Poise test's where a 45° stop was. Each is of
 /// the least wound state's readings; the Positions Test's sets them
-/// against the fullest state's when there are two.
+/// against the fullest state's when there are two. Both say which positions
+/// were left out ([`unread_lines`]).
 fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) {
     use timegrapher_core::csv_report;
     use timegrapher_core::session::Position;
@@ -1498,6 +1503,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         bph: s.bph,
         lift_angle_deg: s.lift_known.then_some(s.lift_deg),
         names: s.names,
+        unread: unread_lines(s),
         ..Default::default()
     };
     // The CSV gives the lift read at, as the app's does, known or not.
@@ -1507,6 +1513,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         bph: s.bph,
         lift_angle_deg: Some(s.lift_deg),
         names: s.names,
+        unread: header.unread.clone(),
         ..Default::default()
     };
     let flat = readings.iter().any(|r| r.position.is_horizontal());
@@ -1558,6 +1565,33 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         }
     }
     (text, csv)
+}
+
+/// The text and CSV reports' line for each position left out with no
+/// reading in its state of wind (core [`text_report::left_out_line`],
+/// #4514), which it names where the take has more than one.
+///
+/// [`text_report::left_out_line`]: timegrapher_core::text_report::left_out_line
+fn unread_lines(s: &Session) -> Vec<String> {
+    use timegrapher_core::session::in_wind_state;
+    let first = s.readings.first().and_then(|r| r.wind_h);
+    let winds = (s.readings.iter().map(|r| r.wind_h)).chain(s.left_out.iter().map(|l| l.wind_h));
+    let one_state = winds.into_iter().all(|w| in_wind_state(w, first));
+    let read = |l: &LeftOut| {
+        let same =
+            |r: &Reading| Some(r.position) == l.position && in_wind_state(r.wind_h, l.wind_h);
+        s.readings.iter().any(same)
+    };
+    (s.left_out.iter().filter(|l| !read(l)))
+        .map(|l| {
+            let label = (l.position).map_or_else(|| l.file.clone(), |p| p.label_in(s.names));
+            let label = match one_state {
+                true => label,
+                false => format!("{label}, {}", wind_state(l.wind_h, None)),
+            };
+            timegrapher_core::text_report::left_out_line(&label, &l.why)
+        })
+        .collect()
 }
 
 /// For a session file whose take was kept as its analysis alone: the fact,
