@@ -171,7 +171,9 @@ pub fn lead_s(
     let listed = breaks.iter().filter(|b| !unlisted(b)).map(|b| {
         let t = b.audio_s;
         let near = (log.jumps.iter()).filter(|&&j| (j - t).abs() <= crate::breaks::JUMP_MATCH_S);
-        (t, near.copied().fold(t, f64::max))
+        // From just before it: true time at the break already holds its gap,
+        // and the windows lost in the gap counted as missing (#4377).
+        (t - crate::clean::EDGE_S, near.copied().fold(t, f64::max))
     });
     let left_out = masked.iter().copied().chain(listed);
     let on_time: Vec<(f64, f64)> = left_out.map(|(a, b)| (map(a), map(b))).collect();
