@@ -3,7 +3,7 @@
 //! Positions Test's pane, and drawn with core's fit.
 
 use super::poise_pane::PoiseView;
-use super::tests::{hear_all, queued_capture, save_failure_fixture, synthetic_varying, themed};
+use super::tests::{queued_capture, save_failure_fixture, synthetic_varying, themed};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -361,8 +361,14 @@ fn listened_each(
             second += 1;
             let r = app.bench.session.recorder.as_mut().unwrap();
             r.write(&block).unwrap();
-            hear_all(app.bench.recording.live.as_mut().unwrap(), s);
+            app.bench.recording.live.as_mut().unwrap().push(s);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     }
     (app, base)
 }

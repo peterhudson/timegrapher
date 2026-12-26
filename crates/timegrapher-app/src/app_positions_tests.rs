@@ -302,7 +302,7 @@ fn two_positions_measured(base: &Path, test: guided::Test) -> (TimegrapherApp, P
         };
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
-        hear_all(app.bench.recording.live.as_mut().unwrap(), s);
+        app.bench.recording.live.as_mut().unwrap().push(s);
         let now = (i + 1) as f64;
         let test = app.bench.test.guided.as_mut().unwrap();
         test.tick(now);
@@ -322,6 +322,12 @@ fn two_positions_measured(base: &Path, test: guided::Test) -> (TimegrapherApp, P
             app.change_position(next);
         }
     }
+    app.bench
+        .recording
+        .live
+        .as_mut()
+        .unwrap()
+        .read_as_file_now();
     (app, kept)
 }
 
@@ -2787,9 +2793,15 @@ fn a_measured_position_keeps_the_beat_rate_it_was_measured_at() {
             |_| 0.0,
         );
         for b in audio.samples.chunks(48_000) {
-            hear_all(app.bench.recording.live.as_mut().unwrap(), b);
+            app.bench.recording.live.as_mut().unwrap().push(b);
             app.guided_tick(&ctx);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     };
     // Dial Up at +30 s/d, 28800 bph, measured and read.
     feed(&mut app, 28_800, 30.0, 25.0);
@@ -2973,9 +2985,15 @@ fn a_position_heard_at_another_rate_reads_as_stop_reads_it() {
             |_| 0.0,
         );
         for b in audio.samples.chunks(48_000) {
-            hear_all(app.bench.recording.live.as_mut().unwrap(), b);
+            app.bench.recording.live.as_mut().unwrap().push(b);
             app.guided_tick(&ctx);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     };
     feed(&mut app, 28_800, 25.0);
     let now = app.bench.recording.live.as_ref().unwrap().duration_s();
