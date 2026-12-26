@@ -1201,6 +1201,9 @@ impl TimegrapherApp {
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
+        // `hidden` is every other bench, whichever this one is.
+        let others = &self.hidden;
+        r.leave_earlier_copies(|copy| others.iter().any(|b| b.has_take(copy).is_some()));
         let secs = r.duration_s();
         // An ended run's results, in place of its run so far.
         if kept.iter().any(|(n, _)| *n == power_reserve::FILE) {
