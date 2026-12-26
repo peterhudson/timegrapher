@@ -1278,8 +1278,9 @@ step's input or recording fails, a Cycle ends at the Power Reserve
 Test's time limit with its Until not met (#3421), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
 kept. It stops too, saying so, when a step's take couldn't be saved
-(#3960). Each step after the first take listens at the beat rate set in the
-plan's take before it, though the watch was given another since (#4243). The
+(#3960). Each step after the first take listens at the beat rate set for the
+plan's step before it (on Auto, on Auto again), or one picked on that step's
+take since, though the watch was given another (#4243). The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat, the stand's first turn and any

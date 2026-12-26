@@ -6023,3 +6023,41 @@ fn a_plans_step_keeps_the_beat_rate_of_the_take_before_it() {
         let _ = std::fs::remove_dir_all(&b.base);
     }
 }
+
+/// A plan on Auto stays on Auto though its test heard the watch, whose rate
+/// that test's session file gives (#2375, Felix 91 on #4341). One picked on
+/// the test's own take since is the next step's.
+#[test]
+fn a_plan_on_auto_stays_on_auto_once_a_test_heard_the_watch() {
+    for picked in [None, Some(18_000)] {
+        let steps = [Wind::FullWind, Wind::DayAfter].map(Step::positions_test);
+        let plan = Plan {
+            name: "Two Halves".into(),
+            steps: steps.to_vec(),
+        };
+        let mut b = bench(&format!("stays-auto-{picked:?}"), &[plan]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the test began", |a| a.guided_running());
+        hear_until(&mut b, 45, T0, |_| false);
+        b.app.stop_test();
+        b.until(T0 + 600.0, "the step ended", |a| {
+            let r = a.bench.test.plan_run.as_ref().unwrap();
+            r.run.steps[0].ended.is_some()
+        });
+        b.input = None;
+        let take = b.run().steps[0].take.clone().unwrap();
+        let dir = b.watch_dir.join(library::TAKES).join(take);
+        let (m, _) = read_manifest(&dir).unwrap().unwrap();
+        assert_eq!(m.bph, Some(21_600), "the rate heard");
+        std::fs::write(dir.join(guided::RESULTS_FILE), full_wind(T0).to_json()).unwrap();
+        if let Some(bph) = picked {
+            let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+            let text = text.replace("bph = 21600", &format!("bph = {bph}"));
+            std::fs::write(dir.join(MANIFEST), text).unwrap();
+        }
+        b.app.plan_tick_at(T0 + 24.0 * H);
+        b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+        assert_eq!(b.app.bench.take.bph, picked);
+        let _ = std::fs::remove_dir_all(&b.base);
+    }
+}

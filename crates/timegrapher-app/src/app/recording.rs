@@ -277,7 +277,7 @@ impl TimegrapherApp {
     /// gives a USB card's name to its twin when they are plugged in again
     /// in another order (#3220, #4116). With no twin, one moved to
     /// another port is found by its name.
-    fn follow_inputs(&mut self, devices: Vec<InputDevice>) {
+    pub(super) fn follow_inputs(&mut self, devices: Vec<InputDevice>) {
         let ports: Vec<(String, String)> = (devices.iter())
             .map(|d| (d.id.clone(), inputs::kept_id(&d.id)))
             .collect();

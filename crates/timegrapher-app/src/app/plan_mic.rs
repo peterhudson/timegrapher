@@ -12,7 +12,7 @@ use timegrapher_core::stand::pairing::{MIC_GONE_LIST_EVERY_S, MIC_LIST_EVERY_S};
 #[derive(Default)]
 pub(super) struct MicWatch {
     looked: Option<Instant>,
-    look: Option<Receiver<Option<bool>>>,
+    look: Option<Receiver<Option<Vec<InputDevice>>>>,
     gone: bool,
 }
 
@@ -23,11 +23,10 @@ impl TimegrapherApp {
         // One its card listens on is there, and may be left out of a list.
         let listens = self.scopes.own(i).is_some();
         let waits = !listens && self.plan_awaits_step();
-        let Some(mic) = self.station_mic(i).filter(|_| waits) else {
+        if !waits || self.station_mic(i).is_none() {
             self.bench.test.mic_watch = MicWatch::default();
             return;
-        };
-        let mic = (self.stands.pairing).mic_kept(mic, self.stations[i].mic_sure);
+        }
         let watch = &mut self.bench.test.mic_watch;
         let every = match watch.gone {
             true => MIC_GONE_LIST_EVERY_S,
@@ -35,21 +34,31 @@ impl TimegrapherApp {
         };
         if watch.look.is_none() && stand_watch::due(watch.looked, Duration::from_secs_f64(every)) {
             watch.looked = Some(Instant::now());
-            watch.look = Some(stand_watch::aside(move || {
-                let listed = inputs::list().ok()?;
-                let is_it = |d: &InputDevice| d.id == mic || inputs::kept_id(&d.id) == mic;
-                Some(listed.iter().any(is_it))
-            }));
+            watch.look = Some(stand_watch::aside(|| inputs::list().ok()));
         }
         let Some(rx) = watch.look.take() else {
             return;
         };
         match rx.try_recv() {
             Err(TryRecvError::Empty) => watch.look = Some(rx),
-            Ok(Some(there)) => watch.gone = !there,
+            Ok(Some(listed)) => {
+                // Followed to the port it is in now, as the step would open it.
+                self.follow_inputs(listed);
+                self.bench.test.mic_watch.gone = !self.mic_listed(i);
+            }
             // Not listed: nothing is known against it.
             Ok(None) | Err(TryRecvError::Disconnected) => {}
         }
+    }
+
+    /// Whether station `i`'s microphone was there when the inputs were last
+    /// listed.
+    fn mic_listed(&self, i: usize) -> bool {
+        self.station_mic(i).is_some_and(|mic| {
+            let kept = (self.stands.pairing).mic_kept(mic, self.stations[i].mic_sure);
+            let is_it = |d: &InputDevice| d.id == kept || inputs::kept_id(&d.id) == kept;
+            self.bench.recording.devices.iter().any(is_it)
+        })
     }
 
     /// That the microphone the plan's next step listens to isn't connected,
@@ -78,7 +87,7 @@ mod tests {
     use super::*;
     use crate::app::card_turn::tests::found;
     use crate::app::plan_run::tests::{bench, H, T0};
-    use crate::app::recording::inputs::PLUGGED_IN;
+    use crate::app::recording::inputs::{PLUGGED_IN, PORTS};
     use timegrapher_core::plan::{Plan, Step, Wind};
 
     fn later(a: &mut TimegrapherApp) {
@@ -108,7 +117,10 @@ mod tests {
         let mut b = bench("mic-unplugged", &[plan]);
         b.app.stands.lister = |ids| ids.iter().map(found).collect();
         b.app.list_stands();
+        let at = |port: u8| PORTS.set(vec![(mic.id.clone(), format!("alsa:usb:1-{port},DEV=0"))]);
+        at(1);
         PLUGGED_IN.set(vec![mic.clone()]);
+        b.app.rescan();
         b.app.bench.recording.device = Some(mic.id.clone());
         b.app.start_plan_at(T0);
         b.until(T0, "the first test began", |a| a.guided_running());
@@ -136,8 +148,21 @@ mod tests {
         assert_eq!(b.app.plan_waits(), Some((both, false)));
         b.app.stands.connected = listed;
 
-        PLUGGED_IN.set(vec![mic]);
+        // Plugged in again, at another port: the one the step would open.
+        at(2);
+        PLUGGED_IN.set(vec![mic.clone()]);
         later(&mut b.app);
         assert_eq!(b.app.plan_waits(), None);
+        let opens = b.app.mic_to_open(0);
+        assert_eq!(opens.as_deref(), Some("alsa:usb:1-2,DEV=0"));
+
+        // Gone from there, another input is not taken for it.
+        let mut other = mic.clone();
+        other.id = "alsa:hw:CARD=Other,DEV=0".into();
+        PLUGGED_IN.set(vec![other]);
+        PORTS.set(Vec::new());
+        later(&mut b.app);
+        assert_eq!(b.app.plan_waits(), Some((GONE.into(), false)));
+        assert_eq!(b.app.station_mic(0), Some(mic.id.as_str()));
     }
 }
