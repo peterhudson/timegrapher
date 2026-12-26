@@ -50,8 +50,8 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
     let auto = full.bph.is_some() && recorder::auto_picked(dir);
     let escapement = then.amplitude.escapement != now.amplitude.escapement;
-    let moved = lists_same(&full, &m)
-        && matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m.recordings));
+    let moved =
+        lists_same(&full, &m) && matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m));
     lift || bph || auto || masked || escapement || moved
 }
 
@@ -621,8 +621,9 @@ pub(super) mod tests {
         app.save_marks();
         assert!(!outdated(&dir), "dragged back");
         assert_eq!(read(&mut app).as_ref(), Some(&mine));
-        // Other positions listed at other times, as painting them leaves it:
-        // not the test's to read again, so its own table stays.
+        // Other positions listed at other times, by an edit outside the app,
+        // as its brush is off here: not the test's to read again, so its own
+        // table stays.
         app.bench.take.brush = Some(Position::CrownLeft);
         for (a, b) in [(50.0, 80.0), (10.0, 20.0)] {
             app.paint_position(a, b);
@@ -634,6 +635,48 @@ pub(super) mod tests {
         }
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An hour's file gone from the middle of a test's take ends the
+    /// position it is in there (#4254). That is no change dragged: the test
+    /// keeps the figures it measured while the sound was whole (#4273).
+    #[test]
+    fn a_test_with_an_hour_gone_keeps_its_results() {
+        use timegrapher_core::test_marks::{Test, FILE};
+        let base = std::env::temp_dir().join(format!("otg-again-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, mut m, _) = crate::app::positions_tests::four_hours(&base);
+        m.recordings.truncate(2);
+        // Dial Down into the third hour, which goes.
+        m.recordings[1].end_s = Some(58.0);
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        std::fs::write(manifest, toml::to_string(&m).unwrap()).unwrap();
+        let marks = TestMarks::new(Test::Positions, Vec::new(), vec![(2.0, 20.0), (22.0, 58.0)]);
+        std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+        let stop = |p| timegrapher_core::session::Position::parse(p).unwrap();
+        let empty = guided::FullWind {
+            bph: m.bph,
+            lift_angle_deg: m.lift,
+            calibre: String::new(),
+            positions: ["DU", "DD"].map(kept_row).to_vec(),
+            stops: ["DU", "DD"].map(|p| stop(p).into()).to_vec(),
+            ..plan_run::tests::full_wind(0.0)
+        };
+        let file = dir.join(guided::RESULTS_FILE);
+        std::fs::write(&file, empty.to_json()).unwrap();
+        let mine = read_own(&dir, None).unwrap();
+        std::fs::write(&file, mine.to_json()).unwrap();
+        assert!(!outdated(&dir), "whole");
+        std::fs::remove_file(dir.join("audio-003.flac")).unwrap();
+        let ends = read_manifest(&dir).unwrap().unwrap().0.recordings[1].end_s;
+        assert_eq!(ends, Some(40.0), "ended where the hour went");
+        assert!(!outdated(&dir), "its row reads nothing again");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.load_reserve(&dir);
+        assert!(!app.results_reading());
+        assert_eq!(app.positions_saved(), Some(&mine));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A test's results are read again where its take's calibre has another
