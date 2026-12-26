@@ -94,7 +94,13 @@ impl LiveAnalyzer {
     /// On Auto, in a lock off every standard rate, it gives no rate in
     /// s/d ([`LiveReading::read_off_standard`], #2223).
     pub fn reading_at(&self, end_s: f64, average_s: f64) -> LiveReading {
-        let mut r = (self.reading_as_file(end_s, end_s, average_s)).unwrap_or_else(|| {
+        self.reading_to(end_s, end_s, average_s)
+    }
+
+    /// [`Self::reading_at`], a read as a file's figures taken to
+    /// `read_end_s` ([`Self::reading_as_file`]).
+    pub(super) fn reading_to(&self, end_s: f64, read_end_s: f64, average_s: f64) -> LiveReading {
+        let mut r = (self.reading_as_file(end_s, read_end_s, average_s)).unwrap_or_else(|| {
             let own = self.own_reading_at(end_s, average_s);
             if self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s) {
                 as_file::without_figures(own)
@@ -1026,4 +1032,22 @@ fn too_short(r: LiveReading) -> LiveReading {
         },
     );
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stopped card's return too short to read says that alone, whatever
+    /// reason it had before, and keeps its other caveats.
+    #[test]
+    fn a_return_too_short_gives_that_reason_alone() {
+        let mut r = LiveAnalyzer::new(48_000, LiveConfig::default()).reading(10.0);
+        let other = Caveat::SetRateDisagrees { heard: 21_600 };
+        let said = |reason| Caveat::NoWatch { reason };
+        r.caveats = vec![said(NoWatchReason::SkipsPlaces), other];
+        let mut got = too_short(r).caveats;
+        got.sort_by_key(|c| *c == other);
+        assert_eq!(got, [said(NoWatchReason::TooShort), other]);
+    }
 }
