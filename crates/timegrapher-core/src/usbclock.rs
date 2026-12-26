@@ -804,25 +804,29 @@ mod tests {
             .collect()
     }
 
+    /// At 44,100 Hz too, where a block isn't whole rounds of the phases, so
+    /// they must run on from one block to the next.
     #[test]
     fn finds_a_slow_card_from_its_lines() {
         // A card 20 ppm slow counts fewer samples per true second, so a
         // true 5, 6 and 7 kHz line lands 20 ppm high on its clock.
-        let fs = 48000u32;
-        let n = fs as usize * 60;
-        let mut x = noise(n, 7);
-        for v in x.iter_mut() {
-            *v *= 0.02;
-        }
-        for (f, a) in [(5000.0, 0.002), (6000.0, 0.003), (7000.0, 0.002)] {
-            let f = f * (1.0 + 20e-6);
-            for (i, v) in x.iter_mut().enumerate() {
-                *v += (a * (2.0 * std::f64::consts::PI * f * i as f64 / fs as f64).sin()) as f32;
+        for fs in [48000u32, 44100] {
+            let n = fs as usize * 60;
+            let mut x = noise(n, 7);
+            for v in x.iter_mut() {
+                *v *= 0.02;
             }
+            for (f, a) in [(5000.0, 0.002), (6000.0, 0.003), (7000.0, 0.002)] {
+                let f = f * (1.0 + 20e-6);
+                for (i, v) in x.iter_mut().enumerate() {
+                    *v +=
+                        (a * (2.0 * std::f64::consts::PI * f * i as f64 / fs as f64).sin()) as f32;
+                }
+            }
+            let c = measure(&x, fs).expect("lines found");
+            assert!((c.ppm + 20.0).abs() < 0.2, "{fs} Hz: ppm {}", c.ppm);
+            assert!(c.lines >= 3, "{fs} Hz: lines {}", c.lines);
         }
-        let c = measure(&x, fs).expect("lines found");
-        assert!((c.ppm + 20.0).abs() < 0.2, "ppm {}", c.ppm);
-        assert!(c.lines >= 3, "lines {}", c.lines);
     }
 
     #[test]
