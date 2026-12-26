@@ -5,26 +5,38 @@
 use timegrapher_core::amplitude::AmplitudeWindow;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::longrun;
-use timegrapher_core::longterm::LongConfig;
+use timegrapher_core::longterm::{self, Grid, LongConfig};
+use timegrapher_core::spectrum::amplitude_spectrum;
 use timegrapher_core::steadiness::{self, Config, SeriesKind};
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::synth::Rng;
 
 const SWING: f64 = 6.0;
 
+/// A rate swing in s/d and an amplitude swing in degrees, peak to peak
+/// alike, by period and phase.
+struct Swing {
+    size: f64,
+    period: f64,
+    phase: f64,
+}
+
 /// A 28,800 watch heard for `span` seconds: its rate and its amplitude each
-/// swing by [`SWING`] every `period` seconds from `phase`, on a rate that
-/// climbs 4 s/d and an amplitude that falls 8° over the take, with 60 µs of
-/// timing scatter and 1° of amplitude scatter.
-fn watch(span: f64, period: f64, phase: f64, seed: u64) -> BeatLog {
-    let turn = std::f64::consts::TAU / period;
-    let half = SWING / 2.0;
+/// hold every one of `swings`, on a rate that climbs 4 s/d and an amplitude
+/// that falls 8° over the take where it is `sloping`, with 60 µs of timing
+/// scatter and 1° of amplitude scatter.
+fn watch(span: f64, swings: &[Swing], sloping: bool, seed: u64) -> BeatLog {
+    let slope = if sloping { 1.0 } else { 0.0 };
+    let turn = |w: &Swing| std::f64::consts::TAU / w.period;
     let mut noise = Rng::new(seed);
     let beats = (0..(span * 8.0) as i64)
         .map(|index| {
             let t = index as f64 * 0.125;
-            let gain = 5.0 * t + 2.0 * t * t / span
-                - half / turn * ((turn * t + phase).cos() - phase.cos());
+            let swung = |w: &Swing| {
+                w.size / 2.0 / turn(w) * (w.phase.cos() - (turn(w) * t + w.phase).cos())
+            };
+            let gain =
+                slope * (5.0 * t + 2.0 * t * t / span) + swings.iter().map(swung).sum::<f64>();
             Beat {
                 index,
                 quality: 1.0,
@@ -35,8 +47,9 @@ fn watch(span: f64, period: f64, phase: f64, seed: u64) -> BeatLog {
     let amplitude_windows = (0..(span / 2.0) as usize)
         .map(|i| {
             let start_s = i as f64 * 2.0;
-            let deg = 270.0 - 8.0 * start_s / span
-                + half * (turn * (start_s + 1.0) + phase).sin()
+            let at = |w: &Swing| w.size / 2.0 * (turn(w) * (start_s + 1.0) + w.phase).sin();
+            let deg = 270.0 - slope * 8.0 * start_s / span
+                + swings.iter().map(at).sum::<f64>()
                 + noise.normal();
             AmplitudeWindow {
                 start_s,
@@ -80,7 +93,12 @@ fn watch(span: f64, period: f64, phase: f64, seed: u64) -> BeatLog {
 /// rate readings, which hold (sin x / x)² of it, x = 5π / period: 5.7 of
 /// 6.0 at 40 s.
 fn sizes_are_true(span: f64, period: f64, phase: f64) {
-    let log = watch(span, period, phase, 7 + (phase * 100.0) as u64);
+    let swing = Swing {
+        size: SWING,
+        period,
+        phase,
+    };
+    let log = watch(span, &[swing], true, 7 + (phase * 100.0) as u64);
     let cfg = LongConfig::default();
     let long = longrun::analyse_with_breaks(&log, None, &[], &cfg);
     let read = steadiness::check(&log, None, &long, &cfg, &Config::default());
@@ -140,4 +158,50 @@ fn a_cycles_size_is_its_swing_on_26_minutes() {
 #[test]
 fn a_cycles_size_is_its_swing_on_an_hour() {
     all_true(3600.0);
+}
+
+/// The tallest size within a bin or so of `period` in the spectrum of `g`,
+/// read as `series --json` reads its own.
+fn line(g: &Grid, period: f64) -> f64 {
+    let sp = amplitude_spectrum(g, "", "", 1.0, 100_000).expect("a spectrum");
+    let near = |p: f64| (1.0 / p - 1.0 / period).abs() * g.span() < 1.0;
+    (sp.period_s.iter().zip(&sp.amplitude))
+        .filter(|(p, _)| near(**p))
+        .fold(0.0, |most, (_, a)| most.max(*a))
+}
+
+/// The rate's timing and the amplitude, as the spectra are drawn from them.
+fn drawn(log: &BeatLog) -> [longterm::SeriesReport; 2] {
+    let long = longrun::analyse_with_breaks(log, None, &[], &LongConfig::default());
+    [long.timing, long.amplitude]
+}
+
+#[test]
+fn a_named_cycle_keeps_its_size_in_the_spectrum() {
+    // Against the spectrum of the same swing on a watch with no slow change,
+    // none taken off: both lose the same between two bins (#4421).
+    for (i, span) in [1020.0, 1210.0, 1500.0, 1800.0, 2400.0, 3600.0]
+        .into_iter()
+        .enumerate()
+    {
+        for (j, period) in [41.0, 60.0, 128.0, 240.0].into_iter().enumerate() {
+            let phase = std::f64::consts::FRAC_PI_4 * ((3 * i + j) % 8) as f64;
+            let swing = [Swing {
+                size: SWING,
+                period,
+                phase,
+            }];
+            let seed = (10 * i + j) as u64;
+            let level = drawn(&watch(span, &swing, false, seed));
+            let read = drawn(&watch(span, &swing, true, seed));
+            // 1° of scatter moves the amplitude's line by a few percent.
+            for ((level, read), within) in level.iter().zip(&read).zip([0.03, 0.05]) {
+                let (truth, got) = (line(&level.grid, period), line(&read.detrended, period));
+                assert!(
+                    (got / truth - 1.0).abs() < within,
+                    "{period} s in {span} s from {phase:.1}: {got:.3e} for {truth:.3e}"
+                );
+            }
+        }
+    }
 }

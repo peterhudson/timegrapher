@@ -1190,6 +1190,9 @@ fn label_harmonics(components: &mut [Component]) {
 #[derive(Debug, Clone, Serialize)]
 pub struct SeriesReport {
     pub grid: Grid,
+    /// `grid` less its slow change, read with the `components` out of it:
+    /// they stay in this series, at their true size (#4421). The search and
+    /// its levels are read before, from the change taken off with them in.
     pub detrended: Grid,
     /// Where each piece of `grid` after a break starts (grid indices):
     /// no detrend window reaches across one ([`detrend_pieces`]).
@@ -1416,7 +1419,7 @@ fn analyse_as(
         slow: slow_for(model),
         starts,
     };
-    size_again(&mut components, &sines, g, &detrended, how);
+    let detrended = size_again(&mut components, &sines, g, detrended, how);
     label_harmonics(&mut components);
     SeriesReport {
         grid: g.clone(),
@@ -1501,18 +1504,20 @@ fn without_traces(
 /// shape and fold on `g` less a slow change read with them all out
 /// ([`cycle_size`]). The shape stands on the level it was found at. One on
 /// the timing (its median is [`Slow::Sloped`]) whose size is then under
-/// what its unit can show is not named (Norm).
+/// what its unit can show is not named (Norm). Returns those readings,
+/// which the spectra and the maps draw (#4421); `detrended` itself, to the
+/// last digit, with no cycle named.
 fn size_again(
     components: &mut Vec<Component>,
     sines: &[CycleSines],
     g: &Grid,
-    detrended: &Grid,
+    detrended: Grid,
     how: SlowChange,
-) {
+) -> Grid {
     if components.is_empty() {
-        return;
+        return detrended;
     }
-    let sized = cycle_size::Sized::new(g, detrended, how, sines);
+    let sized = cycle_size::Sized::new(g, &detrended, how, sines);
     for (i, c) in components.iter_mut().enumerate() {
         let bins = c.shape.len();
         if let Some(shape) = sized.shape(i, bins) {
@@ -1525,6 +1530,10 @@ fn size_again(
     if how.slow == Slow::Sloped {
         components.retain(|c| timing_line_shows(&c.shape, c.period_s, c.peak_to_peak));
     }
+    if components.is_empty() {
+        return detrended;
+    }
+    sized.readings
 }
 
 /// A found cycle at `period` taken out of `work`, and its shape: its
