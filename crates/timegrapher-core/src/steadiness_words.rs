@@ -173,14 +173,9 @@ pub(super) fn cycle_sentence(s: &SeriesCheck) -> Option<String> {
 /// ([`crate::session::amplitude_swings_too`]'s rule and words, Norm on
 /// #4425): its named cycle's, the shorter cycle's inside that, or a line of
 /// its period search. An amplitude that repeats every 4 min as five turns of
-/// a 48 s cycle swings at 48 s too. The search counts on the watch's own
-/// clock and the readings are on real time, so its lines are put on that by
-/// the take's rate.
-pub(super) fn say_amplitude_swings_too(
-    series: &mut [SeriesCheck],
-    span_s: f64,
-    rate_s_per_day: f64,
-) {
+/// a 48 s cycle swings at 48 s too. The lines are taken on the readings'
+/// clock ([`Period::in_readings`]).
+pub(super) fn say_amplitude_swings_too(series: &mut [SeriesCheck], span_s: f64) {
     let [rate, amplitude, ..] = series else {
         return;
     };
@@ -192,11 +187,7 @@ pub(super) fn say_amplitude_swings_too(
     let periods = named
         .flat_map(|c| [Some(c.period_s), c.inner_period_s])
         .flatten()
-        .chain(
-            listed
-                .flat_map(|l| std::iter::once(&l.period_s).chain(&l.other_periods_s))
-                .map(|&q| crate::timing::period_s(q, rate_s_per_day)),
-        );
+        .chain(listed.flat_map(Period::in_readings));
     let note = crate::session::same_period_note(p, p * p / span_s, periods);
     if let (Some(note), Some(said)) = (note, cycle_sentence(rate)) {
         rate.headline = rate.headline.replacen(&said, &format!("{said} {note}"), 1);

@@ -3283,7 +3283,7 @@ fn a_rate_cycle_at_the_amplitudes_period_says_it_may_not_be_the_rate() {
             ..rate.clone()
         };
         let mut both = [rate, amplitude];
-        say_amplitude_swings_too(&mut both, 1200.0, 0.0);
+        say_amplitude_swings_too(&mut both, 1200.0);
         assert_eq!(both[1].headline, before, "the amplitude's own is as it was");
         let (head, tail) = before.split_once(&sentence).unwrap();
         assert!(!tail.is_empty(), "another sentence follows: {before}");
@@ -3319,8 +3319,11 @@ fn a_rate_cycle_at_the_amplitudes_period_says_it_may_not_be_the_rate() {
     // five resolutions from it on the watch's own clock.
     let mut slow = [rate.clone(), rate.clone()];
     slow[1].cycle = None;
-    slow[1].period = Some(search_line(p / (1.0 + 81.0 / 86400.0), 5.0, "deg", None));
-    say_amplitude_swings_too(&mut slow, 65.0 * 3600.0, -81.0);
+    slow[1].period = Some(Period {
+        rate_s_per_day: -81.0,
+        ..search_line(p / (1.0 + 81.0 / 86400.0), 5.0, "deg", None)
+    });
+    say_amplitude_swings_too(&mut slow, 65.0 * 3600.0);
     assert!(slow[0].headline.contains(note), "{}", slow[0].headline);
     let mut second = rate;
     second.lead = Lead::TwoStates;

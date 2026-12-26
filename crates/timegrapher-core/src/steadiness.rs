@@ -2397,8 +2397,7 @@ pub fn check(
         &long_cfg.wheels,
         cfg,
     );
-    let rate = long.overall.as_ref().map_or(0.0, |f| f.rate_s_per_day);
-    say_amplitude_swings_too(&mut series, span_s, rate);
+    say_amplitude_swings_too(&mut series, span_s);
     beat_error::set_provenance(&mut series, &selected_be);
     for (s, r) in series.iter_mut().skip(1).zip([&long.amplitude, &be_long]) {
         if let Some(c) = s.period.as_ref().and(longterm::period_may_be_noise(r)) {
