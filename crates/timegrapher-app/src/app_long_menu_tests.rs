@@ -1,6 +1,6 @@
 //! The menus that list every watch, in a window too low for them all
 //! (#4265): Move To, Keep in a Watch, a test's Keep in a Watch… and "+" ›
-//! Open a Take.
+//! Open a Take. And the lists that grow after they first opened (#4433).
 
 use super::tests::{painted_text, themed};
 use super::*;
@@ -488,4 +488,138 @@ fn a_very_long_name_is_cut_short_and_whole_in_its_hover() {
         let out = w.pass(&mut draw, vec![egui::Event::PointerMoved(at[0].center())]);
         assert_eq!(Window::drawn(&out, words).len(), 1 + hovers, "{words}");
     }
+}
+
+/// A list that opened short shows all it holds once it holds more: egui
+/// keeps a menu to the height it first had (#4433). `draw` draws it with
+/// few rows, then with more, the last of them `last`; `openers` are what
+/// its closed box says at each.
+fn grows(draw: &mut dyn FnMut(&mut egui::Ui, bool), openers: [&str; 2], last: &str) {
+    let mut w = Window::new(Vec2::new(1280.0, 1000.0));
+    for (opener, more) in openers.into_iter().zip([false, true]) {
+        let mut draw = |ui: &mut egui::Ui| draw(ui, more);
+        let out = w.pass(&mut draw, vec![]);
+        let button = w.shown(&out, opener).unwrap();
+        let out = w.click(&mut draw, button);
+        let text = painted_text(&out);
+        assert_eq!(w.shown(&out, last).is_some(), more, "{last}: {text}");
+        w.key(&mut draw, egui::Key::Escape, egui::Modifiers::NONE);
+    }
+}
+
+/// Compare With in Dynamic Poise, opened on a watch with no test, then on
+/// one with several.
+#[test]
+fn compare_with_in_dynamic_poise_grows() {
+    let base = std::env::temp_dir().join(format!("otg-long-poise-{}", std::process::id()));
+    let mut app = collection(&base, &[2]);
+    let ids: Vec<String> = [1, 2]
+        .map(|i| {
+            app.library
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .find(&name(i))
+                .unwrap()
+        })
+        .map(|e| e.watch.id.clone())
+        .to_vec();
+    let takes = base.join("Watches").join(name(1)).join(library::TAKES);
+    let mark = timegrapher_core::poise_test::Mark::new(None, None, &takes).text();
+    let test = |day| format!("2026-10-0{day} 10.00");
+    for day in 1..=6 {
+        let dir = takes.join(test(day));
+        super::plus_menu_tests::a_take(&dir);
+        std::fs::write(dir.join(library::POISE_TEST_FILE), &mark).unwrap();
+    }
+    if let Ok(Some(l)) = &mut app.library {
+        l.scan();
+    }
+    let mut on = None;
+    let mut draw = |ui: &mut egui::Ui, more: bool| {
+        if on.replace(more) != Some(more) {
+            app.pick_watch(&ids[usize::from(!more)]);
+        }
+        app.poise_settings(ui);
+    };
+    grows(&mut draw, ["None"; 2], &test(1));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Compare With in a Positions Test.
+#[test]
+fn compare_with_in_a_positions_test_grows() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let tests: Vec<guided::FullWind> = (1..=6)
+        .map(|day| guided::FullWind {
+            began_utc: format!("2026-10-0{day}T10:00:00Z"),
+            ..super::positions_tests::full_wind_named("W")
+        })
+        .collect();
+    let last = guided::choice_text(&tests[5], app.position_names);
+    let mut compare = |ui: &mut egui::Ui, more: bool| {
+        app.bench.test.guided_choices = tests[..if more { 6 } else { 0 }].to_vec();
+        app.compare_with(ui);
+    };
+    let none_then_some = ["None from 12 to 36 hours ago", "Pick a full-wind test"];
+    grows(&mut compare, none_then_some, &last);
+}
+
+/// The Watch list of Add to a Watch.
+#[test]
+fn the_watches_to_add_to_grow() {
+    let watches = |more| listed(if more { 6 } else { 1 });
+    let mut add = watches::Ask::Add {
+        from: "/nowhere/a take".into(),
+        watch: None,
+        keep_original: true,
+    };
+    let mut to_watch = |ui: &mut egui::Ui, more: bool| {
+        watches::ask_dialog(ui.ctx(), &mut add, &watches(more));
+    };
+    grows(&mut to_watch, ["Choose a Watch"; 2], &name(6));
+}
+
+/// The Watch list of Open Recording….
+#[test]
+fn the_watches_to_open_into_grow() {
+    let watches = |more| listed(if more { 6 } else { 1 });
+    let mut ask = OpenAsk {
+        path: "/nowhere/a recording.wav".into(),
+        add: true,
+        watch: None,
+        new_watch: false,
+        new_name: String::new(),
+        has: OpenHas::default(),
+        bph: None,
+        bph_refused: None,
+        lift: 52.0,
+        lift_set: false,
+        position: None,
+        started: String::new(),
+        error: None,
+        keeping: false,
+    };
+    let mut to_open = |ui: &mut egui::Ui, more: bool| {
+        dialogs::open_ask_watch(ui, &mut ask, &watches(more));
+    };
+    grows(&mut to_open, ["Choose a Watch"; 2], &name(6));
+}
+
+/// The Test Plan pane's Plan list, opened before the plans were made.
+#[test]
+fn the_plan_list_grows() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let plan = |i| timegrapher_core::plan::Plan {
+        name: format!("Plan {i}"),
+        steps: Vec::new(),
+    };
+    let mut draw = |ui: &mut egui::Ui, more: bool| {
+        let plans = (1..=if more { 6 } else { 0 }).map(plan).collect();
+        app.plans.kept.as_mut().unwrap().plans = plans;
+        app.plan_tools(ui, "Test Plan");
+    };
+    grows(&mut draw, ["Choose a Plan", "Plan 1"], "Plan 6");
 }

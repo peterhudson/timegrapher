@@ -2288,6 +2288,7 @@ impl TimegrapherApp {
     /// hours ago, newest first, or loaded from a file.
     fn compare_with(&mut self, ui: &mut egui::Ui) {
         let shown = self.compare_with_text(ui);
+        let listed = self.bench.test.guided_choices.len();
         let mut picked: Option<usize> = None;
         let mut from_file = false;
         theme::tool_field(
@@ -2299,7 +2300,7 @@ impl TimegrapherApp {
                 guided::full_wind_ago()
             ),
             |ui| {
-                egui::ComboBox::from_id_salt("compare with")
+                egui::ComboBox::from_id_salt(("compare with", listed))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {

@@ -2183,7 +2183,7 @@ fn add_question(
         .and_then(|id| watches.iter().find(|(w, _)| w == id))
         .map_or("Choose a Watch", |(_, n)| n.as_str());
     theme::row(ui, "Watch", Some("The watch the take is added to"), |ui| {
-        egui::ComboBox::from_id_salt("add to watch")
+        egui::ComboBox::from_id_salt(("add to watch", watches.len()))
             .width(ui.available_width())
             .selected_text(shown)
             .show_ui(ui, |ui| {

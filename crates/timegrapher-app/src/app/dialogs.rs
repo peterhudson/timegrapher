@@ -1533,7 +1533,7 @@ pub(super) fn test_keep_buttons(
 
 /// What Open asks: the watch `a` is added to, from `watches`, or a new
 /// watch's name.
-fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String)]) {
+pub(super) fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String)]) {
     let shown = if a.new_watch {
         "New Watch…"
     } else {
@@ -1547,7 +1547,7 @@ fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String
         "Watch",
         Some("The watch the recording is added to"),
         |ui| {
-            egui::ComboBox::from_id_salt("open into watch")
+            egui::ComboBox::from_id_salt(("open into watch", watches.len()))
                 .width(ui.available_width())
                 .selected_text(shown)
                 .show_ui(ui, |ui| {

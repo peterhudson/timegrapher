@@ -223,6 +223,9 @@ impl TimegrapherApp {
             }
         };
         let rows = st.rows();
+        // An egui menu never grows past the height it first opened at, so one
+        // that lists more is another menu, as the microphones' is (#4433).
+        let listed = st.listed.as_ref().map_or(0, |l| l.1.len());
         let picked_now = st.picked.clone();
         let mut picked: Option<Option<PathBuf>> = None;
         let mut from_file = false;
@@ -232,7 +235,7 @@ impl TimegrapherApp {
             "A test of this watch at the other wind, set against this one: drawn together, \
              with whether one heavy spot on the balance explains both",
             |ui| {
-                egui::ComboBox::from_id_salt("poise compare with")
+                egui::ComboBox::from_id_salt(("poise compare with", listed))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         if ui.selectable_label(picked_now.is_none(), "None").clicked() {
