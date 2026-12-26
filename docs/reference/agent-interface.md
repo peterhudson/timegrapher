@@ -540,8 +540,8 @@ is one take in the watch's `takes/`, as the app files one (core
 by the date and time and "Power Reserve", holding its own `session.toml`
 (`file = "."`, the `session_file`) and `power-reserve.json`, so the app
 opens it on its run. Where no hour of it can be read as a watch's (noise
-alone, a watch at another beat rate than the one given, or under 10 s of
-one), there is no run: the report says "No power reserve run: the sound
+alone, a watch at another beat rate than the one given, but for half of it,
+or under 10 s of one), there is no run: the report says "No power reserve run: the sound
 couldn't be read as a watch's", no `power-reserve.json`
 is written, and the take is kept and listed as any other. The `--json` document
 adds `power_reserve` with the same contents, null where there is no run. Take the values from there: for

@@ -729,11 +729,16 @@ pub struct Hour {
 
 impl Hour {
     /// Whether a watch is heard in it: it is read, holds 10 s of beats or
-    /// more, enough to judge, and they come regularly.
+    /// more, enough to judge, and they come regularly, if only every second
+    /// one: a watch heard on one side alone, or read at twice its beat rate
+    /// (Norm 268 on #4549).
     fn of_a_watch(&self) -> bool {
         use crate::measure::Caveat::{NoWatch, ShortSpan};
         let read = self.read_s > 0.0 || !self.caveats.is_empty();
-        let not = |c: &crate::measure::Caveat| matches!(c, NoWatch { .. } | ShortSpan { .. });
+        let not = |c: &crate::measure::Caveat| match c {
+            NoWatch { reason } => !reason.beats_were_regular(),
+            _ => matches!(c, ShortSpan { .. }),
+        };
         read && !self.caveats.iter().any(not)
     }
 
@@ -2934,6 +2939,27 @@ mod tests {
         }
         assert!(test(&take_of(11.0, 0.0)).is_some());
         assert_eq!(test(&take_of(9.0, 0.0)), None);
+        // One side silent all through, then a watch at half the rate set,
+        // with 2 ms of beat error: no figure can be read, but the beats
+        // come regularly, so each keeps its run.
+        let whole = beats(5.0, 5.0 + run, 0.2, 1.0);
+        for apart_s in [0.0, 0.001] {
+            log.beats = whole.iter().step_by(2).cloned().collect();
+            for b in &mut log.beats {
+                b.time += if b.index % 4 == 0 { apart_s } else { -apart_s };
+            }
+            let last = log.beats.last().unwrap().time;
+            for r in [test(&log), long(&log), parts(&log)] {
+                let r = r.expect("a watch's beats");
+                assert_eq!(r.last_beat_s, last);
+                let reasons = r
+                    .hours
+                    .iter()
+                    .map(|h| crate::measure::no_watch_reason_in(&h.caveats));
+                let every_second = crate::measure::NoWatchReason::EverySecondBeat;
+                assert!(reasons.into_iter().all(|w| w == Some(every_second)));
+            }
+        }
     }
 
     /// A take of `run_s` of beats at 18,000 bph from 5 s in, then
