@@ -738,7 +738,11 @@ it has one, on a `Note:` line and its `path` on a `Folder:` line under
 it. Each watch's `id` (in
 both documents; `null` for `show Unsorted`) is the random id in its
 `watch.toml`: it stays when the watch is renamed, so a program that keeps
-its own record of a watch can find it again by it.
+its own record of a watch can find it again by it. A watch's folder
+copied by hand has the same `id` in its file; the copy is listed with one
+of its own, made from its folder's name and written into its file when
+the copy is next changed. While two watches have one name, a command given
+that name is refused, naming both folders, until one has another name.
 
 ### Changing the watches
 
