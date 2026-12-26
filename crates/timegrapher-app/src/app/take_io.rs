@@ -1723,12 +1723,13 @@ impl TimegrapherApp {
             lift_deg: self.bench.take.lift_deg,
             escapement: self.escapement(),
         };
-        let off = timegrapher_core::recorder::off_its_sound(dir);
-        let hours_due = r.to_read_again(Some(now), off);
+        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let hours_due = r.to_read_again(Some(now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());
         t.hours_due = hours_due;
+        t.off_sound = off_sound;
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
         t.results = Some(r);
         self.bench.test.reserve = Some(t);

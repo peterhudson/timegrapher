@@ -653,10 +653,9 @@ impl TimegrapherApp {
     /// be (#4254): those kept show at what they were read on, else none.
     pub(super) fn old_hours_reader(&self) -> Option<ReadHours> {
         let t = self.bench.test.reserve.as_ref()?;
-        let off = |d: &&PathBuf| timegrapher_core::recorder::off_its_sound(d);
         if self.reserve_outdated() {
             let mut r = t.results.clone()?;
-            if let (Some(dir), Some(on)) = (t.saved.as_ref().filter(off), &t.kept_on) {
+            if let (true, Some(dir), Some(on)) = (t.off_sound, &t.saved, &t.kept_on) {
                 let kept = (*on == self.reserve_reads_on())
                     .then(|| power_reserve::read_in(dir).ok().flatten());
                 if let Some(kept) = kept.flatten() {
@@ -680,10 +679,10 @@ impl TimegrapherApp {
                 Some(r)
             }));
         }
-        let mut r = (t.results.clone()).filter(power_reserve::Results::hours_left_out)?;
-        if t.saved.as_ref().filter(off).is_some() {
+        if t.off_sound {
             return None;
         }
+        let mut r = (t.results.clone()).filter(power_reserve::Results::hours_left_out)?;
         let live = self.bench.recording.live.clone()?;
         let take = &self.bench.take;
         let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());
