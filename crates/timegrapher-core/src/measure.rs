@@ -25,8 +25,8 @@
 //! near no beat error it is the take's first beat. Text shows the size.
 
 pub mod fit_span;
-mod side_caveats;
 pub(crate) mod one_side;
+mod side_caveats;
 pub mod skipped_places;
 mod waiting;
 pub use waiting::{beats_not_counted_text, waiting_text};
@@ -687,21 +687,25 @@ pub enum NoWatchReason {
 pub const GUESSED_RATE_HELP: &str =
     "If a watch is running, set its beat rate, or bring the microphone closer.";
 
-/// The heading of [`NoWatchReason::OneSide`] in a figure's place.
-pub const ONE_SIDE_TITLE: &str = "One Side Heard";
-
-/// Why one side alone gives no figures, under [`ONE_SIDE_TITLE`].
-const ONE_SIDE_TEXT: &str =
-    "The figures need the Tick and the Tock. Only every second beat is heard here: one side is \
-     too quiet to hear, or the watch beats at another rate than the one read at.";
+/// The heading of [`NoWatchReason::OneSide`] in a figure's place, and on
+/// the strip, which draws that side's beats (#4355).
+const ONE_SIDE_TITLE: &str = "One Side Heard";
 
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
-    /// [`NoWatchReason::TooShort`]. Words about beats that don't come at
-    /// regular intervals go beside every other reason, never beside this
-    /// one (Hugh, Vernon on #2311).
+    /// [`NoWatchReason::TooShort`] and [`NoWatchReason::OneSide`]. Words
+    /// about beats that don't come at regular intervals go beside every
+    /// other reason, never beside these (Hugh, Vernon on #2311).
     pub fn beats_were_regular(self) -> bool {
-        self == NoWatchReason::TooShort
+        matches!(self, NoWatchReason::TooShort | NoWatchReason::OneSide)
+    }
+
+    /// What the reading cards say in a figure's place for this reason.
+    pub fn title(self) -> &'static str {
+        match self {
+            NoWatchReason::OneSide => ONE_SIDE_TITLE,
+            _ => NO_WATCH_TITLE,
+        }
     }
 
     /// Why this reason means no watch, said under [`no_watch_text`]'s
@@ -735,7 +739,13 @@ impl NoWatchReason {
                         .into(),
                 )
             }
-            NoWatchReason::OneSide => return Some(ONE_SIDE_TEXT.into()),
+            NoWatchReason::OneSide => {
+                return Some(
+                    "The figures need the Tick and the Tock: here one side is too quiet to \
+                     hear, or the watch beats at another rate than the one read at."
+                        .into(),
+                )
+            }
             NoWatchReason::RateGuessed => {
                 return Some(format!(
                     "Listening never settled on a beat rate in this sound, so Auto guessed one, \

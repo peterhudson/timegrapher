@@ -36,3 +36,56 @@ pub(crate) fn heard(beats: &[Beat], from_s: f64, bph: u32) -> bool {
         && 2 * own.len() as i64 >= places
         && super::regular_run(crate::timing::fit(&own, bph / 2).as_ref(), bph)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 20 s at 28,800: the beats numbered as `of` keeps them, each off its
+    /// time by what it gives, in beats.
+    fn beats(of: impl Fn(i64) -> Option<f64>) -> Vec<Beat> {
+        let beat = |i: i64| {
+            of(i).map(|off| Beat {
+                index: i,
+                time: (i as f64 + off) * 0.125,
+                quality: 5.0,
+            })
+        };
+        (0..160).filter_map(beat).collect()
+    }
+
+    /// Any number from -0.5 to 0.5, no two beats alike.
+    fn anywhere(i: i64) -> f64 {
+        (i * 61 % 97) as f64 / 97.0 - 0.5
+    }
+
+    /// Either side alone is heard, with noise in a few of the other's
+    /// places too, and with a third of its own beats missing.
+    #[test]
+    fn a_side_alone_is_heard() {
+        for side in [0, 1] {
+            let own = |i: i64| i.rem_euclid(2) == side;
+            assert!(heard(&beats(|i| own(i).then_some(0.0)), 0.0, 28_800));
+            let noisy = |i: i64| match own(i) {
+                true => (i % 6 != side).then_some(0.0),
+                false => (i % 14 == 1 - side).then(|| 0.4 * anywhere(i)),
+            };
+            assert!(heard(&beats(noisy), 0.0, 28_800));
+        }
+    }
+
+    /// Both sides, a side for under 10 s, a side with most of its beats
+    /// missing, and sounds at any time are not one side heard.
+    #[test]
+    fn nothing_else_is_a_side_alone() {
+        let even = |i: i64| i % 2 == 0;
+        let not = |of: &dyn Fn(i64) -> Option<f64>, from_s| {
+            assert!(!heard(&beats(of), from_s, 28_800));
+        };
+        not(&|_| Some(0.0), 0.0);
+        not(&|i| even(i).then_some(0.0), 11.0);
+        not(&|i| (i % 6 == 0).then_some(0.0), 0.0);
+        not(&|i| even(i).then(|| anywhere(i)), 0.0);
+        not(&|_| None, 0.0);
+    }
+}

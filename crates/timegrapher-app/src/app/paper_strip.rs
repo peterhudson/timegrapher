@@ -818,7 +818,8 @@ impl TimegrapherApp {
     /// verdict (#2044); it counts the faint dots in view, so it says what is
     /// drawn: on pure silence only the peak as the microphone opens
     /// (#2053). Beats regular but no run long enough to read: the strip
-    /// shows them, and says what a reading needs (Walter 46 on #2311).
+    /// shows them, and says what a reading needs (Walter 46 on #2311). One
+    /// side's beats alone: the cards' words over them (#4355).
     pub(super) fn strip_note_shown(
         &self,
         guessing: bool,
@@ -830,13 +831,13 @@ impl TimegrapherApp {
             true => self.reading(),
             false => self.card_reading(),
         };
-        if !guessing
-            && !looking_back
-            && reading
-                .as_ref()
-                .is_some_and(super::readouts::beats_were_regular)
-        {
-            return Some(timegrapher_core::measure::too_short_need_text());
+        if !guessing && !looking_back {
+            use timegrapher_core::measure::{too_short_need_text, NoWatchReason};
+            match reading.as_ref().and_then(super::readouts::no_watch_reason) {
+                Some(NoWatchReason::TooShort) => return Some(too_short_need_text()),
+                Some(one @ NoWatchReason::OneSide) => return Some(format!("{}.", one.title())),
+                _ => {}
+            }
         }
         // The cards' wait, as they say it: with no regular beat yet, or
         // once the beats stop mid take (#2125). With beats that keep no

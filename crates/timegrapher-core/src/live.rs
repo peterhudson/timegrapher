@@ -3045,8 +3045,6 @@ mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
 #[cfg(test)]
-mod one_side_probe;
-#[cfg(test)]
 mod copies_tests;
 #[cfg(test)]
 mod few_windows_tests;
@@ -3060,6 +3058,8 @@ mod kept_tests;
 mod lost_rate_tests;
 #[cfg(test)]
 mod newest_tests;
+#[cfg(test)]
+mod one_side_tests;
 #[cfg(test)]
 mod pause_sides_tests;
 #[cfg(test)]

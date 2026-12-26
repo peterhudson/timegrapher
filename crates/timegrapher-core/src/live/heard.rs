@@ -102,8 +102,8 @@ impl LiveAnalyzer {
     pub(super) fn reading_to(&self, end_s: f64, read_end_s: f64, average_s: f64) -> LiveReading {
         let mut r = (self.reading_as_file(end_s, read_end_s, average_s)).unwrap_or_else(|| {
             let own = self.own_reading_at(end_s, average_s);
-            let held_back = self.timing_kept_across_break(end_s - average_s, end_s)
-                || self.taken_after(end_s);
+            let held_back =
+                self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s);
             // One side alone has no figures to hold back, nor any to come.
             if held_back && !as_file::no_figures_come(&own) {
                 as_file::without_figures(own)

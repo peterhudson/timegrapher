@@ -643,8 +643,9 @@ fn close(run: Option<(f64, f64, usize)>, one_side: bool, out: &mut Heard) {
 /// #4368). They pass over the key that names it, and read the nearest thing
 /// they do know. A quote inside a name is escaped in JSON, so no name holds
 /// any of these.
-const KEPT_AS: [(&str, &str); 4] = [
+const KEPT_AS: [(&str, &str); 5] = [
     (r#""reason": "rate_guessed""#, r#""rate_guessed": true"#),
+    (r#""reason": "one_side""#, r#""one_side": true"#),
     // To v1.2.1: "The amplitude was read from 0 of 1800 windows".
     (
         r#""code": "unlock_too_faint""#,

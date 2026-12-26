@@ -901,6 +901,43 @@ fn a_rate_named_while_listening_is_never_said_to_be_found() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// Listening to a watch whose Tock falls silent, the cards and the strip,
+/// which goes on drawing the Tick's beats, say one side is heard, never to
+/// wait for beats (#4355).
+#[test]
+fn one_side_alone_is_said_on_the_cards_and_the_strip() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(21_600));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let heard = |gain: f64| {
+        let mut watch = SynthConfig {
+            bph: 21_600,
+            duration_s: 70.0,
+            ..Default::default()
+        };
+        watch.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&watch, |_| 280.0, |_| 0.0).samples
+    };
+    let (mut samples, hush) = (heard(1.0), heard(0.0));
+    for i in 30 * 48_000..samples.len() {
+        // The first beat falls at 0.05 s.
+        if ((i as f64 / 48_000.0 - 0.05) * 6.0).round() % 2.0 != 0.0 {
+            samples[i] = hush[i];
+        }
+    }
+    let live = app.bench.recording.live.as_mut().unwrap();
+    samples.chunks(4_800).for_each(|b| live.push(b));
+    app.poll();
+    let (title, hover) = app.cards_unheard().expect("no figures");
+    assert_eq!(title, "One Side Heard");
+    assert!(hover.contains("one side is too quiet to hear"), "{hover}");
+    assert!(!app.no_watch_yet());
+    let end = app.strip_end_s();
+    let note = app.strip_note_shown(false, &[], false, end);
+    assert_eq!(note.as_deref(), Some("One Side Heard."));
+}
+
 /// Listening at another beat rate than the watch's, once that rate is named
 /// the strip and the cards say so with what to do, never that no beats are
 /// heard yet; a masked moment still says Masked (#4059).
