@@ -109,8 +109,8 @@ fn a_take_stopped_just_after_a_new_hour_counts_that_hour() {
 
 /// Stopped in the first moment of its second hour, whose file is still
 /// empty (#4373): that file is left out, and the hour before it reads. An
-/// empty file its `session.json` lists, or with sound after it, is sound
-/// lost, not left out unsaid.
+/// empty file its `session.json` lists, or with sound after it, or with no
+/// such list to tell by, may be sound lost, so is not left out unsaid.
 #[test]
 fn a_take_stopped_as_a_new_hour_begins_reads_without_its_empty_file() {
     let parent = parent("begun");
@@ -142,8 +142,16 @@ fn a_take_stopped_as_a_new_hour_begins_reads_without_its_empty_file() {
     fs::remove_file(&later).unwrap();
     about["segments"] = serde_json::json!(["audio-001.wav", "audio-002.wav"]);
     fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
-    assert_eq!(read(), [whole, empty]);
+    let both = [whole, empty];
+    assert_eq!(read(), both);
     assert_eq!(sound_on_disk_s(&dir), None);
+    // With no list to tell by, it may be an hour lost as it was copied.
+    for unsaid in ["", "{", "{}"] {
+        fs::write(dir.join(take::RECORD), unsaid).unwrap();
+        assert_eq!(read(), both, "{unsaid:?}");
+    }
+    fs::remove_file(dir.join(take::RECORD)).unwrap();
+    assert_eq!(read(), both);
     let _ = fs::remove_dir_all(&parent);
 }
 

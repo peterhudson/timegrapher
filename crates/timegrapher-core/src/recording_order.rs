@@ -166,12 +166,25 @@ fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<P
 /// Whether `last`, a take's last file, had only just begun, after the file
 /// `before`, when its program stopped: it is empty, as its header is
 /// written with its first sound, so there is nothing in it to read
-/// (#4373). One the take's `session.json` lists had sound, now lost, and
-/// is still refused by its readers; so is an empty file anywhere else.
+/// (#4373). The take's `session.json` then lists `before` and not `last`.
+/// An empty file anywhere else, one it lists, or one with no such list to
+/// tell by, may be sound lost, and is still refused by its readers.
 fn only_begun(before: &Path, last: &Path) -> bool {
     let empty = |p: &Path| p.metadata().is_ok_and(|m| m.len() == 0);
-    let listed = || crate::breaks::whole_take(last).len() > 1;
-    crate::audio::recorded(last) && empty(last) && !empty(before) && !listed()
+    if !crate::audio::recorded(last) || !empty(last) || empty(before) {
+        return false;
+    }
+    let record = last.with_file_name(crate::take::RECORD);
+    let Ok(Some(about)) = crate::breaks::read_session(&record) else {
+        return false;
+    };
+    let kept = |name: &str| crate::flac::kept_name(Path::new(name));
+    let listed = |file: &Path| {
+        let segments = about["segments"].as_array().into_iter().flatten();
+        let mut names = segments.filter_map(|s| s.as_str());
+        names.any(|s| kept(s) == kept(&file_name(file)))
+    };
+    listed(before) && !listed(last)
 }
 
 /// Numbers in names count as numbers, without integer overflow. Otherwise
