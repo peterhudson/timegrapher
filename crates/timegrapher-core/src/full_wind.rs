@@ -119,28 +119,55 @@ fn put_wind_h(entries: &mut toml_edit::ArrayOfTables, wind_h: Option<f64>) {
     }
 }
 
+/// When the take in `take` began, Unix seconds, where its record says it
+/// was begun with no watch: none for a watch's own take.
+fn began_unwatched(take: &Path) -> Option<f64> {
+    let about = std::fs::read(take.join(take::RECORD)).ok()?;
+    let about: serde_json::Value = serde_json::from_slice(&about).ok()?;
+    let watch = about.get("watch").and_then(serde_json::Value::as_str);
+    let began = crate::library::started_utc_of(&about)?;
+    names_none(watch).then(|| unix_of_utc(&began)).flatten()
+}
+
+fn names_none(watch: Option<&str>) -> bool {
+    watch.is_none_or(|w| w.trim().is_empty())
+}
+
 /// The take in `take`, its session file `doc`, given a watch last wound at
 /// `full_wind` (UTC, as kept with it): its hours since then, where the take
 /// was begun with no watch, names none, and has no wind of its own (#4236).
 /// None for a watch wound after the take began ([`wind_h_at_start`]).
 pub(crate) fn given_watch(take: &Path, doc: &mut toml_edit::DocumentMut, full_wind: Option<&str>) {
-    let blank = |w: Option<&str>| w.is_none_or(|w| w.trim().is_empty());
-    let about: Option<serde_json::Value> = std::fs::read(take.join(take::RECORD))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
-    let wind_h = about.as_ref().and_then(|a| {
-        let begun_on = a.get("watch").and_then(serde_json::Value::as_str);
-        let named = doc.get("watch").and_then(|w| w.as_str());
-        let began = crate::library::started_utc_of(a)?;
-        let wound = unix_of_utc(full_wind?)?;
-        (blank(begun_on) && blank(named))
-            .then(|| wind_h_at_start(wound, unix_of_utc(&began)?))
-            .flatten()
-    });
+    if !names_none(doc.get("watch").and_then(|w| w.as_str())) {
+        return;
+    }
+    let wound = full_wind.and_then(unix_of_utc);
+    let wind_h = wound.and_then(|w| wind_h_at_start(w, began_unwatched(take)?));
     if let (Some(_), Some(entries)) = (wind_h, entries_of(doc)) {
         if entries.iter().all(|e| !e.contains_key("wind_h")) {
             put_wind_h(entries, wind_h);
         }
+    }
+}
+
+/// The take in `take`, its session file `doc`, out of a watch last wound at
+/// `full_wind`: where the take was begun with no watch, a wind that is just
+/// that watch's goes, and its name, so the next one it is given gives its
+/// own ([`given_watch`]). Any other wind stays (Felix 89 on #4321).
+pub(crate) fn left_watch(take: &Path, doc: &mut toml_edit::DocumentMut, full_wind: Option<&str>) {
+    let Some(began) = began_unwatched(take) else {
+        return;
+    };
+    let wound = full_wind.and_then(unix_of_utc);
+    let watchs = wound.and_then(|w| wind_h_at_start(w, began));
+    if let (Some(h), Some(entries)) = (watchs, entries_of(doc)) {
+        let given = |e: &toml_edit::Table| e.get("wind_h").and_then(|w| w.as_float()) == Some(h);
+        if entries.iter().all(given) {
+            put_wind_h(entries, None);
+        }
+    }
+    if doc.contains_key("watch") {
+        doc["watch"] = toml_edit::value("");
     }
 }
 

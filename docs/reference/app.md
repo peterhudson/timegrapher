@@ -800,7 +800,7 @@ them. Sound, marks and positions not saved yet stay, and the station takes
 the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset stays as recorded, and a take kept as its analysis
 alone keeps what it was measured with. A Quick Listen's take with no
 wind also takes its hours since the watch's full wind, where that came
-before the take (#4236). Keep
+before the take, and lets go of them when it leaves that watch (#4236). Keep
 Analysis Only… asks
 first, saying the take's size and its sound's and what is lost: the take
 can't be measured again without its sound, and the Scope doesn't

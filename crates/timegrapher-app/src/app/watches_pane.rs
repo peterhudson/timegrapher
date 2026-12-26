@@ -1044,6 +1044,9 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
+                if saved_here {
+                    self.wind_left(from, to);
+                }
                 match p.watch.clone() {
                     Some(id) => self.pick_with_wind(&id),
                     None => self.watches_view.pick(p),

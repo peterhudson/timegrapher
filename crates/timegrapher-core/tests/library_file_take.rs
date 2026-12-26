@@ -525,3 +525,67 @@ fn a_take_with_no_watch_takes_the_wind_of_the_one_it_is_filed_under() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A take filed under the wrong watch, then moved to the right one, straight
+/// or by way of Unsorted Takes, has the right one's wind, or none where that
+/// has none. A wind set by hand stays, and a watch's own take keeps what it
+/// began with (Felix 89 on #4321).
+#[test]
+fn a_take_moved_on_lets_go_of_the_wind_of_the_watch_it_leaves() {
+    let root = scratch("wrong-watch").join("lib");
+    let user = UserCalibres::default();
+    let mut lib = Library::create(&root).unwrap();
+    for (name, wound) in [
+        ("Wrong", Some("2026-12-24T07:00:00.000Z")),
+        ("Right", Some("2026-12-24T09:00:00.000Z")),
+        ("No Wind", None),
+    ] {
+        let mut w = Watch::new(name);
+        w.full_wind = wound.map(str::to_string);
+        lib.add(&w).unwrap();
+    }
+    let entry = "# mine\nlift = 52.0\n\n# up\n[[recording]]\nfile = \".\"\n";
+    let by_hand = format!("{entry}wind_h = 2.0\n");
+    for (n, (toml, begun_on, to, want)) in [
+        (entry, "", "Right", Some(3.0)),
+        (entry, "", "No Wind", None),
+        (&by_hand, "", "Right", Some(2.0)),
+        (entry, "Wrong", "Right", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for by_unsorted in [false, true] {
+            let what = format!("{toml} {begun_on} {to} {by_unsorted}");
+            let mut at = lib
+                .unsorted_dir()
+                .unwrap()
+                .join(format!("{n}{by_unsorted}"));
+            std::fs::create_dir_all(&at).unwrap();
+            let json = format!(
+                "{{\"watch\": \"{begun_on}\", \"started_utc\": \"2026-12-24T12:00:00.000Z\", \
+                 \"lift_deg\": 52.0, \"bph\": 28800}}"
+            );
+            take(&at, toml, &json);
+            lib.scan();
+            for name in ["Wrong", to] {
+                let w = lib.find(name).unwrap().watch.clone();
+                at = lib.move_take(&at, &w.id).unwrap();
+                file_take_under(&at, &w, &user).unwrap();
+                if by_unsorted && name == "Wrong" {
+                    at = lib.unfile_take(&at).unwrap();
+                    unname_take(&at).unwrap();
+                }
+            }
+            let text = std::fs::read_to_string(at.join(MANIFEST)).unwrap();
+            let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+            assert_eq!(m.watch.as_deref(), Some(to), "{what}");
+            assert_eq!(m.recordings[0].wind_h, want, "{what}: {text}");
+            assert!(
+                text.starts_with("# mine\n") && text.contains("# up\n[[rec"),
+                "{text}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

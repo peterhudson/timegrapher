@@ -1515,3 +1515,46 @@ fn a_take_filed_under_a_watch_has_its_wind_in_its_file() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A Quick Listen's take filed under the wrong watch, then moved to the
+/// right one, straight or by way of Unsorted Takes, has the right one's
+/// wind on its row and its card, and in its next save (Felix 89 on #4321).
+#[test]
+fn a_take_moved_to_the_right_watch_has_that_ones_wind() {
+    for by_unsorted in [false, true] {
+        let (mut app, base) = with_watch(&format!("4321-{by_unsorted}"), "Pepsi");
+        app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+        let wrong = app.open_watch().unwrap().watch.id.clone();
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&library::Watch::new("Diver")).unwrap();
+        let right = lib.find("Diver").unwrap().watch.id.clone();
+        wind_watch(&mut app, &right, guided::unix_now() - 3.0 * 3600.0);
+        app.pick_unsorted();
+        begin_take(&mut app, &base.join("live"));
+        let _tx = queued_capture(&mut app, &base);
+        app.stop_listening();
+        app.save_again();
+        app.wait_for_save();
+        let ways: &[(&str, Option<f64>)] = match by_unsorted {
+            false => &[(&wrong, Some(5.0)), (&right, Some(3.0))],
+            true => &[(&wrong, Some(5.0)), ("", None), (&right, Some(3.0))],
+        };
+        for (id, want) in ways {
+            app.watches_view.take_readings.wait();
+            let from = app.bench.session.saved_to().expect("saved").to_path_buf();
+            app.move_take(&from, id);
+            app.poll();
+            assert_eq!(app.take_wind_h(), *want, "{by_unsorted}: {:?}", app.message);
+            let now = app.bench.session.saved_to().expect("moved").to_path_buf();
+            let (m, _) = read_manifest(&now).unwrap().unwrap();
+            assert_eq!(full_wind::take_wind_h(&m), *want, "{by_unsorted}");
+            if !id.is_empty() {
+                assert_eq!(app.open_watch().unwrap().takes[0].wind_h, *want);
+            }
+        }
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

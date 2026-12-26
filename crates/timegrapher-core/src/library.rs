@@ -1703,8 +1703,14 @@ impl Library {
         stays_readable(take, "move it again")?;
         fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
+        let left = self.watch_of(take).map(|e| e.watch.full_wind.clone());
         crate::recorder::rename_settled(take, &to)
             .map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        if let Some(full_wind) = left {
+            // The take is moved: a session file that can't be written is
+            // said by what writes its new watch, or none, into it next.
+            let _ = left_watch(&to, full_wind.as_deref());
+        }
         self.scan();
         Ok(to)
     }
@@ -2780,6 +2786,21 @@ pub fn file_take_under(
         changed |= crate::set_rate::mark_watch_rate(take)?;
     }
     Ok(changed)
+}
+
+/// The session file of the take in `take`, moved out of a watch last wound
+/// at `full_wind`, without that watch's wind
+/// ([`crate::full_wind::left_watch`]).
+fn left_watch(take: &Path, full_wind: Option<&str>) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((text, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    crate::full_wind::left_watch(take, &mut doc, full_wind);
+    match doc.to_string() {
+        same if same == text => Ok(()),
+        new => write_atomic(&file, new.as_bytes()),
+    }
 }
 
 /// The take in `take`, moved to Unsorted Takes, names no watch in its
