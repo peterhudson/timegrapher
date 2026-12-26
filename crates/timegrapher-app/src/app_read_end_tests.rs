@@ -468,6 +468,11 @@ fn a_pick_waits_while_an_opened_takes_sound_cant_be_read() {
         assert_eq!(app.waiting(r.as_ref()), None, "{what}");
     }
     std::fs::rename(&away, &dir).unwrap();
+    // One at the take's own beat rate, which reads nothing again.
+    app.pick_calibre("ETA 2824-2".into());
+    assert_eq!(app.bench.take.calibre, "ETA 2824-2");
+    assert!(app.bench.recording.batch.is_none());
+    assert_eq!(app.message, None, "no longer so");
     app.pick_bph(Some(21_600));
     assert!(app.bench.recording.batch.is_some(), "read again");
     assert_eq!(app.bench.take.bph, Some(21_600));

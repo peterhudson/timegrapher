@@ -1567,8 +1567,11 @@ fn a_rate_waits_while_a_stopped_takes_saved_sound_is_away() {
     app.pick_bph(Some(28_800));
     assert_eq!(app.message, None, "the rate it is read at");
     stopped_at(&mut app, 28_800, 40.0);
+    app.pick_bph(Some(21_600));
+    assert!(app.message.is_some(), "still away");
     timegrapher_core::recorder::rename_settled(&away, &take).unwrap();
     app.pick_bph(Some(21_600));
+    assert_eq!(app.message, None, "no longer so");
     stopped_at(&mut app, 21_600, 4.0);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);

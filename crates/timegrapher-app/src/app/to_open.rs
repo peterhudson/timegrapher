@@ -54,6 +54,9 @@ pub(super) fn to_open(path: &Path, in_watches: bool) -> Result<ToOpen, String> {
     })
 }
 
+/// How [`TimegrapherApp::say_unread`]'s message starts.
+const SOUND_UNREAD: &str = "The take's sound can't be read, so the ";
+
 impl TimegrapherApp {
     /// Whether the `what` picked, such as "beat rate", has to wait, which
     /// is said: it needs the sound of `take` read again, and that can't be
@@ -61,7 +64,10 @@ impl TimegrapherApp {
     /// stays as it was read.
     pub(super) fn sound_unread(&mut self, what: &str, take: &Path) -> bool {
         match to_open(take, self.in_watches(take)) {
-            Ok(_) => false,
+            Ok(_) => {
+                self.unsay_unread();
+                false
+            }
             Err(why) => {
                 self.say_unread(what, &why);
                 true
@@ -80,17 +86,22 @@ impl TimegrapherApp {
             .filter(|_| self.bench.session.paused() && !self.saved_hours_reachable())
             .filter(|_| bph.is_none() || bph != heard)
             .map(|t| format!("Can't find {}.", t.display()));
-        if let Some(why) = &gone {
-            self.say_unread("beat rate", why);
+        match &gone {
+            Some(why) => self.say_unread("beat rate", why),
+            None => self.unsay_unread(),
         }
         gone.is_some()
     }
 
     fn say_unread(&mut self, what: &str, why: &str) {
         self.error(format!(
-            "The take's sound can't be read, so the {what} can't change yet. Pick it again once \
-             it can.\n{why}"
+            "{SOUND_UNREAD}{what} can't change yet. Pick it again once it can.\n{why}"
         ));
+    }
+
+    /// A pick goes through: that one had to wait is no longer so.
+    fn unsay_unread(&mut self) {
+        (self.message).take_if(|(m, _)| m.starts_with(SOUND_UNREAD));
     }
 }
 
