@@ -761,18 +761,6 @@ pub fn header(
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
         tile(ui, rect, tex.as_ref(), &w.name);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(&w.name).font(theme::semibold(16.0)));
-            ui.add(
-                egui::Label::new(
-                    RichText::new(subline(w, cal))
-                        .small()
-                        .color(pal.text_secondary),
-                )
-                .truncate(),
-            );
-        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let ok = locked.is_none();
             let why = locked.unwrap_or_default();
@@ -795,6 +783,19 @@ pub fn header(
             {
                 act = Some(HeaderAction::Edit);
             }
+            // In what the buttons leave.
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(&w.name).font(theme::semibold(16.0)));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(subline(w, cal))
+                            .small()
+                            .color(pal.text_secondary),
+                    )
+                    .truncate(),
+                );
+            });
         });
     });
     act
@@ -1304,27 +1305,24 @@ pub(crate) fn move_menu(
         false => "Move To",
     };
     ui.add_enabled_ui(fixed.is_none() && !no_watch, |ui| {
-        ui.menu_button(words, |ui| {
-            crate::theme::long_menu(ui, |ui| {
-                for (id, name) in cx.others {
-                    if ui.button(name).clicked() {
-                        to = Some(id.clone());
-                        ui.close();
-                    }
+        theme::long_submenu(ui, words, |ui| {
+            for (id, name) in cx.others {
+                if theme::menu_name(ui, name, |ui, n| ui.button(n)).clicked() {
+                    to = Some(id.clone());
+                    ui.close();
                 }
-                if !cx.unsorted {
-                    if !cx.others.is_empty() {
-                        ui.separator();
-                    }
-                    // Its entry's id (core `Library::unsorted`).
-                    if ui.button("Unsorted Takes").clicked() {
-                        to = Some(String::new());
-                        ui.close();
-                    }
+            }
+            if !cx.unsorted {
+                if !cx.others.is_empty() {
+                    ui.separator();
                 }
-            });
+                // Its entry's id (core `Library::unsorted`).
+                if ui.button("Unsorted Takes").clicked() {
+                    to = Some(String::new());
+                    ui.close();
+                }
+            }
         })
-        .response
         .on_disabled_hover_text(match no_watch {
             true => "There is no watch yet: New Watch… adds one",
             false => fixed.unwrap_or_default(),
@@ -2024,10 +2022,12 @@ pub fn details_panel(ui: &mut egui::Ui, w: &Watch) {
             );
         }
         for (label, value) in rows {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
+                ui.set_min_height(ui.spacing().interact_size.y);
                 ui.label(label);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(value).color(pal.text_secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    let value = RichText::new(value).color(pal.text_secondary);
+                    ui.add(egui::Label::new(value).wrap().halign(egui::Align::Min));
                 });
             });
         }
@@ -2180,12 +2180,15 @@ fn add_question(
         .and_then(|id| watches.iter().find(|(w, _)| w == id))
         .map_or("Choose a Watch", |(_, n)| n.as_str());
     theme::row(ui, "Watch", Some("The watch the take is added to"), |ui| {
-        egui::ComboBox::from_id_salt("add to watch")
+        egui::ComboBox::from_id_salt(("add to watch", watches.len()))
             .width(ui.available_width())
+            .truncate()
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 for (id, name) in watches {
-                    ui.selectable_value(watch, Some(id.clone()), name);
+                    theme::menu_name(ui, name, |ui, n| {
+                        ui.selectable_value(watch, Some(id.clone()), n)
+                    });
                 }
             });
     });
@@ -3364,6 +3367,79 @@ mod tests {
         assert_eq!(order, ["Bravo", "Charlie", "Alpha"]);
         drop(lib);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A watch's page keeps to its width: a long name wraps and the line
+    /// under it is cut before the buttons, and a long note, even one word,
+    /// wraps beside its label, on the page whole. A short one stays at the
+    /// right, on its label's line (#4430).
+    #[test]
+    fn long_words_keep_to_the_watchs_page() {
+        let (long, note) = ("A long name of a watch ".repeat(6), "Oiled. ".repeat(60));
+        for (w, note) in [500.0, 660.0, 1100.0]
+            .map(|w| [(w, note.clone()), (w, "a".repeat(400))])
+            .concat()
+        {
+            let mut watch = Watch::new(&long);
+            watch.notes = Some(note.clone());
+            watch.fields = vec![timegrapher_core::library::Field {
+                label: "Serial Number".into(),
+                kind: timegrapher_core::library::FieldKind::Text,
+                value: "AB-1234567-".repeat(12),
+            }];
+            let mut short = Watch::new("Short");
+            short.notes = Some("Bought".into());
+            let e = WatchEntry {
+                dir: "/nowhere/Long".into(),
+                watch,
+                takes: Vec::new(),
+                photos: Vec::new(),
+                plan_runs: Vec::new(),
+            };
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let page = egui::Rect::from_min_size(egui::pos2(300.0, 20.0), Vec2::new(w, 900.0));
+            let draw = |ctx: &egui::Context| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                        header(ui, &e, &Calibres::in_memory(), &mut Thumbs::default(), None);
+                        details_panel(ui, &e.watch);
+                        details_panel(ui, &short);
+                    });
+                });
+            };
+            let input = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1500.0, 1000.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input(), draw);
+            let out = ctx.run(input(), draw);
+            let drawn: Vec<(String, egui::Rect)> = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (i, (words, at)) in drawn.iter().enumerate() {
+                assert!(page.expand(1.0).contains_rect(*at), "{w}: {words}: {at:?}");
+                for (other, on) in &drawn[i + 1..] {
+                    assert!(!at.intersects(*on), "{w}: {words} over {other}");
+                }
+            }
+            let at = |words: &str| drawn.iter().rfind(|d| d.0 == words).map(|d| d.1);
+            assert!(at(&note).unwrap().height() > 20.0, "{w}: wrapped");
+            let (label, value) = (at("Notes").unwrap(), at("Bought").unwrap());
+            assert!(
+                (label.bottom() - value.bottom()).abs() < 3.0,
+                "{label:?} {value:?}"
+            );
+            assert!(value.right() > page.right() - 12.0, "{value:?}");
+        }
     }
 }
 

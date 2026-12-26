@@ -1576,7 +1576,7 @@ impl Test {
         // On Auto, a lock off every standard rate gives no rate in s/d, as
         // `session` reads the saved take's positions (#2253).
         measurement.judge_lock_at(self.bph_set, log, lock_rate);
-        self.reading_of(i, to - from, log.bph, measurement)
+        self.reading_of(i, measurement.measured_s(), log.bph, measurement)
     }
 
     /// Position `i`'s reading: `measurement` over `seconds` at `bph`.

@@ -96,6 +96,77 @@ fn a_watch_read_at_another_standard_rate_is_no_watch() {
     }
 }
 
+/// A watch read at two thirds of its rate fills every place of the grid, a
+/// third of a beat early and late in turn, and was heard at the set rate
+/// with figures that aren't its own, named at a rate no watch beats at
+/// (#4345, Norm 263): 28,800 at a set 19,800 read -2,549 s/d and 19,213
+/// bph (#3703). The whole take is now no watch at that rate, named at its
+/// own rate or none, and is one watch: 95 s of it read as two.
+#[test]
+fn a_watch_read_at_two_thirds_of_its_rate_is_no_watch() {
+    for (bph, set) in [(28_800, 19_800), (25_200, 17_280), (36_000, 25_200)] {
+        let (at, audio) = (
+            format!("{bph} read at {set}"),
+            watch(bph, 24.0, 1, 95.0, 5.0),
+        );
+        let m = read_at(&audio, set, &format!("two-thirds-{bph}"));
+        assert_eq!(
+            no_watch_reason_in(&m.caveats),
+            Some(NoWatchReason::SkipsPlaces),
+            "{at}"
+        );
+        assert_eq!(
+            (m.rate_s_per_day, m.beat_error_ms, m.amplitude_deg),
+            (None, None, None),
+            "{at}"
+        );
+        for c in &m.caveats {
+            if let Caveat::SetRateDisagrees { heard } | Caveat::OtherRateHeard { heard, .. } = c {
+                assert_eq!(*heard, bph, "{at}: {:?}", m.caveats);
+            }
+        }
+        let split = |c: &Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+        assert!(!m.caveats.iter().any(split), "{at}: {:?}", m.caveats);
+        let cfg = AnalysisConfig {
+            bph: Some(set),
+            ..Default::default()
+        };
+        let a = timegrapher_core::analysis::analyze(&audio, &cfg).summary;
+        assert_eq!(a.rate_s_per_day, None, "analyze: {at}");
+        assert_eq!(a.bph_heard, Some(bph), "analyze: {at}");
+        // Live gives no figure once judged, and names no rate but the
+        // watch's. At a set 25,200 it stops naming it after a minute, as
+        // each pass numbers the beats back onto the set rate.
+        let cfg = LiveConfig {
+            analysis: cfg,
+            ..Default::default()
+        };
+        let mut l = LiveAnalyzer::new(audio.sample_rate, cfg);
+        let (mut named, mut read) = (0, 0);
+        for (second, c) in audio.samples.chunks(audio.sample_rate as usize).enumerate() {
+            l.push(c);
+            if second < 12 {
+                continue;
+            }
+            for average in [10.0, 60.0] {
+                let r = l.reading(average);
+                assert_eq!(r.rate_s_per_day, None, "live, {second} s: {at}");
+                read += 1;
+                for c in &r.caveats {
+                    if let Caveat::SetRateDisagrees { heard } = c {
+                        assert_eq!(*heard, bph, "live, {second} s: {at}");
+                        named += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            named == read || set == 25_200,
+            "live, {named} of {read}: {at}"
+        );
+    }
+}
+
 /// Live listening at a rate set wrong (a 21,600 watch, 28,800 picked on
 /// the Calibre card) withholds the figures and names the rate to pick
 /// instead, where the figures would be, every second once judged and at
@@ -340,15 +411,16 @@ fn skipped_places_are_worded_as_regular_beats_at_another_rate() {
     let r = NoWatchReason::SkipsPlaces;
     assert_eq!(
         no_watch_text(r, Some(299.0), Some(28_800)),
-        "No regular beat found at this beat rate (the beats found come at only some of its \
-         beats, as a watch beating at another rate does)"
+        "No regular beat found at this beat rate (the beats found don't come when its beats \
+         would, as with a watch beating at another rate)"
     );
     assert_eq!(
         r.why_text().unwrap(),
-        "A watch read at its own beat rate is heard at every beat that rate expects. Here the \
-         beats found come at only some of them, as a watch beating at another rate does when \
-         read at this one. No rate, amplitude or beat error is shown then, since those figures \
-         would not be this watch's."
+        "A watch read at its own beat rate is heard at every beat that rate expects, when it \
+         expects it. Here the beats found come at only some of them, or a third of a beat early \
+         and late in turn, as a watch beating at another rate does when read at this one. No \
+         rate, amplitude or beat error is shown then, since those figures would not be this \
+         watch's."
     );
     assert_eq!(serde_json::to_value(r).unwrap(), "skips_places");
 }

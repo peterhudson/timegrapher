@@ -1980,7 +1980,9 @@ Test… asks with the stretches kept by name ("The 2 stretches measured so
 far (Off, On) are kept."), adding, before the last Off, "On less Off is
 worked out only once the last Off is measured." The
 toolbar has New Test, then Settle and **Each Stretch**, the same two
-values every guided test shares (a change in one pane changes all), then
+values every guided test shares (a change in one pane changes all; on an
+opened test's take Each Stretch is how long its own were read, less
+masked time, #4419), then
 **Copy** and Export…, with **Info** at the right. The banner names each
 stretch ("Complication Off (1 of 3)") and between them says "Turn the
 complication on", with **Start On Measurement**; the strip marks the time
@@ -2326,7 +2328,8 @@ it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
 can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
-file (#4115). For the same reason the file keeps three other values as the
+file (#4115), and one where only every second beat was heard as
+`"every_second_beat": true` (#4355). For the same reason the file keeps three other values as the
 nearest one v1.2.1 knows, with their own name beside it (#4368):
 `plan_ended` as `"plan_ended": true, "ending": "take_ended"`,
 `turn_back_failed` as `"turn_back_failed": true, "ending": "stop_not_confirmed"`,
@@ -4180,7 +4183,8 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, as the Tick Tock Profile says it; while listening at the newest
+included, as the Tick Tock Profile says it, or, once the sound is over, a
+mask leaves less than six beats' time before the last beat there (#4420); while listening at the newest
 moment too, the settle's count showing once the stand is there or let go
 (#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch
@@ -4207,7 +4211,12 @@ With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
 beats' averaged sound for no unlock or drop, nothing more for a run too
-short (#2119). A regular beat
+short (#2119). Where every second beat comes regularly and those between
+aren't heard (core's `measure::one_side::heard`), as with one side of the
+watch silent, they say "Every 2nd Beat Heard" instead, and so does the
+strip's note, over the beats it draws (#4355). Listening, a watch at another
+rate gives such beats too, as one at half the rate set does: where its rate is
+named they say that, "21600 bph Heard", as they do after Stop. A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the
