@@ -186,7 +186,8 @@ impl Library {
         // A visible name, whatever the original's (#2402).
         let base = take_folder_name(&file_name(from));
         let to = unused_dir(&takes, &base);
-        let moved = (!keep_original && fs::rename(from, &to).is_ok()).then(|| to.clone());
+        let moved = (!keep_original && crate::recorder::rename_settled(from, &to).is_ok())
+            .then(|| to.clone());
         let bytes = if moved.is_some() {
             0
         } else {

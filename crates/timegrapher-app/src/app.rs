@@ -53,6 +53,7 @@ mod bench;
 mod card_scope;
 mod card_turn;
 mod charts;
+#[cfg(test)]
 use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
@@ -1063,8 +1064,41 @@ fn calibre_figure(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Respo
     )
 }
 
-/// The USB microphone behind an input, for its automatic gain switch on
-/// macOS: the one whose name the input's carries (or the other way
+/// The USB microphone behind the picked input, for its automatic gain
+/// switch on macOS: the one plugged in where the input's id says, else the
+/// one of its name. Where two answer to that id (one serial number on
+/// both), two inputs have that name, or the input isn't listed, none is
+/// guessed: the switch is unread, and says why (#4168).
+fn usb_agc_of(
+    mut list: Vec<mixer::UsbAgc>,
+    inputs: &[InputDevice],
+    picked: Option<&str>,
+) -> Option<mixer::UsbAgc> {
+    let own = |m: &mixer::UsbAgc| picked.is_some_and(|id| m.is_input(id));
+    let (mut found, unsure) = match list.iter().position(own) {
+        Some(i) => {
+            let at = list[i].location;
+            let unsure = list.iter().any(|m| own(m) && m.location != at);
+            (list.swap_remove(i), unsure)
+        }
+        None => {
+            let name = (inputs.iter())
+                .find(|d| Some(d.id.as_str()) == picked)
+                .map(|d| d.name.as_str());
+            let alone = |n| inputs.iter().filter(|d| d.name == n).count() == 1;
+            let unsure = picked.is_some() && !name.is_some_and(alone);
+            let found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
+            (found, unsure)
+        }
+    };
+    if unsure {
+        found.before = None;
+        found.error = Some("the app can't tell which USB microphone this is".into());
+    }
+    Some(found)
+}
+
+/// The USB microphone of an input's name: the one whose name the input's carries (or the other way
 /// round), or for the system default (`label` `None`) the only one there
 /// is.
 fn usb_agc_for(list: Vec<mixer::UsbAgc>, label: Option<&str>) -> Option<mixer::UsbAgc> {
@@ -1525,7 +1559,8 @@ const DURATION: Format = Format {
 #[derive(Clone)]
 struct ChartLine {
     name: String,
-    pts: Vec<[f64; 2]>,
+    /// Its value in a reading.
+    of: fn(&TrendPoint) -> Option<f64>,
     color: Color32,
     style: LineStyle,
     /// The swatch beside its value under the pointer.
@@ -2272,7 +2307,8 @@ impl TimegrapherApp {
                     .show_ui(ui, |ui| {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {
                             let on = !self.bench.test.guided_earlier_file
-                                && self.bench.test.guided_earlier.as_ref() == Some(f);
+                                && (self.bench.test.guided_earlier.as_ref())
+                                    .is_some_and(|e| e.same_test(f));
                             if ui
                                 .selectable_label(on, guided::choice_text(f, self.position_names))
                                 .clicked()
@@ -3174,9 +3210,10 @@ impl TimegrapherApp {
             .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
             .show(ctx, |ui| self.status_bar(ui));
         // The menus' shortcuts, Cmd+1 and Cmd+2 before the bare digits
-        // are read.
+        // are read. While a sheet is open only Quit runs.
+        let top = theme::takes_keys(ctx, egui::LayerId::background());
         for c in menus::MenuCommand::WITH_KEYS {
-            let key = menus::menu_shortcut(c);
+            let key = menus::menu_shortcut(c).filter(|_| top || c == menus::MenuCommand::Quit);
             if key.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
                 self.run_menu_command(ctx, c);
             }
@@ -3638,6 +3675,10 @@ mod take_tab_tests;
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]
 mod plus_menu_tests;
+
+#[cfg(test)]
+#[path = "app_long_menu_tests.rs"]
+mod long_menu_tests;
 
 #[cfg(test)]
 #[path = "app_free_station_tests.rs"]

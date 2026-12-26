@@ -50,6 +50,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             }],
             stops: Vec::new(),
         };
@@ -83,6 +84,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let mut f = FullWind {
         wind_h: None,
@@ -1318,6 +1320,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1373,6 +1376,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1420,8 +1424,53 @@ pub(crate) fn whole(t: Test, rate: Option<f64>, amplitude: Option<f64>) -> Test 
     t
 }
 
+/// A position the saved take has no reading of keeps a row with no
+/// figures, at the beat rate the others were read at and the one set now;
+/// one with any figure heard while listening is never kept as the saved
+/// take's, and the note says why in core's words, not that the take lists
+/// other stretches, which one with fewer does (#4209).
+#[test]
+fn a_position_with_no_saved_reading_keeps_no_listened_figure() {
+    let mut read: Vec<SavedEntry> = (six_readings().into_iter())
+        .map(|r| Ok((30.0, 21_600, r.measurement)))
+        .collect();
+    let short = "5 s measured after settling, 10 s needed";
+    read[0] = Err(short.into());
+    let blank = || {
+        let mut t = whole(Test::new(), None, None);
+        let m = &mut t.readings.as_mut().unwrap()[0].measurement;
+        (m.beat_error_ms, m.beat_error_unlock_ms) = (None, None);
+        t
+    };
+    type Figure = fn(&mut Measurement);
+    let figures: [Figure; 4] = [
+        |m| m.rate_s_per_day = Some(4.0),
+        |m| m.amplitude_deg = Some(280.0),
+        |m| m.beat_error_ms = Some(0.2),
+        |m| m.beat_error_unlock_ms = Some(0.2),
+    ];
+    for (i, figure) in figures.into_iter().enumerate() {
+        let mut heard = blank();
+        figure(&mut heard.readings.as_mut().unwrap()[0].measurement);
+        let was = format!("{:?}", heard.readings);
+        assert_eq!(heard.take_saved(read.clone()), Err(short.into()), "{i}");
+        assert_eq!(format!("{:?}", heard.readings), was, "{i}: unchanged");
+    }
+    let mut unread = blank();
+    let fewer = unread.take_saved(read[..5].to_vec()).unwrap_err();
+    assert!(fewer.contains("other stretches"), "{fewer}");
+    unread.bph_set = Some(21_600);
+    assert_ne!(unread.readings_so_far()[0].bph_set, unread.bph_set);
+    assert_eq!(unread.take_saved(read), Ok(()));
+    let rows = unread.readings_so_far();
+    assert_eq!((rows[0].bph_set, rows[0].bph), (Some(21_600), 21_600));
+    assert!(!has_figure(&rows[0].measurement));
+    let rates = rows[1..].iter().map(|r| r.measurement.rate_s_per_day);
+    assert!(rates.clone().all(|r| r.is_some()), "{rows:?}");
+}
+
 /// A test like `t` ended whole, with no beat to read its stops by.
-fn unread(t: Test) -> Test {
+pub(super) fn unread(t: Test) -> Test {
     let mut t = t.timed(1.0, 2.0);
     for i in 0..t.order().len() {
         t.tick(4.0 * i as f64);

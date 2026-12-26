@@ -217,8 +217,27 @@ impl LiveAnalyzer {
     /// not read, it is the watch itself. Where none of them gives a rate or
     /// is a watch on its own, it stays at the last beat, whose reasons say
     /// why (another beat rate heard, say). None where no run of beats is
-    /// long enough for a piece.
+    /// long enough for a piece. Kept until the analyzer changes, as
+    /// [`Self::reading`] is: a window asks for it at least nine times a
+    /// frame, and each walks every beat (#4274).
     pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
+        let key = average_s.to_bits();
+        let (of, r) = (self.newest.stopped).get_or_init(|| (key, self.read_stopped(average_s)));
+        if *of == key {
+            // Every test that reads twice looks for a change that kept it.
+            #[cfg(test)]
+            assert_eq!(
+                format!("{r:?}"),
+                format!("{:?}", self.read_stopped(average_s)),
+                "a stale stopped reading"
+            );
+            return r.clone();
+        }
+        self.read_stopped(average_s)
+    }
+
+    /// [`Self::stopped_reading_at`], worked out.
+    pub(super) fn read_stopped(&self, average_s: f64) -> Option<(f64, LiveReading)> {
         let mut at = crate::beats::last_watch_beat_s(&self.beats)?;
         let after = (self.beats.iter()).filter(|b| b.is_good() && b.time > at);
         let good: Vec<Beat> = after.copied().collect();

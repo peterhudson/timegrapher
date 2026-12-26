@@ -1458,6 +1458,20 @@ fn also(s: &SeriesCheck, cfg: &Config) -> Option<String> {
             k.fmt(hi)
         ));
     }
+    if let Some(t) = s
+        .trend
+        .as_ref()
+        .filter(|_| family::slide_under_cycle(s, cfg))
+    {
+        out.push(match curve_text(k, t) {
+            Some(curve) => format!("{the} also {curve}."),
+            None => format!(
+                "{the} also slides from {} to {} over the take.",
+                k.fmt(t.start),
+                k.fmt(t.end)
+            ),
+        });
+    }
     if let Some(t) = runner_up(s, cfg) {
         out.push(t);
     }
@@ -2842,7 +2856,7 @@ mod rule_tests;
 
 #[path = "steadiness_words.rs"]
 mod words;
-use words::{every_text, lead_text, runner_up, shifts_text};
+use words::{curve_text, every_text, lead_text, runner_up, shifts_text};
 
 #[path = "steadiness_family.rs"]
 mod family;

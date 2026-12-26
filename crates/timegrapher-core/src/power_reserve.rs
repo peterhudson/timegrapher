@@ -6,7 +6,8 @@
 //! A beat counts as heard when it matches the beat's sound well (quality
 //! over 0.4, as the timing grid takes beats) and sits in a run of at
 //! least [`RUN_BEATS`] such beats, each within one and a half beats of
-//! the last, so a lone click in a quiet room is not taken for the watch.
+//! the last, or each two beats after it ([`SIDE_STEP_OFF`]: one side heard
+//! alone), so a lone click in a quiet room is not taken for the watch.
 //! The run ends at the last beat heard before [`STOP_AFTER_S`] with none;
 //! beats that come back sooner join the run, and each such silence of
 //! [`PAUSE_S`] or more is listed as a stop on the way. Run time is the
@@ -38,6 +39,11 @@ pub const RUN_BEATS: usize = 8;
 /// [`Hearing`] joins beats with, and the age of the last beat a cycled
 /// run's turn may start after ([`cycle`]).
 pub const RUN_GAP_BEATS: f64 = 1.5;
+/// The most a good beat may be off two beats after the last, in beats, in
+/// a run of one side heard alone (Norm 269 on #4134). A watch's side comes
+/// back to the same place each time. Speech and knocks do not: a wide gap
+/// joined them into runs, and a stopped watch's test went on (#4081).
+const SIDE_STEP_OFF: f64 = 0.02;
 /// Seconds of the newest beats a [`Hearing`] reads again each time: more
 /// than the [`crate::live::LiveConfig::window_s`] of sound the analyzer
 /// times its beats again in.
@@ -299,6 +305,8 @@ pub struct Heard {
     /// The first and last beats heard, audio seconds; `None` before any.
     pub first_s: Option<f64>,
     pub last_s: Option<f64>,
+    /// Whether the last run is one side's alone, two beats apart (#4134).
+    pub one_side: bool,
     /// Silences of [`PAUSE_S`] or more inside the run.
     pub pauses: Vec<Pause>,
     /// Each stretch of the clock with no sound in it, start and end, audio
@@ -436,10 +444,10 @@ pub fn beat_s(bph: Option<u32>) -> f64 {
 /// - *Is it still beating?* The runs, which the stop is told by, are read
 ///   at the rate under which the watch was heard last: a new lock's where
 ///   the beats read at it have a later latest run than at the rate held,
-///   or as late a one and come nearer to one beat apart. A watch that
-///   loses one side makes no runs at its own rate, only at half of it
+///   or as late a one and come nearer to one beat apart
 ///   ([`Self::run_bph`], #4081). Read at a wrong rate, a watch's own beats
-///   make no runs, and an old run ends the test as stopped.
+///   make no runs, and an old run ends the test as stopped. A watch that
+///   loses one side makes runs at its own rate still ([`SIDE_STEP_OFF`]).
 ///
 /// With no lock (Auto let go after a stop, #1394) both rates stay. It
 /// reads the beats at each rate as they come in, each only once (#1892).
@@ -526,6 +534,9 @@ pub struct Hearing {
     closed: Heard,
     /// The run still open: its first and last good beats, and how many.
     run: Option<(f64, f64, usize)>,
+    /// Whether the open run is one side's, its beats two beats apart
+    /// ([`SIDE_STEP_OFF`]), and not one apart.
+    one_side: bool,
     /// How far the good beats are from one beat after the one before, in
     /// beats, added up: one that starts a run counts as a whole beat.
     off: f64,
@@ -568,13 +579,12 @@ impl Hearing {
         self.read(&beats[self.settled..to]);
         let mut out = self.clone();
         out.read(&beats[to..]);
-        close(out.run, &mut out.closed);
+        close(out.run, out.one_side, &mut out.closed);
         out
     }
 
     /// Carry the runs on through `beats`, the next ones in time order.
     fn read(&mut self, beats: &[Beat]) {
-        let gap = RUN_GAP_BEATS * self.beat_s;
         self.settled += beats.len();
         for b in beats {
             self.first.get_or_insert(b.time);
@@ -582,25 +592,34 @@ impl Hearing {
             if !b.is_good() {
                 continue;
             }
+            let step = (self.run).map_or(f64::INFINITY, |r| (b.time - r.1) / self.beat_s);
+            let next = step <= RUN_GAP_BEATS;
+            let one_side = (step - 2.0).abs() <= SIDE_STEP_OFF;
+            self.off += if next { (step - 1.0).abs() } else { 1.0 };
             self.run = match self.run {
-                Some((a, l, n)) if b.time - l <= gap => {
-                    self.off += ((b.time - l) / self.beat_s - 1.0).abs();
+                Some((a, _, n)) if (next || one_side) && (n == 1 || one_side == self.one_side) => {
                     Some((a, b.time, n + 1))
                 }
+                // A step of the other kind: the last beat starts the next run.
+                Some((_, l, _)) if next || one_side => {
+                    close(self.run, self.one_side, &mut self.closed);
+                    Some((l, b.time, 2))
+                }
                 open => {
-                    self.off += 1.0;
-                    close(open, &mut self.closed);
+                    close(open, self.one_side, &mut self.closed);
                     Some((b.time, b.time, 1))
                 }
             };
+            self.one_side = one_side;
         }
     }
 }
 
-/// A run of good beats, its first and last and how many, ended: heard if
+/// A run of good beats, its first and last and how many, and whether it
+/// is one side's alone, ended: heard if
 /// it is [`RUN_BEATS`] long or more, after a pause if [`PAUSE_S`] or more
 /// of sound was listened to since the last run heard.
-fn close(run: Option<(f64, f64, usize)>, out: &mut Heard) {
+fn close(run: Option<(f64, f64, usize)>, one_side: bool, out: &mut Heard) {
     let Some((a, b, _)) = run.filter(|r| r.2 >= RUN_BEATS) else {
         return;
     };
@@ -611,6 +630,7 @@ fn close(run: Option<(f64, f64, usize)>, out: &mut Heard) {
     }
     out.first_s.get_or_insert(a);
     out.last_s = Some(b);
+    out.one_side = one_side;
 }
 
 /// The reason [`crate::measure::NoWatchReason::RateGuessed`] in an hour's
@@ -1927,6 +1947,7 @@ mod tests {
         let saved = |last: Option<f64>| Heard {
             first_s: last.map(|_| 1.0),
             last_s: last,
+            one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
         };
@@ -2184,7 +2205,7 @@ mod tests {
             assert_eq!(bph, Some(28_800), "at {at} s");
             assert_eq!(h.stopped(now), now >= 479.75 + STOP_AFTER_S, "at {at} s");
         }
-        assert_eq!(rate.run_bph(), Some(14_400));
+        assert_eq!(rate.run_bph(), Some(28_800));
         // Its saved take read at both rates again: the whole run, its hours
         // at the watch's rate.
         let mut log = take_of(480.0, 620.0);
@@ -2204,6 +2225,78 @@ mod tests {
         .unwrap();
         assert_eq!((r.ending, r.last_beat_s), (Ending::Stopped, 479.75));
         assert_eq!(r.hours[0].bph, Some(28_800));
+    }
+
+    /// One side silent for longer than the stop waits, at a rate with no
+    /// standard rate at half of it, and with the rate set: the test goes
+    /// on, live and saved, to the watch's last beat (#4134).
+    #[test]
+    fn a_watch_with_one_side_silent_for_over_ten_minutes_is_still_heard() {
+        let fs = 48_000;
+        for (bph, given) in [(21_600, None), (28_800, Some(28_800))] {
+            let mut cfg = crate::synth::SynthConfig {
+                bph,
+                snr_db: 30.0,
+                duration_s: 30.0,
+                ..Default::default()
+            };
+            let mut sound = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+            cfg.duration_s = 650.0;
+            cfg.odd_gains = Some([0.0; 3]);
+            let one_side = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+            sound.extend(&one_side[30 * fs..]);
+            let mut cfg = crate::live::LiveConfig::default();
+            cfg.analysis.bph = given;
+            let mut live = crate::live::LiveAnalyzer::new(fs as u32, cfg);
+            let (mut rate, mut held) = (TestRate::default(), given);
+            let mut last = None;
+            for (i, s) in sound.chunks(2 * fs).enumerate() {
+                live.push(s);
+                let now = 2.0 * (i + 1) as f64;
+                let (_, h) = rate.hold(&mut held, live.bph(), live.beats());
+                assert!(!h.stopped(now), "{bph} at {now} s: {:?}", h.last_s);
+                last = h.last_s;
+            }
+            assert!(last.unwrap() > 640.0, "{bph}, live: {last:?}");
+            let mut cfg = crate::stream::StreamConfig::default();
+            cfg.analysis.bph = Some(bph);
+            let log = crate::stream::analyze_samples(&sound, fs as u32, &cfg);
+            let saved = heard(&log.beats, beat_s(Some(bph)));
+            assert!(saved.last_s.unwrap() > 648.0, "{bph}, saved: {saved:?}");
+            assert_eq!(saved.pauses, [], "{bph}");
+        }
+    }
+
+    /// Beats two beats apart are a run only while each is on time, and a
+    /// run is all one side's or none of it: 7 of each make no 8 (#4134).
+    /// Read as they come in, the runs are the same.
+    #[test]
+    fn one_sides_beats_are_a_run_only_on_time() {
+        let steps = |s: &[f64]| {
+            let at = s.iter().scan(0.0, |t, step| {
+                *t += step * 0.125;
+                Some(*t)
+            });
+            at.map(|t| beats(t, t + 1.0, 1.0, 1.0)[0])
+                .collect::<Vec<_>>()
+        };
+        let last = |b: &[Beat]| {
+            let mut h = Hearing::default();
+            for n in 1..b.len() {
+                h.update(&b[..n], 0.125);
+            }
+            let whole = heard(b, 0.125);
+            assert_eq!(h.update(b, 0.125), whole);
+            whole.last_s
+        };
+        assert_eq!(last(&steps(&[2.0; 7])), None);
+        assert_eq!(last(&steps(&[2.0; 8])), Some(2.0));
+        assert!(last(&steps(&[2.019, 1.981].repeat(4))).is_some());
+        assert_eq!(last(&steps(&[2.021; 20])), None);
+        assert_eq!(last(&steps(&[1.979; 20])), None);
+        // Seven one apart, then seven two apart, the one between in both.
+        let mixed = [[1.0; 7].as_slice(), &[2.0; 6]].concat();
+        assert_eq!(last(&steps(&mixed)), None);
     }
 
     /// Loud speech beside a stopped watch doesn't keep its test going: it
@@ -3090,6 +3183,7 @@ mod tests {
         let h = Heard {
             first_s: Some(10.0),
             last_s: Some(10.0 + 166_320.0),
+            one_side: false,
             pauses: vec![],
             lost: Vec::new(),
         };
@@ -3116,6 +3210,7 @@ mod tests {
         let h = Heard {
             first_s: Some(10.0),
             last_s: Some(4000.0),
+            one_side: false,
             pauses: vec![],
             lost: Vec::new(),
         };

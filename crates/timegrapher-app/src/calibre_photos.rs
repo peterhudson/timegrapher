@@ -283,7 +283,7 @@ fn write_once(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .open(&tmp)?;
     let wrote = f.write_all(bytes).and_then(|()| f.sync_all());
     drop(f);
-    match wrote.and_then(|()| std::fs::rename(&tmp, file)) {
+    match wrote.and_then(|()| timegrapher_core::recorder::rename_settled(&tmp, file)) {
         Ok(()) => Ok(()),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);

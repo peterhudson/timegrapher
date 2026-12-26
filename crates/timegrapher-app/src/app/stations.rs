@@ -331,7 +331,9 @@ impl TimegrapherApp {
     /// Station `station`'s microphone menu, `w` wide; a name too long for
     /// it cut in the middle where `middle`, else at its end. A microphone
     /// another station has is greyed, with which. Show Every Input and
-    /// Rescan are its last items (#3240).
+    /// Rescan are its last items (#3240). The menu is greyed while a plan
+    /// runs on the station, its waits included: its next step would listen
+    /// to the pick, another watch's maybe (#4241).
     pub(super) fn station_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool, station: usize) {
         let choices = self.input_choices();
         let listed = self.bench.recording.devices_listed;
@@ -340,6 +342,8 @@ impl TimegrapherApp {
         let held: Vec<Option<String>> = (choices.iter())
             .map(|c| self.mic_held_by(&c.id, station))
             .collect();
+        let in_use = (self.bench_of_station(station))
+            .is_some_and(|b| b.plan_running_at(super::plan_run::plan_clock()));
         let before = self.station_mic(station).map(str::to_string);
         let mut pick = before.clone();
         let mut every = self.bench.recording.all_inputs;
@@ -348,7 +352,6 @@ impl TimegrapherApp {
             true => "device".to_string(),
             false => format!("device {station}"),
         };
-        let about = menu_about(bench);
         // An egui menu never grows past the height it first opened at, so one
         // with other rows is another menu (#4092).
         let several = self.stations.len() > 1;
@@ -357,7 +360,7 @@ impl TimegrapherApp {
         // Kept to the card's width, the name cut short to fit: a combo box
         // is otherwise as wide as its words, and a long name (as macOS
         // gives) widens the whole card.
-        ui.scope(|ui| {
+        ui.add_enabled_ui(!in_use, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             let box_w = w.max(60.0);
             // Cut in the middle where it can't show whole: similar devices
@@ -416,7 +419,8 @@ impl TimegrapherApp {
                     }
                 })
                 .response
-                .on_hover_text(format!("{sel}\n\n{about}"));
+                .on_hover_text(format!("{sel}\n\n{}", menu_about(bench)))
+                .on_disabled_hover_text(super::stand_row::IN_USE);
         });
         // Only a pick in the menu is written: Rescan may have moved the
         // bench's own meanwhile (#2733, Vernon 234).

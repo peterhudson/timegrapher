@@ -58,7 +58,7 @@ impl TimegrapherApp {
                     .color(pal.text),
             );
             let key = if pane == Pane::Charts {
-                chart_key(self.bench.panes_view.charts_drawn, pal)
+                self.drawn_key(self.bench.panes_view.charts_drawn, pal)
             } else {
                 Vec::new()
             };

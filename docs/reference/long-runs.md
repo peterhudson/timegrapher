@@ -112,7 +112,9 @@ Only the stretches a watch is heard in are read, as `series` reads them
 before the watch goes on, or a stretch where it is off the stand, gives no
 rate and joins no cycle. A take where the watch is heard throughout is
 read whole, and so is one where it is heard nowhere, to say why there are
-no figures.
+no figures. So too, by `long` and `series` alike, is one that reads whole as
+no watch and has no three readings together that hear one: in a long take of
+the stand's noise, one can pass by chance (#4248).
 
 Options as for `analyze` (`--bph`, `--lift`, `--notch`, `--highpass`),
 plus three that name the periodic components after wheels:
@@ -120,7 +122,8 @@ plus three that name the periodic components after wheels:
 - `--calibre NAME` takes the train from the table of common calibres
   (`crates/timegrapher-core/data/train-wheels.json`): "ETA 2824-2",
   "Rolex 3235", "NH35" and so on. A name not in the catalogue is an error
-  that points to `timegrapher calibres --search NAME`.
+  that points to `timegrapher calibres --search NAME`, and one several
+  calibres share is an error that lists them.
   It also sets the lift angle when `--lift` is not given (52° when the
   table has no lift angle for the calibre); it does not set the beat
   rate, which `--bph` gives or the recording shows.

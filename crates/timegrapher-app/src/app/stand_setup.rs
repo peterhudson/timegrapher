@@ -1111,6 +1111,7 @@ fn jog_held(
 /// The arrow keys of the roles in `jogs` jog while held; Space stops.
 fn jog_keys(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
     let events = ui.input(|i| i.events.clone());
+    let takes_keys = theme::takes_keys(ui.ctx(), ui.layer_id());
     for e in events {
         let egui::Event::Key {
             key,
@@ -1130,7 +1131,7 @@ fn jog_keys(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &[JogRow]) {
             continue;
         };
         match (pressed, repeat) {
-            (true, false) => s.press(role, sign, By::Key(key)),
+            (true, false) if takes_keys => s.press(role, sign, By::Key(key)),
             (false, _) if s.held.is_some_and(|h| h.by == By::Key(key)) => s.let_go(),
             _ => {}
         }

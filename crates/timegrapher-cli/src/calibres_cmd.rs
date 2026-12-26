@@ -150,7 +150,7 @@ pub fn run(name: Option<&str>, search: Option<&str>, json: bool) -> Result<(), S
     };
     let cat = Catalog::new(&user);
     let list: Vec<Entry> = match (name, search) {
-        (Some(n), _) => vec![cat.find(n).ok_or_else(|| {
+        (Some(n), _) => vec![cat.typed(n)?.ok_or_else(|| {
             format!(
                 "'{n}' is not in the table; `timegrapher calibres --search \"{n}\"` looks wider"
             )
@@ -169,9 +169,6 @@ pub fn run(name: Option<&str>, search: Option<&str>, json: bool) -> Result<(), S
     let everything = calibres::all().len();
     if json {
         return print_json(&cat, &list, name, search, path.as_deref(), everything);
-    }
-    if let (Some(n), Some(Entry::Table(c))) = (name, list.first()) {
-        crate::long::note_also_named(n, &c.calibre);
     }
     if name.is_some() {
         print_one(&cat, list[0]);

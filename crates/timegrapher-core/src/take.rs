@@ -840,12 +840,29 @@ pub fn lift_default_why(calibre: Option<&Calibre>) -> Option<String> {
     }
 }
 
-/// The calibre `name` names in the table or `user`'s calibres, or `None`
-/// when neither has it.
+/// The calibre a file names `name`, in the table or `user`'s calibres, or
+/// `None` when neither has it. A name typed goes by [`calibre_typed`].
 pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> Option<Calibre> {
-    use crate::calibre_store::{Catalog, Entry};
-    let cat = Catalog::new(user);
-    let entry = cat.find(name)?;
+    let cat = crate::calibre_store::Catalog::new(user);
+    Some(calibre_of(&cat, cat.find(name)?))
+}
+
+/// [`calibre_named`] for a name a person typed: refused where several
+/// calibres share it ([`crate::calibre_store::Catalog::typed`]).
+pub fn calibre_typed(
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<Option<Calibre>, String> {
+    let cat = crate::calibre_store::Catalog::new(user);
+    Ok(cat.typed(name)?.map(|e| calibre_of(&cat, e)))
+}
+
+/// `entry` of `cat` as a take is read with it.
+fn calibre_of(
+    cat: &crate::calibre_store::Catalog<'_>,
+    entry: crate::calibre_store::Entry<'_>,
+) -> Calibre {
+    use crate::calibre_store::Entry;
     let mut wheels = cat.wheels(entry);
     if let Entry::Table(c) = entry {
         // Preserve shipped first-match naming order; Catalogue supplies
@@ -859,7 +876,7 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
         ordered.extend(wheels);
         wheels = ordered;
     }
-    Some(Calibre {
+    Calibre {
         name: entry.name().to_string(),
         bph: entry.bph(),
         lift_angle_deg: entry.lift_angle_deg(),
@@ -870,7 +887,7 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
             .and_then(|e| crate::escapement::Escapement::of_kind(&e.kind)),
         meshes: cat.meshes(entry),
         wheels,
-    })
+    }
 }
 
 /// What a reader gives that comes before the session file: a beat rate

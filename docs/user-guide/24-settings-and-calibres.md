@@ -166,7 +166,11 @@ co-axial calibres, such as the 2500, 3861, 8500 and 8900, and a custom
 calibre can be set to Co-axial. Pick one while listening, or open a take
 of one, and every reading is read for a co-axial; every other calibre is
 read as a Swiss lever. Pick another
-calibre while listening and the readings follow it.
+calibre while listening and the readings follow it. A take kept without
+its sound can't be timed again for another escapement: its beats stay
+where the first one put them, so its beat error can be a few tenths of a
+ms off, and its amplitude some degrees. The same goes for a co-axial take that v1.2 or earlier kept
+without its sound.
 
 - **The Calibre menu** tags it **Co-axial (beta)**. The hover on its
   name on the Calibre card, and on its row in Manage Calibres, says:
@@ -179,7 +183,8 @@ calibre while listening and the readings follow it.
   Estimate (beta)**, or **Co-axial Estimate (beta)** where the card is
   narrower, and **Beta** where it is narrower still: the Swiss lever's
   formula is used, and the figure hasn't been checked against a
-  reference (M4).
+  reference (M4). The Positions table and its saved CSV say so in a line
+  under the figures.
 - **The Beat Error card** carries the chip **Co-axial (beta)**, or
   **Beta** where the card is narrow: the beat
   error is the unlock's alone, never the drop's, since on a co-axial the

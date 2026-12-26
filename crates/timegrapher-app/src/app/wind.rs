@@ -167,8 +167,13 @@ impl TimegrapherApp {
     /// Set the next test against the `i`th of the watch's full-wind tests
     /// on offer.
     pub(super) fn pick_full_wind(&mut self, i: usize) {
-        if let Some(f) = self.bench.test.guided_choices.get(i).cloned() {
-            self.set_compare_with(Some(f), false);
+        let Some(f) = self.bench.test.guided_choices.get(i).cloned() else {
+            return;
+        };
+        let takes = self.open_watch().map(|e| e.dir.join(library::TAKES));
+        match takes.and_then(|t| guided::full_winds(&t).find(|(_, k)| *k == f)) {
+            Some((dir, _)) => self.compare_with_results(dir, compare_take::Results::Listed),
+            None => self.set_compare_with(Some(f), false),
         }
     }
 

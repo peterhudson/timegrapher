@@ -5,6 +5,7 @@ use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
 use timegrapher_core::audio::Audio;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 use timegrapher_core::measure::{no_watch_reason_in, NoWatchReason};
+use timegrapher_core::session;
 use timegrapher_core::stream::{analyze_samples, StreamConfig};
 use timegrapher_core::synth::{generate, Rng, SynthConfig};
 
@@ -56,6 +57,24 @@ fn a_clip_of_noise_is_no_watch_at_the_rate_guessed_from_it() {
         let r = take.reading_at(take.duration_s(), 10.0);
         assert_eq!(no_watch_reason_in(&r.caveats), why, "seed {seed}, opened");
         assert_eq!(take.bph(), None, "seed {seed}, opened");
+    }
+}
+
+/// The same clips as `session` reads a take: no watch at the rate guessed,
+/// and one where the log says listening locked on (Vernon 406 on #4115).
+#[test]
+fn a_sessions_reading_of_noise_is_no_watch_at_a_guessed_rate() {
+    for seed in [10, 28, 262, 382] {
+        let clip = noise(seed, 11, (0.0, 1.0));
+        let mut log = analyze_samples(&clip.samples, FS, &StreamConfig::default());
+        assert!(log.rate_guessed);
+        let m = session::measure(&log, None, 0.0, 11.0);
+        let why = Some(NoWatchReason::RateGuessed);
+        assert_eq!(no_watch_reason_in(&m.caveats), why, "seed {seed}");
+        assert!(!m.watch_heard && m.rate_s_per_day.is_none(), "seed {seed}");
+        log.rate_guessed = false;
+        let m = session::measure(&log, None, 0.0, 11.0);
+        assert!(m.watch_heard, "seed {seed}, locked");
     }
 }
 

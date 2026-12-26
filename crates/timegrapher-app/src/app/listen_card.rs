@@ -567,58 +567,58 @@ impl TimegrapherApp {
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .show(|ui| {
-                    // Each item on one line, the menu as wide as its
-                    // longest: a watch's name broke at its hyphen (#2129).
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    if changes {
-                        if ui
-                            .button("Save Changes")
-                            .on_hover_text(SAVE_MARKS_HINT)
-                            .clicked()
-                        {
-                            marks = true;
+                    theme::long_menu(ui, |ui| {
+                        if changes {
+                            if ui
+                                .button("Save Changes")
+                                .on_hover_text(SAVE_MARKS_HINT)
+                                .clicked()
+                            {
+                                marks = true;
+                            }
+                            // Only above an item: the menu never ends on a line.
+                            if into_unsorted || into_watch || can {
+                                ui.separator();
+                            }
                         }
-                        // Only above an item: the menu never ends on a line.
-                        if into_unsorted || into_watch || can {
+                        if into_unsorted {
+                            if ui
+                                .button("Unsorted Takes")
+                                .on_hover_text(
+                                    "Keep this in Unsorted Takes, in the Watches view, to file \
+                                     under a watch later",
+                                )
+                                .clicked()
+                            {
+                                unsorted = true;
+                            }
                             ui.separator();
                         }
-                    }
-                    if into_unsorted {
-                        if ui
-                            .button("Unsorted Takes")
-                            .on_hover_text(
-                                "Keep this in Unsorted Takes, in the Watches view, to file \
-                                 under a watch later",
-                            )
-                            .clicked()
-                        {
-                            unsorted = true;
+                        if into_watch {
+                            // A Quick Listen heard is kept in one and goes on.
+                            let keeps = !listening || self.bench.recording.quick_listen;
+                            let heard = (listening && self.bench.recording.quick_listen)
+                                .then_some(KEEP_HEARD_HINT);
+                            let (at, add) = (&mut picked, &mut new);
+                            save_menu_watches(ui, &watches, keeps, heard, can, at, add);
                         }
-                        ui.separator();
-                    }
-                    if into_watch {
-                        // A Quick Listen heard is kept in one and goes on.
-                        let keeps = !listening || self.bench.recording.quick_listen;
-                        let heard = (listening && self.bench.recording.quick_listen)
-                            .then_some(KEEP_HEARD_HINT);
-                        save_menu_watches(ui, &watches, keeps, heard, can, &mut picked, &mut new);
-                    }
-                    if let Some(place) = &recording_in {
-                        saving_to(ui, place);
-                    }
-                    if can
-                        && recording_in.is_none()
-                        && ui
-                            .button(if saved {
-                                "Save Again"
-                            } else {
-                                "Save in a Folder…"
-                            })
-                            .on_hover_text(SAVE_HINT)
-                            .clicked()
-                    {
-                        folder = true;
-                    }
+                        if let Some(place) = &recording_in {
+                            saving_to(ui, place);
+                        }
+                        if can
+                            && recording_in.is_none()
+                            && ui
+                                .button(if saved {
+                                    "Save Again"
+                                } else {
+                                    "Save in a Folder…"
+                                })
+                                .on_hover_text(SAVE_HINT)
+                                .clicked()
+                        {
+                            folder = true;
+                        }
+                    });
                 });
             save_icon_hover(button, recording_in.as_deref())
                 .on_disabled_hover_text("Nothing to save yet, or a save is under way");
@@ -985,14 +985,20 @@ impl TimegrapherApp {
         if let Some(p) = picked {
             self.pick_calibre(p);
         } else if bph != self.bench.take.bph {
-            self.change_bph(bph);
+            self.pick_bph(bph);
         }
     }
 
     /// A calibre picked on the Calibre card. The one already named,
     /// picked again over a take read on Auto or at another rate, reads the
-    /// take at its beat rate, as its chip says (Hugh 65 on #2432).
+    /// take at its beat rate, as its chip says (Hugh 65 on #2432). A take
+    /// opened from the Watches folder keeps it, with the lift angle and
+    /// beat rate it brings (#4225).
     pub(super) fn pick_calibre(&mut self, name: String) {
+        if self.pick_waits("calibre") {
+            return;
+        }
+        let was = self.bench.take.bph;
         let again = self.cal.current_name(&name) == self.bench.take.calibre;
         let rate = self.cal.bph(&self.bench.take.calibre);
         match rate.filter(|_| again && !self.read_at_calibre_rate()) {
@@ -1003,6 +1009,14 @@ impl TimegrapherApp {
             }
             None => self.set_calibre(name),
         }
+        let calibre = self.bench.take.calibre.clone();
+        let bph = self.bench.take.bph;
+        let pick = library::TakePick {
+            calibre: Some(&calibre),
+            lift: Some((self.bench.take.lift_deg, self.lift_known())),
+            bph: (bph.is_some() || was.is_some()).then_some(bph),
+        };
+        self.keep_pick_in_take("calibre", pick);
     }
 
     /// Whether the calibre sets the beat rate: a watch's calibre the
@@ -1306,10 +1320,21 @@ impl TimegrapherApp {
 
     /// The beat rate picked on the Calibre card: the take's on show, and
     /// the watch's where the card sets it, its lift angle left as it is
-    /// (#4200).
+    /// (#4200). A take opened from the Watches folder keeps it, unless it
+    /// can't be read at it (#4225).
     pub(super) fn pick_bph(&mut self, bph: Option<u32>) {
+        if self.pick_waits("beat rate") {
+            return;
+        }
         self.change_bph(bph);
         self.save_to_watch(|w| w.bph = bph);
+        if self.bench.take.bph == bph {
+            let pick = library::TakePick {
+                bph: Some(bph),
+                ..Default::default()
+            };
+            self.keep_pick_in_take("beat rate", pick);
+        }
     }
 
     /// What the card sets saved to the watch picked by `set`, when it is
@@ -1330,8 +1355,9 @@ impl TimegrapherApp {
             Ok(Some(lib)) => lib.update(&w),
             _ => Err("there is no Watches folder".into()),
         };
-        if let Err(e) = saved {
-            self.error(format!("Couldn't save to {}: {e}", w.name));
+        match saved {
+            Ok(()) => self.watch_changed(&w),
+            Err(e) => self.error(format!("Couldn't save to {}: {e}", w.name)),
         }
     }
 
@@ -1587,7 +1613,8 @@ impl TimegrapherApp {
             _ => Vec::new(),
         };
         let from_file = self.bench.test.guided_earlier_file;
-        let listed = |e: &guided::FullWind| self.bench.test.guided_choices.contains(e);
+        let listed =
+            |e: &guided::FullWind| (self.bench.test.guided_choices.iter()).any(|c| c.same_test(e));
         if !same {
             // Another watch: a take still being read for the last goes.
             self.set_compare_with(None, false);
@@ -1799,12 +1826,16 @@ impl TimegrapherApp {
     /// kept in the session file of a take opened from the Watches folder
     /// (#4190).
     pub(super) fn pick_lift(&mut self, lift: f64) {
-        if self.lift_waits() {
+        if self.pick_waits("lift angle") {
             return;
         }
         self.set_lift(lift);
         self.save_to_watch(|w| w.lift = Some(lift));
-        self.keep_lift_in_take();
+        let pick = library::TakePick {
+            lift: Some((self.bench.take.lift_deg, self.lift_known())),
+            ..Default::default()
+        };
+        self.keep_pick_in_take("lift angle", pick);
     }
 
     /// The Lift field's hover, before what it adds about saving: how to

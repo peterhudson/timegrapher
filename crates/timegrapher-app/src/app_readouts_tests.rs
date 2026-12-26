@@ -35,6 +35,8 @@ fn an_input_finds_its_usb_microphones_automatic_gain() {
         name: name.into(),
         vendor_id: 0x0d8c,
         product_id: 0x013c,
+        location: None,
+        serial: None,
         control: timegrapher_core::usbagc::AgcControl {
             interface: 0,
             unit: 2,
@@ -66,6 +68,91 @@ fn an_input_finds_its_usb_microphones_automatic_gain() {
     assert!(usb_agc_for(one(), Some("MacBook Pro Microphone")).is_none());
     assert!(usb_agc_for(two(), None).is_none());
     assert!(usb_agc_for(Vec::new(), None).is_none());
+}
+
+/// Two USB microphones of one make on a Mac: each input reads and sets its
+/// own, and one that can't be told from the other says so (#4168).
+#[test]
+fn two_microphones_alike_each_have_their_own_automatic_gain() {
+    let mic = |location: u32, on: bool| mixer::UsbAgc {
+        name: "USB PnP Sound Device".into(),
+        vendor_id: 0x0d8c,
+        product_id: 0x013c,
+        location: Some(location),
+        serial: None,
+        control: timegrapher_core::usbagc::AgcControl {
+            interface: 0,
+            unit: 2,
+            channel: 0,
+            volume: true,
+        },
+        before: Some(on),
+        after: None,
+        volume_db: None,
+        error: None,
+    };
+    let both = || vec![mic(0x1420_0000, false), mic(0x1430_0000, true)];
+    let input = |place: &str| InputDevice {
+        id: format!("coreaudio:AppleUSBAudioEngine:Unknown:USB PnP Sound Device:{place}:1"),
+        name: "USB PnP Sound Device".into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let inputs = [input("14200000"), input("14300000")];
+    let of = |list, inputs: &[_], i: usize| {
+        usb_agc_of(list, inputs, Some(&inputs[i].id)).map(|m| (m.location, m.before))
+    };
+    assert_eq!(
+        of(both(), &inputs, 0),
+        Some((Some(0x1420_0000), Some(false)))
+    );
+    assert_eq!(
+        of(both(), &inputs, 1),
+        Some((Some(0x1430_0000), Some(true)))
+    );
+    // Neither place is in the ids: no guess between the two, nor when only
+    // one of them answers.
+    let elsewhere = [input("other"), input("another")];
+    for list in [both(), vec![mic(0x1420_0000, false)]] {
+        let m = usb_agc_of(list, &elsewhere, Some(&elsewhere[1].id)).expect("said, not hidden");
+        assert_eq!(m.before, None);
+        assert!(m.error.is_some());
+    }
+    // Nor is one taken for an input that isn't listed, by the name in its
+    // id: with one plugged in, that may be its twin.
+    for list in [both(), vec![mic(0x1420_0000, false)]] {
+        let m = usb_agc_of(list, &[], Some(&elsewhere[0].id)).expect("said, not hidden");
+        assert_eq!(m.before, None);
+        assert!(m.error.is_some());
+    }
+    // The system default names none: the only one plugged in is it.
+    let m = usb_agc_of(vec![mic(0x1420_0000, true)], &inputs[..1], None);
+    assert_eq!(m.map(|m| m.before), Some(Some(true)));
+    let built_in = Some("coreaudio:BuiltInMicrophoneDevice");
+    assert!(usb_agc_of(both(), &[], built_in).is_none());
+    // Nor between two with one serial number, which share an id; one
+    // microphone's two switches aren't two microphones.
+    let same = |m: mixer::UsbAgc| mixer::UsbAgc {
+        serial: Some("0001".into()),
+        ..m
+    };
+    let shared = [input("0001")];
+    let list: Vec<_> = both().into_iter().map(same).collect();
+    let m = usb_agc_of(list, &shared, Some(&shared[0].id)).expect("said, not hidden");
+    assert_eq!(m.before, None);
+    assert!(m.error.is_some());
+    let channels = vec![mic(0x1420_0000, true), mic(0x1420_0000, true)];
+    assert_eq!(
+        of(channels, &inputs, 0),
+        Some((Some(0x1420_0000), Some(true)))
+    );
+    // The only one of its name is still found by it.
+    assert_eq!(
+        of(vec![mic(0x1420_0000, true)], &elsewhere[..1], 0),
+        Some((Some(0x1420_0000), Some(true)))
+    );
 }
 
 /// Which inputs keep their automatic gain on is kept with the settings.
@@ -2506,6 +2593,45 @@ fn a_take_read_at_a_guessed_rate_says_so_on_every_pane() {
     assert_eq!(hover, Some(why));
     let strip = strip_text(&mut app, &ctx, true);
     assert!(!strip.contains("No Beats"), "{strip}");
+}
+
+/// A watch too quiet for its beats to be told from noise, on Auto: they
+/// were found and counted, so the cards say why there are no figures, by
+/// whichever reason, and what helps (Walter 303, #4143).
+#[test]
+fn a_very_quiet_watch_is_told_what_helps_not_that_no_beats_were_heard() {
+    use timegrapher_core::measure::{
+        no_watch_reason_in, NoWatchReason, GUESSED_RATE_HELP, NO_WATCH_TITLE,
+    };
+    use timegrapher_core::stream::{analyze_samples, StreamConfig};
+    let ctx = themed();
+    let mut reasons = Vec::new();
+    for (seed, snr_db) in [(1, 7.0), (2, 7.0), (3, 8.0), (4, 8.0)] {
+        let cfg = timegrapher_core::synth::SynthConfig {
+            duration_s: 12.0,
+            snr_db,
+            seed,
+            ..Default::default()
+        };
+        let sound = timegrapher_core::synth::generate(&cfg, |_| 280.0, |_| 5.0);
+        let log = analyze_samples(&sound.samples, 48_000, &StreamConfig::default());
+        let mut app = synthetic(12.0, 5.0);
+        app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
+            log,
+            timegrapher_core::live::LiveConfig::default(),
+        ));
+        app.bench.results.trend.clear();
+        let r = app.card_reading().expect("a reading");
+        assert!(r.bph.is_none() && r.beats_used > 0, "seed {seed}: {r:?}");
+        reasons.extend(no_watch_reason_in(&r.caveats));
+        let (title, hover) = app.cards_unheard().expect("no figures");
+        assert_eq!(title, NO_WATCH_TITLE, "seed {seed}");
+        assert!(hover.ends_with(GUESSED_RATE_HELP), "seed {seed}: {hover}");
+        assert_eq!(hover.matches(GUESSED_RATE_HELP).count(), 1, "{hover}");
+        let text = cards_text(&app, &ctx);
+        assert!(!text.contains("No Beats"), "seed {seed}: {text}");
+    }
+    assert!(reasons.contains(&NoWatchReason::Scatter), "{reasons:?}");
 }
 
 /// After New Session no figure is shown, so the sound card's clock line
