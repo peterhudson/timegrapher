@@ -149,7 +149,8 @@ fn amplitude_change_alone_is_not_read_as_rate() {
 }
 
 /// A rate cycle is said to share its period with the amplitude's where the
-/// two lie within their two ± together, and not past that (#4396).
+/// two lie within one resolution of the search, 1/span, and not past that
+/// (Norm on #4396).
 #[test]
 fn a_rate_cycle_the_amplitude_shares_says_it_may_not_be_the_rate() {
     use timegrapher_core::session::amplitude_swings_too;
@@ -164,9 +165,10 @@ fn a_rate_cycle_the_amplitude_shares_says_it_may_not_be_the_rate() {
     let rate = r.rate_components[0].component.clone();
     assert!(amplitude_swings_too(&r, &rate).is_some());
     r.amplitude.components.truncate(1);
-    let reach = rate.resolution_s + r.amplitude.components[0].resolution_s;
+    let f = 1.0 / rate.period_s;
+    let step = rate.resolution_s * f * f;
     for (share, said) in [(-1.01, false), (-0.99, true), (0.99, true), (1.01, false)] {
-        r.amplitude.components[0].period_s = rate.period_s + share * reach;
+        r.amplitude.components[0].period_s = 1.0 / (f + share * step);
         assert_eq!(amplitude_swings_too(&r, &rate).is_some(), said, "{share}");
     }
 }

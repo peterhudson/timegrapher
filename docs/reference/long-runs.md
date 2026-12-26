@@ -343,7 +343,7 @@ peak to peak: an escape wheel's tooth pattern moves each beat by a fraction
 of a millisecond, which as a slope is hundreds of s/d that no rate reading
 would show. The swing in s/d is that of the rate read from the beats,
 moment to moment through the cycle. Where the amplitude has a cycle of the
-same period, within the two periods' ± together, `long` says that some or
+same period, within the search's resolution, `long` says that some or
 all of the swing may not be the rate: a change of amplitude moves the
 drop, and with it the beats. A rate reading is the slope of a line fitted
 through its 10 s of beats, so `series`' cycle (folded from the readings)

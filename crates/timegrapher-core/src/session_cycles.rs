@@ -142,8 +142,8 @@ pub fn long_timing_swing_note(r: &LongReport) -> Option<String> {
 }
 
 /// Said of a rate cycle of `long`'s where the amplitude has a cycle of the
-/// same period, the two apart by no more than their two ± together: a swing
-/// of amplitude moves the drop, so the beats' timing swings with it though
+/// same period, within one resolution of the search (1/span,
+/// [`crate::longterm::harmonic_offset`]): a swing of amplitude moves the drop, so the beats' timing swings with it though
 /// the watch's rate need not (Norm on #4396).
 pub fn amplitude_swings_too(
     r: &LongReport,
@@ -152,7 +152,9 @@ pub fn amplitude_swings_too(
     r.amplitude
         .components
         .iter()
-        .any(|a| (a.period_s - rate.period_s).abs() <= a.resolution_s + rate.resolution_s)
+        .any(|a| {
+            crate::longterm::harmonic_offset(rate.period_s, rate.resolution_s, 1, a.period_s) < 1.0
+        })
         .then_some("The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.")
 }
 
