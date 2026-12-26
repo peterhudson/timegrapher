@@ -3030,8 +3030,8 @@ the turn of the longest wheel that fits: every cycle as dots,
 coloured by when it came on the time colour map, purple for the first to
 yellow for the last, so slow wander shows as a run of colour; a box round the middle half
 of each phase's readings, for a phase with at least four; the median shape
-as a line; and a note giving the line's swing, highest less lowest, beside
-the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
+as a line; and a note giving the cycle's size, free of the line's noise,
+beside the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
 dashed, the repeat marked and the Ljung–Box p-value), **Allan Deviation**
 (log-log, against the dashed line independent readings follow, named
 where it ends, with the averaging time of least scatter labelled, to the

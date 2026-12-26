@@ -10,6 +10,7 @@ mod breaks;
 mod coaxial;
 mod coaxial_sides;
 mod complication_masked;
+mod cycle_sizes;
 mod diagnose;
 mod drift_jitter;
 mod drop_look_back;
