@@ -3050,6 +3050,25 @@ fn stop_tests_question_gives_the_run_that_is_kept() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A watch heard at another beat rate than its test's has no run, and its
+/// title and Info panel don't say that no beat was heard, nor count from a
+/// plan's wind (Walter 305 and Vernon 412 on #4569).
+#[test]
+fn a_test_at_a_wrong_beat_rate_gives_no_run_and_denies_no_beat() {
+    let (mut app, base, _) = reserve_kept("wrong-rate", |a| a.put_bph(Some(21_600)));
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(!live.beats().is_empty());
+    let t = app.bench.test.reserve.as_mut().unwrap();
+    assert!(t.results.is_none());
+    t.wind_s = 7_200.0;
+    assert_eq!(reserve::run_title(t), "No run \u{b7} Stopped by hand");
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let info = reserve::info_lines_in(t, "", &[], names);
+    assert!(!info[0].contains("no beat was heard"), "{info:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// With no beat heard there is no run: Stop Test's question promises none,
 /// and the ended test's title and Info panel give none (#4561).
 #[test]
@@ -3058,7 +3077,7 @@ fn a_test_with_no_beat_heard_gives_no_run() {
     hear_silence(&mut app, 60);
     let said = stop_question(&mut app);
     assert!(
-        said.contains("The take so far is kept in Reverso, with no beat heard yet: it has no run."),
+        said.contains("The take so far is kept in Reverso. It has no run yet."),
         "{said}"
     );
     assert!(!said.contains("0 s"), "{said}");
@@ -3069,15 +3088,12 @@ fn a_test_with_no_beat_heard_gives_no_run() {
     assert!(t.results.is_none());
     let take = t.saved.as_ref().expect("its take");
     assert!(!take.join(power_reserve::FILE).exists());
-    assert_eq!(
-        reserve::run_title(t),
-        "No beat heard \u{b7} Stopped by hand"
-    );
+    assert_eq!(reserve::run_title(t), "No run \u{b7} Stopped by hand");
     let names = timegrapher_core::position_names::PositionNames::Crown;
     let info = reserve::info_lines_in(t, "Reverso", &[], names);
     assert_eq!(
         info[0],
-        "No power reserve run: no beat was heard. Stopped by hand."
+        "No power reserve run: the sound couldn't be read as a watch's. Stopped by hand."
     );
     assert!(info[1].starts_with("Kept in Reverso."), "{info:?}");
     drop(tx);

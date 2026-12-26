@@ -3864,7 +3864,18 @@ fn an_unsaved_copy_whose_take_is_deleted_is_offered_as_never_saved() {
         app.last_run.kept = kept_sounds(&base.join("unsaved"));
         let said = kept_says(&mut app, None);
         assert!(said.contains("Open Take"), "{case}: {said}");
+        // Another's sound offered first is no reason not to look at this one's.
+        let first = case < 2;
+        if first {
+            let other = base.join("other");
+            left_in(&other, &app, &base.join("elsewhere"));
+            app.last_run.kept.splice(0..0, kept_sounds(&other));
+        }
         lose(&mut app, &take);
+        if first {
+            let other = app.last_run.kept.remove(0);
+            assert!(other.streamed_to.is_some() && other.take_lacks.is_none());
+        }
         let said = kept_says(&mut app, None);
         assert!(said.contains(words), "{case}: {said}");
         assert!(!said.contains("Open Take"), "{case}: {said}");
@@ -4046,7 +4057,11 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
         app.last_run.kept.extend(kept_sounds(&own));
     }
     // The first was recording into its take as it went.
-    let take = app.last_run.kept[1].dir.clone();
+    let first = app.last_run.kept[0].dir.clone();
+    let take = base.join("take");
+    unsaved::copy_tree(&first, &take).unwrap();
+    let note = first.join(timegrapher_core::recorder::STREAMED_TO);
+    std::fs::write(note, take.to_string_lossy().as_bytes()).unwrap();
     app.last_run.kept[0].streamed_to = Some(take.clone());
     let kept = app.last_run.kept.clone();
     assert_eq!(kept.len(), 3);

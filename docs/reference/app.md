@@ -2102,9 +2102,9 @@ sample rate times the bytes a sample times 3,600 a hour: 0.35 GB at 48 kHz,
 stands; while it runs the computer is kept awake whatever Keep Awake is set to (if the system refuses, Keep Awake's caption says so), the position can't change (the card's other positions are greyed,
 their hover saying why), and **Stop Test…** on the Listen card asks
 first, Keep Measuring the default, giving the run it keeps, to the last beat
-heard, then ends the test, keeping that run. With no beat heard there is no
-run, and the question, the ended test's title ("No beat heard · Stopped by
-hand") and the Info panel say so (#4561). The run ends at the last beat heard before 10 minutes with none
+heard, then ends the test, keeping that run. With no beat heard at the test's
+beat rate there is no run, and the question, the ended test's title ("No run ·
+Stopped by hand") and the Info panel say so (#4561). The run ends at the last beat heard before 10 minutes with none
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
 the last, or, where one side is silent, each two beats after the last to

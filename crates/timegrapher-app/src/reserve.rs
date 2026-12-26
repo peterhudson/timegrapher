@@ -338,7 +338,8 @@ impl Test {
     }
 
     /// The run it keeps if it ends now, in audio seconds: from the first
-    /// beat heard to the last. `None` with no beat heard, which is no run.
+    /// beat heard to the last. `None` with no beat heard at its
+    /// beat rate, which is no run.
     pub fn run_kept_s(&self) -> Option<f64> {
         Some(self.heard.last_s? - self.heard.first_s?)
     }
@@ -466,7 +467,12 @@ pub fn run_down_pane(
 pub(crate) fn run_title(t: &Test) -> String {
     let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
     let over = t.mean_over().filter(|_| !hours.is_empty());
-    let wind_s = t.results.as_ref().map_or(t.wind_s, |r| r.wind_s);
+    // Ended with no run, there is no time to count from the wind.
+    let wind_s = match &t.results {
+        Some(r) => r.wind_s,
+        None if t.running() => t.wind_s,
+        None => 0.0,
+    };
     let line = power_reserve::from_wind(run_words(t), wind_s);
     power_reserve::rounds::titled(line, over)
 }
@@ -490,8 +496,9 @@ fn run_words(t: &Test) -> String {
     }
     match t.results.as_ref() {
         Some(r) => power_reserve::title(r.reserve_s(), r.ending, r.source, restarts),
-        // Ended with no results: no beat was heard ([`Test::finish`]).
-        None => power_reserve::no_beat_title(t.ending.unwrap_or(Ending::ByHand)),
+        // Ended with no results: no beat was heard at its beat rate
+        // ([`Test::finish`]).
+        None => power_reserve::no_run_title(t.ending.unwrap_or(Ending::ByHand)),
     }
 }
 
@@ -549,7 +556,7 @@ pub(crate) fn info_lines_in(
     } else {
         lines.push(match &t.results {
             Some(r) => format!("{} {}", r.sentence(position), r.measured()),
-            None => power_reserve::no_beat_sentence(t.ending.unwrap_or(Ending::ByHand)),
+            None => power_reserve::no_run_sentence(t.ending.unwrap_or(Ending::ByHand)),
         });
         if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             lines.push(c.text(names));

@@ -193,9 +193,7 @@ impl TimegrapherApp {
                          Its run time then says it was stopped by hand.",
                         power_reserve::run_text(run)
                     ),
-                    None => format!(
-                        "The take so far is kept{kept}, with no beat heard yet: it has no run."
-                    ),
+                    None => format!("The take so far is kept{kept}. It has no run yet."),
                 },
             )
         } else {
