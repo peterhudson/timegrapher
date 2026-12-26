@@ -59,20 +59,14 @@ pub struct ReadingSwing {
 }
 
 /// The peak-to-peak swing, s/d, that a beat-timing sine `amp_ms` in size
-/// with period `period_s` makes in rate readings each fitted over
+/// with period `period_s` makes in rate readings of
 /// `reading_s`: the timing's slope, `2π·amp/period` ms per second, is
-/// 86.4 s/d for each ms per second, and a reading's rate, the slope of a
-/// least-squares line through its beat times, keeps `3(sin x − x cos x)/x³`
-/// of it, `x = π·reading/period` (#478). A plain average of the rate
-/// would keep `sin(x)/x`, which reads the swing up to 18% low at twice
-/// a reading.
+/// 86.4 s/d for each ms per second, and a reading's rate, read from its
+/// two halves ([`crate::timing::window_fit`]), keeps `(sin x / x)²` of
+/// it, `x = π·reading/(2·period)` (#478, #4393).
 pub fn reading_swing(amp_ms: f64, period_s: f64, reading_s: f64) -> f64 {
-    let x = std::f64::consts::PI * reading_s / period_s;
-    let kept = if x < 1e-4 {
-        1.0 - x * x / 10.0
-    } else {
-        (3.0 * (x.sin() - x * x.cos()) / x.powi(3)).abs()
-    };
+    let x = std::f64::consts::PI * reading_s / (2.0 * period_s);
+    let kept = (x.sin() / x).powi(2);
     2.0 * amp_ms * std::f64::consts::TAU / period_s * 86.4 * kept
 }
 
@@ -556,10 +550,10 @@ mod tests {
 
     #[test]
     fn a_timing_wave_is_drawn_as_the_swing_in_rate_readings() {
-        // A 0.157 ms timing sine at 28,800 bph, read as timing::fit reads a
-        // 10 s rate reading (80 beats), at 360 phases: the swing peak to
+        // A 0.157 ms timing sine at 28,800 bph, read as timing::window_fit reads
+        // a 10 s rate reading (80 beats), at 360 phases: the swing peak to
         // peak in those readings is what reading_swing says, at 20 s
-        // (where a plain average said 17.8% less), 30, 46 and 60 s.
+        // (where one line through the beats said 4.5% less), 30, 46 and 60 s.
         let beat = 0.125;
         for period in [20.0, 30.0, 46.0, 60.0] {
             let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -575,7 +569,9 @@ mod tests {
                         }
                     })
                     .collect();
-                let r = crate::timing::fit(&beats, 28_800).unwrap().rate_s_per_day;
+                let r = crate::timing::window_fit(&beats, 28_800, 5.0)
+                    .unwrap()
+                    .rate_s_per_day;
                 (lo, hi) = (lo.min(r), hi.max(r));
             }
             let swing = reading_swing(0.157, period, 10.0);
@@ -585,7 +581,7 @@ mod tests {
                 hi - lo
             );
         }
-        // Small x: the fit keeps all of a slow wave's slope.
+        // Small x: a reading keeps all of a slow wave's slope.
         assert!(
             (reading_swing(1.0, 1e6, 10.0) / (2.0 * std::f64::consts::TAU * 86.4e-6) - 1.0).abs()
                 < 1e-9
