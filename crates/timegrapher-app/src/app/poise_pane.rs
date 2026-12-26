@@ -339,7 +339,7 @@ impl TimegrapherApp {
              plain-text report to keep, print or send",
             nothing,
         ) {
-            let about = self.guided_about();
+            let about = self.about_shown(ui.ctx(), guided::Kind::Poise);
             self.save_test_text(&about, guided::Kind::Poise, None, kept.as_deref());
         }
         if theme::tool_word_button(
@@ -351,7 +351,7 @@ impl TimegrapherApp {
             false,
             nothing,
         ) {
-            let about = self.guided_about();
+            let about = self.about_shown(ui.ctx(), guided::Kind::Poise);
             let text = match (self.poise_test(), kept) {
                 (Some(t), _) => Some(guided::export_text(t, &about, '\t')),
                 (None, Some(k)) => Some(guided::kept_rows_text(

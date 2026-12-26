@@ -57,6 +57,9 @@ pub struct Head {
     pub measure_s: Option<f64>,
     /// How the rows and the notes name the positions (#1994).
     pub names: crate::position_names::PositionNames,
+    /// Why each position with no figures has none, as the text report's
+    /// [`text_report::Header::unread`].
+    pub unread: Vec<String>,
 }
 
 /// The lines about the watch and the test, one `name sep value` each.
@@ -186,6 +189,7 @@ pub fn positions_listed(
     let left_out = pf.left_out.map(String::from);
     let estimate = text_report::estimate_note(readings).map(String::from);
     for n in notes
+        .chain(h.unread.iter().cloned())
         .chain(ix.beat_error_note(label))
         .chain(estimate)
         .chain(left_out)
@@ -218,7 +222,11 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
     let estimate = text_report::estimate_note(readings);
-    for n in estimate.into_iter().chain(crate::take::run_note(readings)) {
+    let unread = h.unread.iter().map(String::as_str);
+    for n in unread
+        .chain(estimate)
+        .chain(crate::take::run_note(readings))
+    {
         out += &line(&[n.into()], sep);
     }
     out

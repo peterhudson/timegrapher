@@ -53,6 +53,17 @@ pub struct Header {
     /// The names the report gives positions (#1994): the app's choice, or
     /// `--position-names`.
     pub names: PositionNames,
+    /// Why each position with no figures has none, a line each, for the
+    /// notes: positions left out ([`left_out_line`]), and what `readings`
+    /// don't say of an opened test's.
+    pub unread: Vec<String>,
+}
+
+/// Why a position, named `label`, was left out: `why` is core's reason
+/// ([`crate::take::NoReading`]). The one line for it under every table and
+/// in every file (#4514, #4323).
+pub fn left_out_line(label: &str, why: &str) -> String {
+    format!("{label}: {why}")
 }
 
 /// An earlier test the report's readings are set against: the full-wind
@@ -168,7 +179,7 @@ pub fn positions_listed(
     if let Some(e) = earlier {
         out += &comparison(e, (figures, list), &name);
     }
-    out += &notes_with(readings, &ix, pf.left_out, &name);
+    out += &notes((readings, &header.unread), &ix, pf.left_out, &name);
     out
 }
 
@@ -207,7 +218,7 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
         |f| header.names.poise_text(&f.sentence()),
     );
     out += &wrap(&words, "");
-    out += &notes(readings, &ix, &name);
+    out += &notes((readings, &header.unread), &ix, None, &name);
     out
 }
 
@@ -450,16 +461,12 @@ fn comparison(
 }
 
 /// The notes under a table: the beat error's source, that a co-axial's
-/// amplitudes are estimates ([`estimate_note`]), then each
-/// condition found in a position's sound, a bullet each, the position
-/// named by `name`.
-fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
-    notes_with(readings, ix, None, name)
-}
-
-/// [`notes`], with `left_out` ([`PositionsFigures::left_out`]) among them.
-fn notes_with(
-    readings: &[Reading],
+/// amplitudes are estimates ([`estimate_note`]), `left_out`
+/// ([`PositionsFigures::left_out`]), then each condition found in a
+/// position's sound, a bullet each, the position named by `name`, and why
+/// others have no figures ([`Header::unread`]).
+fn notes(
+    (readings, unread): (&[Reading], &[String]),
     ix: &StateIndices,
     left_out: Option<&str>,
     name: &dyn Fn(Position) -> String,
@@ -471,6 +478,7 @@ fn notes_with(
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
     }
+    lines.extend(unread.iter().cloned());
     if lines.is_empty() {
         return String::new();
     }
@@ -488,14 +496,23 @@ pub fn estimate_note(readings: &[Reading]) -> Option<&'static str> {
 }
 
 /// The conditions found in one position's measurement, as plain facts:
-/// no regular beat, clipping, a short stretch of beats, how its beat
-/// error and sides were read, and what was left out as another watch's.
+/// no regular beat, no run of beats long enough for a rate, clipping, a
+/// short stretch of beats, how its beat error and sides were read, and what
+/// was left out as another watch's.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
     if !m.watch_heard {
         out.push(format!(
             "{label}: {}",
             session::no_regular_beat_in(m, bph_set)
+        ));
+    }
+    // A short stretch says its length below.
+    let short = |c: &Caveat| matches!(c, Caveat::ShortSpan { .. });
+    if m.no_run() && !m.caveats.iter().any(short) {
+        out.push(format!(
+            "{label}: beats were heard, but {}",
+            crate::measure::no_run_text()
         ));
     }
     if m.clipped_beats > 0 {

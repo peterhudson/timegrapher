@@ -79,6 +79,8 @@ fn left_out(e: &RecordingEntry, l: &take::CycledLeft) -> LeftOut {
         position: Some(l.position),
         start_s: l.start_s,
         end_s: Some(l.end_s),
+        // As its readings: a run's visits give none.
+        wind_h: None,
         why: l.why.to_string(),
     }
 }
