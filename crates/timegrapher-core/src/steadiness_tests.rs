@@ -88,15 +88,15 @@ fn a_cycle_of_a_non_whole_number_of_readings_reads_its_full_size() {
 
 #[test]
 fn a_cycle_with_few_readings_keeps_its_size() {
-    // Three readings of every ten, here and there: a 200 s cycle has 30,
-    // where its eight harmonics need 34 to be fitted.
-    let mut order: Vec<usize> = (0..100).collect();
+    // 30 readings of 160, here and there, where the eight harmonics of a
+    // 200 s cycle need 34 to be fitted.
+    let mut order: Vec<usize> = (0..160).collect();
     let mut rng = crate::synth::Rng::new(3);
     order.sort_by_cached_key(|_| (rng.next_f64() * 1e9) as u64);
     let mut d = Grid {
         t0: 0.0,
         step: 10.0,
-        y: vec![f64::NAN; 100],
+        y: vec![f64::NAN; 160],
     };
     for &i in &order[..30] {
         d.y[i] = 0.5 * (std::f64::consts::TAU * i as f64 / 20.0 + 0.7).sin();
@@ -104,6 +104,30 @@ fn a_cycle_with_few_readings_keeps_its_size() {
     let c = cycle_at(&d, 200.0, CycleSource::Autocorrelation, &[]);
     let size = size_again(c, &d, &d, None, &[]).map(|c| c.peak_to_peak);
     assert!(size.is_some_and(|s| (s - 1.0).abs() < 0.1), "{size:?}");
+}
+
+#[test]
+fn a_cycles_size_leaves_out_a_wheels_harmonic() {
+    // An hour of a 240 s cycle, 2.0 highest to lowest, whose 4th harmonic,
+    // the larger, turns with the fourth wheel: with it in, it reads 4.85.
+    let turn = std::f64::consts::TAU / 24.0;
+    let d = Grid {
+        t0: 0.0,
+        step: 10.0,
+        y: (0..360)
+            .map(|i| (turn * i as f64).sin() + 1.5 * (4.0 * turn * i as f64).sin())
+            .collect(),
+    };
+    let fourth = [Wheel {
+        name: "fourth wheel".into(),
+        period_s: 60.0,
+    }];
+    let size = |wheels: &[Wheel]| {
+        let c = cycle_at(&d, 240.0, CycleSource::Autocorrelation, wheels);
+        size_again(c, &d, &d, None, wheels).unwrap().peak_to_peak
+    };
+    assert!((size(&fourth) - 2.0).abs() < 0.05, "{}", size(&fourth));
+    assert!(size(&[]) > 4.0, "{}", size(&[]));
 }
 
 #[test]

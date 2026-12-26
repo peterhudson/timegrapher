@@ -949,8 +949,8 @@ impl Period {
         std::iter::once(self.period_s).chain(self.other_periods_s.iter().copied())
     }
 
-    /// The same on the readings' clock. Over 65 h a watch 81 s/d slow turns
-    /// a 257 s cycle nearly a whole turn from the watch's own (#4395).
+    /// The same on the readings' clock. Over 65 h a watch 75 s/d slow turns
+    /// a 257 s cycle three quarters of a turn from the watch's own (#4395).
     fn in_readings(&self) -> impl Iterator<Item = f64> + '_ {
         self.periods()
             .map(|p| crate::timing::period_s(p, self.rate_s_per_day))
