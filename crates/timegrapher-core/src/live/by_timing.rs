@@ -239,7 +239,8 @@ pub(crate) fn timing_heard_rate(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts)
             ..*b
         })
         .collect();
-    timing_hears_window(&at_half, bph / 2, to, holes).then_some(bph / 2)
+    let half = bph / 2;
+    timing_hears_window(&at_half, half, to, holes).then_some(half)
 }
 
 /// The peaks of `peaks` (oldest first) in the last

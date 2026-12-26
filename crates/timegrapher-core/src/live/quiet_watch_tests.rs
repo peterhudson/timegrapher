@@ -931,19 +931,29 @@ fn a_timing_lock_run_on_into_makes_no_jump() {
 /// Refused passes filled from the sound held are taken late (Trevor 158
 /// on #2696): a reading ending inside the filled stretch, before the fill
 /// was taken, gives no figures, as live as it came gave none, and one
-/// ending after it reads.
+/// ending after it reads. The beats found again are the watch's own, each
+/// on the count from the last one taken.
 #[test]
 fn refused_passes_found_again_are_taken_late() {
-    let a = watch_drawn(24.0, 15.0, 1);
+    let a = watch_drawn(62.0, 15.0, 1);
     let fs = a.sample_rate;
     let mut live = LiveAnalyzer::new(fs, cfg_at(None));
-    fed(&mut live, &a.samples[..20 * fs as usize], fs);
+    fed(&mut live, &a.samples[..60 * fs as usize], fs);
+    assert!(live.buf0 > 0, "old sound went");
     assert!(live.template.is_some(), "15 dB is locked by the timing");
     let late = live.taken_late.len();
     let from = live.settled_to;
     let to = from + 0.5;
     let buf = live.buf.clone();
+    let (n, last) = (live.beats.len(), *live.beats.last().unwrap());
     assert!(live.take_found_again(&buf, 28_800, (from, to)));
+    let off: Vec<f64> = (live.beats[n..].iter().zip(1..))
+        .map(|(b, k)| b.time - last.time - k as f64 * 0.125)
+        .collect();
+    assert!(
+        off.len() >= 4 && off.iter().all(|o| o.abs() < 0.003),
+        "{off:?}"
+    );
     assert_eq!(live.taken_late.len(), late + 1);
     let r = |end: f64| heard_of(&live.reading_at(end, 10.0));
     assert!(!r(from + 0.25).0, "{:?}", r(from + 0.25));

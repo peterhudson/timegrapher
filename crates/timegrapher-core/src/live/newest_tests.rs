@@ -338,6 +338,11 @@ fn each_thing_a_reading_rests_on_changes_its_number() {
         change(&mut l);
         assert_ne!(number(&l), was, "{name}");
     }
+    // A longer reading than the look back rests on its first beats too.
+    let mut early = l.clone();
+    beat_at(&mut early, 6.0).time += 1e-6;
+    assert_eq!(number(&early), was, "before the reading");
+    assert_ne!(early.rests_on(35.0, 30.0), l.rests_on(35.0, 30.0));
     let mut later = l.clone();
     beat_at(&mut later, 26.0).time += 1e-6;
     later.breaks.push(26.0);
