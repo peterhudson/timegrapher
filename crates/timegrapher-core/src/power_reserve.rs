@@ -420,7 +420,12 @@ pub fn of_test(
         crate::clean::true_time(clock, breaks, s)
     })?;
     r.times = Some(Times::Sound);
-    r.hours = hours(at_rate, clock, breaks, &[], r.first_beat_s, r.last_beat_s);
+    r.read_hours(&Sound {
+        log: at_rate,
+        clock,
+        breaks,
+        masked: &[],
+    });
     Some(r)
 }
 
@@ -880,14 +885,21 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 /// it holds no [`FILE`]; a file there that can't be read or parsed is an
 /// error in words, as opening the take says it (Felix 66 on #3295). The
 /// one reader of a take's file: a run kept before #3735 is moved onto the
-/// take's sound here ([`Results::times`]).
+/// take's sound here ([`Results::times`]). A run turned through several
+/// positions, an hour of its sound gone from the middle, is an error too:
+/// its visits count from the whole take's start (#4254).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
         |e: &dyn std::fmt::Display| format!("This take's Power Reserve results can't be read: {e}");
     match std::fs::read_to_string(dir.join(FILE)) {
         Ok(text) => Results::from_json(&text)
             .and_then(|r| r.on_its_sound(dir))
-            .map(Some)
+            .and_then(|r| {
+                match r.mean_over().is_some() && crate::recorder::middle_gone_at_s(dir).is_some() {
+                    true => Err(crate::recorder::MIDDLE_GONE.into()),
+                    false => Ok(Some(r.with_read_at(dir))),
+                }
+            })
             .map_err(|e| why(&e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(why(&e)),
@@ -895,16 +907,77 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
 }
 
 /// [`read_in`], its hours read again from the take's beats where the file
-/// keeps them from before #3430 ([`Results::hours_left_out`]), nothing
-/// written into the take. A take that can't be opened leaves them out.
+/// keeps them from before #3430 ([`Results::hours_left_out`]), or where the
+/// take is read at another lift angle or for another escapement now
+/// ([`Results::leave_out_unless`]), nothing written into the take. A take
+/// that can't be opened leaves them out, and so does one with sound gone
+/// from before its last hour ([`Results::to_read_again`]).
 pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let mut results = read_in(dir)?;
-    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
-        if let Ok((_, ctx, log)) = crate::plan::run_down::whole_take(dir) {
-            r.read_hours_in(&ctx, &log);
+    if let Some(r) = results.as_mut() {
+        let m = crate::library::manifest_of(dir).ok();
+        let own = m.as_ref().and_then(|m| ReadAt::own(m).ok());
+        // A run `timegrapher record` kept is in a folder of its own inside.
+        let inside = m.iter().flat_map(|m| &m.recordings);
+        let mut takes = inside
+            .filter(|e| e.date.as_deref() == Some(&r.started_utc))
+            .map(|e| dir.join(&e.file));
+        let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
+        let off = off(dir) || takes.any(|d| off(&d));
+        if r.to_read_again(own, off) {
+            if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
+                r.read_hours_in(&ctx, &log);
+            }
         }
     }
     Ok(results)
+}
+
+/// What is said of hours that would have to be read again, with sound gone
+/// from before the take's last hour (#4254).
+pub const HOURS_OFF_SOUND: &str =
+    "Some of the take's sound is gone, so its hours can't be read again. They are left out.";
+
+/// What a run's amplitudes rest on beside its sound: the lift angle and the
+/// escapement they were read for, both of which a move to another watch can
+/// change (#4289).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReadAt {
+    pub lift_deg: f64,
+    pub escapement: crate::escapement::Escapement,
+}
+
+impl ReadAt {
+    /// What the take of session file `m` is read at for its own figures
+    /// ([`crate::library::own_settings`]).
+    fn own(m: &crate::session::Manifest) -> Result<ReadAt, String> {
+        let now = crate::library::own_settings(m)?.stream.analysis.amplitude;
+        Ok(ReadAt {
+            lift_deg: now.lift_deg,
+            escapement: now.escapement,
+        })
+    }
+
+    /// What the take in `dir` was read at as its `session.json` was last
+    /// saved, which a move to another watch leaves as it was; none without
+    /// that file, as in a folder `timegrapher record` was given.
+    fn recorded(dir: &std::path::Path) -> Option<ReadAt> {
+        let was = crate::recorder::recorded_setup(dir)?;
+        let m = crate::session::Manifest {
+            calibre: was.calibre,
+            escapement: was.escapement,
+            ..Default::default()
+        };
+        Some(ReadAt {
+            lift_deg: was.lift_deg?,
+            ..ReadAt::own(&m).ok()?
+        })
+    }
+}
+
+/// [`Results::read_at`], none where it isn't one this version knows.
+fn read_at_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadAt>, D::Error> {
+    serde_json::Value::deserialize(d).map(|v| serde_json::from_value(v).ok())
 }
 
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
@@ -942,6 +1015,15 @@ pub struct Results {
     /// The run hour by hour; empty until the take's bins are read.
     #[serde(default)]
     pub hours: Vec<Hour>,
+    /// What its `hours` were read at (#4289); left out where not known, and
+    /// for a long take's, read as its readings are. One a later version
+    /// wrote that can't be read here counts as not known.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_at_or_none"
+    )]
+    pub read_at: Option<ReadAt>,
     /// What the results are read from; left out for a test.
     #[serde(default, skip_serializing_if = "Source::is_test")]
     pub source: Source,
@@ -986,6 +1068,7 @@ impl Results {
             wind_s: 0.0,
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
+            read_at: None,
             source: Source::Test,
             cycle: None,
             hours_read: None,
@@ -1028,15 +1111,61 @@ impl Results {
         self.mean_over().is_some() && self.hours_read.is_none()
     }
 
-    /// What its hours are, in words, for a run turned through several
-    /// positions: the mean of them, or why they are left out.
+    /// Why its hours are left out, in words; none where they aren't.
+    pub fn left_out_words(&self) -> Option<&'static str> {
+        if self.hours_left_out() {
+            return Some(rounds::OLD_HOURS);
+        }
+        (self.hours.is_empty() && self.read_at.is_some()).then_some(HOURS_OFF_SOUND)
+    }
+
+    /// What its hours are, in words: why they are left out, or for a run
+    /// turned through several positions, the mean of them.
     pub fn hours_words(&self) -> Option<String> {
-        let positions = self.mean_over()?;
-        Some(if self.hours_left_out() {
-            rounds::OLD_HOURS.to_string()
-        } else {
-            rounds::hours_words(positions)
-        })
+        let left_out = self.left_out_words().map(String::from);
+        left_out.or_else(|| self.mean_over().map(rounds::hours_words))
+    }
+
+    /// With what its hours were read at, for a file kept before it said
+    /// ([`ReadAt::recorded`]).
+    fn with_read_at(mut self, dir: &std::path::Path) -> Results {
+        if self.read_at.is_none() && !self.hours.is_empty() {
+            self.read_at = ReadAt::recorded(dir);
+        }
+        self
+    }
+
+    /// Leave out its hours, until they are read again
+    /// ([`Self::read_hours`]), unless they were read at `now` or nothing
+    /// says what they were read at. Whether they were left out.
+    pub fn leave_out_unless(&mut self, now: ReadAt) -> bool {
+        let other = self.read_at.is_some_and(|at| at != now);
+        if other {
+            self.hours.clear();
+            self.read_at = None;
+        }
+        other
+    }
+
+    /// Whether its hours are to be read again from its take, read at `now`
+    /// where that is known; they are left out until then. Never where the
+    /// take's times are `off` its sound ([`crate::recorder::off_its_sound`]):
+    /// each hour would be read on another's sound (#4254). They stay left
+    /// out, and `read_at` still says what they were read at, which is how
+    /// [`Self::left_out_words`] knows.
+    pub fn to_read_again(&mut self, now: Option<ReadAt>, off: bool) -> bool {
+        let was = self.read_at;
+        let other = now.is_some_and(|now| self.leave_out_unless(now));
+        if let Some(was) = was.filter(|_| other && off) {
+            self.leave_out(was);
+        }
+        (other || self.hours_left_out()) && !off
+    }
+
+    /// Leave its hours, read at `was`, out for good.
+    pub fn leave_out(&mut self, was: ReadAt) {
+        self.hours.clear();
+        self.read_at = Some(was);
     }
 
     /// Read its hours from the take's `sound` ([`hours_of_run`]).
@@ -1046,6 +1175,10 @@ impl Results {
         let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
         let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
         self.keep_hours(hours);
+        self.read_at = (!self.hours.is_empty()).then_some(ReadAt {
+            lift_deg: sound.log.lift_deg,
+            escapement: sound.log.escapement,
+        });
     }
 
     /// Its hours, `hours` as [`hours_of_run`] read them, marked with how

@@ -874,10 +874,11 @@ fn settings_moves_the_library_and_keeps_its_place() {
     again.apply_settings(app.settings());
     assert_eq!(again.library_root().as_deref(), Some(to.as_path()));
 
-    // A folder with no library yet reads as none, and is left alone.
+    // A folder chosen with no library yet has one made there at once: one
+    // without, later, is a drive that isn't there (#4261).
     app.use_library(Some(base.join("empty")));
-    assert!(matches!(app.library, Ok(None)));
-    assert!(!base.join("empty").exists());
+    assert!(matches!(app.library, Ok(Some(_))));
+    assert!(library::Library::is_library(&base.join("empty")));
     let _ = std::fs::remove_dir_all(&base);
 }
 

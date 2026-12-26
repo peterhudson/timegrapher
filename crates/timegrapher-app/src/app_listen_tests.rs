@@ -1046,6 +1046,94 @@ fn two_watches_picked_during_a_save_file_the_take_under_the_last() {
     assert_eq!(h.app.bench.session.saved_to(), Some(filed.as_path()));
 }
 
+/// A take kept in Unsorted Takes, read for the Watches list, isn't moved
+/// under the reading by Keep in a Watch: it is filed once that ends, under
+/// the last watch asked for, the save made meanwhile and what it changed
+/// kept (#4300).
+#[test]
+fn a_take_kept_in_a_watch_while_read_is_filed_once_read() {
+    let (mut app, base, _capture) = listening("file-read");
+    let alpha = add_watch(&mut app, "Alpha");
+    let mut beta = library::Watch::new("Beta");
+    beta.lift = Some(48.0);
+    let Ok(Some(l)) = &mut app.library else {
+        unreachable!()
+    };
+    l.add(&beta).unwrap();
+    let beta = l.find("Beta").unwrap().watch.id.clone();
+    app.save_again();
+    app.wait_for_save();
+    app.pause();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    let name = file_name(&take);
+    app.watches_view.take_readings.set_now(Some(take.clone()));
+    let said = |app: &TimegrapherApp| app.message.clone().map(|m| m.0);
+    app.keep_in_watch(&alpha);
+    app.wait_for_save();
+    app.message = None;
+    app.keep_in_watch(&beta);
+    assert!(app.bench.keeping.saving.is_some(), "saved where it is");
+    assert_eq!(app.watches_view.filings_waiting.len(), 1, "the last");
+    app.wait_for_save();
+    // Changed since: filing it doesn't put the watch's own back.
+    app.set_lift(44.0);
+    app.save_again();
+    app.wait_for_save();
+    // Each save leaves the status bar saying what the take waits for.
+    let waits = format!("\"{name}\" moves to Beta once its figures are read.");
+    assert_eq!(said(&app), Some(waits));
+    app.file_when_read(false);
+    assert!(take.exists(), "not moved while it is read");
+    assert!(app.repaint_every().is_some(), "draws on, to file it");
+
+    app.watches_view.take_readings.set_now(None);
+    super::keep_tests::one_window_frame(&mut app);
+    assert!(app.watches_view.filings_waiting.is_empty() && !take.exists());
+    let filed = app.bench.session.saved_to().expect("kept").to_path_buf();
+    assert_eq!(filed.parent(), Some(takes_of(&app, "Beta").as_path()));
+    assert!(!takes_of(&app, "Alpha").join(&name).exists());
+    assert_eq!(said(&app), Some(format!("Filed \"{name}\" under Beta.")));
+    let (m, _) = read_manifest(&filed).unwrap().expect("its session file");
+    assert_eq!((m.watch.as_deref(), m.lift), (Some("Beta"), Some(44.0)));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Listened to again meanwhile, the take is still filed once read: only
+/// the reading is waited for, not the listening. The app quit first files
+/// it as it goes (#4300).
+#[test]
+fn a_take_to_be_filed_once_read_is_filed_while_heard_or_at_quit() {
+    for quits in [false, true] {
+        let (mut app, base, _capture) = listening(&format!("file-heard-{quits}"));
+        let alpha = add_watch(&mut app, "Alpha");
+        app.save_again();
+        app.wait_for_save();
+        let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+        app.watches_view.take_readings.set_now(Some(take.clone()));
+        app.keep_in_watch(&alpha);
+        assert_eq!(
+            app.message.clone().map(|m| m.0),
+            Some(format!(
+                "\"{}\" moves to Alpha once its figures are read.",
+                file_name(&take)
+            ))
+        );
+        app.file_when_read(false);
+        assert!(app.running() && take.exists());
+        if quits {
+            eframe::App::on_exit(&mut app, None);
+        } else {
+            app.watches_view.take_readings.set_now(None);
+            app.file_when_read(false);
+            assert!(app.running(), "listening goes on");
+        }
+        assert!(!take.exists(), "{:?}", app.message);
+        let filed = takes_of(&app, "Alpha").join(file_name(&take));
+        assert!(filed.join(MANIFEST).is_file(), "{:?}", app.message);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// Quitting with a Stop waiting on a save into the take still saves the
 /// take's last seconds (Trevor's HOLD on #1214).
 #[test]

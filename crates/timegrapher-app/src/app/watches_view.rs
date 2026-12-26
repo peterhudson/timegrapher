@@ -50,6 +50,9 @@ pub(super) struct WatchesView {
     /// the last watch asked for (by its id): moved once that ends (#3311,
     /// #3678).
     pub(super) moves_waiting: Vec<(std::path::PathBuf, String)>,
+    /// The same for the takes Keep in a Watch files: these have the watch's
+    /// settings already (#4300).
+    pub(super) filings_waiting: Vec<(std::path::PathBuf, String)>,
     /// The takes' own readings the Watches list shows, worked out on a
     /// thread of their own.
     pub(super) take_readings: watches::TakeReadings,
@@ -82,6 +85,7 @@ impl Default for WatchesView {
             keep_waiting: None,
             take_note: None,
             moves_waiting: Vec::new(),
+            filings_waiting: Vec::new(),
             take_readings: watches::TakeReadings::default(),
             thumbs: Default::default(),
             folded: Default::default(),

@@ -1398,7 +1398,7 @@ fn side_by_side(n: usize, one: impl Fn(usize) + Sync) {
 /// #3659).
 #[test]
 fn only_match_makes_a_stand_past_its_seam_known_again() {
-    let p = scratch("past-seam");
+    let p = scratch("match-past");
     let (bus, mut s) = matched([2048, 2048], &p);
     let zero = i32::from(kept(&p).rotation.zero.unwrap());
     let at = |deg: f64| (zero + counts_of(deg).round() as i32).rem_euclid(4096) as u16;

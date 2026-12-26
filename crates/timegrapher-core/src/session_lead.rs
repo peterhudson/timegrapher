@@ -142,7 +142,12 @@ fn watch_lead_masked(
 /// reads them: where the watch starts after a lead of noise, as the audio
 /// time of the first beat there. Every whole reading (`analyze`, and a
 /// take's entries) leaves its lead out from here. The windows a mask
-/// leaves out are masked, not missing ([`watch_lead_masked`], #2187).
+/// leaves out are masked, not missing ([`watch_lead_masked`], #2187), and so
+/// are those over a listed break: it runs to its end, or to the last jump
+/// within [`crate::breaks::JUMP_MATCH_S`] of it, as the beats take a moment to be
+/// found again. A clean stretch too short to be confirmed before a break is
+/// confirmed after it (Norm 268 on #2996). A break at a jump nothing lists
+/// ([`crate::breaks::with_jumps`]) can be the step from the noise onto the watch.
 pub fn lead_s(
     log: &BeatLog,
     clock: Option<&ClockFit>,
@@ -160,12 +165,44 @@ pub fn lead_s(
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, map(from_s), map(to_s), part);
     let jumps: Vec<f64> = log.jumps.iter().map(|&j| map(j)).collect();
-    let on_time: Vec<(f64, f64)> = masked.iter().map(|&(a, b)| (map(a), map(b))).collect();
-    let lead_t = watch_lead_masked(&windows, log.bph, &jumps, &on_time)?;
+    // The app's log holds the listed ones among its jumps too, so one of no
+    // length alone is a jump nothing lists.
+    let unlisted = |b: &&Break| b.gap_s == 0.0 && log.jumps.contains(&b.audio_s);
+    let listed = breaks.iter().filter(|b| !unlisted(b)).map(|b| {
+        let t = b.audio_s;
+        let near = (log.jumps.iter()).filter(|&&j| (j - t).abs() <= crate::breaks::JUMP_MATCH_S);
+        (t, near.copied().fold(t, f64::max))
+    });
+    let left_out = masked.iter().copied().chain(listed);
+    let on_time: Vec<(f64, f64)> = left_out.map(|(a, b)| (map(a), map(b))).collect();
+    let Some(lead_t) = watch_lead_masked(&windows, log.bph, &jumps, &on_time) else {
+        return lead_after_another(log, masked, from_s, &in_range);
+    };
     in_range
         .iter()
         .find(|b| map(b.time) >= lead_t - 1e-9)
         .map(|b| b.time)
+}
+
+/// The first of `beats`, those from `from_s` on, where another watch was
+/// heard before it and nothing for a second or more: the take's own is read
+/// from its own start then ([`crate::other_rate`]'s `read_own`), with no beats
+/// in the noise before it to judge, and they aren't beats it missed (Vernon
+/// 412 on #4217). Not where its beats span too little to be judged a watch's:
+/// a few found in noise are no watch's start (Felix 91 there).
+fn lead_after_another(
+    log: &BeatLog,
+    masked: Spans<'_>,
+    from_s: f64,
+    beats: &[Beat],
+) -> Option<f64> {
+    let (first_s, last_s) = (beats.first()?.time, beats.last()?.time);
+    if last_s - first_s - masked_within(masked, first_s, last_s) < crate::measure::SHORT_SPAN_S {
+        return None;
+    }
+    let before = |o: &crate::other_rate::OtherRate| o.to_s > from_s && o.to_s <= first_s;
+    let left_s = first_s - from_s - masked_within(masked, from_s, first_s);
+    (log.other_rates.iter().any(before) && left_s >= 1.0).then_some(first_s)
 }
 
 /// [`measure_reading`] of the stretch from `from_s` to `to_s`, its lead
@@ -209,8 +246,10 @@ pub(crate) fn measure_from_lead_joined(
     read: &[(f64, f64)],
     counted_from: f64,
 ) -> Measurement {
-    // Another watch's part is no lead of noise: left out as masks are.
-    let cut = super::with_holes(masked, &crate::other_rate::spans(&log.other_rates));
+    // Another watch's part is no lead of noise: left out as masks are, and
+    // not counted in one (#3702).
+    let others = crate::other_rate::spans(&log.other_rates);
+    let cut = super::with_holes(masked, &others);
     let lead = lead_s(log, clock, breaks, &cut, from_s, to_s);
     let mut m = measure_reading_joined(
         log,
@@ -221,7 +260,9 @@ pub(crate) fn measure_from_lead_joined(
         read,
     );
     if let Some(t) = lead {
-        let seconds = t - counted_from;
+        let before = crate::other_rate::within(&log.other_rates, masked, (from_s, t));
+        m.name_other_rates(&before);
+        let seconds = t - counted_from - masked_within(&others, counted_from, t);
         crate::measure::add(
             &mut m.caveats,
             crate::measure::Caveat::LeadLeftOut { seconds },

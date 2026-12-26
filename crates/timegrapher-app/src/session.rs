@@ -77,6 +77,7 @@ pub struct Metadata {
     pub bph: Option<u32>,
     pub lift_deg: f64,
     pub lift_known: bool,
+    pub escapement: Option<timegrapher_core::escapement::Escapement>,
     pub wheels: std::collections::BTreeMap<String, f64>,
     pub guided_ranges: Vec<(Position, f64, f64)>,
     pub guided_wind_h: Option<f64>,

@@ -44,8 +44,9 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
         drawn.contains("No watches yet") && drawn.contains("New Watch…"),
         "{drawn}"
     );
-    // Nothing is made on disk until the first watch.
-    assert!(!root.exists());
+    // A folder chosen is made at once: one without a library, later, is a
+    // drive that isn't there (#4261).
+    assert!(library::Library::is_library(&root));
 
     let mut w = library::Watch::new("Pepsi");
     w.lift = Some(53.0);
@@ -3767,7 +3768,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
 /// is put right (#4038).
 #[test]
 fn a_watch_that_cant_be_read_is_named_in_the_list() {
-    let base = std::env::temp_dir().join(format!("tg-app-unread-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("tg-app-unread-watch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("Timegrapher Data");
     let mut lib = library::Library::create(&root).unwrap();

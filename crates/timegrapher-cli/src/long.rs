@@ -367,8 +367,9 @@ pub(crate) struct Read {
     pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// Why the breaks are not all the take's own list's, when they are not.
     pub unlisted: Option<timegrapher_core::breaks::Unlisted>,
-    /// [`joined::positions_caveat`] of the take's session file.
-    pub positions: Option<timegrapher_core::measure::Caveat>,
+    /// [`joined::positions_caveat`] of the take's session file, and that
+    /// its positions after an hour that is gone are left out.
+    pub positions: Vec<timegrapher_core::measure::Caveat>,
     /// [`joined::pauses_unseen`] of a take read in stretches: read whole,
     /// the reading counts them itself.
     pub pauses_unseen: Option<timegrapher_core::measure::Caveat>,
@@ -683,7 +684,7 @@ fn read_with(
         clock,
         breaks,
         unlisted,
-        positions: None,
+        positions: Vec::new(),
         pauses_unseen: None,
         masked,
         stretches: None,
@@ -697,9 +698,9 @@ fn read_with(
 /// What tells which stretches a watch is heard in, from `trend`, the
 /// readings and what they were read at, for a take ending at `end_s` read
 /// in `spans`; none where they are to be read whole: nothing heard
-/// ([`HeardAt::whole_if_none`]), or no more than chance gives
-/// ([`timegrapher_core::heard_read::Heard::by_chance`]) in a take that reads
-/// as no watch (`watch_in_whole`).
+/// ([`HeardAt::whole_if_none`]), or no more than chance gives in a take
+/// that reads as no watch (`watch_in_whole`,
+/// [`timegrapher_core::heard_read::Heard::by_chance`]).
 fn heard_of<'a>(
     trend: Option<&'a (HeardAt, Vec<timegrapher_core::live::TrendReading>)>,
     spans: &[(f64, f64)],
@@ -712,10 +713,8 @@ fn heard_of<'a>(
         average_s: at.average_s,
         end_s,
     };
-    let whole = match heard.within(spans).is_empty() {
-        true => at.whole_if_none,
-        false => heard.by_chance(spans) && !watch_in_whole(),
-    };
+    let none = || heard.within(spans).is_empty();
+    let whole = heard.by_chance(spans, watch_in_whole) || (at.whole_if_none && none());
     (!whole).then_some(heard)
 }
 
@@ -841,6 +840,10 @@ fn read_take(
         .and_then(|spans| joined::pauses_unseen(spans, &read.on_take, fit));
     let lock_rate = (read.before_join.as_ref()).and_then(timegrapher_core::analysis::lock_rate_of);
     let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
+    // Read whole, its sound after the hour that is gone is read too.
+    let gone = m.placed_to_s.filter(|_| stretches.is_some());
+    let gone = gone.map(|_| timegrapher_core::measure::Caveat::SoundGone);
+    let positions = joined::positions_caveat(&m).into_iter().chain(gone);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
     let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
@@ -860,7 +863,7 @@ fn read_take(
         clock,
         breaks,
         unlisted: ctx.unlisted,
-        positions: joined::positions_caveat(&m),
+        positions: positions.collect(),
         pauses_unseen,
         masked,
         stretches,
@@ -1031,7 +1034,7 @@ pub(crate) fn add_caveats(
     caveats: &mut Vec<timegrapher_core::measure::Caveat>,
     cfg: &StreamConfig,
     unlisted: Option<timegrapher_core::breaks::Unlisted>,
-    positions: Option<timegrapher_core::measure::Caveat>,
+    positions: Vec<timegrapher_core::measure::Caveat>,
     pauses_unseen: Option<timegrapher_core::measure::Caveat>,
 ) {
     use timegrapher_core::measure::{add, Caveat};
@@ -1110,7 +1113,7 @@ fn write_html(
 }
 
 /// The `clock_sources_disagree`, `breaks_unlisted`, `pauses_unseen`, `sides_by_count`,
-/// `beat_error_as_size` and `positions` caveats in core's short words
+/// `beat_error_as_size`, `positions` and `sound_gone` caveats in core's short words
 /// ([`timegrapher_core::measure::Caveat::short`]), each with its label.
 pub(crate) fn caveat_lines(
     caveats: &[timegrapher_core::measure::Caveat],
@@ -1126,6 +1129,7 @@ pub(crate) fn caveat_lines(
                 Caveat::SidesByCount { .. } => "Sides",
                 Caveat::BeatErrorAsSize => "Conditions",
                 Caveat::Positions { .. } => "Positions",
+                Caveat::SoundGone => "Positions",
                 _ => return None,
             };
             // None of their words use the lift angle or the beats found.

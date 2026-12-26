@@ -90,12 +90,15 @@ impl Heard<'_> {
         crate::live::heard_spans(self.trend, self.average_s, spans, self.end_s)
     }
 
-    /// Whether each part of `spans` a watch was heard in is under
-    /// [`MORE_THAN_CHANCE`] readings long: not enough to leave the rest out
-    /// of a take whose own whole reading finds no watch.
-    pub fn by_chance(&self, spans: &[(f64, f64)]) -> bool {
+    /// Whether what is heard in `spans` is no more than chance gives (Norm
+    /// on #4248): each part heard is under [`MORE_THAN_CHANCE`] readings
+    /// long, in a take whose own whole reading finds no watch
+    /// (`watch_in_whole`, [`crate::longrun::whole_reading`]'s, asked for
+    /// only then). Not where nothing is heard at all.
+    pub fn by_chance(&self, spans: &[(f64, f64)], watch_in_whole: impl FnOnce() -> bool) -> bool {
         let least_s = MORE_THAN_CHANCE * self.average_s;
-        self.within(spans).iter().all(|&(a, b)| b - a < least_s)
+        let heard = self.within(spans);
+        !heard.is_empty() && heard.iter().all(|&(a, b)| b - a < least_s) && !watch_in_whole()
     }
 
     /// Each of the runs `runs` from its first heard instant to its last

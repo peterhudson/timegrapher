@@ -563,6 +563,186 @@ fn only_a_watch_that_moved_loses_its_positions_with_an_hour() {
     }
 }
 
+/// A take of four "hours" recorded into `base`, each in a position of its
+/// own and at its own rate: its folder, and its session file as written.
+pub(super) fn four_hours(base: &Path) -> (PathBuf, Manifest, String) {
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut r = Recorder::start(base, app.info("test", 48_000, 16)).unwrap();
+    let began = std::time::SystemTime::now();
+    let mut at = 0;
+    for (i, rate) in [5.0, 60.0, -90.0, 150.0].into_iter().enumerate() {
+        if i > 0 {
+            r.pause().unwrap();
+            r.resume("test");
+        }
+        let cfg = SynthConfig {
+            duration_s: 20.0,
+            rate_s_per_day: rate,
+            ..Default::default()
+        };
+        for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
+            at += 1;
+            r.write(&timegrapher_core::capture::Block {
+                samples: s.to_vec(),
+                at: began + Duration::from_secs(at),
+            })
+            .unwrap();
+        }
+    }
+    let dir = r.finish_as_flac(None).unwrap();
+    let mut m = app.take_manifest();
+    let four = [("DU", 2.0), ("DD", 22.0), ("CD", 42.0), ("CL", 62.0)];
+    m.recordings = (four.into_iter())
+        .map(|(code, from)| RecordingEntry {
+            file: ".".into(),
+            position: Some(code.into()),
+            start_s: Some(from),
+            end_s: Some(from + 18.0),
+            settle_s: Some(0.0),
+            ..Default::default()
+        })
+        .collect();
+    let listed = toml::to_string(&m).unwrap();
+    std::fs::write(dir.join(MANIFEST), &listed).unwrap();
+    (dir, m, listed)
+}
+
+/// A saved take of four hours, each in a position of its own and at its own
+/// rate, its third hour's file gone: the positions before it are read on
+/// their own sound, those after it aren't shown, and the app says why
+/// (#4254). Nothing is saved over its times, and with the file put back it
+/// is as it was. With its first gone too, it is in none.
+#[test]
+fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
+    let base = std::env::temp_dir().join(format!("tg-app-hour-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, m, listed) = four_hours(&base);
+    let open = || {
+        let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+        again.start_batch(&dir);
+        let first = again.bench.recording.batch.as_ref().unwrap();
+        let first: Vec<_> = first.stretches.iter().map(|s| s.1).collect();
+        let t = Instant::now();
+        while again.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            again.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let shown: Vec<_> = again
+            .bench
+            .session
+            .stretches()
+            .iter()
+            .map(|s| s.1)
+            .collect();
+        assert_eq!(shown, first, "the same as it opens and once it has");
+        let now = again.bench.take.position;
+        let read = [
+            Position::DialUp,
+            Position::DialDown,
+            Position::CrownDown,
+            Position::CrownLeft,
+        ];
+        let read = read.map(|p| again.bench.session.settled_spans(now, p).len());
+        (again, read)
+    };
+    let said = |a: &TimegrapherApp| {
+        let m = a.message.clone().unwrap().0;
+        m.contains(timegrapher_core::recorder::MIDDLE_GONE)
+    };
+    let (whole, read) = open();
+    assert_eq!((read, said(&whole)), ([1; 4], false));
+
+    let hour = |i: usize| dir.join(format!("audio-00{i}.flac"));
+    std::fs::rename(hour(3), base.join("third")).unwrap();
+    let (mut gone, read) = open();
+    assert_eq!((read, said(&gone)), ([1, 1, 0, 0], true));
+    assert!(!gone.names_no_position() && !gone.marks_unsaved());
+    let settings = gone.shown_entry_settings(&m);
+    let (m, _) = read_manifest(&dir).unwrap().unwrap();
+    let rows = super::compare_take::table_of_take(&dir, &m, settings).unwrap();
+    let rates: Vec<_> = (super::compare_take::kept_rows(&rows).iter())
+        .map(|r| (r.position.clone(), r.rate_s_per_day.unwrap().round()))
+        .collect();
+    assert_eq!(rates, [("DU".to_string(), 5.0), ("DD".to_string(), 60.0)]);
+    gone.set_masked(vec![(8.0, 9.0)]);
+    gone.save_marks();
+    assert!(gone.marks_unsaved(), "{:?}", gone.message);
+    assert_eq!(std::fs::read_to_string(dir.join(MANIFEST)).unwrap(), listed);
+
+    std::fs::rename(hour(1), base.join("first")).unwrap();
+    let (none, read) = open();
+    assert_eq!((read, said(&none)), ([0; 4], true));
+    assert!(none.names_no_position() && !none.marks_unsaved());
+
+    std::fs::rename(base.join("first"), hour(1)).unwrap();
+    std::fs::rename(base.join("third"), hour(3)).unwrap();
+    assert_eq!(open().1, [1; 4]);
+
+    // Sound never saved, given its positions by hand with an hour gone:
+    // they are of the sound left, and open so, moved to a watch or not.
+    std::fs::remove_file(dir.join(MANIFEST)).unwrap();
+    std::fs::remove_file(hour(3)).unwrap();
+    let (mut left, _) = open();
+    let end = left.heard_now().unwrap();
+    let s = &mut left.bench.session;
+    s.paint(0.0, 30.0, Position::DialDown, Position::DialUp, end);
+    s.paint(30.0, end, Position::CrownLeft, Position::DialUp, end);
+    left.save_marks();
+    let pick = timegrapher_core::library::TakePick {
+        lift: Some((48.0, true)),
+        ..Default::default()
+    };
+    timegrapher_core::library::keep_take_pick(&dir, &pick, &Default::default()).unwrap();
+    let (left, read) = open();
+    assert_eq!(
+        (read, said(&left)),
+        ([0, 1, 0, 1], false),
+        "{:?}",
+        left.message
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take listed in one position, an hour's file gone from its middle, then
+/// painted: what is painted is of the sound left, and is there when the take
+/// is opened again (#4254).
+#[test]
+fn positions_painted_with_an_hour_gone_open_as_painted() {
+    let base = std::env::temp_dir().join(format!("tg-app-hour-painted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, mut m, _) = four_hours(&base);
+    m.recordings.truncate(1);
+    m.recordings[0].start_s = None;
+    m.recordings[0].end_s = None;
+    std::fs::write(dir.join(MANIFEST), toml::to_string(&m).unwrap()).unwrap();
+    std::fs::remove_file(dir.join("audio-003.flac")).unwrap();
+    let open = || {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.start_batch(&dir);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app
+    };
+    let mut app = open();
+    let end = app.heard_now().unwrap();
+    let s = &mut app.bench.session;
+    s.paint(40.0, end, Position::CrownLeft, Position::DialUp, end);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let mut again = open();
+    let at: Vec<_> = (again.bench.session.stretches().iter())
+        .map(|s| s.1)
+        .collect();
+    assert_eq!(at, [Position::DialUp, Position::CrownLeft]);
+    again.set_masked(vec![(8.0, 9.0)]);
+    again.save_marks();
+    assert!(!again.marks_unsaved(), "{:?}", again.message);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Positions Test or a Dynamic Poise Test saved part way, then quit
 /// without saving the rest: the take keeps the positions finished by then,
 /// as Stop Test would (#4191).

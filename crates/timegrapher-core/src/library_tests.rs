@@ -1691,6 +1691,148 @@ fn a_takes_facts_read_show_its_own_reading() {
     );
 }
 
+/// A watch's folder copied by hand is a watch of its own (#4260): each
+/// change goes to the folder it was made on, the id stays the first
+/// watch's whatever the copy is called, and reading them writes nothing
+/// into either's file.
+#[test]
+fn a_copied_watch_folder_is_a_watch_of_its_own() {
+    let root = scratch("copied-watch");
+    let mut lib = Library::create(&root).unwrap();
+    let first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    let text = fs::read_to_string(dir.join(WATCH_FILE)).unwrap();
+    // One copy's name is shorter and before the first's, one's after it.
+    let copies = ["A", "Submariner copy"].map(|n| root.join(n));
+    for (d, name) in copies.iter().zip(["Submariner", "No Date"]) {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join(WATCH_FILE), text.replace("Submariner", name)).unwrap();
+    }
+    let files =
+        || [&dir, &copies[0], &copies[1]].map(|d| fs::read_to_string(d.join(WATCH_FILE)).unwrap());
+    let before = files();
+    let watch_in = |lib: &Library, d: &Path| {
+        let e = lib.watches.iter().find(|e| e.dir == d).unwrap();
+        e.watch.clone()
+    };
+    lib.scan();
+    let ids = |lib: &Library| [&dir, &copies[0], &copies[1]].map(|d| watch_in(lib, d).id);
+    let had = ids(&lib);
+    assert_eq!(had[0], first.id);
+    assert!(had[1] != had[0] && had[2] != had[0] && had[1] != had[2]);
+    lib.scan();
+    assert_eq!(ids(&lib), had);
+    assert_eq!(ids(&Library::read(&root).unwrap()), had);
+    assert_eq!(files(), before);
+    // Two of one name: neither is picked by it.
+    let why = lib.named("submariner").unwrap_err();
+    assert!(
+        why.contains("\"A\"") && why.contains("\"Submariner\""),
+        "{why}"
+    );
+    // Changed under the name it shares, and under its own.
+    for (d, notes) in [(&copies[0], "the backup"), (&copies[1], "polished")] {
+        let mut w = watch_in(&lib, d);
+        w.notes = Some(notes.into());
+        lib.update(&w).unwrap();
+        assert_eq!(watch_in(&lib, d).notes.as_deref(), Some(notes));
+        assert_eq!(Watch::read(d).unwrap().id, w.id);
+    }
+    assert_eq!(files()[0], before[0]);
+    assert_eq!(ids(&lib), had);
+    let mut w = watch_in(&lib, &copies[1]);
+    w.name = "submariner".into();
+    assert!(lib.update(&w).unwrap_err().contains("already a watch"));
+}
+
+/// A watch renamed in the app keeps its id when its folder, which keeps
+/// the first name, is then copied to one of the new name (#4260).
+#[test]
+fn a_renamed_watch_keeps_its_id_from_a_copy_of_the_new_name() {
+    let root = scratch("copied-renamed");
+    let mut lib = Library::create(&root).unwrap();
+    let mut first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    first.name = "Diver".into();
+    lib.update(&first).unwrap();
+    let copy = root.join("Diver");
+    fs::create_dir_all(&copy).unwrap();
+    fs::copy(dir.join(WATCH_FILE), copy.join(WATCH_FILE)).unwrap();
+    lib.scan();
+    let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
+    assert_eq!(with_id.unwrap().dir, dir);
+}
+
+/// The id a copy shares never moves to it, so a change made on the first
+/// watch is never written over the copy's file: not while the first's file
+/// can't be read, not once its folder is gone (#4260). A folder renamed by
+/// hand is still its watch.
+#[test]
+fn a_copy_never_takes_the_id_of_the_watch_it_was_copied_from() {
+    let root = scratch("copied-unread");
+    let mut lib = Library::create(&root).unwrap();
+    let first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    let copy = root.join("Submariner copy");
+    fs::create_dir_all(&copy).unwrap();
+    let text = fs::read_to_string(dir.join(WATCH_FILE)).unwrap();
+    fs::write(copy.join(WATCH_FILE), &text).unwrap();
+    lib.scan();
+    let id_in = |lib: &Library, d: &Path| {
+        let e = lib.watches.iter().find(|e| e.dir == d).unwrap();
+        e.watch.id.clone()
+    };
+    let copy_id = id_in(&lib, &copy);
+    fs::write(dir.join(WATCH_FILE), "name = [").unwrap();
+    // A copy first seen meanwhile is one too.
+    let late = root.join("Sub");
+    fs::create_dir_all(&late).unwrap();
+    fs::write(late.join(WATCH_FILE), &text).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &copy), copy_id);
+    assert_ne!(id_in(&lib, &late), first.id);
+    assert!(lib.update(&first).is_err());
+    fs::write(dir.join(WATCH_FILE), &text).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &dir), first.id);
+    let mut noted = first.clone();
+    noted.notes = Some("polished".into());
+    lib.update(&noted).unwrap();
+    assert_eq!(Watch::read(&dir).unwrap(), noted);
+    let renamed = root.join("Diver");
+    fs::rename(&dir, &renamed).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &renamed), first.id);
+    fs::remove_dir_all(&renamed).unwrap();
+    lib.scan();
+    assert_eq!(id_in(&lib, &copy), copy_id);
+    assert!(lib.update(&first).is_err());
+    assert_eq!(fs::read_to_string(copy.join(WATCH_FILE)).unwrap(), text);
+}
+
+/// With no scan from before the copy to go by, the id is the watch's
+/// whose folder is named from its name, else has the shortest name, as a
+/// copy's adds to it (#4260).
+#[test]
+fn a_copy_first_seen_with_its_original_leaves_it_the_id() {
+    let cases = [("A", "Submariner"), ("Copy of Submariner", "Diver")];
+    for (i, (copied, name)) in cases.into_iter().enumerate() {
+        let root = scratch(&format!("copied-unseen-{i}"));
+        let mut lib = Library::create(&root).unwrap();
+        let mut first = Watch::new("Submariner");
+        let dir = lib.add(&first).unwrap();
+        first.name = name.into();
+        lib.update(&first).unwrap();
+        let copy = root.join(copied);
+        fs::create_dir_all(&copy).unwrap();
+        fs::copy(dir.join(WATCH_FILE), copy.join(WATCH_FILE)).unwrap();
+        fs::remove_file(root.join(CACHE_FILE)).unwrap();
+        lib.scan();
+        let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
+        assert_eq!(with_id.unwrap().dir, dir, "{copied}");
+    }
+}
+
 /// A watch or take the library can't read is listed as unreadable, with
 /// the file and what is wrong with it, not left out without a word; the
 /// rest are listed as before.

@@ -376,3 +376,97 @@ fn the_hours_gone_are_counted_by_their_length() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// With an hour gone from its middle, a saved take keeps its positions up to
+/// there and gives none after (#4254). Those of a take with all its sound,
+/// an hour of it kept as FLAC, of one whose first hours alone are gone
+/// (#4167), of one kept without its sound, of one stretch, and of a session
+/// file written of the sound left all stay as they are listed.
+#[test]
+fn positions_after_an_hour_gone_from_the_middle_are_not_known() {
+    let dir = parent("middle-gone");
+    fs::create_dir_all(&dir).unwrap();
+    let name = |i: usize| format!("audio-00{i}.wav");
+    let about = serde_json::json!({
+        "sample_rate": 8000,
+        "segments": [name(1), name(2), name(3), name(4)],
+        "breaks": [{"segment": name(3), "frame": 8000 * 5000}],
+    });
+    fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+    let write = |first: &str, list: &[(&str, &str)]| {
+        let mut text = first.to_string();
+        for (position, times) in list {
+            text += &format!("[[recording]]\nfile = \".\"\nposition = \"{position}\"\n{times}\n");
+        }
+        let under = "[[recorded]]\nposition = \"CR\"\nstart_s = ";
+        text += &format!("{under}100.0\nend_s = 6000.0\n{under}5500.0\n");
+        fs::write(dir.join(take::MANIFEST), text).unwrap();
+    };
+    let four = [
+        ("DU", "end_s = 3000.0"),
+        ("DD", "start_s = 3000.0\nend_s = 5200.0"),
+        ("CU", "start_s = 5200.0\nend_s = 9000.0"),
+        ("CD", "start_s = 9000.0"),
+    ];
+    let read = || {
+        let (m, entries) = crate::take_path::take_of(&dir).unwrap().unwrap();
+        let listed = take::listed_positions(&m, &entries, 12_000.0);
+        let mut to: Vec<_> = listed
+            .iter()
+            .map(|l| (l.3.common(), l.2.unwrap()))
+            .collect();
+        to.extend(m.recorded.iter().map(|r| ("under", r.end_s.unwrap_or(0.0))));
+        to
+    };
+    let all = [
+        ("DU", 3000.0),
+        ("DD", 5200.0),
+        ("CU", 9000.0),
+        ("CD", 12_000.0),
+        ("under", 6000.0),
+        ("under", 0.0),
+    ];
+    let here = |files: &[String]| {
+        for i in 1..=4 {
+            let _ = fs::remove_file(dir.join(name(i)));
+            let _ = fs::remove_file(dir.join(as_flac(&name(i))));
+        }
+        for f in files {
+            fs::write(dir.join(f), "").unwrap();
+        }
+    };
+    write("", &four);
+    here(&[name(1), as_flac(&name(2)), name(3), name(4)]);
+    assert_eq!(read(), all);
+    here(&[name(1), name(2), name(4)]);
+    let to = [("DU", 3000.0), ("DD", 5000.0), ("under", 5000.0)];
+    assert_eq!(read(), to);
+    here(&[name(1), name(4)]);
+    let to = [("DU", 3000.0), ("DD", 3600.0), ("under", 3600.0)];
+    assert_eq!(read(), to);
+    let kept = crate::analysis_take::plan_keep(&dir, &Default::default());
+    assert_eq!(kept.err().as_deref(), Some(MIDDLE_GONE));
+    here(&[name(2), name(4)]);
+    assert_eq!(read(), [], "its first gone too");
+    write(OF_SOUND_LEFT, &four);
+    assert_eq!(read(), all, "written of the sound left");
+    // Its mark stays through an edit to any key, its first one too.
+    write("watch = \"A\"\n", &four);
+    let file = dir.join(take::MANIFEST);
+    let text = of_sound_left(&dir, fs::read_to_string(&file).unwrap());
+    fs::write(&file, &text).unwrap();
+    crate::library::unname_take(&dir).unwrap();
+    assert_eq!(read(), all, "moved to Unsorted Takes");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("watch") && of_sound_left(&dir, text.clone()) == text);
+    write("audio = false\n", &four);
+    assert_eq!(read(), all, "kept without its sound");
+    write("", &four[3..]);
+    assert_eq!(read()[0], all[3], "one stretch");
+    write("", &four);
+    here(&[name(3), name(4)]);
+    assert_eq!(read(), all, "its last part");
+    here(&[]);
+    assert_eq!(read(), all);
+    let _ = fs::remove_dir_all(&dir);
+}

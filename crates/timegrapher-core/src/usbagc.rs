@@ -273,17 +273,18 @@ pub struct EndpointAgc {
 }
 
 /// Read the automatic gain switch of every active input with one, or of
-/// those whose name contains `name`, and with `set` turn it on or off and
-/// read it back. An input with no such switch is left out. Windows only:
-/// elsewhere it is [`usb_agc`] (macOS) or the ALSA mixer (Linux).
-pub fn endpoint_agc(name: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
+/// the one whose id is `id` (`wasapi:…`, as `capture::list` gives it),
+/// and with `set` turn it on or off and read it back. An input with no
+/// such switch is left out. Windows only: elsewhere it is [`usb_agc`]
+/// (macOS) or the ALSA mixer (Linux).
+pub fn endpoint_agc(id: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
     #[cfg(windows)]
     {
-        win::endpoint_agc(name, set)
+        win::endpoint_agc(id, set)
     }
     #[cfg(not(windows))]
     {
-        let _ = (name, set);
+        let _ = (id, set);
         Err("an input's automatic gain control through the system is for Windows".into())
     }
 }
@@ -310,7 +311,7 @@ mod win {
         COINIT_MULTITHREADED, STGM_READ,
     };
 
-    pub fn endpoint_agc(name: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
+    pub fn endpoint_agc(id: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
         unsafe {
             // COM may already be set up on this thread (the app, cpal),
             // in either model; only what this call set up is undone.
@@ -319,7 +320,7 @@ mod win {
             if hr.is_err() && hr != RPC_E_CHANGED_MODE {
                 return Err(format!("COM did not start ({hr})"));
             }
-            let out = all(name, set);
+            let out = all(id, set);
             if ours {
                 CoUninitialize();
             }
@@ -327,7 +328,7 @@ mod win {
         }
     }
 
-    unsafe fn all(name: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
+    unsafe fn all(id: Option<&str>, set: Option<bool>) -> Result<Vec<EndpointAgc>, String> {
         let e = |x: windows::core::Error| x.to_string();
         let devices: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(e)?;
@@ -337,10 +338,11 @@ mod win {
         let mut out = Vec::new();
         for i in 0..list.GetCount().map_err(e)? {
             let Ok(device) = list.Item(i) else { continue };
-            let label = friendly_name(&device).unwrap_or_else(|| "Unnamed input".into());
-            if name.is_some_and(|n| !label.to_lowercase().contains(&n.to_lowercase())) {
+            let own = endpoint_id(&device).map(|e| format!("wasapi:{e}"));
+            if id.is_some() && own.as_deref() != id {
                 continue;
             }
+            let label = friendly_name(&device).unwrap_or_else(|| "Unnamed input".into());
             let Some(agc) = agc_of(&device) else { continue };
             let mut r = EndpointAgc {
                 name: label,
@@ -357,6 +359,14 @@ mod win {
             out.push(r);
         }
         Ok(out)
+    }
+
+    /// The endpoint's id, which cpal's is made of.
+    unsafe fn endpoint_id(device: &IMMDevice) -> Option<String> {
+        let s = device.GetId().ok()?;
+        let text = s.to_string().ok();
+        CoTaskMemFree(Some(s.0 as *const _));
+        text
     }
 
     unsafe fn friendly_name(device: &IMMDevice) -> Option<String> {

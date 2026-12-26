@@ -265,6 +265,7 @@ impl TimegrapherApp {
     }
 
     pub(super) fn update_steady(&mut self, ctx: &egui::Context) {
+        self.settle_chance(Some(ctx));
         self.drop_stale_steady();
         if let Some(results::SteadyJob { rev, rx }) = &self.bench.results.steady_job {
             match rx.try_recv() {
@@ -360,14 +361,112 @@ impl TimegrapherApp {
     }
 
     /// The stretches left out where no watch is heard at the beat rate
-    /// held: those no reading hears one in, and [`Self::other_rate`].
+    /// held: those no reading hears one in, the whole take where what is
+    /// heard is chance ([`Self::settle_chance`]), and
+    /// [`Self::other_rate`].
     pub(super) fn unheard(&self) -> Vec<(f64, f64)> {
-        core_session::with_holes(&self.heard().unheard(), &self.other_rate())
+        let heard = self.heard();
+        let unheard = if self.bench.results.by_chance {
+            heard.left_out()
+        } else {
+            heard.unheard()
+        };
+        core_session::with_holes(&unheard, &self.other_rate())
     }
 
     /// What tells which stretches of the take a watch is heard in: its
-    /// readings at the Average Over ([`timegrapher_core::heard_read::Heard`]).
+    /// readings at the Average Over ([`timegrapher_core::heard_read::Heard`]),
+    /// none of them where what they hear is chance
+    /// ([`Self::settle_chance`]).
     pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
+        let mut heard = self.heard_by_readings();
+        if self.bench.results.by_chance {
+            heard.trend = &[];
+        }
+        heard
+    }
+
+    /// Settle whether what the readings hear in the position now is no more
+    /// than chance gives, as on an empty stand
+    /// ([`timegrapher_core::heard_read::Heard::by_chance`], #4294): once by
+    /// each pane that reads [`Self::heard`], before it does. What was read
+    /// on the other answer is let go, to be read again. The whole reading
+    /// it may need is read in the background with `ctx`, or here without.
+    /// Until a take's first is in, the last answer stands, and with none
+    /// yet nothing counts as heard: an empty stand shows no figure
+    /// meanwhile, and a watch heard before keeps what was read of it.
+    pub(super) fn settle_chance(&mut self, ctx: Option<&egui::Context>) {
+        let runs = self.current_runs().read;
+        let heard = self.heard_by_readings();
+        let (opens, was) = (self.bench.take.rev.opens, self.bench.results.by_chance);
+        let known = self.bench.results.chance_of == Some(opens);
+        let mut waits = false;
+        let chance = heard.by_chance(&runs, || {
+            let watch = self.watch_in_whole(ctx);
+            waits = watch.is_none();
+            watch.unwrap_or(known && !was)
+        });
+        // With nothing heard there is nothing to answer yet.
+        let answered = !waits && (known || chance || !heard.within(&runs).is_empty());
+        let results = &mut self.bench.results;
+        if answered {
+            results.chance_of = Some(opens);
+        }
+        if results.by_chance != chance {
+            results.by_chance = chance;
+            (results.dist_readings, results.dist_job) = (None, None);
+            (results.steady, results.steady_job) = (None, None);
+            (results.steady_parked, results.bg.isochronism) = (None, None);
+        }
+    }
+
+    /// Whether the whole take reads as a watch
+    /// ([`timegrapher_core::longrun::whole_reading`]), as last read; none
+    /// before the first is in. Read again on a new run of readings, or once
+    /// a reading comes that could change it: a take that reads as a watch
+    /// still does with more of one heard, and one that doesn't, with more of
+    /// none.
+    fn watch_in_whole(&self, ctx: Option<&egui::Context>) -> Option<bool> {
+        let results = &self.bench.results;
+        let heard = results.trend.iter().filter(|p| p.heard).count();
+        let now = results::WholeAsked {
+            opens: self.bench.take.rev.opens,
+            run: results.trend_run,
+            heard,
+            unheard: results.trend.len() - heard,
+        };
+        let mut kept = results.watch_in_whole.borrow_mut();
+        let mut job = results.watch_job.borrow_mut();
+        if let Some(done) = job.as_ref().map(take_reads::Job::done) {
+            match (done, job.take()) {
+                (Ok(watch), Some(j)) => *kept = Some((j.key, watch)),
+                (Err(true), j) => *job = j.filter(|j| j.key.run == now.run),
+                _ => {}
+            }
+        }
+        let stands = kept.as_ref().is_some_and(|(k, w)| k.stands(&now, *w));
+        if !stands && job.is_none() {
+            let log = self.engine_shown().and_then(steady::log_of);
+            let breaks = log.as_ref().map(|log| self.breaks_read(log));
+            let clock = self.take_rate_clock().cloned();
+            let read = move || {
+                log.zip(breaks).is_some_and(|(log, breaks)| {
+                    timegrapher_core::longrun::whole_reading(&log, clock.as_ref(), &breaks)
+                        .watch_heard
+                })
+            };
+            match ctx {
+                Some(ctx) => *job = Some(take_reads::Job::start(now.clone(), ctx, read)),
+                None => *kept = Some((now.clone(), read())),
+            }
+        }
+        // The last answer of this take stands while it is read again.
+        let last = kept.as_ref().filter(|(k, _)| k.opens == now.opens);
+        last.map(|(_, watch)| *watch)
+    }
+
+    /// The readings at the Average Over, whatever they hear.
+    fn heard_by_readings(&self) -> timegrapher_core::heard_read::Heard<'_> {
         timegrapher_core::heard_read::Heard {
             trend: &self.bench.results.trend,
             average_s: self.charted_average_s(),
@@ -460,15 +559,20 @@ impl TimegrapherApp {
         heard: Option<timegrapher_core::heard_read::Heard>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> HeardRead {
+        let breaks = self.breaks_read(&log);
+        let runs = (!self.bench.session.stretches().is_empty()).then_some(runs);
+        timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock)
+    }
+
+    /// The breaks `log` is read at: the take's own, with every other jump
+    /// in it where no position is marked.
+    fn breaks_read(&self, log: &BeatLog) -> Vec<timegrapher_core::breaks::Break> {
         let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
-        let whole = self.bench.session.stretches().is_empty();
-        let breaks = if whole {
-            steady::reading_breaks(opened, &log)
+        if self.bench.session.stretches().is_empty() {
+            steady::reading_breaks(opened, log)
         } else {
             opened
-        };
-        let runs = (!whole).then_some(runs);
-        timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock)
+        }
     }
 
     /// A Steadiness pane's toolbar: which series, its settings and
