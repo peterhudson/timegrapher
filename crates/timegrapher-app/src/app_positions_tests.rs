@@ -878,7 +878,21 @@ fn sound_left_painted_in_part_names_and_drops_no_other() {
     let _ = std::fs::remove_dir_all(&base);
     let (dir, _, listed) = four_hours(&base);
     let (file, away) = (dir.join(MANIFEST), base.join("away"));
-    for (gone, (a, b)) in [(1, (20.0, 40.0)), (2, (0.0, 10.0))] {
+    let cr = |start_s, end_s| ("CR", start_s, end_s);
+    let past = ("DU", Some(2.0), Some(10.0));
+    let end = f64::INFINITY;
+    // The hour gone, what is painted, and the entries saved: cut at the gap,
+    // as what is after it is of other sound.
+    for (gone, (a, b), saved) in [
+        (1, (20.0, 40.0), vec![cr(Some(20.0), Some(40.0))]),
+        (1, (0.0, end), vec![cr(None, None)]),
+        (2, (0.0, 10.0), Vec::new()),
+        (
+            2,
+            (10.0, end),
+            vec![past, cr(Some(10.0), Some(20.0)), cr(Some(20.0), None)],
+        ),
+    ] {
         std::fs::write(&file, &listed).unwrap();
         let hour = dir.join(format!("audio-00{gone}.flac"));
         std::fs::rename(&hour, &away).unwrap();
@@ -891,16 +905,20 @@ fn sound_left_painted_in_part_names_and_drops_no_other() {
         app.paint_position(a, b);
         assert!(!app.names_no_position());
         app.save_marks();
-        assert_eq!(app.marks_unsaved(), gone == 2, "{:?}", app.message);
-        let app = opened(&dir);
+        assert_eq!(app.marks_unsaved(), saved.is_empty(), "{:?}", app.message);
+        let shown = app.opened_entries();
         let text = std::fs::read_to_string(&file).unwrap();
-        if gone == 2 {
+        if saved.is_empty() {
             assert_eq!(text, listed);
         } else {
-            let at = [(Some(a), Some(b), "CR".to_string())];
-            assert_eq!(app.opened_entries(), at, "{text}");
             let (now, _) = read_manifest(&dir).unwrap().unwrap();
-            assert_eq!(now.recordings.len(), 1, "{text}");
+            let at: Vec<_> = (now.recordings.iter())
+                .map(|e| (e.position.as_deref().unwrap(), e.start_s, e.end_s))
+                .collect();
+            assert_eq!(at, saved, "{text}");
+            if gone == 1 {
+                assert_eq!(opened(&dir).opened_entries(), shown, "{text}");
+            }
         }
         std::fs::rename(&away, &hour).unwrap();
     }
