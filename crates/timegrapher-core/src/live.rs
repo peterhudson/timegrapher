@@ -2262,6 +2262,7 @@ impl LiveAnalyzer {
             self.clipped.drain(..gone);
         }
         self.count_places();
+        self.judge_guess();
     }
 
     /// Amplitude on a grid of windows that have settled by `to`. `env`
