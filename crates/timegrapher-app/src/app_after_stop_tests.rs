@@ -976,6 +976,103 @@ fn a_take_kept_with_no_sound_is_on_the_cards_clock_at_stop() {
     assert!(rate_and_clock(&app).1.is_none(), "live's again");
 }
 
+/// A Power Reserve Test stopped, too short to time its card while listening
+/// or timed otherwise then: its hours go on the clock its take's cards are
+/// on, and into its take, read whole or, kept as its analysis, from its clock
+/// log alone (#4534). A lift angle changed then moves no rate, nor
+/// does listening on. A take kept with its hours as they were heard opens
+/// with them on its card's clock, its file left as it is.
+#[test]
+fn a_short_runs_hours_are_on_the_cards_clock_after_stop() {
+    use timegrapher_core::power_reserve::{read_in, FILE};
+    fn table(app: &TimegrapherApp) -> f64 {
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        let hours = &t.results.as_ref().expect("a run").hours;
+        hours[0].rate_s_per_day.expect("a rate")
+    }
+    #[track_caller]
+    fn on_true_time(app: &mut TimegrapherApp, what: &str) {
+        let t = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        while (table(app) - 13.65).abs() > 0.1 {
+            assert!(t.elapsed().as_secs() < 120, "{what}: {}", table(app));
+            app.bench_frame(true);
+            app.old_hours_shown(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let card = rate_and_clock(app).0;
+        assert!((card - table(app)).abs() < 0.1, "{what}: {card}");
+    }
+    for sound in [true, false] {
+        let base = base("short-run");
+        let mut app = kept_session(&base, |_| {});
+        let root = base.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Pepsi")).unwrap();
+        let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+        drop(lib);
+        app.use_library(Some(root));
+        app.pick_watch(&pepsi);
+        let tx = super::tests::queued_capture(&mut app, &base);
+        app.bench.test.reserve_keep_sound = sound;
+        app.begin_reserve();
+        if !sound {
+            // As over 20 minutes in, by a clock still 50 ppm short.
+            let fit = timegrapher_core::take::clock(None, 0, 0, None, Some(50.0), 120.0);
+            app.bench.recording.clock_track = Some(ClockTrack {
+                device: "Mic A".into(),
+                id: None,
+                port: None,
+                shown: "Mic A".into(),
+                tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+                next_s: CLOCK_MEASURE_S,
+                fit: fit.unwrap(),
+            });
+        }
+        hear(&mut app, &tx, 0, 120);
+        app.bench_frame(true);
+        app.reserve_follow();
+        app.stop_listening();
+        let heard = table(&app);
+        let on = if sound { 5.0 } else { 9.32 };
+        assert!((heard - on).abs() < 0.1, "{heard}");
+        let was = app.bench.test.reserve.as_ref().unwrap().results.clone();
+        let t = std::time::Instant::now();
+        while app.bench.session.saved_to().is_none() {
+            assert!(t.elapsed().as_secs() < 120, "never saved");
+            app.wait_for_save();
+            app.pump();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        on_true_time(&mut app, "stopped");
+        let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let kept = read_in(&take).unwrap().expect("its run");
+        assert_eq!(kept.hours[0].rate_s_per_day, Some(table(&app)), "kept");
+
+        let rate = table(&app);
+        let ctx = egui::Context::default();
+        app.set_lift(44.0);
+        app.reserve_read_now();
+        assert!((table(&app) - rate).abs() < 0.01, "{rate} {}", table(&app));
+        let length_s = app.bench.recording.live.as_ref().unwrap().duration_s();
+        app.bench.session.resume("test").unwrap();
+        app.bench.session.resumed_at(length_s);
+        app.bench_frame(true);
+        app.old_hours_shown(&ctx);
+        app.reserve_read_now();
+        assert!((table(&app) - rate).abs() < 0.01, "listening on");
+
+        if sound {
+            let text = was.expect("heard").to_json();
+            std::fs::write(take.join(FILE), &text).unwrap();
+            let mut opened = opened_take(&take);
+            on_true_time(&mut opened, "opened");
+            assert_eq!(std::fs::read_to_string(take.join(FILE)).unwrap(), text);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A take paused 30 s, not read whole at its Stop: the session's times hold
 /// the pause already, so its clock adds none, whether its clock log corrects
 /// or is too loose to. Such a log leaves the rate to the USB lines measured

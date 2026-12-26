@@ -2,10 +2,11 @@
 //! is changed after it ended: a lift angle or a mask on its beats, a beat
 //! rate or an escapement once the take just stopped is read again at it, so
 //! its table agrees with the cards (#4058). A save writes what the table
-//! says then. Of an opened take only the hours are read again, for a lift
-//! angle or a mask, or where the take was moved to a watch with another lift
-//! angle or escapement (#4289) or saved with other masks since (#4342), and
-//! nothing is written.
+//! says then. So is one whose take is on another clock once stopped than it
+//! was heard on (#4534). Of an opened take only the hours are read again, for
+//! a lift angle or a mask, or where the take was moved to a watch with another
+//! lift angle or escapement (#4289) or saved with other masks since (#4342),
+//! or its hours were read with no clock known (#4534), and nothing is written.
 
 use super::*;
 use crate::reserve::ReadOn;
@@ -22,7 +23,21 @@ impl TimegrapherApp {
                 .map(|l| l.config().analysis.amplitude.escapement)
                 .unwrap_or_default(),
             masked: take.masked.clone(),
+            clock_ppm: match self.reserve_heard_clock() {
+                Some(heard) => Some(heard).filter(|f| f.corrects()).map(|f| f.ppm),
+                None => self.take_rate_ppm(),
+            },
         }
+    }
+
+    /// Whether an ended run's hours go on the clock of the take's cards: an
+    /// opened take's, or one just stopped once its own clock is read, from
+    /// the whole take or, over an hour long, from its clock log alone.
+    /// Listening on, they stay on the clock they were read on.
+    pub(super) fn reserve_on_cards_clock(&self) -> bool {
+        self.bench.take.take_breaks.is_some()
+            || self.stopped_take().is_some()
+            || self.stopped_clock_read()
     }
 
     /// Whether the pane's ended run was read on something else than now, or
@@ -34,8 +49,14 @@ impl TimegrapherApp {
             .filter(|t| !t.running() && self.reserve_is_test())
             .and_then(|t| Some((t.hours_due, t.read_on.as_ref()?)));
         let live = self.bench.recording.live.as_ref();
-        t.is_some_and(|(due, on)| due || *on != self.reserve_reads_on())
-            && live.is_some_and(|l| !l.beats().is_empty())
+        let other = |on: &ReadOn| {
+            let mut now = self.reserve_reads_on();
+            if !self.reserve_on_cards_clock() {
+                now.clock_ppm = on.clock_ppm;
+            }
+            *on != now
+        };
+        t.is_some_and(|(due, on)| due || other(on)) && live.is_some_and(|l| !l.beats().is_empty())
     }
 
     /// Whether the run waits for the take just stopped to be read again at
@@ -69,9 +90,9 @@ impl TimegrapherApp {
 
     /// Before the ended run is read again: an opened one is taken to be read
     /// on the settings its take opened with, but for the lift angle, the
-    /// escapement and the masks it says it was read at (#4289, #4342), and
-    /// one heard here at another beat rate is another run, its first and
-    /// last beat found again.
+    /// escapement and the masks it says it was read at (#4289, #4342) and a
+    /// clock its hours say wasn't known (#4534), and one heard here at another
+    /// beat rate is another run, its first and last beat found again.
     pub(super) fn reserve_follows(&mut self) {
         let now = self.reserve_reads_on();
         let opened = self.bench.recording.live.is_some() && self.bench.recording.batch.is_none();
@@ -85,6 +106,9 @@ impl TimegrapherApp {
                 if let Some(at) = other {
                     (on.lift_deg, on.escapement) = (at.lift_deg, at.escapement);
                     on.masked = at.masked;
+                }
+                if t.results.as_ref().is_some_and(|r| r.on_card_clock()) {
+                    on.clock_ppm = None;
                 }
                 t.kept_on = Some(on.clone());
                 t.read_on = Some(on);

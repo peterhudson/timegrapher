@@ -498,7 +498,8 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         masked: ctx.masked.clone(),
     };
     if let Some(r) = results.as_mut() {
-        if r.to_read_again(Some(&now), crate::recorder::off_its_sound(dir)) {
+        let off = crate::recorder::off_its_sound(dir);
+        if r.to_read_again(Some(&now), off) || (r.clock_since(ctx.clock.as_ref()) && !off) {
             r.read_hours_in(&ctx, &log);
         }
     }

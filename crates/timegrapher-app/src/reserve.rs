@@ -63,6 +63,9 @@ pub struct ReadOn {
     pub bph: Option<u32>,
     pub escapement: timegrapher_core::escapement::Escapement,
     pub masked: Vec<(f64, f64)>,
+    /// The clock error its rates are corrected by, ppm fast; none on the
+    /// sound card's own clock.
+    pub clock_ppm: Option<f64>,
 }
 
 impl ReadOn {
