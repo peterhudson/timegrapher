@@ -1722,7 +1722,7 @@ fn a_watch_that_fades_is_read_at_its_rate_on_auto() {
 /// watch's beat rate: a Pepsi whose one side is 2 to 3 dB louder, which
 /// Auto read at half its rate, and three others, one co-axial.
 const QUIET_CLIP_TAKES: [(&str, u32); 4] = [
-    ("daytona4130_DU_30min", 28_800),
+    ("pepsi3285_DU_10min_newstand_firsttest", 28_800),
     ("eta2824_bare_DU_10min_g4", 28_800),
     ("omega3861_coaxial_DU_10min", 21_600),
     ("peacock1258_DU_15min_lowwind_newstand", 28_800),
