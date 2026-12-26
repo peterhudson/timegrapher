@@ -2875,6 +2875,8 @@ pub enum Icon {
     ServoStand,
     /// The Stand pane's Details, over its drawing.
     OnDrawing,
+    /// Leave outlying hours off the Power Reserve charts' scale (#4520).
+    HideOutliers,
 }
 
 /// What an alert says about itself: a warning (a triangle in the text

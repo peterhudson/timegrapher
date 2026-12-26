@@ -2121,7 +2121,18 @@ is in tenths of an hour, "2–2.4 h", never 2.0 or the next whole hour (Hugh on
 the charts gain a point as each hour is whole and show from the first whole
 hour, ended or not; a run with none shows its table alone, the pane keeping
 room for its rows. A figure no hour has (no amplitude read) draws no chart
-(#1961). At the end its title
+(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude and
+Beat Error, on to begin with and kept in Settings, scales each chart to the
+run (#4520, core `power_reserve::chart_scale`): its axis is that of the hours
+joined to the body of the run by the rule the Distributions pane uses (core
+`dsp::joined_range`), each measure on its own. Hours off that scale are
+marked at the chart's edge, a bar across each stretch of them side by side
+with one arrow pointing out, grey where the hour is grey, and the chart's
+title row counts them at its right end ("Off the scale: 4 h"); pointing at one
+gives its figure as for any hour, and the table, Copy and Save as CSV… keep
+them all. A rate that slides away in small steps stays on the scale. Off,
+every hour is on the scale; with no hour far off the rest in a chart shown,
+the switch is greyed. At the end its title
 line says the run and how it ended, in short, such as "Ran 41 h 12 min · No
 beat heard" (with "· Restarted 2 times" when the beats came back on the way),
 on a second line where the pane is too narrow for it (one line while the test

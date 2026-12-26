@@ -831,16 +831,76 @@ fn figure_of(kind: SeriesKind) -> crate::confidence::Figure {
     }
 }
 
+/// The side of a chart's scale an hour's figure lies off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffSide {
+    Below,
+    Above,
+}
+
+/// The scale of a run's chart of one measure, on every surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartScale {
+    /// Its value axis, [lo, hi, step].
+    pub axis: [f64; 3],
+    /// For each hour, the side of the axis its figure lies off, if it
+    /// does.
+    pub off: Vec<Option<OffSide>>,
+}
+
+impl ChartScale {
+    /// How many hours are off the scale, in the words the Distributions
+    /// pane names its outliers in; None when none are.
+    pub fn off_words(&self) -> Option<String> {
+        let n = self.off.iter().flatten().count();
+        (n > 0).then(|| format!("{}: {n} h", crate::distribution::FACT_OFF))
+    }
+}
+
+/// The scale of a run's chart of `kind` (#4520). With `hide_outliers`,
+/// the axis is that of the hours whose figures are joined to the body of
+/// the run's ([`crate::dsp::joined_range`], the Distributions pane's rule),
+/// and an hour it leaves out is off the scale where its figure lies past
+/// the axis. Otherwise, or with no spread between the figures' quartiles,
+/// every hour is on the scale. None for no figures.
+pub fn chart_scale(hours: &[Hour], kind: SeriesKind, hide_outliers: bool) -> Option<ChartScale> {
+    let mut v: Vec<f64> = hours.iter().filter_map(|h| h.value(kind)).collect();
+    v.sort_by(f64::total_cmp);
+    let (from, to) = hide_outliers
+        .then(|| crate::dsp::joined_range(&v))
+        .flatten()
+        .unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+    let joined = |h: &Hour| h.value(kind).is_some_and(|v| (from..=to).contains(&v));
+    let axis = chart_axis(hours.iter().filter(|h| joined(h)), kind)?;
+    let [lo, hi, _] = axis;
+    let off = |h: &Hour| match h.value(kind)? {
+        v if v < from && v < lo => Some(OffSide::Below),
+        v if v > to && v > hi => Some(OffSide::Above),
+        _ => None,
+    };
+    Some(ChartScale {
+        axis,
+        off: hours.iter().map(off).collect(),
+    })
+}
+
+/// Whether hiding outliers changes the chart of `kind`: some hour lies far
+/// off the rest ([`chart_scale`]).
+pub fn has_outliers(hours: &[Hour], kind: SeriesKind) -> bool {
+    chart_scale(hours, kind, true) != chart_scale(hours, kind, false)
+}
+
 /// The value axis of a run's chart of `kind`, [lo, hi, step], on every
 /// surface (#1729): [`crate::position_line::value_axis`] over each hour's
 /// figure and its ± band (Norm on #1761: the band is the table's ±, a
 /// beat error's floored at 0), so no band is cut. Zero is taken in only
 /// when the scale already comes within one step of it, so an hourly swing
 /// of a few s/d is never flattened (Hugh on #1761). None for no figures.
-pub fn chart_axis(hours: &[Hour], kind: SeriesKind) -> Option<[f64; 3]> {
+fn chart_axis<'a>(hours: impl IntoIterator<Item = &'a Hour>, kind: SeriesKind) -> Option<[f64; 3]> {
     // Each figure and its band; a withheld figure adds nothing.
     let values: Vec<f64> = hours
-        .iter()
+        .into_iter()
         .filter_map(|h| Some((h.value(kind)?, h.band(kind))))
         .flat_map(|(v, band)| {
             let (lo, hi) = band.unwrap_or((v, v));
@@ -1914,6 +1974,81 @@ mod chart_tests {
         low[1].amplitude_deg = Some(40.0);
         let [lo, _, _] = chart_axis(&low, SeriesKind::Amplitude).unwrap();
         assert!(lo > 0.0, "{lo}");
+    }
+
+    /// The hours of a run at these rates, its last ones' beat errors
+    /// `be`, the rest's 0.4 ms.
+    fn run(rates: &[f64], be: &[f64]) -> Vec<Hour> {
+        let mut hours: Vec<Hour> = rates.iter().map(|&r| hour(r, None)).collect();
+        let from = hours.len() - be.len();
+        for h in &mut hours {
+            h.beat_error_se = None;
+        }
+        for (h, &b) in hours[from..].iter_mut().zip(be) {
+            h.beat_error_ms = Some(b);
+        }
+        hours
+    }
+
+    /// A 67 h run's few wild last hours: the scale is the other 63 hours',
+    /// the wild ones off it on their side, each measure on its own; with
+    /// every hour on the scale, the axes are what they were (#4520).
+    #[test]
+    fn a_few_wild_last_hours_are_left_off_the_scale() {
+        let mut rates: Vec<f64> = (0..63).map(|i| 16.0 - 0.15 * f64::from(i)).collect();
+        rates.extend([-85.5, -2590.3, -1333.7, -576.1]);
+        let hours = run(&rates, &[4.79, 6.54, 6.91]);
+        let rate = chart_scale(&hours, SeriesKind::Rate, true).unwrap();
+        assert_eq!(rate.axis, [5.0, 20.0, 5.0]);
+        assert!(rate.off[..63].iter().all(Option::is_none));
+        assert_eq!(rate.off[63..], [Some(OffSide::Below); 4]);
+        assert_eq!(rate.off_words().as_deref(), Some("Off the scale: 4 h"));
+        let be = chart_scale(&hours, SeriesKind::BeatError, true);
+        // No spread between the quartiles of a steady 0.4 ms: every hour is
+        // on the scale.
+        assert_eq!(be, chart_scale(&hours, SeriesKind::BeatError, false));
+        let mut hours = hours;
+        for (i, h) in hours[..64].iter_mut().enumerate() {
+            h.beat_error_ms = Some(0.1 + 0.006 * i as f64);
+        }
+        hours[63].beat_error_ms = Some(0.88);
+        let be = chart_scale(&hours, SeriesKind::BeatError, true).unwrap();
+        assert_eq!(be.axis[..2], [0.0, 1.0]);
+        assert_eq!(be.off[64..], [Some(OffSide::Above); 3]);
+        assert_eq!(be.off_words().as_deref(), Some("Off the scale: 3 h"));
+        assert!(!has_outliers(&hours, SeriesKind::Amplitude));
+        assert!(has_outliers(&hours, SeriesKind::Rate));
+        // Every hour on the scale: today's axes, and none off.
+        for (kind, lo, hi) in [
+            (SeriesKind::Rate, -3000.0, 1000.0),
+            (SeriesKind::BeatError, 0.0, 8.0),
+        ] {
+            let all = chart_scale(&hours, kind, false).unwrap();
+            assert_eq!(all.axis[..2], [lo, hi]);
+            assert_eq!(all.off_words(), None);
+        }
+    }
+
+    /// A rate that slides away in small steps stays on the scale whole, as
+    /// does a run with nothing far off; and an hour across a gap but
+    /// within the axis drawn is not marked off it (#4520).
+    #[test]
+    fn a_slide_in_small_steps_stays_on_the_scale() {
+        let mut rates: Vec<f64> = (0..40).map(|i| 14.0 - 0.3 * f64::from(i)).collect();
+        rates.extend([-2.0, -9.0, -20.0, -33.0]);
+        let hours = run(&rates, &[]);
+        let slid = chart_scale(&hours, SeriesKind::Rate, true).unwrap();
+        assert!(slid.axis[0] <= -33.0 && slid.off_words().is_none());
+        assert!(!has_outliers(&hours, SeriesKind::Rate));
+        // Quartiles 0.1 s/d apart: 2 s/d away is across the gap, but the
+        // least span takes it in.
+        for far in [3.0, 7.0] {
+            let mut rates: Vec<f64> = (0..20).map(|i| 5.0 + 0.01 * f64::from(i)).collect();
+            rates.push(far);
+            let near = chart_scale(&run(&rates, &[]), SeriesKind::Rate, true).unwrap();
+            assert!((near.axis[0]..=near.axis[1]).contains(&far), "{near:?}");
+            assert_eq!(near.off_words(), None, "{far}");
+        }
     }
 
     /// A steady run's rate axis, widened to the least span, moves steadily
