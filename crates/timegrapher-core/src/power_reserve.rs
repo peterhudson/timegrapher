@@ -638,11 +638,29 @@ fn close(run: Option<(f64, f64, usize)>, one_side: bool, out: &mut Heard) {
     out.one_side = one_side;
 }
 
-/// The reason [`crate::measure::NoWatchReason::RateGuessed`] in an hour's
-/// caveat, and as [`FILE`] keeps it. A quote inside a name is escaped in
-/// JSON, so no name holds either.
-const GUESSED: &str = r#""reason": "rate_guessed""#;
-const GUESSED_KEPT: &str = r#""rate_guessed": true"#;
+/// Values v1.2.1 doesn't know, each beside what [`FILE`] keeps in its place:
+/// v1.2.1 and before refuse the whole file over one (Felix 91 on #4115,
+/// #4368). They pass over the key that names it, and read the nearest thing
+/// they do know. A quote inside a name is escaped in JSON, so no name holds
+/// any of these.
+const KEPT_AS: [(&str, &str); 4] = [
+    (r#""reason": "rate_guessed""#, r#""rate_guessed": true"#),
+    // To v1.2.1: "The amplitude was read from 0 of 1800 windows".
+    (
+        r#""code": "unlock_too_faint""#,
+        r#""unlock_too_faint": true, "code": "reading_windows", "reading": "amplitude", "windows_used": 0"#,
+    ),
+    // "The take ended while the watch still ran".
+    (
+        r#""ending": "plan_ended""#,
+        r#""plan_ended": true, "ending": "take_ended""#,
+    ),
+    // "Ended early while the watch still ran", a run of at least its length.
+    (
+        r#""ending": "turn_back_failed""#,
+        r#""turn_back_failed": true, "ending": "stop_not_confirmed""#,
+    ),
+];
 
 /// One hour of the run (or its last part hour), as read from the beats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1091,20 +1109,21 @@ impl Results {
         })
     }
 
-    /// The text of [`FILE`]. An hour read at a rate only guessed keeps its
-    /// reason as [`GUESSED_KEPT`]: v1.2.1 and before refuse the whole file
-    /// over a reason they don't know (Felix 91 on #4115).
+    /// The text of [`FILE`], readable to v1.2.1 ([`KEPT_AS`]).
     pub fn to_json(&self) -> String {
         let text = serde_json::to_string_pretty(self).expect("results serialise") + "\n";
-        text.replace(GUESSED, GUESSED_KEPT)
+        (KEPT_AS.iter()).fold(text, |text, (ours, kept)| text.replace(ours, kept))
     }
 
     /// The results `text` keeps. The hours of a run turned through several
     /// positions kept before they were read over whole rounds are left
     /// out ([`Results::hours_left_out`]).
     pub fn from_json(text: &str) -> Result<Results, String> {
-        let mut r: Results = serde_json::from_str(&text.replace(GUESSED_KEPT, GUESSED))
-            .map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
+        let ours = (KEPT_AS.iter()).fold(text.to_string(), |text, (ours, kept)| {
+            text.replace(kept, ours)
+        });
+        let mut r: Results =
+            serde_json::from_str(&ours).map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
         if r.schema != SCHEMA {
             return Err(format!("{FILE} is {}, not {SCHEMA}", r.schema));
         }
@@ -2853,6 +2872,108 @@ mod tests {
         let back = Results::from_json(&r.to_json()).unwrap();
         assert_eq!(back.hours[0].caveats, r.hours[0].caveats);
         assert_eq!(back.position, position);
+    }
+
+    /// Every value a run's file can hold is one v1.2.1 knows, or is kept as
+    /// one it does: it refuses the whole file over any other (#4368). Read
+    /// back, each is as it was.
+    #[test]
+    fn a_run_holds_no_value_v1_2_1_refuses() {
+        use crate::{breaks, clock, confidence, longterm, measure, session};
+        // Every value of `T`, as serde lists them in refusing another.
+        fn values<T: serde::de::DeserializeOwned>(json: &str) -> Vec<String> {
+            let refused = serde_json::from_str::<T>(json).err().expect("refused");
+            let refused = refused.to_string();
+            let known = refused.split_once("expected ").expect("a list").1;
+            known
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(Into::into)
+                .collect()
+        }
+        let none = r#""none""#;
+        let now = [
+            values::<Ending>(none),
+            values::<Source>(none),
+            values::<session::BeatErrorSource>(none),
+            values::<measure::Caveat>(r#"{"code": "none"}"#),
+            values::<measure::NoWatchReason>(none),
+            values::<measure::DropWhy>(none),
+            values::<measure::Counted>(none),
+            values::<confidence::Figure>(none),
+            values::<breaks::Unlisted>(none),
+            values::<clock::Against>(none),
+            values::<longterm::NullModel>(none),
+        ];
+        // The same lists, as v1.2.1's own code gives them.
+        let v1_2_1 = [
+            "stopped by_hand limit take_ended listening recording_failed input_failed \
+             stop_not_confirmed",
+            "test long_take",
+            "unlock drop",
+            "no_watch set_rate_disagrees other_rate_heard off_standard_rate clipped \
+             beats_missing lift_unknown coaxial_estimate clock_unknown usb_lines_not_used \
+             clock_sources_disagree short_span breaks breaks_unlisted pauses_unseen \
+             sides_by_count beat_error_as_size beat_error_from_drop coaxial_beat_error \
+             beat_error_unknown_source beat_error_source_readings reading_windows \
+             faint_sides_withheld drop_not_apart amplitude_out_of_range masked positions \
+             lead_left_out lock_template_kept period_may_be_noise \
+             period_search_uncalibrated timing_model_misfit",
+            "scatter no_beat_sound too_short skips_places",
+            "unlock_not_found unlock_inconsistent sides_disagree",
+            "readings windows",
+            "rate amplitude beat_error",
+            "unreadable entries_skipped not_the_take",
+            "clock_log correction",
+            "Readings Timing",
+        ];
+        for (now, then) in now.iter().zip(v1_2_1) {
+            let then: Vec<&str> = then.split(' ').collect();
+            assert!(then.iter().all(|t| now.iter().any(|n| n == t)), "{then:?}");
+            for new in now.iter().filter(|n| !then.contains(&n.as_str())) {
+                // `long` alone says the first, and live the second: no hour.
+                let never = ["sound_gone", "stops_early"].contains(&new.as_str());
+                let value = format!(": \"{new}\"");
+                let kept = KEPT_AS.iter().any(|(ours, _)| ours.ends_with(&value));
+                assert!(never || kept, "v1.2.1 refuses {new}: add it to KEPT_AS");
+            }
+        }
+
+        let long = take_of(LONG_TAKE_S + 60.0, 0.0);
+        let mut r = from_long_take(&long, None, &[], &[], &["DU"], "", true).unwrap();
+        let faint = measure::UnlockTooFaint {
+            windows: 74,
+            two_sided: 1,
+            windows_in_span: 75,
+        };
+        r.hours[0].caveats = vec![
+            measure::Caveat::LiftUnknown,
+            measure::Caveat::UnlockTooFaint(faint),
+        ];
+        for (ending, name, then) in [
+            (Ending::PlanEnded, "plan_ended", "take_ended"),
+            (
+                Ending::TurnBackFailed,
+                "turn_back_failed",
+                "stop_not_confirmed",
+            ),
+        ] {
+            r.ending = ending;
+            let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
+            assert_eq!((&v["ending"], &v[name]), (&then.into(), &true.into()));
+            let kept = serde_json::json!({
+                "code": "reading_windows", "reading": "amplitude", "windows_used": 0,
+                "unlock_too_faint": true, "windows": 74, "two_sided": 1, "windows_in_span": 75,
+            });
+            assert_eq!(v["hours"][0]["caveats"][1], kept);
+            // Both read back, as does a file kept before, its values as they are.
+            for text in [r.to_json(), serde_json::to_string_pretty(&r).unwrap()] {
+                let back = Results::from_json(&text).unwrap();
+                assert_eq!(back.ending, ending);
+                assert_eq!(back.hours[0].caveats, r.hours[0].caveats);
+            }
+        }
     }
 
     /// A test's file is as it was, with no `source`; a long take's run
