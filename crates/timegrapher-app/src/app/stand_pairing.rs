@@ -287,7 +287,7 @@ impl TimegrapherApp {
         let kept = self.stations_kept();
         let others = kept.iter().enumerate().filter(|&(j, _)| j != i);
         let others: Vec<&str> = others.filter_map(|(_, s)| s.mic.as_deref()).collect();
-        !capture::kept_mic_sure(&self.bench.recording.devices, mic, &others)
+        !capture::kept_mic_sure(&self.devices, mic, &others)
     }
 
     /// The stands of the kept pairs, plugged in, that may be a twin's.

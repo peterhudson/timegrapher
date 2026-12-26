@@ -11,10 +11,10 @@ pub(super) mod opening;
 /// Where the sound comes from and what is listening to it.
 pub(super) struct Recording {
     pub(super) input: Input,
-    pub(super) devices: Vec<InputDevice>,
-    /// Whether `devices` has been filled. Listing the inputs asks each one
-    /// what it supports, which briefly opens it and can disturb another
-    /// program recording from it, so the app lists them only when the
+    /// Whether the inputs were listed on this bench, its own microphone
+    /// checked against them. Listing the inputs asks each one what it
+    /// supports, which briefly opens it and can disturb another program
+    /// recording from it, so the app lists them only when the
     /// microphone menu opens, Rescan or Add Station is pressed, listening
     /// starts, or a station's card opens one whose name may be another's now.
     pub(super) devices_listed: bool,
@@ -135,7 +135,6 @@ impl Default for Recording {
     fn default() -> Self {
         Self {
             input: Input::Microphone,
-            devices: Vec::new(),
             devices_listed: true,
             device: None,
             unplugged: None,
@@ -359,7 +358,7 @@ impl TimegrapherApp {
             }
             on.iter_mut().for_each(|k| *k = p.mic_kept(k, true));
         }
-        self.bench.recording.devices = devices;
+        self.devices = devices;
         self.bench.recording.devices_listed = true;
         self.name_paused();
     }
@@ -367,7 +366,7 @@ impl TimegrapherApp {
     /// Each paused take's microphone named as the menu names it now, for
     /// Resume to ask for (#4173).
     fn name_paused(&mut self) {
-        let menu = capture::choices(&self.bench.recording.devices);
+        let menu = capture::choices(&self.devices);
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
             if let Some(heard) = &mut b.recording.clock_track {
                 if let Some(c) = menu.iter().find(|c| Some(&c.id) == heard.id.as_ref()) {
@@ -387,7 +386,7 @@ impl TimegrapherApp {
             .recording
             .device
             .as_ref()
-            .is_some_and(|d| self.bench.recording.devices.iter().any(|x| &x.id == d));
+            .is_some_and(|d| self.devices.iter().any(|x| &x.id == d));
         // A take's own tab has no microphone to keep or pick.
         if let Some(station) = self.shown_station().filter(|_| !there) {
             let free = self.first_free_mic(station);
@@ -402,7 +401,7 @@ impl TimegrapherApp {
     /// again.
     fn back_on_its_own(&mut self) {
         let rec = &self.bench.recording;
-        let own = (rec.away()).filter(|own| rec.devices.iter().any(|d| d.id == *own));
+        let own = (rec.away()).filter(|own| self.devices.iter().any(|d| d.id == *own));
         let Some(own) = own.map(str::to_string) else {
             return;
         };

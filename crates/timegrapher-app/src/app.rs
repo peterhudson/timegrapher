@@ -1776,6 +1776,9 @@ pub struct TimegrapherApp {
     /// draw nothing (#1830). A Positions Test's steps go on only while
     /// its bench shows.
     hidden: Vec<bench::Bench>,
+    /// The computer's inputs as last listed, whichever bench listed them
+    /// (#4422).
+    devices: Vec<InputDevice>,
     /// Each station with no bench's microphone level, as last read for
     /// its card in Settings › Stations (#3240), by its microphone.
     idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
@@ -1989,7 +1992,8 @@ impl TimegrapherApp {
         self.bench.recording.hearing.restore(hearing);
         let Some(d) = device else { return };
         let rec = &mut self.bench.recording;
-        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        let there =
+            !rec.devices_listed || capture::choices(&self.devices).iter().any(|c| c.id == d);
         match there {
             true => rec.device = Some(d),
             false => rec.unplugged = Some((d, rec.device.clone())),
@@ -2009,8 +2013,10 @@ impl TimegrapherApp {
     /// The app with a given device list. Tests pass an empty one: listing
     /// devices from several test threads at once crashes on Windows.
     pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
+        let device = capture::choices(&devices).first().map(|c| c.id.clone());
         let mut app = TimegrapherApp {
-            bench: bench::Bench::new(devices, file.as_ref()),
+            bench: bench::Bench::new(device, file.as_ref()),
+            devices,
             hidden: Vec::new(),
             idle_levels: Default::default(),
             name_edit: None,
@@ -2267,9 +2273,7 @@ impl TimegrapherApp {
     /// The inputs the device menu offers.
     fn input_choices(&self) -> Vec<capture::InputChoice> {
         if self.bench.recording.all_inputs {
-            self.bench
-                .recording
-                .devices
+            self.devices
                 .iter()
                 .map(|d| capture::InputChoice {
                     id: d.id.clone(),
@@ -2279,7 +2283,7 @@ impl TimegrapherApp {
                 })
                 .collect()
         } else {
-            capture::choices(&self.bench.recording.devices)
+            capture::choices(&self.devices)
         }
     }
 
