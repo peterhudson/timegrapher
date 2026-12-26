@@ -1552,6 +1552,14 @@ mod tests {
         assert_eq!(se, Err(NoPm::PoolShort));
     }
 
+    /// The scatter is about each level's own mean, one value of each
+    /// spent on it: a step between two levels isn't in it (#4238).
+    #[test]
+    fn the_scatter_leaves_out_the_step_between_levels() {
+        let sd = scatter_in(&[vec![vec![1.0, 3.0]], vec![vec![101.0, 103.0]]]);
+        assert!((sd - 2f64.sqrt()).abs() < 1e-12, "{sd}");
+    }
+
     /// No lag-one product is taken across a hole (#1637): runs of three
     /// close values, each run a step away from the last, a missing window
     /// between each. Within a run neighbours move together; across a hole
