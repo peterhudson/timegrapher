@@ -2431,7 +2431,7 @@ timing is only right when the computer's clock is kept by internet time
 gave no USB lines that correct the clock, a chip beside the Rate card's
 title says **Measuring Quartz Correction**, with or without a watch
 (#3916). Its click gives how much of the 20 minutes has been heard, and
-why USB lines that were read are not used. Once timed it says **Quartz
+why USB lines that were read are not used, or that they are being checked. Once timed it says **Quartz
 Correction Ready**, and its click gives the error, what it does to every
 rate and a **Keep** button, the same Keep as the station's card. In less
 room the chip says the share heard (**30%**), then **Keep**. On the
@@ -2468,7 +2468,15 @@ by how many ppm, and what the log measured. Where that log is good enough
 to correct on its own and the two measure the card more than 5 ppm apart
 (and more than twice the log's standard error), the status bar's right
 side warns of it, for instance "USB lines and clock log 100 ppm apart…",
-and a click gives both figures; the rate stays on the USB lines. The lines are read from the
+and a click gives both figures; the rate stays on the USB lines. Lines
+that read the card more than 100 ppm off set the rate only where the
+card's timing against the computer's clock is within 5 ppm of them
+(#3920): live, as timed from 4 minutes of listening on and each minute
+after, and on an opened take, by its clock log. That timing must run 3
+minutes or more, over 10 entries or more, with a standard error of at
+most 2.5 ppm. Until then the Rate's hover says the app is checking; where
+the two don't agree, or there is no log, the lines are not used, and it
+says why. The lines are read from the
 first ten minutes of the take's sound after it opens, and the figures
 and charts follow once they are. In the Watches view, a take's Rate is
 corrected the same way. A log
