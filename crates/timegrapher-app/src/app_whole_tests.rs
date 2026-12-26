@@ -580,7 +580,6 @@ fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
         app.poll();
     }
-    let _ = std::fs::remove_dir_all(&take);
     assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
     assert_eq!(app.bench.take.calibre, "Audemars Piguet 2121");
     assert_eq!(app.bench.take.bph, None);
@@ -610,6 +609,7 @@ fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
     assert!(!r.watch_heard, "a 17,570 watch read at 19,800");
     assert!(app.bph_set_by_calibre());
     assert!(app.calibre_chips().is_empty());
+    let _ = std::fs::remove_dir_all(&take);
 }
 
 /// A take's Positions Test table, its six and its upright stops, read by
