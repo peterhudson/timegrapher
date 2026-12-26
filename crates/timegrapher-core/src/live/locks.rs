@@ -789,6 +789,17 @@ mod tests {
         l.lock_by_timing(&buf, bph, to);
     }
 
+    /// Sound read again from a lock on lets go the clipped marks made from
+    /// there, and no earlier one.
+    #[test]
+    fn clipped_marks_before_a_lock_read_again_stand() {
+        let mut l = locked(&[(0.0, 20.0, 28_800)]);
+        l.clipped = vec![5.0, 9.0, 10.0, 15.0];
+        let before = l.sided_now();
+        l.let_go_from(10.0, &before);
+        assert_eq!(l.clipped, [5.0, 9.0]);
+    }
+
     /// Beats settled at twice or half the rate past where the timing's lock
     /// begins are heard afresh at its own (#3994): left with their numbers,
     /// they put the lock off every standard rate for as long as it was held.
@@ -1254,5 +1265,25 @@ mod tests {
             assert_eq!(named_at(&right, t), None, "{t} s");
             assert_eq!(named_at(&wrong, t), Some(21_600), "{t} s");
         }
+    }
+
+    /// A lock on a 17,280 watch 990 s/d fast guessed as 18,000, as its first
+    /// seconds in noise can be: the lock, the rate in use and the rate its beats
+    /// are logged at all become 17,280.
+    #[test]
+    fn a_lock_takes_the_nearest_standard_rate() {
+        let cfg = crate::synth::SynthConfig {
+            bph: 17_280,
+            rate_s_per_day: 990.0,
+            duration_s: 20.0,
+            ..Default::default()
+        };
+        let mut l = LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default());
+        l.push(&crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples);
+        l.locks.0.last_mut().expect("a lock").bph = 18_000;
+        (l.bph, l.logged_bph) = (Some(18_000), Some(18_000));
+        l.take_nearest_standard();
+        let now = (l.lock_bph_at(l.duration_s()), l.bph, l.logged_bph);
+        assert_eq!(now, (Some(17_280), Some(17_280), Some(17_280)));
     }
 }

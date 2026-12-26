@@ -34,7 +34,7 @@ Most say so on screen; the rows that don't say "Not said".
 | Step | What is left out | Where it says so |
 | --- | --- | --- |
 | **Knocks** | Short bursts with more than twice a typical tick's energy are set to silence before beats are found. | Not said: a long knock still shows on the strip. [M1](m1-beats.md) |
-| **A noise lead** | Opening a whole file, the stretch before the watch is first heard. | The chip **First 12 s Left Out**. |
+| **A noise lead** | Opening a whole file, the stretch before the watch is first heard. | The chip **12 s of Noise Left Out Before the Watch**. |
 | **Breaks** | No reading is fitted across a pause, a gap, a forward clock step of 0.5 s or more (or, in a saved take of 8 minutes or more, one smaller step the clock log clearly shows), or a stumble where the beats step off together by more than 4 ms. | The chip **2 Breaks**. [M6](m6-averaging-windows-and-cuts.md) |
 | **Amplitude out of range** | A side reading under the unlock search's reach (74° at a 52° lift) or over 380°. | Where it leaves no amplitude, and more sides read so than had an unlock too faint to find: "Out of Range" in the Amplitude card's figure, and its hover names the lift and the range. Where an amplitude is still given: not said. [M4](m4-amplitude-and-lift-angle.md) |
 | **A side that jumps alone** | One side's amplitude in a window, more than 5 robust standard deviations (at least 0.5°) from that side's neighbours' median within 60 s, while the other side moved under a quarter as much. Its edges stay. | Not said. [M4](m4-amplitude-and-lift-angle.md) |

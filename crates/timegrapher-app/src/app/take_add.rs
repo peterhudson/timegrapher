@@ -372,6 +372,7 @@ pub(super) fn adding_words(name: &str, done: u64, all: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::library_folder::tests::move_all;
     use super::*;
 
     /// An app with a library holding the watch "Pepsi", and a take folder
@@ -459,8 +460,7 @@ mod tests {
         (a.bph, a.started) = (Some(28800), "2026-10-22 14:30".into());
         let need = app.open_need(&a);
         let (root, drive) = (app.library_root().unwrap(), base.join("unplugged"));
-        std::fs::rename(&root, &drive).unwrap();
-        std::fs::create_dir(&root).unwrap();
+        move_all(&root, &drive);
         let empty = || std::fs::read_dir(&root).unwrap().count() == 0;
         // Core refuses too, whoever asks before looking.
         let words = "Is its drive connected?";
@@ -480,8 +480,7 @@ mod tests {
         // Seen to be gone, then back with the window never left.
         app.read_library();
         assert!(app.library.is_err());
-        std::fs::remove_dir(&root).unwrap();
-        std::fs::rename(&drive, &root).unwrap();
+        move_all(&drive, &root);
         app.start_take_add(from.clone(), id, true);
         wait(&mut app);
         assert_eq!(lib(&mut app).find("Pepsi").unwrap().takes.len(), 1);

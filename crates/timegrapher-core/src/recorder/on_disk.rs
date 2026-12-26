@@ -182,6 +182,15 @@ pub fn middle_gone_at_s(dir: &Path) -> Option<f64> {
     }
 }
 
+/// Whether the times kept of the take in `dir` lie on other sound than is
+/// left of it, as an hour is gone from its start or its middle. A crashed
+/// take's last part, its times already moved back (#4167), looks the same
+/// from its files. One with only its last hours gone, or all of its sound,
+/// keeps its times.
+pub fn off_its_sound(dir: &Path) -> bool {
+    middle_gone_at_s(dir).is_some() || gone_before_s(dir).is_some_and(|s| s > 0.0)
+}
+
 /// [`middle_gone_at_s`] for the take in `dir` whose session file is `m`,
 /// read from `text`: none where its times don't rest on what is gone, as it
 /// names one stretch, or was written of the sound left ([`OF_SOUND_LEFT`]).

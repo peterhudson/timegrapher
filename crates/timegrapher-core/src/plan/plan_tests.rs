@@ -1475,3 +1475,32 @@ fn a_run_whose_new_file_is_held_for_a_moment_is_kept() {
     assert!(!part.exists());
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// A run needs a Full Wind test's take until the 24 Hours After step it is
+/// set against has ended; no other take, nor another run's (#4242).
+#[test]
+fn a_run_needs_its_full_wind_take_until_the_24_h_step_ends() {
+    let plan = Plan {
+        name: "Next Day".into(),
+        steps: vec![
+            Step::hold("DU", Some(1.0)),
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+            Step::positions_test(Wind::FullWind),
+        ],
+    };
+    let at = "2026-12-10T09:00:00.000Z";
+    let mut run = Run::new("0123456789abcdef".into(), "w", &plan, at, None).unwrap();
+    let needs = |run: &Run| (0..4).map(|i| run.needs(&run.link(i))).collect::<Vec<_>>();
+    assert_eq!(needs(&run), [false, true, false, false]);
+    let elsewhere = PlanLink {
+        run: "0f0f0f0f0f0f0f0f".into(),
+        step: 2,
+    };
+    assert!(!run.needs(&elsewhere));
+    for i in 0..3 {
+        run.begin(i, at, &[]).unwrap();
+        run.end(i, at, None).unwrap();
+    }
+    assert_eq!(needs(&run), [false; 4]);
+}

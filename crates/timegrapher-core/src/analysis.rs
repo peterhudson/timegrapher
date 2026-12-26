@@ -588,14 +588,16 @@ pub fn reads_better(again: &Summary, first: &Summary) -> bool {
 }
 
 /// A read's beats kept by its rate fit (at most as many as it holds), and
-/// the beats its span after any lead holds at its rate, counting the
-/// beats at both ends as the kept ones are counted.
+/// the beats its span holds at its rate, any lead of noise and other
+/// watch's parts left out, counting the beats at both ends as the kept ones
+/// are counted.
 fn kept_of(s: &Summary) -> Option<(f64, f64)> {
-    let lead = s.caveats.iter().find_map(|c| match c {
-        crate::measure::Caveat::LeadLeftOut { seconds } => Some(*seconds),
-        _ => None,
+    let left_out = s.caveats.iter().map(|c| match c {
+        crate::measure::Caveat::LeadLeftOut { seconds } => *seconds,
+        crate::measure::Caveat::OtherRateHeard { from_s, to_s, .. } => to_s - from_s,
+        _ => 0.0,
     });
-    let span = s.duration_s - lead.unwrap_or(0.0);
+    let span = s.duration_s - left_out.sum::<f64>();
     let held = crate::beats::expected_beats(span, s.bph) + 1.0;
     s.overall
         .filter(|_| span > 0.0)
@@ -856,7 +858,8 @@ fn hear(
         expected: crate::beats::expected_beats(listened_s, bph),
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
-        every_place: crate::measure::skipped_places::holds_every_place(beats, from_s),
+        every_place: no_watch != Some(NoWatchReason::SkipsPlaces)
+            && crate::measure::skipped_places::holds_every_place(beats, from_s),
     }
 }
 
@@ -932,7 +935,9 @@ fn assess_take(
         &fits.clear.iter().collect::<Vec<_>>(),
         &context,
     );
-    if let Some(seconds) = lead_s {
+    if let Some(t) = lead_s {
+        // Another watch's part before it is named by itself (#3702).
+        let seconds = t - crate::session::masked_within(others, 0.0, t);
         crate::measure::add(
             &mut assessment.caveats,
             crate::measure::Caveat::LeadLeftOut { seconds },
@@ -1097,9 +1102,20 @@ fn read_take(
     // The beats and the amplitude windows come from the chunked stream,
     // the one beat pipeline every reading of a recording rests on (session,
     // long, series and regress read files through it).
-    let mut log =
-        crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &stream_config(cfg, bph));
-    crate::other_rate::leave_out(&mut log, others.to_vec());
+    let stream = stream_config(cfg, bph);
+    let from = |from: usize, stream: &crate::stream::StreamConfig| {
+        let sound = &audio.samples[from.min(audio.samples.len())..];
+        crate::stream::analyze_samples(sound, audio.sample_rate, stream)
+    };
+    let mut log = from(0, &stream);
+    if !others.is_empty() {
+        let heard = (cfg.usb_whine).heard(&audio.samples, f64::from(audio.sample_rate));
+        let feed: crate::other_rate::Feed =
+            &|spans, take| crate::other_rate::feed_held(&heard, spans, take);
+        let others = others.to_vec();
+        crate::other_rate::read_own(&mut log, &stream, others, feed, &|at, s| Ok(from(at, s)))
+            .expect("sound held in memory reads without error");
+    }
     // A lead of noise before the watch is left out (#844).
     let lead_s = lead_of(&log, audio.duration());
     if let Some(t) = lead_s {

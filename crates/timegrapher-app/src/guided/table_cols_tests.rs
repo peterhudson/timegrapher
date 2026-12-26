@@ -293,7 +293,15 @@ fn each_table_says_a_co_axials_amplitude_is_an_estimate() {
         let m = readings.remove(0).measurement;
         let mut on = crate::guided::tests::unread(Test::complication(Position::DialUp));
         let steps = on.order().len();
-        assert!(on.finish_saved(vec![(2.0, 28_800, m.clone()); steps]));
+        // Each stretch after the last, as core's `change` asks.
+        let length = m.end_s - m.start_s;
+        let stretch = |i| {
+            let mut m = m.clone();
+            m.start_s += i as f64 * length;
+            m.end_s += i as f64 * length;
+            (2.0, 28_800, m)
+        };
+        assert!(on.finish_saved((0..steps).map(stretch).collect()));
         let text = complication_text(&on, ',');
         assert_eq!(text.matches(SAID).count(), n, "{text}");
 

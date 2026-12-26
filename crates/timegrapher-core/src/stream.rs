@@ -152,6 +152,29 @@ impl BeatLog {
         crate::sound_answers::forget(&mut self.sound_answers, f64::NEG_INFINITY, from_s);
     }
 
+    /// Move everything `from_s` later, a whole number of
+    /// [`crate::sound_answers::ANSWER_EVERY_S`]: the log of a recording read
+    /// from there on.
+    pub(crate) fn start_at(&mut self, from_s: f64) {
+        self.beats.iter_mut().for_each(|b| b.time += from_s);
+        for w in &mut self.amplitude_windows {
+            w.start_s += from_s;
+            w.end_s += from_s;
+        }
+        for v in [
+            &mut self.clipped_beats,
+            &mut self.jumps,
+            &mut self.sided,
+            &mut self.by_count,
+        ] {
+            v.iter_mut().for_each(|t| *t += from_s);
+        }
+        self.snippets.iter_mut().for_each(|s| s.0 += from_s);
+        let before = (from_s / crate::sound_answers::ANSWER_EVERY_S).round() as usize;
+        let before = std::iter::repeat_n(crate::sound_answers::Answer::NotKnown, before);
+        self.sound_answers.splice(0..0, before);
+    }
+
     /// Whether the beats' sound from `from_s` to `end_s` (audio seconds) is
     /// a watch's: as answered while the take was read
     /// ([`crate::sound_answers::verdict`]), or, where none of those answers
@@ -719,10 +742,33 @@ pub fn analyze_files_peak(
         progress,
     )?;
     let whine = cfg.analysis.usb_whine;
-    crate::other_rate::find_and_leave_out(&mut log, cfg, &|spans, take| {
-        feed_spans(paths, spans, whine, take)
+    let feed: crate::other_rate::Feed = &|spans, take| feed_spans(paths, spans, whine, take);
+    crate::other_rate::find_and_leave_out(&mut log, cfg, feed, &|from, cfg| {
+        analyze_files_from(paths, info.sample_rate, from, cfg)
     })?;
     Ok((log, peak))
+}
+
+/// The recording `paths` from sample `from` on, cut at the breaks it lists,
+/// read as a recording of its own.
+fn analyze_files_from(
+    paths: &[&Path],
+    sample_rate: u32,
+    from: usize,
+    cfg: &StreamConfig,
+) -> Result<BeatLog, AudioError> {
+    let fed = |push: &mut dyn FnMut(&[f32]) -> bool| {
+        let mut before = from;
+        let mut later = |block: &[f32]| {
+            let skip = before.min(block.len());
+            before -= skip;
+            // An empty block is a break.
+            let wanted = before == 0 && (skip == 0 || skip < block.len());
+            !wanted || push(&block[skip..])
+        };
+        feed_parts(paths, &mut later).map(|_| ())
+    };
+    analyze_fed(sample_rate, cfg, prepare_threads(), fed, |_| {})
 }
 
 /// The sound of `paths`, a take's files in order, passed to `push` block

@@ -908,15 +908,28 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
 
 /// [`read_in`], its hours read again from the take's beats where the file
 /// keeps them from before #3430 ([`Results::hours_left_out`]), or where the
-/// take is read at another lift angle or for another escapement now
-/// ([`Results::leave_out_unless`]), nothing written into the take. A take
-/// that can't be opened leaves them out.
+/// take is read at another lift angle, for another escapement or with other
+/// masks now ([`Results::to_read_again`]), nothing written into the take. A take
+/// that can't be opened leaves them out, and so does one with sound gone
+/// from before its last hour ([`Results::to_read_again`]).
 pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let mut results = read_in(dir)?;
     if let Some(r) = results.as_mut() {
-        let own = crate::library::manifest_of(dir).and_then(|m| ReadAt::own(&m));
-        let moved = own.is_ok_and(|now| r.leave_out_unless(now));
-        if moved || r.hours_left_out() {
+        let m = crate::library::manifest_of(dir).ok();
+        let mut own = m.as_ref().and_then(|m| ReadAt::own(m).ok());
+        if let Some(own) = own.as_mut() {
+            let run = crate::plan::run_down::manifest_of_run(dir, &r.started_utc);
+            own.masked =
+                run.map_or_else(|_| Vec::new(), |m| crate::take_context::masks_of(dir, &m));
+        }
+        // A run `timegrapher record` kept is in a folder of its own inside.
+        let inside = m.iter().flat_map(|m| &m.recordings);
+        let mut takes = inside
+            .filter(|e| e.date.as_deref() == Some(&r.started_utc))
+            .map(|e| dir.join(&e.file));
+        let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
+        let off = off(dir) || takes.any(|d| off(&d));
+        if r.to_read_again(own.as_ref(), off) {
             if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
                 r.read_hours_in(&ctx, &log);
             }
@@ -925,31 +938,38 @@ pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
     Ok(results)
 }
 
-/// What a run's amplitudes rest on beside its sound: the lift angle and the
+/// What is said of hours that would have to be read again, with sound gone
+/// from before the take's last hour (#4254).
+pub const HOURS_OFF_SOUND: &str =
+    "Some of the take's sound is gone, so its hours can't be read again. They are left out.";
+
+/// What a run's hours rest on beside its sound: the lift angle and the
 /// escapement they were read for, both of which a move to another watch can
-/// change (#4289).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// change (#4289), and the stretches masked by hand, which a save of the
+/// opened take changes in its session file alone (#4342).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadAt {
     pub lift_deg: f64,
     pub escapement: crate::escapement::Escapement,
+    /// Seconds of the take, as the run's own times are; left out for none,
+    /// as in a file kept before it said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masked: Vec<(f64, f64)>,
 }
 
-impl ReadAt {
-    /// What the hours of `log` are read at.
-    pub fn of(log: &crate::stream::BeatLog) -> ReadAt {
-        ReadAt {
-            lift_deg: log.lift_deg,
-            escapement: log.escapement,
-        }
-    }
+/// How far apart two ends of a mask may be and still be one, seconds: a
+/// mask laid over several sound files is put together from their lengths.
+const MASK_EDGE_S: f64 = 1e-3;
 
+impl ReadAt {
     /// What the take of session file `m` is read at for its own figures
-    /// ([`crate::library::own_settings`]).
+    /// ([`crate::library::own_settings`]), but for its masks.
     fn own(m: &crate::session::Manifest) -> Result<ReadAt, String> {
         let now = crate::library::own_settings(m)?.stream.analysis.amplitude;
         Ok(ReadAt {
             lift_deg: now.lift_deg,
             escapement: now.escapement,
+            masked: Vec::new(),
         })
     }
 
@@ -1106,15 +1126,19 @@ impl Results {
         self.mean_over().is_some() && self.hours_read.is_none()
     }
 
-    /// What its hours are, in words, for a run turned through several
-    /// positions: the mean of them, or why they are left out.
+    /// Why its hours are left out, in words; none where they aren't.
+    pub fn left_out_words(&self) -> Option<&'static str> {
+        if self.hours_left_out() {
+            return Some(rounds::OLD_HOURS);
+        }
+        (self.hours.is_empty() && self.read_at.is_some()).then_some(HOURS_OFF_SOUND)
+    }
+
+    /// What its hours are, in words: why they are left out, or for a run
+    /// turned through several positions, the mean of them.
     pub fn hours_words(&self) -> Option<String> {
-        let positions = self.mean_over()?;
-        Some(if self.hours_left_out() {
-            rounds::OLD_HOURS.to_string()
-        } else {
-            rounds::hours_words(positions)
-        })
+        let left_out = self.left_out_words().map(String::from);
+        left_out.or_else(|| self.mean_over().map(rounds::hours_words))
     }
 
     /// With what its hours were read at, for a file kept before it said
@@ -1126,16 +1150,53 @@ impl Results {
         self
     }
 
-    /// Leave out its hours, until they are read again
-    /// ([`Self::read_hours`]), unless they were read at `now` or nothing
-    /// says what they were read at. Whether they were left out.
-    pub fn leave_out_unless(&mut self, now: ReadAt) -> bool {
-        let other = self.read_at.is_some_and(|at| at != now);
+    /// The stretches `masked` leaves out of its run, cleaned: one outside it
+    /// changes none of its hours.
+    fn masks_in_run(&self, masked: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let (first, last) = (self.first_beat_s, self.last_beat_s);
+        let in_run = masked.iter().map(|&(a, b)| [a.max(first), b.min(last)]);
+        let mut out = crate::session::masked_spans(&in_run.collect::<Vec<_>>());
+        out.retain(|(a, b)| b - a > MASK_EDGE_S);
+        out
+    }
+
+    /// Whether hours read at `at` are those read at `now`.
+    pub fn reads_same(&self, at: &ReadAt, now: &ReadAt) -> bool {
+        let (was, is) = (
+            self.masks_in_run(&at.masked),
+            self.masks_in_run(&now.masked),
+        );
+        let near = |a: f64, b: f64| (a - b).abs() <= MASK_EDGE_S;
+        (at.lift_deg, at.escapement) == (now.lift_deg, now.escapement)
+            && was.len() == is.len()
+            && (was.iter().zip(&is)).all(|(a, b)| near(a.0, b.0) && near(a.1, b.1))
+    }
+
+    /// Whether its hours are to be read again from its take
+    /// ([`Self::read_hours`]), read at `now` where that is known and not what
+    /// they were read at; they are left out until then. Where nothing says
+    /// what they were read at they stand, but with a mask in the run now
+    /// they are read again, as none may have been then. Never where the
+    /// take's times are `off` its sound ([`crate::recorder::off_its_sound`]):
+    /// each hour would be read on another's sound (#4254). They stay left
+    /// out, and `read_at` still says what they were read at, which is how
+    /// [`Self::left_out_words`] knows.
+    pub fn to_read_again(&mut self, now: Option<&ReadAt>, off: bool) -> bool {
+        let other = now.is_some_and(|now| match &self.read_at {
+            Some(at) => !self.reads_same(at, now),
+            None => !off && !self.hours.is_empty() && !self.masks_in_run(&now.masked).is_empty(),
+        });
         if other {
             self.hours.clear();
-            self.read_at = None;
+            self.read_at = self.read_at.take().filter(|_| off);
         }
-        other
+        (other || self.hours_left_out()) && !off
+    }
+
+    /// Leave its hours, read at `was`, out for good.
+    pub fn leave_out(&mut self, was: ReadAt) {
+        self.hours.clear();
+        self.read_at = Some(was);
     }
 
     /// Read its hours from the take's `sound` ([`hours_of_run`]).
@@ -1145,7 +1206,11 @@ impl Results {
         let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
         let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
         self.keep_hours(hours);
-        self.read_at = (!self.hours.is_empty()).then(|| ReadAt::of(sound.log));
+        self.read_at = (!self.hours.is_empty()).then_some(ReadAt {
+            lift_deg: sound.log.lift_deg,
+            escapement: sound.log.escapement,
+            masked: sound.masked.to_vec(),
+        });
     }
 
     /// Its hours, `hours` as [`hours_of_run`] read them, marked with how

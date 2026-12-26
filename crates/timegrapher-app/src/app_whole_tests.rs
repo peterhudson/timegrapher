@@ -580,7 +580,6 @@ fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
         app.poll();
     }
-    let _ = std::fs::remove_dir_all(&take);
     assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
     assert_eq!(app.bench.take.calibre, "Audemars Piguet 2121");
     assert_eq!(app.bench.take.bph, None);
@@ -610,6 +609,7 @@ fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
     assert!(!r.watch_heard, "a 17,570 watch read at 19,800");
     assert!(app.bph_set_by_calibre());
     assert!(app.calibre_chips().is_empty());
+    let _ = std::fs::remove_dir_all(&take);
 }
 
 /// A take's Positions Test table, its six and its upright stops, read by
@@ -1544,6 +1544,53 @@ fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
     app.paths_moved(&to, &last);
     stopped_at(&mut app, 21_600, 4.0);
     assert!(!app.message.as_ref().is_some_and(|m| m.1), "a fault said");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// With the drive of the take just stopped unplugged, a beat rate picked
+/// waits and its figures stay; back, the same pick reads it (#4331).
+#[test]
+fn a_rate_waits_while_a_stopped_takes_saved_sound_is_away() {
+    let base = std::env::temp_dir().join(format!("otg-stop-away-{}", std::process::id()));
+    let (mut app, take) = kept_in_its_take(&base);
+    let away = base.join("away");
+    timegrapher_core::recorder::rename_settled(&take, &away).unwrap();
+    app.message = None;
+    app.pick_bph(Some(21_600));
+    let (said, error) = app.message.clone().expect("said");
+    assert!(
+        error && said.starts_with("The take's sound can't be read"),
+        "{said}"
+    );
+    app.message = None;
+    app.pick_bph(Some(28_800));
+    assert_eq!(app.message, None, "the rate it is read at");
+    stopped_at(&mut app, 28_800, 40.0);
+    app.pick_bph(Some(21_600));
+    assert!(app.message.is_some(), "still away");
+    timegrapher_core::recorder::rename_settled(&away, &take).unwrap();
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.message, None, "no longer so");
+    stopped_at(&mut app, 21_600, 4.0);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Its own sound still here, a stopped take is read again at another rate
+/// though its saved copy is gone (#4331).
+#[test]
+fn a_stopped_takes_own_sound_is_read_with_its_saved_copy_away() {
+    let base = std::env::temp_dir().join(format!("otg-stop-own-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    stopped_at(&mut app, 28_800, 40.0);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    timegrapher_core::recorder::rename_settled(&take, &base.join("away")).unwrap();
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.bench.take.bph, Some(21_600), "{:?}", app.message);
+    stopped_at(&mut app, 21_600, 4.0);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

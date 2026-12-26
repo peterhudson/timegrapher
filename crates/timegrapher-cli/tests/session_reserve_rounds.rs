@@ -304,6 +304,7 @@ fn a_run_opened_whole_is_read_with_its_calibre() {
     kept.read_at = Some(timegrapher_core::power_reserve::ReadAt {
         lift_deg: 38.0,
         escapement: Default::default(),
+        masked: Vec::new(),
     });
     std::fs::write(dir.0.join(FILE), kept.to_json()).unwrap();
     let (_, ctx, _) = timegrapher_core::plan::run_down::whole_take(&dir.0).unwrap();
@@ -380,4 +381,179 @@ fn an_older_coaxial_runs_hours_are_known_to_be_one() {
         assert_eq!(hours(toml), (Some(279.6), "co-axial".into()), "{record}");
         std::fs::rename(&aside, &wav).unwrap();
     }
+}
+
+/// A run whose take has an hour's sound gone from its start or its middle
+/// keeps the hours of its file while it is read as they were; read at
+/// another lift angle, they are left out and the text says why, never read
+/// on another hour's sound. With only its last hour gone, they are read
+/// again where they were (#4254). So too in a folder of its own.
+#[test]
+fn hours_with_sound_gone_are_left_out_at_another_lift() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-hours-gone-{}", std::process::id())));
+    for (gone, inside) in [(1, false), (2, false), (3, false), (2, true)] {
+        let _ = std::fs::remove_dir_all(&dir.0);
+        let take = dir.0.join(if inside { "run" } else { "" });
+        std::fs::create_dir_all(&take).unwrap();
+        let files = [1, 2, 3].map(|i| format!("audio-00{i}.wav"));
+        for (name, amplitude) in files.iter().zip(["300", "250", "200"]) {
+            let wav = take.join(name).to_str().unwrap().to_string();
+            tg(&["synth", &wav, "--duration=20", "--amplitude", amplitude]);
+        }
+        let paused = [1, 2].map(|i| serde_json::json!({"segment": files[i], "frame": 960_000 * i}));
+        let about = serde_json::json!({"sample_rate": 48_000, "segments": files, "breaks": paused});
+        std::fs::write(take.join("session.json"), about.to_string()).unwrap();
+        let started = "2026-12-26T00:00:00Z";
+        let heard = Heard {
+            first_s: Some(0.1),
+            last_s: Some(59.0),
+            one_side: false,
+            pauses: Vec::new(),
+            lost: Vec::new(),
+        };
+        let kept = Results::of(&heard, Ending::ByHand, started, "DU", true, |s| s).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
+        let hour = |n: u32, deg: f64| {
+            serde_json::json!({ "hour": n, "span_s": 3600.0, "rate_s_per_day": 6.0,
+                "amplitude_deg": deg, "beat_error_ms": 0.1, "read_s": 3600.0 })
+        };
+        kept["hours"] = serde_json::json!([hour(0, 299.0), hour(1, 199.0)]);
+        kept["read_at"] = serde_json::json!({ "lift_deg": 52.0, "escapement": "swiss lever" });
+        let text = kept.to_string();
+        std::fs::write(dir.0.join(FILE), &text).unwrap();
+        std::fs::remove_file(take.join(&files[gone - 1])).unwrap();
+        for lift in [52.0, 44.0] {
+            let file = if inside { "run" } else { "." };
+            let session = format!(
+                "bph = 28800\nlift = {lift}\n\n[[recording]]\nfile = \"{file}\"\n\
+                 position = \"DU\"\nsettle_s = 0\ndate = \"{started}\"\n"
+            );
+            std::fs::write(dir.0.join("session.toml"), session).unwrap();
+            let doc = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+            let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+            let run = &doc["power_reserve"];
+            let said = tg(&["session", dir.0.to_str().unwrap()]);
+            let said = said.contains(timegrapher_core::power_reserve::HOURS_OFF_SOUND);
+            let name = format!("{gone} gone, inside {inside}, at {lift}: {run}");
+            let hours = run["hours"].as_array().unwrap();
+            if lift == 52.0 {
+                let deg: Vec<_> = hours.iter().map(|h| h["amplitude_deg"].as_f64()).collect();
+                assert_eq!(deg, [Some(299.0), Some(199.0)], "{name}");
+                assert!(!said, "{name}");
+            } else if gone == 3 {
+                let read = hours[0]["amplitude_deg"].as_f64().unwrap();
+                assert!((200.0..260.0).contains(&read) && !said, "{name}");
+                assert_eq!(run["read_at"]["lift_deg"], 44.0);
+            } else {
+                assert!(hours.is_empty() && said, "{name}");
+                assert_eq!(run["read_at"]["lift_deg"], 52.0, "what its file's were");
+            }
+            if !inside {
+                let step = timegrapher_core::plan::run_down::open(0, &dir.0).unwrap();
+                assert_eq!(step.hours.len(), hours.len(), "the run-down's, {name}");
+            }
+        }
+        assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
+    }
+}
+
+/// A run's hours are read again without a stretch masked in its take since,
+/// by `session` and a plan's run-down alike, wherever the session file names
+/// it: by the folder or by the sound file it lies in. One outside the run, or
+/// those the file's were read with, leave the file's hours (#4342). With sound
+/// gone from the middle, hours read with other masks are left out.
+#[test]
+fn a_mask_saved_since_is_out_of_a_runs_hours() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-run-mask-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let files = [1, 2, 3].map(|i| format!("audio-00{i}.wav"));
+    for name in &files {
+        let wav = dir.0.join(name).to_str().unwrap().to_string();
+        tg(&["synth", &wav, "--duration=40"]);
+    }
+    let paused = [1, 2].map(|i| serde_json::json!({"segment": files[i], "frame": 1_920_000 * i}));
+    let about = serde_json::json!({"sample_rate": 48_000, "segments": files,
+        "breaks": paused, "lift_deg": 52.0});
+    std::fs::write(dir.0.join("session.json"), about.to_string()).unwrap();
+    let heard = Heard {
+        first_s: Some(5.0),
+        last_s: Some(119.0),
+        one_side: false,
+        pauses: Vec::new(),
+        lost: Vec::new(),
+    };
+    let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
+    kept["hours"] = serde_json::json!([{ "hour": 0, "span_s": 114.0, "rate_s_per_day": 6.0,
+        "amplitude_deg": 199.0, "beat_error_ms": 0.1, "read_s": 777.0 }]);
+    let mut run = |masked: &str, read_with: Option<&str>| {
+        match read_with {
+            Some(m) => {
+                let m: serde_json::Value = serde_json::from_str(m).unwrap();
+                kept["read_at"] = serde_json::json!({ "lift_deg": 52.0,
+                    "escapement": "swiss lever", "masked": m });
+            }
+            None => {
+                kept.as_object_mut().unwrap().remove("read_at");
+            }
+        }
+        let text = kept.to_string();
+        std::fs::write(dir.0.join(FILE), &text).unwrap();
+        // The masks by the take, or in the second file's own seconds.
+        let listed = match masked.strip_prefix("second ") {
+            Some(m) => (files.iter().enumerate())
+                .map(|(i, f)| {
+                    let m = if i == 1 { m } else { "[]" };
+                    format!("[[recording]]\nfile = \"{f}\"\nposition = \"DU\"\nmasked = {m}\n")
+                })
+                .collect::<String>(),
+            None => {
+                format!("[[recording]]\nfile = \".\"\nposition = \"DU\"\nmasked = {masked}\n")
+            }
+        };
+        let session = format!("bph = 28800\nlift = 52.0\n\n{listed}");
+        std::fs::write(dir.0.join("session.toml"), session).unwrap();
+        let doc = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+        let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let run = doc["power_reserve"].clone();
+        let step = timegrapher_core::plan::run_down::open(0, &dir.0).unwrap();
+        let step = step.hours.first().map(|h| h.read_s);
+        let read_s = run["hours"][0]["read_s"].as_f64();
+        assert_eq!(step, read_s, "the run-down's, {masked}");
+        assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
+        (read_s, run["read_at"]["masked"].clone())
+    };
+    let none = serde_json::Value::Null;
+    let mid = serde_json::json!([[50.0, 80.0]]);
+    // Its file's: no mask, one outside the run, those it was read with.
+    for read_with in [Some("[]"), None] {
+        assert_eq!(run("[]", read_with), (Some(777.0), none.clone()));
+        assert_eq!(run("[[0.0, 5.0]]", read_with), (Some(777.0), none.clone()));
+        for masked in ["[[50.0, 80.0]]", "second [[10.0, 40.0]]"] {
+            let (read_s, at) = run(masked, read_with);
+            assert!(
+                read_s.is_some_and(|s| (60.0..90.0).contains(&s)),
+                "{read_s:?}"
+            );
+            assert_eq!(at, mid, "{masked}");
+        }
+    }
+    for masked in ["[[50.0, 80.0]]", "second [[10.0, 40.0]]"] {
+        assert_eq!(
+            run(masked, Some("[[50.0, 80.0]]")),
+            (Some(777.0), mid.clone())
+        );
+    }
+    let (read_s, at) = run("[]", Some("[[50.0, 80.0]]"));
+    assert!(
+        read_s.is_some_and(|s| (90.0..120.0).contains(&s)),
+        "{read_s:?}"
+    );
+    assert_eq!(at, none);
+
+    std::fs::remove_file(dir.0.join(&files[1])).unwrap();
+    assert_eq!(run("[[50.0, 80.0]]", Some("[[50.0, 80.0]]")).0, Some(777.0));
+    assert_eq!(run("[[50.0, 80.0]]", Some("[]")), (None, none));
+    assert_eq!(run("[]", Some("[[50.0, 80.0]]")), (None, mid));
 }

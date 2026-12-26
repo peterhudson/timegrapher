@@ -54,6 +54,57 @@ pub(super) fn to_open(path: &Path, in_watches: bool) -> Result<ToOpen, String> {
     })
 }
 
+/// How [`TimegrapherApp::say_unread`]'s message starts.
+const SOUND_UNREAD: &str = "The take's sound can't be read, so the ";
+
+impl TimegrapherApp {
+    /// Whether the `what` picked, such as "beat rate", has to wait, which
+    /// is said: it needs the sound of `take` read again, and that can't be
+    /// opened now, as with its drive unplugged (#4331). What is on show then
+    /// stays as it was read.
+    pub(super) fn sound_unread(&mut self, what: &str, take: &Path) -> bool {
+        match to_open(take, self.in_watches(take)) {
+            Ok(_) => {
+                self.unsay_unread();
+                false
+            }
+            Err(why) => {
+                self.say_unread(what, &why);
+                true
+            }
+        }
+    }
+
+    /// [`Self::sound_unread`] for the beat rate `bph` picked on the take just
+    /// stopped, whose earlier hours its saved copy alone holds (#2040), with
+    /// that copy's folder gone. Not for the rate it is read at already, nor
+    /// while a move has the hours on their way, as its read waits for that.
+    pub(super) fn stopped_unread(&mut self, bph: Option<u32>) -> bool {
+        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
+        let gone = (self.bench.session.saved_to())
+            .filter(|t| !t.is_dir() && !self.moving_holds(t))
+            .filter(|_| self.bench.session.paused() && !self.saved_hours_reachable())
+            .filter(|_| bph.is_none() || bph != heard)
+            .map(|t| format!("Can't find {}.", t.display()));
+        match &gone {
+            Some(why) => self.say_unread("beat rate", why),
+            None => self.unsay_unread(),
+        }
+        gone.is_some()
+    }
+
+    fn say_unread(&mut self, what: &str, why: &str) {
+        self.error(format!(
+            "{SOUND_UNREAD}{what} can't change yet. Pick it again once it can.\n{why}"
+        ));
+    }
+
+    /// A pick goes through: that one had to wait is no longer so.
+    fn unsay_unread(&mut self) {
+        (self.message).take_if(|(m, _)| m.starts_with(SOUND_UNREAD));
+    }
+}
+
 /// Whether the files read beside the sound, or in its place, are there:
 /// the take's clock log, and what `analysis/` can't be read without. What
 /// is in them is read in the background, once the take opens.

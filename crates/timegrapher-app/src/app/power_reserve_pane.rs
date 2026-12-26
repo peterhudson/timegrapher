@@ -436,20 +436,13 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_hours_s = now;
-        let Some(live) = self.bench.recording.live.as_ref() else {
-            return;
-        };
-        let read = &live.config().analysis.amplitude;
-        let at = power_reserve::ReadAt {
-            lift_deg: read.lift_deg,
-            escapement: read.escapement,
-        };
+        let at = self.reserve_reads_on().read_at();
         let Some((run, kept)) = self
             .bench
             .test
             .reserve
             .as_ref()
-            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_at(at))))
+            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_at(&at))))
         else {
             return;
         };
@@ -658,10 +651,21 @@ impl TimegrapherApp {
     /// from the opened take's beats, ready for the background, or those of
     /// an ended run whose lift angle, say, has changed since
     /// ([`Self::reserve_outdated`]), read as at its end: none when the
-    /// pane's run has its hours.
+    /// pane's run has its hours. With sound gone from its take they can't
+    /// be (#4254): those kept show at what they were read on, else none.
     pub(super) fn old_hours_reader(&self) -> Option<ReadHours> {
+        let t = self.bench.test.reserve.as_ref()?;
         if self.reserve_outdated() {
-            let mut r = self.bench.test.reserve.as_ref()?.results.clone()?;
+            let mut r = t.results.clone()?;
+            if let (true, Some(dir), Some(on)) = (t.off_sound, &t.saved, &t.kept_on) {
+                let now = self.reserve_reads_on();
+                r = power_reserve::read_in(dir).ok().flatten().unwrap_or(r);
+                let at = r.read_at.clone().unwrap_or_else(|| on.read_at());
+                if on.bph != now.bph || !r.reads_same(&at, &now.read_at()) {
+                    r.leave_out(at);
+                }
+                return Some(Box::new(move || Some(r)));
+            }
             let (log, fit, breaks) = self.reserve_inputs()?;
             let masked = self.bench.take.masked.clone();
             return Some(Box::new(move || {
@@ -674,8 +678,10 @@ impl TimegrapherApp {
                 Some(r)
             }));
         }
-        let mut r = (self.bench.test.reserve.as_ref()?.results.clone())
-            .filter(power_reserve::Results::hours_left_out)?;
+        if t.off_sound {
+            return None;
+        }
+        let mut r = (t.results.clone()).filter(power_reserve::Results::hours_left_out)?;
         let live = self.bench.recording.live.clone()?;
         let take = &self.bench.take;
         let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());

@@ -2193,9 +2193,9 @@ impl TimegrapherApp {
         let (name, rest) = words.split_once(" · ").unwrap_or((&words, ""));
         let font = theme::semibold(13.5);
         let mut shown = elide(ui, name, &format!(" · {rest}"), &font, room);
-        // That a plan's stand isn't connected is never what is cut short:
+        // That a plan's stand or microphone isn't connected is never cut short:
         // it shows alone, the plan's words in the hover (#3863).
-        if let Some(gone) = self.plan_stand_gone().filter(|_| shown != words) {
+        if let Some(gone) = self.plan_needs_gone().filter(|_| shown != words) {
             shown = gone;
         }
         let hover = "The take on show, its watch, and whether it is listening";

@@ -359,9 +359,10 @@ fn chart(ui: &mut egui::Ui, c: &IsochronismCurve, h: f32, frame: Frame) {
     curve_key(ui, c);
 }
 
-/// The height of the key row under a plot.
+/// The height of a key row under a plot, with the gap over it: a row of
+/// widgets is a control's height, however small its words (#4287).
 fn key_row_h(ui: &egui::Ui) -> f32 {
-    ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y
+    ui.spacing().interact_size.y + ui.spacing().item_spacing.y
 }
 
 /// The bin whose dot is nearest the pointer `at`, within [`HOVER_PX`].
@@ -901,7 +902,7 @@ mod tests {
     };
 
     /// A run-down drawn by hand: flat above 250°, falling below.
-    fn run_down() -> IsochronismCurve {
+    pub(super) fn run_down() -> IsochronismCurve {
         let bins: Vec<AmplitudeBin> = (0..8)
             .map(|i| {
                 let a = 236.0 + 4.0 * i as f64;
@@ -1489,6 +1490,26 @@ mod tests {
             .collect()
     }
 
+    /// The foot of the lowest line `draw` writes in a pane of `size`, and
+    /// the pane's own.
+    pub(super) fn last_line(size: (f32, f32), mut draw: impl FnMut(&mut egui::Ui)) -> (f32, f32) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+            ..Default::default()
+        };
+        let mut pane = 0.0;
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                pane = ui.max_rect().bottom();
+                draw(ui);
+            });
+        });
+        let feet = texts_of(&out.shapes).into_iter().map(|t| t.1.bottom());
+        (feet.fold(0.0, f32::max), pane)
+    }
+
     /// Look C (Peter, 11-05): a ring named "Start" at the first dot, a
     /// large dot named with its hour at the last, a ring at each of core's
     /// hour beads named off the trail, and the axes named with their units.
@@ -1765,6 +1786,22 @@ mod tests {
             let text: Vec<String> = texts_of(&out.shapes).into_iter().map(|t| t.0).collect();
             let note = iso_missing(short);
             assert!(text.contains(&note), "{short:?}: {text:?}");
+        }
+    }
+
+    /// The key row, the pane's last line, is whole inside the pane in
+    /// either view, and close to its foot: a saved picture is cut at the
+    /// pane's edge, which went through the line (#4287).
+    #[test]
+    fn the_key_row_is_inside_the_pane() {
+        let (curve, w) = (run_down(), walk());
+        for (view, size) in [View::Curve, View::Walk]
+            .into_iter()
+            .flat_map(|v| [(v, (1240.0, 528.0)), (v, (760.0, 300.0))])
+        {
+            let (foot, pane) = last_line(size, |ui| super::ui(ui, Ok(&curve), Some(&w), view));
+            let left = pane - foot;
+            assert!((0.0..12.0).contains(&left), "{view:?} {size:?}: {left}");
         }
     }
 

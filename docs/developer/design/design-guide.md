@@ -255,7 +255,7 @@ A station is told apart by its **mark**: a kind icon in the station's colour, th
   - Rabbit, swing and seesaw (Rate, Amplitude, Beat Error) always appear in that order, left to right.
 - **Disabled** controls stay in place, greyed out, with a hint saying why. Where the person is about to use it (a row in Settings or a step in a view), the reason is also said under the row while it lasts, not only on hover (#3216; e.g. "Wait for Set Up to close").
 - **Menus** mark the current item with a ✓. The blue highlight is only for the item under the pointer, or the one ↑/↓ moved to in a search menu, as on macOS.
-- **A menu that lists every watch** scrolls inside a window too low for it, its bar drawn at rest (`theme::long_menu`), so no watch is ever out of reach (#4265).
+- **A menu that lists every watch** scrolls inside a window too low for it, its bar drawn at rest (`theme::long_menu`), so no watch is ever out of reach (#4265). It scrolls to the item the keyboard moves to (#4293).
 
 ### Search menus
 

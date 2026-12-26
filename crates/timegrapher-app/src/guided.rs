@@ -3090,10 +3090,10 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
     )
 }
 
-/// The table of an opened test's saved results `s`, with a line under it
-/// for each position with no figures, saying why, as the test's own table
-/// did: from the take's own table `free`, as the results keep no reason
-/// (#4235).
+/// The table of an opened test's saved results `s`, with the lines under it
+/// that the test's own table had: that a co-axial's amplitudes are estimates
+/// (#4286), then why each position with no figures has none (#4235). Both
+/// are from the take's own table `free`, as the results keep neither.
 pub(crate) fn saved_test_table(s: &FullWind, free: Option<&FreeTable>) -> Table {
     let mut t = kept_table(s);
     let Some(f) = free else {
@@ -3112,7 +3112,8 @@ pub(crate) fn saved_test_table(s: &FullWind, free: Option<&FreeTable>) -> Table 
             )
         })
         .collect();
-    t.notes.splice(0..0, why);
+    let estimate = f.estimate_note.map(String::from);
+    t.notes.splice(0..0, estimate.into_iter().chain(why));
     t
 }
 

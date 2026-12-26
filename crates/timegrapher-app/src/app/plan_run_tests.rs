@@ -4633,6 +4633,21 @@ fn a_cycle_until_it_stops_reads_no_visits() {
 /// A Full Wind Positions Test then a 24 Hours After one, the first ended
 /// and the plan waiting for the second's time.
 fn waiting_a_day(tag: &str) -> Bench {
+    waiting_a_day_at(tag, None)
+}
+
+/// The watch's beat rate changed to `bph` in its folder.
+fn give_rate(b: &mut Bench, bph: Option<u32>) {
+    let mut w = b.app.open_watch().unwrap().watch.clone();
+    w.bph = bph;
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    lib.update(&w).unwrap();
+}
+
+/// [`waiting_a_day`], begun on a watch set to `bph`.
+fn waiting_a_day_at(tag: &str, bph: Option<u32>) -> Bench {
     let plan = Plan {
         name: "Two Halves".into(),
         steps: vec![
@@ -4641,6 +4656,7 @@ fn waiting_a_day(tag: &str) -> Bench {
         ],
     };
     let mut b = bench(tag, &[plan]);
+    give_rate(&mut b, bph);
     b.app.start_plan_at(T0);
     b.end_test(0, T0 + 600.0);
     let take = b.run().steps[0].take.clone().unwrap();
@@ -4657,8 +4673,9 @@ fn waiting_a_day(tag: &str) -> Bench {
 }
 
 /// The step's take is the plan's own watch's, whatever was picked or
-/// opened while it waited (#3642): saved in its folder, with its name, lift
-/// angle and beat rate as they are now. The page looked at stays.
+/// opened while it waited (#3642): saved in its folder, with its name and
+/// lift angle as they are now and the beat rate of the step before it, Auto
+/// (#4243). The page looked at stays.
 #[test]
 fn a_waiting_plans_next_take_goes_into_its_own_watch() {
     type Way = fn(&mut TimegrapherApp, &str, &Path);
@@ -4728,7 +4745,7 @@ fn a_waiting_plans_next_take_goes_into_its_own_watch() {
             let dir = b.watch_dir.join(library::TAKES).join(take);
             let (m, _) = read_manifest(&dir).unwrap().expect("in the plan's watch");
             assert_eq!(m.watch.as_deref(), Some("W"), "{what}");
-            assert_eq!((m.lift, m.bph), (Some(46.0), Some(21_600)), "{what}");
+            assert_eq!((m.lift, m.bph), (Some(46.0), None), "{what}");
             let left = std::fs::read_dir(&seikos).unwrap().count();
             assert_eq!(left, 1, "{what}: nothing new in Seiko");
             assert_eq!(b.app.watches_view.shown(), shown, "{what}: the page moved");
@@ -5527,7 +5544,7 @@ fn a_waiting_plan_keeps_its_watch_when_its_last_take_is_moved() {
         let take = b.app.with_bench(0, run).unwrap().steps[1].take.clone();
         let (m, _) = read_manifest(&takes.join(take.unwrap())).unwrap().unwrap();
         assert_eq!(m.watch.as_deref(), Some("W"), "hidden {hidden}");
-        assert_eq!((m.lift, m.bph), (Some(46.0), Some(21_600)));
+        assert_eq!((m.lift, m.bph), (Some(46.0), None));
         let _ = std::fs::remove_dir_all(&b.base);
     }
 }
@@ -5949,4 +5966,117 @@ fn a_cycles_visits_heard_at_another_rate_read_none() {
     assert!(rates[0].as_ref().is_some_and(near), "{rates:?}");
     assert!(rates.iter().flatten().all(near), "{rates:?}");
     assert_eq!(rates.last(), Some(&None), "{rates:?}");
+}
+
+/// While a plan's 24 Hours After step is to come, its Full Wind test's take
+/// can't be moved or deleted, and the menu says why; once the plan is
+/// stopped it can (#4242).
+#[test]
+fn a_take_a_waiting_plan_needs_cant_be_moved_or_deleted() {
+    use crate::watches::{self, hover_tests::menu_after, TakeAction, PLAN_NEEDS};
+    let mut b = held_full_kept("needs-take", T0 + 12.0 * H);
+    let full = b.run().steps[1].take.clone().unwrap();
+    for stopped in [false, true] {
+        if stopped {
+            b.app.stop_plan_at(T0 + 13.0 * H);
+        }
+        let running = b.app.plans_running(T0 + 13.0 * H);
+        assert_eq!(running.is_empty(), stopped);
+        let e = b.app.open_watch().unwrap();
+        assert_eq!(e.takes[0].name, full);
+        let readings = Default::default();
+        let cx = watches::TakesContext {
+            others: &[],
+            writable: true,
+            keeping: None,
+            unsorted: false,
+            picked: None,
+            on_show: None,
+            held: None,
+            writing: &[],
+            readings: &readings,
+            plans_open: &watches::NO_PLANS_OPEN,
+            plans_running: &running,
+            now_unix: T0 + 13.0 * H,
+        };
+        for item in ["Move To", "Delete…"] {
+            let (_, texts) = menu_after(e, &cx, item, false);
+            let says = texts.iter().any(|t| t == PLAN_NEEDS);
+            assert_eq!(says, !stopped, "{item}: {texts:?}");
+        }
+        let delete = TakeAction::Delete(e.take_dir(&e.takes[0]));
+        let (act, _) = menu_after(e, &cx, "Delete…", true);
+        assert_eq!(act, stopped.then_some(delete));
+    }
+}
+
+/// A step listens at the beat rate the plan's take before it was read at,
+/// though the watch was given another while the plan waited (#4243).
+#[test]
+fn a_plans_step_keeps_the_beat_rate_of_the_take_before_it() {
+    for set in [None, Some(28_800)] {
+        let mut b = waiting_a_day_at(&format!("keeps-rate-{set:?}"), set);
+        give_rate(&mut b, Some(18_000));
+        b.app.plan_tick_at(T0 + 24.0 * H);
+        b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+        assert_eq!(b.app.bench.take.bph, set);
+        let _ = std::fs::remove_dir_all(&b.base);
+    }
+}
+
+/// A plan on Auto stays on Auto though its test heard the watch, whose rate
+/// that test's session file gives (#2375, Felix 91 on #4341). One picked on
+/// the test's own take since is the next step's.
+#[test]
+fn a_plan_on_auto_stays_on_auto_once_a_test_heard_the_watch() {
+    for picked in [None, Some(18_000)] {
+        let steps = [Wind::FullWind, Wind::DayAfter].map(Step::positions_test);
+        let plan = Plan {
+            name: "Two Halves".into(),
+            steps: steps.to_vec(),
+        };
+        let mut b = bench(&format!("stays-auto-{picked:?}"), &[plan]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the test began", |a| a.guided_running());
+        hear_until(&mut b, 45, T0, |_| false);
+        b.app.stop_test();
+        b.until(T0 + 600.0, "the step ended", |a| {
+            let r = a.bench.test.plan_run.as_ref().unwrap();
+            r.run.steps[0].ended.is_some()
+        });
+        b.input = None;
+        let take = b.run().steps[0].take.clone().unwrap();
+        let dir = b.watch_dir.join(library::TAKES).join(take);
+        let (m, _) = read_manifest(&dir).unwrap().unwrap();
+        assert_eq!(m.bph, Some(21_600), "the rate heard");
+        std::fs::write(dir.join(guided::RESULTS_FILE), full_wind(T0).to_json()).unwrap();
+        if let Some(bph) = picked {
+            let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+            let text = text.replace("bph = 21600", &format!("bph = {bph}"));
+            std::fs::write(dir.join(MANIFEST), text).unwrap();
+        }
+        b.app.plan_tick_at(T0 + 24.0 * H);
+        b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+        assert_eq!(b.app.bench.take.bph, picked);
+        let _ = std::fs::remove_dir_all(&b.base);
+    }
+}
+
+/// The rate is the last take's of the run, never that of another run's take
+/// in its place (Vernon 418 on #4341).
+#[test]
+fn a_plans_rate_is_from_its_own_last_take() {
+    let b = held_full_kept("own-last-take", T0 + 12.0 * H);
+    let run = b.run();
+    let edit = |step: usize, to: &dyn Fn(String) -> String| {
+        let take = run.steps[step].take.as_deref().unwrap();
+        let at = b.watch_dir.join(library::TAKES).join(take).join(MANIFEST);
+        std::fs::write(&at, to(std::fs::read_to_string(&at).unwrap())).unwrap();
+    };
+    edit(0, &|text| format!("bph = 18000\n{text}"));
+    edit(1, &|text| format!("bph = 21600\n{text}"));
+    assert_eq!(b.app.plan_bph(2), Some(Some(21_600)));
+    edit(1, &|text| text.replace(run.id(), "0f0f0f0f0f0f0f0f"));
+    assert_eq!(b.app.plan_bph(2), Some(Some(18_000)));
+    let _ = std::fs::remove_dir_all(&b.base);
 }
