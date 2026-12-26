@@ -604,12 +604,12 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
             reads_once_set_to(&mut app, Some(28_800));
         }
     }
-    // At 19,800 the whole take reads as a watch at another rate than its
-    // own, which the cards don't tell anyone to set.
+    // At 19,800, two thirds of its rate, the whole take is no watch at that
+    // rate either, and the cards name its own (#4345).
     let near = stopped_listened(&base.join("near"), &audio, |a| a.put_bph(Some(19_800)));
-    assert!(near.whole_take().unwrap().m.watch_heard);
+    assert!(!near.whole_take().unwrap().m.watch_heard);
     let said = near.cards_unheard().map(|w| w.0);
-    assert!(!said.is_some_and(|w| w.ends_with("bph Heard")));
+    assert_eq!(said.as_deref(), Some("28800 bph Heard"));
     let right = stopped_listened(&base.join("right"), &audio, |a| a.put_bph(Some(28_800)));
     assert!(right.whole_take().is_some());
     assert_eq!(right.cards_unheard(), None);
@@ -842,22 +842,154 @@ fn a_take_naming_another_watchs_part_is_not_listened_to_again() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// A take that hears a watch at the rate set, though its lock was on
-/// another (#3703), says no beats were heard in a silence in it, not to set
-/// the other (Vernon 407 on #3725).
+/// A take that hears a watch at the rate set, though far from it and named
+/// at its own, says no beats were heard in a silence in it, not to set the
+/// other (Vernon 407 on #3725).
 #[test]
 fn a_silence_in_a_take_that_hears_a_watch_names_no_rate() {
     let base = folder("silence-in-heard");
-    let mut audio = a_minute_at_28_800();
+    let cfg = SynthConfig {
+        bph: 18_000,
+        rate_s_per_day: -2_059.0,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 280.0, |_| 0.0);
     audio.samples[..15 * 48_000].fill(0.0);
-    let mut app = stopped_listened(&base, &audio, |a| a.put_bph(Some(19_800)));
+    let mut app = stopped_listened(&base, &audio, |a| a.put_bph(Some(18_000)));
     app.bench.take.average_s = 2.0;
     let m = app.whole_take().expect("the whole take").m;
     let named = |c: &Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
     assert!(m.watch_heard && m.caveats.iter().any(named), "{m:?}");
+    // Among its beats too the cards tell nobody to set the other.
+    let said = app.cards_unheard().map(|w| w.0);
+    assert!(!said.is_some_and(|w| w.ends_with("bph Heard")));
     app.bench.panes_view.strip_end = Some(12.0);
     let said = app.cards_unheard().map(|w| w.0);
     assert_eq!(said.as_deref(), Some("No Beats Heard"));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Listening at a set 25,200 to a 28,800 watch, the cards name the rate
+/// heard for as long as the status bar does, never a beat still being
+/// found: the wait it says ends never (#4354).
+#[test]
+fn a_rate_named_while_listening_is_never_said_to_be_found() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-rate-finding-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(25_200));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let mut finding = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    for (k, samples) in audio.samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        // Read here, not when a busy machine's background read ends.
+        (app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+        let named = app.status_limits();
+        if named.iter().any(|(short, _)| short == "28800 bph heard") {
+            finding += usize::from(app.card_reading().is_some_and(|r| r.finding_beat));
+            seen.insert(app.cards_unheard().map(|w| w.0));
+        }
+    }
+    assert!(finding > 0, "no beat said to be found");
+    assert_eq!(Vec::from_iter(seen), [Some("28800 bph Heard".to_string())]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Listening to a watch whose Tock falls silent, the cards and the strip,
+/// which goes on drawing the Tick's beats, say one side is heard, never to
+/// wait for beats (#4355).
+#[test]
+fn one_side_alone_is_said_on_the_cards_and_the_strip() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(21_600));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let heard = |gain: f64| {
+        let mut watch = SynthConfig {
+            bph: 21_600,
+            duration_s: 70.0,
+            ..Default::default()
+        };
+        watch.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&watch, |_| 280.0, |_| 0.0).samples
+    };
+    let (mut samples, hush) = (heard(1.0), heard(0.0));
+    for i in 30 * 48_000..samples.len() {
+        // The first beat falls at 0.05 s.
+        if ((i as f64 / 48_000.0 - 0.05) * 6.0).round() % 2.0 != 0.0 {
+            samples[i] = hush[i];
+        }
+    }
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for block in samples.chunks(4_800) {
+        live.push(block);
+    }
+    app.poll();
+    let (title, hover) = app.cards_unheard().expect("no figures");
+    assert_eq!(title, "Every 2nd Beat Heard");
+    assert!(hover.contains("one side is too quiet to hear"), "{hover}");
+    assert!(!app.no_watch_yet());
+    let end = app.strip_end_s();
+    let note = app.strip_note_shown(false, &[], false, end);
+    assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."));
+}
+
+/// A watch at half the rate set gives every second beat of it: listening,
+/// the cards say that or its own rate, and the strip's note says the same;
+/// stopped, both name the rate (Norm 263 and Walter 305 on #4413).
+#[test]
+fn a_watch_at_half_the_rate_set_is_said_alike_on_the_cards_and_the_strip() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-half-rate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let watch = SynthConfig {
+        bph: 21_600,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&watch, |_| 280.0, |_| 0.0);
+    let mut listening = TimegrapherApp::with_devices(Vec::new(), None);
+    listening.put_bph(Some(43_200));
+    listening.reset_session(48000, "listening".into());
+    listening.bench.session.listen();
+    let capture = base.join("capture");
+    std::fs::create_dir_all(&capture).unwrap();
+    let tx = super::tests::queued_capture(&mut listening, &capture);
+    for (k, samples) in audio.samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while listening.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    }
+    // Read here, not when a busy machine's background read ends.
+    (listening.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(43_200)));
+    // As the window reads it.
+    assert!(stopped.whole_take().is_some());
+    for (what, app) in [("listening", listening), ("stopped", stopped)] {
+        let title = app.cards_unheard().expect("no figures").0;
+        let named = title == "21600 bph Heard";
+        let either = what == "listening" && title == "Every 2nd Beat Heard";
+        assert!(named || either, "{what}: {title}");
+        let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
+        assert_eq!(note, Some(format!("{title}.")), "{what}");
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
