@@ -842,9 +842,10 @@ impl TimegrapherApp {
     /// Whether the reading `r` of a sound that is over has no beat because a
     /// mask leaves too little before the moment it is read at for any fit
     /// ([`timegrapher_core::timing::fit_min_s`]), so "Masked", never that
-    /// no beats were heard over beats drawn there (#4420). At the end that
-    /// moment is the sound's, not its last beat's: silence after a mask is
-    /// no beats heard.
+    /// no beats were heard over beats drawn there (#4420). Counted back
+    /// from the last beat found there, as the sound of a take just stopped
+    /// runs on a little past it. A pause after that beat is silence, which
+    /// is no beats heard.
     fn masked_to_a_sliver(&self, r: &LiveReading) -> bool {
         let Some(live) = self.bench.recording.live.as_ref() else {
             return false;
@@ -856,9 +857,14 @@ impl TimegrapherApp {
             Some(_) => self.strip_end_s(),
             None => (self.read_to_before_end()).unwrap_or_else(|| live.duration_s()),
         };
-        r.bph.or_else(|| live.bph()).is_some_and(|bph| {
-            let from = end - timegrapher_core::timing::fit_min_s(bph);
-            timegrapher_core::session::masked_within(&self.masked_drawn(), from, end) > 0.0
+        let beats = live.beats();
+        let last = beats[..beats.partition_point(|b| b.time < end)].last();
+        let last = last.map(|b| b.time);
+        let last = last.filter(|t| end - t <= timegrapher_core::clean::GAP_S);
+        let bph = r.bph.or_else(|| live.bph());
+        last.zip(bph).is_some_and(|(last, bph)| {
+            let from = last - timegrapher_core::timing::fit_min_s(bph);
+            timegrapher_core::session::masked_within(&self.masked_drawn(), from, last) > 0.0
         })
     }
 

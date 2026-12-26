@@ -1373,7 +1373,7 @@ fn a_last_stretch_masked_to_a_sliver_says_masked() {
     let masked = timegrapher_core::measure::Wait::Masked.title();
     for average in [10.0, 30.0] {
         app.bench.take.average_s = average;
-        for to in [74.4, 74.6, 74.8, 74.95, 75.0, 75.2, 75.39] {
+        for to in [74.3, 74.4, 74.6, 74.8, 74.95, 75.0, 75.2, 75.39] {
             app.set_masked(vec![(54.0, to)]);
             assert!(app.whole_take().is_some());
             let says = app.cards_unheard().map(|w| w.0);
@@ -1390,6 +1390,14 @@ fn a_last_stretch_masked_to_a_sliver_says_masked() {
             assert!(says.is_some() && says != Some(heard), "{tenths}");
             assert!(says.as_ref() != Some(&masked), "{tenths}");
         }
+        // The strip moved back to just after a mask.
+        app.set_masked(vec![(35.0, 40.0)]);
+        app.bench.panes_view.strip_end = Some(40.3);
+        let says = app.cards_unheard().map(|w| w.0);
+        assert_eq!(says.as_ref(), Some(&masked), "moved back, {average} s");
+        let chip = app.status_limits();
+        assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
+        app.bench.panes_view.strip_end = None;
     }
     let _ = std::fs::remove_dir_all(&base);
 }

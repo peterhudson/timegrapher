@@ -1387,6 +1387,30 @@ fn silence_after_a_mask_is_not_too_few_beats_in_a_row() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// The same with only 3 s of silence after the mask: under 10 s of it is
+/// silence too, not a mask that leaves too few beats (#4420).
+#[test]
+fn a_few_seconds_of_silence_after_a_mask_are_no_beats_heard() {
+    let base = std::env::temp_dir().join(format!("tg-mask-3s-silence-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 21_600,
+        duration_s: 28.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 5.0);
+    audio.samples[25 * 48_000..].fill(0.0);
+    let mut app = super::whole_tests::stopped_listened(&base, &audio, |_| {});
+    app.mask(20.0, 25.0);
+    app.poll_stop_read();
+    app.bench.take.average_s = 10.0;
+    assert!(app.whole_take().is_some());
+    let words = app.cards_unheard().map(|w| w.0);
+    assert_eq!(words.as_deref(), Some("No Beats Heard"));
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// A take of `seconds` in Unsorted Takes of a new Watches folder, opened
 /// by this copy of the app: the scratch folder, the Watches folder and the
 /// take's.

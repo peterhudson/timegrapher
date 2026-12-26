@@ -2632,5 +2632,26 @@ fn a_finished_tests_duration_leaves_out_its_masks() {
     let read = &app.bench.test.guided.as_ref().unwrap().saved_read;
     assert_eq!(*read, guided::SavedRead::Read);
     assert_eq!(durations(&app), masked, "from its saved take");
+    a_mask_near_its_end_never_says_no_beats(&mut app);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The last stop of a test just stopped, masked but for 0.1 s to 9 s of its
+/// sound: the cards never say No Beats Heard over the beats left, whether
+/// Average Over is shorter than the stop or longer (#4420).
+fn a_mask_near_its_end_never_says_no_beats(app: &mut TimegrapherApp) {
+    let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+    let heard = timegrapher_core::measure::Wait::NoBeatsHeard.title();
+    for average in [10.0, 30.0] {
+        app.bench.take.average_s = average;
+        for left in [0.1, 0.5, 0.7, 0.8, 0.9, 1.0, 1.6, 2.5, 3.5, 5.0, 9.0] {
+            app.set_masked(vec![(end - 15.0, end - left)]);
+            app.poll_stop_read();
+            assert!(app.whole_take().is_some());
+            let says = app.cards_unheard().map(|w| w.0);
+            assert_ne!(says.as_ref(), Some(&heard), "{left} s over {average} s");
+            let chip = app.status_limits();
+            assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
+        }
+    }
 }
