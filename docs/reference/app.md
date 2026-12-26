@@ -867,7 +867,11 @@ disk would be left with under 1.0 GB; it runs in the background, with a
 bar in the watch saying how far it is ("Copying "name": 4.2 GB of 11.2
 GB") and **Cancel**, which keeps nothing and leaves the original as it
 was. A copy left part way (the app closed, the computer stopped) is
-cleared the next time the watches are opened, an hour on (#1970).
+cleared the next time the watches are opened, an hour on (#1970). A take never
+saved, as **Unsaved Take Found…** opens, is saved as the watch's as it goes
+in: it gets a `session.toml` with its positions, as recorded, and the
+watch's calibre, lift angle and beat rate, where the watch has them
+(#4398). A saved take keeps its own.
 
 **Open Recording…** or **Open Folder…** in the File menu first asks where
 the recording goes (when there are watches and it isn't in them already):
@@ -2001,8 +2005,8 @@ the Offs joined dashed, a ring where On would sit with the complication
 off and a bracket from it to On. A track over them names each stretch,
 lighter while it settles. Each plot's title gives core's finding, such
 as "Amplitude · 20 ± 1° lower with the complication on"; a change is
-named only when it is more than twice its ± from zero, else it reads
-"no clear change". A figure with no ± yet (the rate's needs about five
+named only when it is more than twice its ± from zero and doesn't round
+to 0 (#4436), else it reads "no clear change". A figure with no ± yet (the rate's needs about five
 minutes of take) gets no verdict: "Rate · −10.0 s/d, no ± yet (too few
 readings)". Hovering a point gives its figure. **Info** shows core's
 note on the method and the ±, in short paragraphs. The key under the
@@ -3030,8 +3034,8 @@ the turn of the longest wheel that fits: every cycle as dots,
 coloured by when it came on the time colour map, purple for the first to
 yellow for the last, so slow wander shows as a run of colour; a box round the middle half
 of each phase's readings, for a phase with at least four; the median shape
-as a line; and a note giving the line's swing, highest less lowest, beside
-the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
+as a line; and a note giving the cycle's size, free of the line's noise,
+beside the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
 dashed, the repeat marked and the Ljung–Box p-value), **Allan Deviation**
 (log-log, against the dashed line independent readings follow, named
 where it ends, with the averaging time of least scatter labelled, to the
@@ -4065,7 +4069,11 @@ not saved (masks, positions, and a saved take's settings, such as its lift
 angle, beat rate or watch) as about sound: one tab at a time, each shown as
 it is asked about. A take recording into its folder isn't asked about while its
 saves work, as quitting stops it and saves it whole; one whose last save
-failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
+failed, or whose folder has gone, is (#4117). A guided test recording into its
+folder on any tab, which quitting would end, is asked about first, with
+Stop Test…'s question: **Keep Measuring** calls the quit off, and **Stop
+Test** ends that test, and the quit goes on once its take is saved
+(#4457). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on

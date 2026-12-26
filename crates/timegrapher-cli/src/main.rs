@@ -2390,7 +2390,7 @@ fn print_rate(s: &timegrapher_core::analysis::Summary, clock: Option<&(f64, Stri
         let be_se = c
             .and_then(|c| c.beat_error.se)
             .filter(|e| e.is_finite() && *e > 0.0);
-        let drop = s.escapement.drop_beat_error(Some(f.beat_error_ms));
+        let drop = s.escapement.drop_beat_error(f.beat_error_ms);
         match (s.beat_error_unlock_ms, be_se) {
             (Some(u), Some(_)) => println!(
                 "Beat error   {} ms (from the unlock{})",
@@ -2669,7 +2669,7 @@ fn write_windows(p: &Path, a: &Analysis, ppm: Option<f64>) -> std::io::Result<()
             r.start_s,
             r.end_s,
             rate_s_per_day.map_or(String::new(), |v| format!("{v:.2}")),
-            drop(Some(r.fit.beat_error_ms))
+            drop(r.fit.beat_error_ms)
         )?;
     }
     let deg = |v: Option<f64>| opt(v.filter(|_| amp), 1).replace('-', "");

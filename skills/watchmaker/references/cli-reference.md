@@ -171,7 +171,7 @@ The library the desktop app keeps its watches and their takes in:
 It only reads, so it can run while the app is open. `list`
 (`watches/1`) gives each watch with its calibre, number of takes,
 newest take and size, and how many takes wait in Unsorted; archived
-watches only with `--all`. `show NAME` (`watch/1`) gives one watch's
+watches only with `--all`. `show NAME` (`watch/2`) gives one watch's
 details and every take, newest first, found by its name ignoring case;
 `show Unsorted` gives the takes Quick Listen made. A field the user
 never set is `null`; the lift angle and beat rate are the calibre's as
@@ -324,7 +324,7 @@ JSON body:
 | `rate_card_s_per_day` | The same rate on the sound card's clock, as tg reads it (`analyze/2` called this `rate_s_per_day`) |
 | `beat_error_unlock_ms` | Signed, measured from the unlock; null when the unlock wasn't found or wasn't consistent (then the drop is chosen) |
 | `beat_error_source` | `unlock`, `drop` or null: which figure is the beat error to quote (report its absolute value), with the caveat `beat_error_from_drop` (and its `why`) when the drop; null, no beat error was read. See SKILL.md item 4 |
-| `overall.beat_error_ms` | Signed beat error from the fit, measured from the drop (positive: even beats late); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop` |
+| `overall.beat_error_ms` | Signed beat error from the fit, measured from the drop (positive: even beats late); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop`. `null` beside a rate where only one side of the watch is heard |
 | `overall.period_s` | Beat period, from the same fit or time gained as the rate |
 | `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds: the median within 10 s windows, the same figure in both |
 | `overall.beats_used` | Beats in the fit |
@@ -477,7 +477,7 @@ JSON body:
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |
 | `amplitude_deg`, `amplitude_p05`, `amplitude_p95` | Median and spread |
 | `caveats[]` | `sides_by_count` (`count`) and `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides` and `Conditions` lines say the same |
-| `rate_periods`, `amplitude_periods` | Components found: `{ period_s, resolution_s, significance, harmonics, explained, peak_to_peak, wheel, nearest_wheel }` |
+| `rate_periods`, `amplitude_periods` | Components found: `{ period_s, resolution_s, significance, harmonics, explained, peak_to_peak, wheel, nearest_wheel }`; a rate cycle at the period of an amplitude cycle also has `note`, that some or all of it may not be the rate: say so with its size |
 
 Component fields: `significance` is −log10 of the false-alarm chance (2 =
 1%, 65 = 1e-65); `harmonics` 1 for a smooth wave, up to 8 for a short

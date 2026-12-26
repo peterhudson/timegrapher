@@ -58,8 +58,9 @@ pub(super) struct TakeSettings {
     /// away. None for a microphone session.
     pub(super) opened_positions: Option<Layers>,
     /// Read again at a new beat rate: the positions as they were, and as
-    /// the session file gave them, to put back once it is in.
-    pub(super) carried_positions: Option<(Layers, Option<Layers>)>,
+    /// the session file gave them, to put back once it is in, with the
+    /// Settle set on the take, where one was (#4443).
+    pub(super) carried_positions: Option<(Layers, Option<Layers>, Option<f64>)>,
     /// The positions as recorded under the painting, from the session file
     /// of the recording being opened, to load with the positions shown.
     pub(super) pending_recorded: Option<Positions>,

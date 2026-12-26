@@ -41,6 +41,7 @@ fn read(text: Option<&str>, usb_ppm: f64, duration_s: f64) -> ReadClock {
         duration_s,
         || Ok(Some(lines(usb_ppm))),
         || Ok(None),
+        |_| {},
     )
     .unwrap()
 }
@@ -192,7 +193,7 @@ fn saved(name: &str, usb_ppm: f64, card_ppm: f64) -> (PathBuf, Manifest) {
     (dir, m)
 }
 
-/// A saved take's reading, and the clock a library lists it on: +4.3 s/d by
+/// A saved take's reading: +4.3 s/d by
 /// a card 116 ppm fast whose lines say so, and by one 9.3 ppm fast whose
 /// lines a hub puts at 151. Only the second says its lines are not used,
 /// and that the computer's clock doesn't agree.
@@ -213,11 +214,6 @@ fn a_saved_take_reads_on_lines_its_own_clock_log_agrees_with() {
         assert!((rate - 4.3).abs() < 0.1, "{name}: {rate}");
         assert!(r.calibrated);
         let said = (r.caveats.iter()).find(|c| matches!(c, Caveat::UsbLinesNotUsed { .. }));
-        let files = [dir.join("audio-001.wav")];
-        let lines = timegrapher_core::clock::usb_lines(&files).unwrap();
-        let listed = take::clock_of_files(&dir, Some("clock.csv"), &files, lines, None);
-        let listed = listed.unwrap().unwrap();
-        assert!((listed.ppm - read.clock.unwrap().ppm).abs() < 1e-9);
         if name == "far" {
             assert!((read.clock_ppm.unwrap() - usb).abs() < 0.1);
             assert_eq!(said, None);

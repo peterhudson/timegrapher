@@ -120,11 +120,8 @@ fn a_take_with_a_pause_reads_as_one_watch() {
         "long rate {}",
         f.rate_s_per_day
     );
-    assert!(
-        (f.beat_error_ms.abs() - 0.6).abs() < 0.1,
-        "beat error {}",
-        f.beat_error_ms
-    );
+    let be = f.beat_error_ms.expect("a beat error");
+    assert!((be.abs() - 0.6).abs() < 0.1, "beat error {be}");
     assert_eq!(long.breaks.len(), 1);
     assert!(
         (long.duration_s - (180.03 + GAP_S)).abs() < 1.0,
@@ -542,7 +539,7 @@ fn the_drop_and_the_unlock_keep_one_sign_near_a_whole_stretch() {
                 ("session", m.beat_error_ms, m.beat_error_unlock_ms),
                 (
                     "long",
-                    long.overall.map(|f| f.beat_error_ms),
+                    long.overall.and_then(|f| f.beat_error_ms),
                     long.beat_error_unlock_ms,
                 ),
             ] {

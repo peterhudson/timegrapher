@@ -924,7 +924,10 @@ and "7.8° peak to peak" for amplitude. An amplitude cycle also gives
 its share of the variation. A rate cycle gives none: it is found in the
 beat timing, which wanders as a walk, so a share of it says nothing about
 the line (a real escape wheel line reads 0%). The report's table shows
-"–" for it (Norm on #2100).
+"–" for it (Norm on #2100). Where the amplitude has a cycle of the same
+period, within one resolution (1 / the span), a rate cycle's evidence ends
+with `long`'s sentence that some or all of it may not be the rate, and the
+cycle has it as `note` in the JSON (#4425).
 
 Changes at whole fractions of a wheel's turn (20 s and 10 s beside a 60 s
 cycle) come from a short, sharp change once per turn; they are listed with

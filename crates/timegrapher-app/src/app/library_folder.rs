@@ -1,7 +1,6 @@
 //! The library folder: finding it, reading it, and moving it.
 
 use super::*;
-use crate::watches::Recording;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use timegrapher_core::library::TAKE_OVER_EVERY;
@@ -125,31 +124,16 @@ impl TimegrapherApp {
     /// chosen ([`Self::use_library`]), so without one it isn't there, most
     /// likely with its drive (#4261).
     pub(super) fn read_library(&mut self) {
-        let was = match &self.library {
-            Ok(Some(l)) => Some(l.root.clone()),
-            _ => None,
-        };
         // Let go of this copy's own lock first, or the new one finds it
         // held and reads as another copy's.
         self.library = Ok(None);
         self.library = match self.library_root() {
             Some(root) if library::Library::is_library(&root) => {
-                // Its scans leave a changed take's clock for later, read
-                // on the reading thread (#2413).
                 library::Library::open(&root).map(Some)
             }
             Some(root) if self.library_dir.is_some() => Err(library::not_there(&root)),
             _ => Ok(None),
         };
-        // Another Watches folder: the old one's clocks waiting to be read
-        // are dropped, so its readings don't wait behind them (#2593).
-        let now = match &self.library {
-            Ok(Some(l)) => Some(&l.root),
-            _ => None,
-        };
-        if was.is_some() && was.as_ref() != now {
-            self.watches_view.take_readings.drop_clocks();
-        }
     }
 
     /// At start-up: keep as FLAC every saved hour in the library still kept
@@ -339,7 +323,7 @@ impl TimegrapherApp {
     /// (`timegrapher watches add-take`, a sync) is listed without a
     /// restart. Its cache keeps this quick: only a take whose files
     /// changed is read again. The take the session was saved in is looked
-    /// at again too. Then the clocks of takes its scans left for later.
+    /// at again too.
     /// Not while the folder is moved: a scan would open the old folder's
     /// files while they are copied and then removed (Windows can't remove
     /// a file held open), and list a folder half removed. Unlocked for the
@@ -358,7 +342,7 @@ impl TimegrapherApp {
         if back {
             self.look_at_saved_copy();
         }
-        self.read_clocks_later(ctx);
+        self.watches_view.take_readings.poll();
     }
 
     /// While another copy of the app has the Watches folder open, ask each
@@ -396,36 +380,6 @@ impl TimegrapherApp {
             self.keep_saved_wavs();
         }
         ctx.request_repaint();
-    }
-
-    /// Read on the reading thread the clocks of the takes the library's
-    /// scans left for later, so no frame waits on a take's sound (#2413);
-    /// once they are read, the library is scanned again for their
-    /// corrected end rates, quickly. A take being recorded waits until it
-    /// stops, as its reading does.
-    fn read_clocks_later(&mut self, ctx: &egui::Context) {
-        self.read_clocks_but(&self.takes_writing(), ctx);
-    }
-
-    /// [`Self::read_clocks_later`], leaving out the takes in `writing`.
-    /// No scan while the folder is moved, as on focus (#2664).
-    fn read_clocks_but(&mut self, writing: &[Recording], ctx: &egui::Context) {
-        let moving = self.library_moving.is_some();
-        let x = &mut self.watches_view.take_readings;
-        x.poll();
-        let Ok(Some(l)) = &mut self.library else {
-            return;
-        };
-        if x.clocks_read() && !moving {
-            l.scan();
-        }
-        let unread: Vec<PathBuf> = l
-            .clocks_unread()
-            .iter()
-            .filter(|d| !writing.iter().any(|r| r.take == **d))
-            .cloned()
-            .collect();
-        x.want_clocks(&unread, ctx);
     }
 
     /// Move Library… asks first, saying what moves and where.
@@ -924,92 +878,6 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// The app opens its library leaving a changed take's clock for later
-    /// (#2413), reads it on the reading thread (not for the take being
-    /// recorded), and on a later frame, with no focus event, scans again so
-    /// the take has its corrected end rate.
-    #[test]
-    fn the_app_reads_a_takes_clock_after_the_open() {
-        let base = std::env::temp_dir().join(format!("tg-app-clock-later-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let root = base.join("Timegrapher Data");
-        drop(library::Library::create(&root).unwrap());
-        let dir = root.join(library::UNSORTED).join(library::TAKES).join("t");
-        crate::take_readings::clock_take(&dir, 8000);
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        app.use_library(Some(root.clone()));
-        let corrected = |app: &TimegrapherApp| match &app.library {
-            Ok(Some(l)) => l.unsorted.takes[0]
-                .at_end
-                .as_ref()
-                .and_then(|a| a.rate_corrected_s_per_day),
-            _ => unreachable!(),
-        };
-        let unread = |app: &TimegrapherApp| match &app.library {
-            Ok(Some(l)) => l.clocks_unread().to_vec(),
-            _ => unreachable!(),
-        };
-        assert_eq!(unread(&app), std::slice::from_ref(&dir), "left for later");
-        assert_eq!(corrected(&app), None);
-        let ctx = egui::Context::default();
-        // Not while it is being recorded.
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(&[Recording::on_show(&dir)], ctx)
-        });
-        assert_eq!(app.watches_view.take_readings.clocks_waiting(), 0);
-        let mut frames = 0;
-        while corrected(&app).is_none() && frames < 3000 {
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                app.reread_library_on_focus(ctx)
-            });
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            frames += 1;
-        }
-        let rate = corrected(&app).expect("corrected on a later frame");
-        assert!((rate - 3.5).abs() > 4.0, "{rate}");
-        assert!(unread(&app).is_empty());
-        drop(app);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// Another Watches folder drops the old one's clocks waiting to be
-    /// read, so the new one's readings don't wait behind them; the same
-    /// folder read again keeps them (#2593).
-    #[test]
-    fn another_watches_folder_drops_the_old_ones_clocks() {
-        let base = std::env::temp_dir().join(format!("tg-app-clock-drop-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let (one, two) = (base.join("one"), base.join("two"));
-        drop(library::Library::create(&one).unwrap());
-        drop(library::Library::create(&two).unwrap());
-        let dir = one.join(library::UNSORTED).join(library::TAKES).join("t");
-        crate::take_readings::clock_take(&dir, 8000);
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        app.use_library(Some(one.clone()));
-        let ctx = egui::Context::default();
-        let held = app.watches_view.take_readings.now();
-        let now = held.lock().unwrap();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(&[], ctx)
-        });
-        assert_eq!(app.watches_view.take_readings.clocks_waiting(), 1);
-        app.read_library();
-        assert_eq!(
-            app.watches_view.take_readings.clocks_waiting(),
-            1,
-            "same folder"
-        );
-        app.use_library(Some(two));
-        assert_eq!(
-            app.watches_view.take_readings.clocks_waiting(),
-            0,
-            "dropped"
-        );
-        drop(now);
-        drop(app);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     /// A conversion thread that dies sends nothing: that is its end too,
     /// said, so the status bar doesn't keep its count (Trevor, #1120).
     #[test]
@@ -1242,9 +1110,28 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// While the Watches folder is moved, neither the window coming back
-    /// to the front nor a clock landing scans it, so none opens its files
-    /// as they are copied and removed; nothing is written there either.
+    /// A reading that comes in while the Watches list isn't on show is taken
+    /// in on the app's next frame, so Move Watches… isn't refused for it.
+    #[test]
+    fn a_reading_is_taken_in_with_the_watches_list_hidden() {
+        let dir = PathBuf::from("Timegrapher Data").join("a");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let ctx = egui::Context::default();
+        let x = &mut app.watches_view.take_readings;
+        x.want(&dir, &library::ReadingsRevision::default(), &ctx);
+        let t = std::time::Instant::now();
+        while app.watches_view.take_readings.asked_under(&dir) {
+            assert!(t.elapsed().as_secs() < 30, "never taken in");
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                app.reread_library_on_focus(ctx)
+            });
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// While the Watches folder is moved, the window coming back to the
+    /// front doesn't scan it, so nothing opens its files as they are copied
+    /// and removed; nothing is written there either.
     /// The move's end reads the folder again, and is drawn without input
     /// (#2664, #2668).
     #[test]
@@ -1259,19 +1146,6 @@ pub(super) mod tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root.clone()));
         let ctx = egui::Context::default();
-        // Its clock asked for and read, not yet taken in.
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(&[], ctx)
-        });
-        let x = &mut app.watches_view.take_readings;
-        for _ in 0..1200 {
-            if x.clocks_waiting() == 0 {
-                break;
-            }
-            x.poll();
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert_eq!(x.clocks_waiting(), 0, "clock read");
         // Another take added from outside, then the move starts.
         crate::take_readings::clock_take(&takes.join("u"), 8000);
         let cache = root.join(library::CACHE_FILE);
@@ -1284,19 +1158,15 @@ pub(super) mod tests {
         }
         app.library_moving = Some((root.clone(), rx));
         let listed = |app: &TimegrapherApp| match &app.library {
-            Ok(Some(l)) => (l.unsorted.takes.len(), l.clocks_unread().len()),
+            Ok(Some(l)) => l.unsorted.takes.len(),
             _ => unreachable!(),
         };
         let back = egui::RawInput {
             events: vec![egui::Event::WindowFocused(true)],
             ..Default::default()
         };
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            app.read_clocks_but(&[], ctx)
-        });
-        assert_eq!(listed(&app), (1, 1), "not scanned as the clock lands");
         let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
-        assert_eq!(listed(&app), (1, 1), "nor on focus");
+        assert_eq!(listed(&app), 1, "not scanned on focus");
         assert_eq!(std::fs::read(&cache).unwrap(), before, "nothing written");
         // Still moving, the next look is asked for later; once it ends,
         // its end is drawn at once (a frame drawn before this frame's
@@ -1311,7 +1181,7 @@ pub(super) mod tests {
         let out = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
         assert!(app.library_moving.is_none());
         assert_eq!(wake(out), Duration::ZERO, "drawn again at once");
-        assert_eq!(listed(&app).0, 2, "read again");
+        assert_eq!(listed(&app), 2, "read again");
         let _ = ctx.run(back, |ctx| app.reread_library_on_focus(ctx));
         drop(app);
         let _ = std::fs::remove_dir_all(&base);

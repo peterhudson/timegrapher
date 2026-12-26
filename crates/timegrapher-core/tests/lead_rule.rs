@@ -16,7 +16,7 @@ fn windows(spec: &[(f64, f64)]) -> Vec<WindowFit> {
             end_s: start_s + 10.0,
             fit: TimingFit {
                 rate_s_per_day: 0.0,
-                beat_error_ms: 0.0,
+                beat_error_ms: Some(0.0),
                 period_s: 0.2,
                 jitter_us: f * beat_us,
                 beats_used: 50,

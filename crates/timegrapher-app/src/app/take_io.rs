@@ -37,7 +37,7 @@ impl TimegrapherApp {
     /// read again at a new beat rate.
     fn inputs_for(&self, stretches: &[(f64, Position)], settles: &[(f64, f64)]) -> OpenInputs {
         match &self.bench.take.carried_positions {
-            Some((now, _)) => self.open_inputs(&now.0 .0, &now.0 .1),
+            Some((now, ..)) => self.open_inputs(&now.0 .0, &now.0 .1),
             None => self.open_inputs(stretches, settles),
         }
     }
@@ -643,19 +643,7 @@ impl TimegrapherApp {
     /// whether it asks.
     pub(super) fn quit_asks_next(&mut self) -> bool {
         let shown = self.shown_at;
-        let loses = |a: &mut Self| {
-            if a.bench.keeping.quit_answered.is_some() {
-                return false;
-            }
-            if a.streams() && !a.take_lags() {
-                if a.rest_left().is_none() {
-                    return false;
-                }
-                // Gone since anyone looked: none of its sound is saved.
-                a.look_at_saved_copy();
-            }
-            a.needs_save_confirmation()
-        };
+        let loses = |a: &mut Self| a.bench.keeping.quit_answered.is_none() && a.quit_loses();
         if !loses(self) {
             let other = (0..self.bench_count())
                 .find(|&i| i != shown && self.with_bench(i, loses) == Some(true));
@@ -667,6 +655,19 @@ impl TimegrapherApp {
         self.watches_view.view = View::Bench;
         self.confirm = Some(Confirm::Quit);
         true
+    }
+
+    /// Whether quitting now would lose something of the tab on show, by the
+    /// rule of [`Self::quit_asks_next`].
+    pub(super) fn quit_loses(&mut self) -> bool {
+        if self.streams() && !self.take_lags() {
+            if self.rest_left().is_none() {
+                return false;
+            }
+            // Gone since anyone looked: none of its sound is saved.
+            self.look_at_saved_copy();
+        }
+        self.needs_save_confirmation()
     }
 
     /// Whether more is unsaved than the last seconds let go unasked.
@@ -723,7 +724,7 @@ impl TimegrapherApp {
     /// ([`crate::session::Session::under`]), as the session has them now; while the take is read
     /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
-        if let Some((now, _)) = &self.bench.take.carried_positions {
+        if let Some((now, ..)) = &self.bench.take.carried_positions {
             return now.clone();
         }
         (
@@ -731,6 +732,27 @@ impl TimegrapherApp {
             self.bench.session.under(),
             self.bench.session.ends().clone(),
         )
+    }
+
+    /// The Settle set on the take on show since it opened
+    /// ([`crate::session::Session::settle_reset`]); while it is read again,
+    /// the one to be put back, as [`Self::positions_now`] has it.
+    pub(super) fn settle_reset_now(&self) -> Option<f64> {
+        match &self.bench.take.carried_positions {
+            Some((_, _, set)) => *set,
+            None => self.bench.session.settle_reset(),
+        }
+    }
+
+    /// The take on show read again, the Settle set on it before, `s`, is its
+    /// Settle still (#4443); one set while it was read is set on it now.
+    fn put_settle_back(&mut self, s: f64) {
+        let set = self.bench.session.settle_len();
+        if set == s {
+            return self.bench.session.keep_settle_reset();
+        }
+        self.bench.session.resettle(set);
+        self.positions_moved(self.bench.take.position);
     }
 
     /// The positions as recorded under the painting of the recording
@@ -3159,13 +3181,14 @@ impl TimegrapherApp {
                     // Read again at a new beat rate: the positions as they were.
                     let carried = self.bench.take.carried_positions.take();
                     let (stretches, settles) = match &carried {
-                        Some((now, _)) => {
+                        Some((now, ..)) => {
                             self.bench.take.pending_recorded = now.1.clone();
                             self.bench.take.pending_ends = now.2.clone();
                             now.0.clone()
                         }
                         None => (stretches, settles),
                     };
+                    self.end_test_marks(live.duration_s());
                     // The readings readied with the engine, unless what
                     // they rest on changed while the take opened.
                     let now = self.open_inputs(&stretches, &settles);
@@ -3177,8 +3200,11 @@ impl TimegrapherApp {
                         None
                     };
                     self.show_engine(live, trend, label, stretches, settles);
-                    if let Some((_, opened)) = carried {
+                    if let Some((_, opened, settle_set)) = carried {
                         self.bench.take.opened_positions = opened;
+                        if let Some(s) = settle_set {
+                            self.put_settle_back(s);
+                        }
                     }
                     // A take with no sound shows the profiles it kept,
                     // averaged over the Average Over window (#979).

@@ -78,7 +78,7 @@ watch where the stand left it, in no named position. Isochronism
    stops on the way, with the hours so far.
 4. The test ends by itself when the watch stops. **Stop Test…** on the
    Listen card ends it early, after asking, with **Keep Measuring** the
-   default.
+   default. **Quit** asks the same question first.
 
 **When no beat is heard:** the run ends at the last beat heard
 before 10 minutes with none. A stopped watch and a pickup that slipped

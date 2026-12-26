@@ -148,10 +148,7 @@ fn list_none(root: &Path, all: bool, json: bool) -> Result<(), String> {
 /// `watches show NAME`: one watch (by its name, ignoring case and spaces
 /// at either end), or Unsorted, with every take.
 pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String> {
-    let mut lib = open(library)?;
-    if json {
-        read_clocks(&mut lib, name)?;
-    }
+    let lib = open(library)?;
     let e = entry(&lib, name)?;
     let user = calibres_for(e.watch.calibre.as_deref())?;
     let readings = readings(e);
@@ -193,23 +190,6 @@ fn entry<'a>(lib: &'a Library, name: &str) -> Result<&'a WatchEntry, String> {
     } else {
         lib.named(name)
     }
-}
-
-/// Read the clocks the scan left for later ([`Library::clocks_unread`]) of
-/// the takes of the watch `name`, for the corrected rate in their `at_end`:
-/// no other watch's, which is minutes for a large library (#4431).
-fn read_clocks(lib: &mut Library, name: &str) -> Result<(), String> {
-    let dir = &entry(lib, name)?.dir;
-    let of_it = |d: &&std::path::PathBuf| d.starts_with(dir);
-    let unread: Vec<_> = lib.clocks_unread().iter().filter(of_it).collect();
-    if unread.is_empty() {
-        return Ok(());
-    }
-    for take in unread {
-        library::read_clock(take);
-    }
-    lib.scan();
-    Ok(())
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {

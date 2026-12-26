@@ -1502,7 +1502,9 @@ pub(crate) fn measure_reading_joined(
         clock_source: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
-        beat_error_ms: log.escapement.drop_beat_error(fit.map(|f| f.beat_error_ms)),
+        beat_error_ms: log
+            .escapement
+            .drop_beat_error(fit.and_then(|f| f.beat_error_ms)),
         beat_error_unlock_ms: figures.beat_error_unlock_ms,
         beat_error_source: None,
         amplitude_deg: figures.amplitude_deg,
@@ -1725,6 +1727,7 @@ pub fn fixed_clock(ppm: f64, duration_s: f64) -> Option<ClockFit> {
 
 #[path = "session_cycles.rs"]
 mod session_cycles;
+pub(crate) use session_cycles::same_period_note;
 #[cfg(test)]
 pub(crate) use session_cycles::wheel_fraction;
 pub use session_cycles::{
@@ -2492,6 +2495,10 @@ fn findings(readings: &[Reading]) -> Vec<Finding> {
                     "; at 1/{} of the {:.2} s {} cycle, a {than} line",
                     h.n, w.period_s, w.series
                 );
+            }
+            // A sentence of its own, last in the evidence.
+            if let Some(note) = c.note {
+                harmonics += &format!(". {note}");
             }
             match &c.wheel {
                 Some(w) => push(

@@ -2104,7 +2104,7 @@ mod tests {
         let fit = |l: &BeatLog| timing::fit(&l.beats, l.bph).unwrap();
         let (a, b) = (fit(&s.log), fit(&back.log));
         assert!((a.rate_s_per_day - b.rate_s_per_day).abs() < 0.05);
-        assert!((a.beat_error_ms - b.beat_error_ms).abs() < 0.001);
+        assert!((a.beat_error_ms.unwrap() - b.beat_error_ms.unwrap()).abs() < 0.001);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2146,7 +2146,7 @@ mod tests {
                 "{what}"
             );
             assert!(
-                (r.beat_error_ms - sound.beat_error_ms).abs() < 0.001,
+                (r.beat_error_ms.unwrap() - sound.beat_error_ms.unwrap()).abs() < 0.001,
                 "{what}"
             );
             // What the header says of the sound stays when it is cut.

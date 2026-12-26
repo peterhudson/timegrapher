@@ -653,8 +653,8 @@ jobs:
     permissions:
       contents: read
     # Above the longest step's own limit plus about 6 minutes of setup,
-    # so a hung job still fails within the hour (#2028).
-    timeout-minutes: 60
+    # so a hung job still fails (#2028).
+    timeout-minutes: 70
     env:
       # As in the test job: no debug info in CI's release builds.
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -764,9 +764,10 @@ jobs:
       # without the corpus, so they run here where it is whole (#1362).
       - name: Required real-recording analyze/session equivalence
         if: matrix.check == 'engine' && steps.changes.outputs.full != 'false'
-        # 5.3 minutes at 7b311d7 (run 45669855332). The test binaries run one
-        # after another, so the multi-position take's test adds about 400 s.
-        timeout-minutes: 20
+        # 11 to 19 minutes on main on 12-25 and 12-26, by the runner's speed.
+        # The test binaries run one after another, so the multi-position
+        # take's test adds to the others.
+        timeout-minutes: 30
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-core --test equivalence --test wheel_lines --test take_context --test live_lag -- --nocapture 2>&1 | tee equivalence.txt
@@ -810,9 +811,9 @@ jobs:
       # analyze_recording, reads what `timegrapher session` reads.
       - name: MCP server against session on every corpus recording
         if: matrix.check == 'mcp' && steps.changes.outputs.full != 'false'
-        # Main's whole-corpus runs took 17 to 21 minutes on 11-18 and 11-19;
-        # a runner about 1.7 times slow ran out 30 (#2028).
-        timeout-minutes: 45
+        # Main's whole-corpus runs took 27 to 44 minutes on 12-25 and 12-26,
+        # by the runner's speed, and one ran out 45 (run 51961822358).
+        timeout-minutes: 60
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-mcp --bins corpus_tests -- --nocapture 2>&1 | tee mcp-corpus.txt

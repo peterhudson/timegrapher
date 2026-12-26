@@ -903,7 +903,7 @@ fn the_library_lists_and_shows_its_watches(c: &mut Client, library: &str, take: 
     let r = c.call("show_watch", json!({ "name": "pepsi", "library": library }));
     assert_ne!(r["isError"], true, "{r}");
     let doc = &r["structuredContent"];
-    assert_eq!(doc["schema"], "timegrapher.watch/1");
+    assert_eq!(doc["schema"], "timegrapher.watch/2");
     assert_eq!(doc["takes"][0]["positions"], json!(["DU"]));
     let path = std::path::PathBuf::from(doc["takes"][0]["path"].as_str().unwrap());
     assert_eq!(path.canonicalize().unwrap(), take.canonicalize().unwrap());

@@ -35,6 +35,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// `measurement.beats` 0 where no watch is heard (#2738), and `session/6`
 /// gives a Complication Test's take no averages (`report.states` empty,
 /// #3945);
+/// `watch/2` dropped `at_end.rate_corrected_s_per_day`, a correction made
+/// twice (#4458);
 /// `analyze/2`, `doctor/2` and `regress-holdout/2` dropped their grades,
 /// verdicts, named faults and advice, and `analyze/3` is core's
 /// ([`timegrapher_core::analyze_doc::VERSION`]).
@@ -49,6 +51,7 @@ pub fn schema_version(kind: &str) -> u32 {
         "analyze" => timegrapher_core::analyze_doc::VERSION,
         "doctor" => 2,
         "stand" => 2,
+        "watch" => 2,
         "regress-holdout" => 2,
         _ => SCHEMA_VERSION,
     }

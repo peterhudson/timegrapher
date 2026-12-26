@@ -148,7 +148,10 @@ impl TimegrapherApp {
         match done {
             Ok((to, _)) => {
                 self.pick_answered(watches_view::Picked::watch(id));
-                self.info_msg(in_use_words(&file_name(&to)));
+                match self.file_added(&to) {
+                    Some(why) => self.error(why),
+                    None => self.info_msg(in_use_words(&file_name(&to))),
+                }
             }
             Err(e) => self.error(format!("The take couldn't be added: {e}")),
         }
@@ -168,7 +171,8 @@ impl TimegrapherApp {
                 // moved.
                 self.take_moved(from, &to);
                 self.pick_answered(watches_view::Picked::watch(id));
-                match left {
+                let unfiled = self.file_added(&to);
+                match left.or(unfiled) {
                     Some(why) => self.error(why),
                     None => self.info_msg(said.unwrap_or_else(|| {
                         format!("Added \"{}\" to the watch's takes.", file_name(&to))
@@ -177,6 +181,26 @@ impl TimegrapherApp {
             }
             Err(e) => self.error(format!("The take couldn't be added: {e}")),
         }
+    }
+
+    /// The take just added at `to`, never saved, saved as its watch's: with
+    /// the watch's settings, as one moved there has them, and read again
+    /// where it is on show (#4398). Any other keeps its own. Why not, where
+    /// its session file couldn't be written.
+    fn file_added(&mut self, to: &Path) -> Option<String> {
+        let watch = match &self.library {
+            Ok(Some(l)) if library::never_saved(to) => l.watch_of(to)?.watch.clone(),
+            _ => return None,
+        };
+        let under = library::file_take_under(to, None, &watch, &self.cal.user);
+        self.scan_library();
+        self.read_moved_everywhere(to, None, &watch, &under);
+        let e = under.err()?;
+        Some(format!(
+            "\"{}\" is in {} now, but its session file couldn't be written: {e}",
+            file_name(to),
+            watch.name
+        ))
     }
 
     /// The folder of the take opened, when it is one (with its session

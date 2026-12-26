@@ -203,49 +203,6 @@ pub fn clock_source_text(
     }
 }
 
-/// The clock of a take in the folder `dir` whose sound files are `files`,
-/// in order, for a reader with no beats to hand (a library listing a
-/// take's figures): [`read_clock`]'s from the take's clock log (`log`, a file
-/// in `dir`), USB lines (`usb`, as [`clock::usb_lines`] reads them) and
-/// known correction, with the breaks the files list placed on it
-/// ([`breaks::of_files_on_clock`]). A reader with the beats passes the
-/// clock to [`breaks`] instead.
-pub fn clock_of_files(
-    dir: &Path,
-    log: Option<&str>,
-    files: &[std::path::PathBuf],
-    usb: Option<UsbClock>,
-    correction_ppm: Option<f64>,
-) -> Result<Option<ClockFit>, String> {
-    let first = files.first().ok_or("no sound files")?;
-    let named = |f: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", f.display());
-    let info = crate::audio::info(first).map_err(|e| named(first, &e))?;
-    let file = log.map(|log| dir.join(log));
-    let text = match &file {
-        Some(file) => Some(std::fs::read_to_string(file).map_err(|e| named(file, &e))?),
-        None => None,
-    };
-    let mut frames = 0u64;
-    for f in files {
-        frames += crate::audio::info(f)
-            .map_err(|e| named(f, &e))?
-            .frames
-            .unwrap_or(0);
-    }
-    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
-    let read = read_placed_clock(
-        (text.as_deref(), file.as_deref()),
-        (info.sample_rate, info.bytes_per_frame),
-        crate::take_length::length_s(frames, info.sample_rate),
-        || Ok(usb),
-        || Ok(correction_ppm.map(|ppm| (ppm, String::new()))),
-        |fit| {
-            breaks::of_files_on_clock(&paths, fit, info.sample_rate);
-        },
-    )?;
-    Ok(read.fit)
-}
-
 /// Where a take lists its breaks.
 #[derive(Debug, Clone, Copy)]
 pub enum Listed<'a> {
@@ -1551,52 +1508,12 @@ pub struct ReadClock {
 /// don't apply ([`UsbClock::applies`], by what the clock log measured)
 /// correct nothing and are given back as `usb_not_used`. `correction` is asked only where it may be used:
 /// before `usb` with no clock log, and after it where no lines apply and
-/// the log can't correct.
-pub fn read_clock(
-    (text, path): (Option<&str>, Option<&Path>),
-    (rate, bytes_per_frame): (u32, u32),
-    duration_s: f64,
-    usb: impl FnOnce() -> Result<Option<UsbClock>, String>,
-    correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
-) -> Result<ReadClock, String> {
-    let (log, format) = ((text, path), (rate, bytes_per_frame));
-    read_placed_clock(log, format, duration_s, usb, correction, |_| {})
-}
-
-/// The clock of the recording kept in `dir` as listening has read it, with
-/// no second read of its sound: [`open_entry`]'s, from its clock log with
-/// the breaks its [`RECORD`] lists, the USB lines `usb` heard in it and the
-/// `correction` kept for its input (#3895). Its sound is at `rate` Hz with
-/// `bytes_per_frame`, `duration_s` long.
-pub fn heard_clock(
-    dir: &Path,
-    format: (u32, u32),
-    duration_s: f64,
-    usb: Option<UsbClock>,
-    correction: Option<(f64, String)>,
-) -> Result<ReadClock, String> {
-    let log = dir.join(CLOCK_LOG);
-    let text = fs::read_to_string(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-    let json = breaks::read_session(&dir.join(RECORD));
-    read_placed_clock(
-        (Some(&text), Some(&log)),
-        format,
-        duration_s,
-        || Ok(usb),
-        || Ok(correction),
-        |fit| {
-            let listed = Listed::Session(json.as_ref().map(Option::as_ref).map_err(|w| *w));
-            listed_breaks(listed, fit, format.0);
-        },
-    )
-}
-
-/// [`read_clock`], with the take's breaks put on the clock by `place`:
+/// the log can't correct. `place` puts the take's breaks on the clock:
 /// placing them can have a clock log fitted again, and whether it corrects
 /// is judged on that last fit (#3404), so a known correction is taken up
 /// after it, and so are USB lines that need the log to agree with them
 /// (#3920).
-fn read_placed_clock(
+pub fn read_clock(
     (text, path): (Option<&str>, Option<&Path>),
     (rate, bytes_per_frame): (u32, u32),
     duration_s: f64,
@@ -1669,7 +1586,35 @@ fn read_placed_clock(
     })
 }
 
-/// The clock of an entry ([`read_placed_clock`]), from its clock `log`
+/// The clock of the recording kept in `dir` as listening has read it, with
+/// no second read of its sound: [`open_entry`]'s, from its clock log with
+/// the breaks its [`RECORD`] lists, the USB lines `usb` heard in it and the
+/// `correction` kept for its input (#3895). Its sound is at `rate` Hz with
+/// `bytes_per_frame`, `duration_s` long.
+pub fn heard_clock(
+    dir: &Path,
+    format: (u32, u32),
+    duration_s: f64,
+    usb: Option<UsbClock>,
+    correction: Option<(f64, String)>,
+) -> Result<ReadClock, String> {
+    let log = dir.join(CLOCK_LOG);
+    let text = fs::read_to_string(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let json = breaks::read_session(&dir.join(RECORD));
+    read_clock(
+        (Some(&text), Some(&log)),
+        format,
+        duration_s,
+        || Ok(usb),
+        || Ok(correction),
+        |fit| {
+            let listed = Listed::Session(json.as_ref().map(Option::as_ref).map_err(|w| *w));
+            listed_breaks(listed, fit, format.0);
+        },
+    )
+}
+
+/// The clock of an entry ([`read_clock`]), from its clock `log`
 /// (its text and file), the USB clock and the card correction: as it was
 /// recorded for a take `kept` as its analysis alone, or from its sound
 /// `files`; with its breaks put on it by `place`. None of it when the
@@ -1701,7 +1646,7 @@ fn entry_clock(
                 spread_ppm: u.spread_ppm,
             });
             let h = &k.header;
-            read_placed_clock(
+            read_clock(
                 log,
                 (h.sample_rate, h.bytes_per_frame),
                 duration_s,
@@ -1713,7 +1658,7 @@ fn entry_clock(
         None => {
             let info = crate::audio::info(&files[0])
                 .map_err(|err| format!("{}: {err}", files[0].display()))?;
-            read_placed_clock(
+            read_clock(
                 log,
                 (info.sample_rate, info.bytes_per_frame),
                 duration_s,
@@ -2213,9 +2158,14 @@ mod tests {
             };
             crate::audio::write_wav(f, &audio).unwrap();
         }
-        let fit = clock_of_files(&dir, None, &files, None, Some(10.0))
-            .unwrap()
-            .unwrap();
+        let set = EntrySettings {
+            stream: StreamConfig::default(),
+            card_clock: false,
+            settle_s: None,
+        };
+        let known = |_: &Path| Ok(Some((10.0, "stored".into())));
+        let read = open_files(&files, None, &set, |_| Ok(None), known, |_, _| {}).unwrap();
+        let fit = read.clock.unwrap();
         assert_eq!((fit.ppm, fit.span_s), (10.0, 30.0));
         // The sound to read is all of it, known before any is read.
         let cfg = StreamConfig {
