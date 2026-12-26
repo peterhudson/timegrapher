@@ -1833,6 +1833,71 @@ fn a_message_on_another_tab_names_its_station() {
     assert_eq!(app.message_from, Some(super::tabs::TabOf::default()));
 }
 
+/// Why a station's listening stopped by itself stays on its own tab
+/// through what other stations say, until something is done there (#4372).
+#[test]
+fn why_a_station_stopped_stays_on_its_own_tab() {
+    let base = std::env::temp_dir().join(format!("otg-4372-{}", std::process::id()));
+    let mut app = idle();
+    for i in 1..3 {
+        app.add_station();
+        app.add_bench(i).unwrap();
+    }
+    app.show_bench(2);
+    let here = |a: &TimegrapherApp| a.message_here().unwrap();
+    // Two microphones go at once, a hub pulled out, by the input itself.
+    let went = |a: &mut TimegrapherApp| {
+        a.reset_session(48_000, "mic".into());
+        a.bench.session.listen();
+        let tx = queued_capture(a, &base);
+        tx.send(capture::Event::Error("unplugged".into())).unwrap();
+        a.poll_for(Duration::from_secs(1));
+        assert!(!a.running());
+        a.bench.recording.input_fault.clone().unwrap()
+    };
+    let why = app.with_bench(0, went).unwrap();
+    assert_eq!(app.with_bench(1, went), Some(why.clone()));
+    assert_eq!(here(&app), (format!("Station 2: {why}"), true));
+    app.show_bench(0);
+    assert_eq!(here(&app), (format!("{why}\nStation 2: {why}"), true));
+    // A third says something of its own, and the notice is still there.
+    app.with_bench(2, |a| a.info_msg("Fell behind.".into()));
+    assert_eq!(
+        here(&app),
+        (format!("{why}\nStation 3: Fell behind."), true)
+    );
+    app.show_bench(1);
+    assert_eq!(
+        here(&app),
+        (format!("{why}\nStation 3: Fell behind."), true)
+    );
+    app.show_bench(2);
+    assert_eq!(here(&app), ("Fell behind.".to_string(), false));
+    // A station's own save, said after another's message, keeps it.
+    app.with_bench(0, |a| a.done_msg("Saved.".into()));
+    assert_eq!(here(&app), (format!("Station 1: {why}\nSaved."), true));
+    // Another station's start clears its own alone.
+    app.with_bench(1, |a| a.message_past());
+    app.show_bench(1);
+    assert_eq!(app.message_here(), None);
+    app.show_bench(0);
+    assert_eq!(here(&app), (why, true));
+    // What is said or done on its own tab takes its place.
+    app.new_session();
+    assert_eq!(app.message_here(), None);
+    // Stop With No Beat's words stay too, on the one line they show on.
+    let quiet = ("Stopped listening. No beat heard.".to_string(), false);
+    app.bench.stopped_why = Some(quiet.clone());
+    app.with_bench(2, |a| a.info_msg("Saved.".into()));
+    assert_eq!(
+        here(&app),
+        (format!("{} Station 3: Saved.", quiet.0), false)
+    );
+    app.info_msg("Hid Trace.".into());
+    assert_eq!(here(&app), ("Hid Trace.".to_string(), false));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take that couldn't be opened leaves no tab, so its error names none.
 #[test]
 fn a_take_that_doesnt_open_names_no_tab() {

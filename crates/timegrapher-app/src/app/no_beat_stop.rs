@@ -95,6 +95,7 @@ impl TimegrapherApp {
         self.stop_listening();
         let said = power_reserve::no_beat_stop_text(since.as_deref(), min);
         self.info_msg(said);
+        self.bench.stopped_why = self.message.clone();
     }
 }
 

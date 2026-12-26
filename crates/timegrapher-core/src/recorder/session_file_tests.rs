@@ -128,3 +128,82 @@ fn a_copy_is_named_after_the_watch_and_calibre() {
     );
     std::fs::remove_dir_all(&base).ok();
 }
+
+/// A take given a watch once it had begun: its copies, with its sound or
+/// as its analysis alone, say what it was recorded with before, whatever
+/// watch it is given next, and mark a beat rate, or Auto, set since; the
+/// recording's own file says what is set now (#4344).
+#[test]
+fn a_copy_says_what_the_take_was_recorded_with_before_it_was_given_a_watch() {
+    let parent = std::env::temp_dir().join(format!("otg-rec-before-watch-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let info = |watch: &str, lift_deg, bph, calibre: &str| SessionInfo {
+        watch: watch.into(),
+        position: "DU".into(),
+        lift_deg,
+        bph,
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: calibre.into(),
+        escapement: None,
+    };
+    let block = || Block {
+        samples: vec![0.1; 8000],
+        at: SystemTime::now(),
+    };
+    let says = |bytes: &[u8]| {
+        let v: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let keys = ["watch", "lift_deg", "calibre", "bph", "bph_from_watch"];
+        keys.map(|k| v.get(k).cloned().unwrap_or("left out".into()))
+    };
+    let both = |r: &mut Recorder| {
+        let copy = r.save_copy(&parent.join("saved"), "", None).unwrap();
+        let sound = says(&fs::read(copy.join(take::RECORD)).unwrap());
+        let (_, files) = r.analysis_copy_files("", None, &[]).unwrap();
+        let alone = files.iter().find(|(n, _)| n == take::RECORD).unwrap();
+        assert_eq!(says(&alone.1), sound);
+        sound
+    };
+    let out = || serde_json::Value::from("left out");
+    let null = serde_json::Value::Null;
+
+    // On Auto, with no watch.
+    let mut r = Recorder::start(&parent, info("", 52.0, None, "")).unwrap();
+    r.write(&block()).unwrap();
+    let recorded = ["".into(), 52.0.into(), out(), null.clone(), out()];
+    assert_eq!(both(&mut r), recorded);
+    let given = info("Pepsi", 55.0, Some(28_800), "Rolex 3235");
+    r.set_info(given).unwrap();
+    let marked = ["".into(), 52.0.into(), out(), null.clone(), true.into()];
+    assert_eq!(both(&mut r), marked);
+    let turned = SessionInfo {
+        position: "DD".into(),
+        ..info("Pepsi", 55.0, Some(28_800), "Rolex 3235")
+    };
+    r.set_info(turned).unwrap();
+    let copy = r.save_copy(&parent.join("saved"), "", None).unwrap();
+    let position = crate::recorder::recorded_setup(&copy).unwrap().position;
+    assert_eq!(position.as_deref(), Some("DD"), "where it is now");
+    let own = says(&fs::read(r.dir().join(take::RECORD)).unwrap());
+    let set = ["Pepsi".into(), 55.0.into(), "Rolex 3235".into()];
+    assert_eq!((&own[..3], &own[3]), (&set[..], &28_800.into()));
+    r.set_info(info("Diver", 44.0, None, "")).unwrap();
+    assert_eq!(both(&mut r), recorded, "back on Auto");
+    drop(r);
+
+    // Begun on a watch, at a set rate, its lift angle set as it is heard.
+    let mut r = Recorder::start(&parent, info("Tank", 52.0, Some(21_600), "")).unwrap();
+    r.set_info(info("Tank", 50.0, Some(21_600), "")).unwrap();
+    r.write(&block()).unwrap();
+    r.set_info(info("Pepsi", 55.0, Some(28_800), "Rolex 3235"))
+        .unwrap();
+    let begun = ["Tank".into(), 50.0.into(), out(), 21_600.into(), out()];
+    assert_eq!(both(&mut r), begun);
+    r.set_info(info("Pepsi", 55.0, None, "Rolex 3235")).unwrap();
+    let auto = ["Tank".into(), 50.0.into(), out(), null, false.into()];
+    assert_eq!(both(&mut r), auto, "Auto picked since");
+    drop(r);
+    let _ = fs::remove_dir_all(&parent);
+}

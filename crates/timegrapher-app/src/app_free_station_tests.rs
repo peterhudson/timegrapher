@@ -142,9 +142,9 @@ fn a_tab_with_no_microphone_is_not_free() {
     assert_eq!(app.free_stations(), Vec::<usize>::new());
     assert_eq!(app.new_take_on_words(), None);
     assert_eq!(app.station_rows()[1].busy.as_deref(), Some(why));
-    // Shown, with none picked, it listens to the System Default as before.
+    // Shown, it isn't either: the System Default may be Station 1's (#4376).
     app.show_bench(1);
-    assert_eq!(app.station_busy(1), None);
+    assert_eq!(app.station_busy(1).as_deref(), Some(why));
 }
 
 /// With one station, New Take's words are the Bench's as before: busy
@@ -1752,6 +1752,28 @@ fn the_take_after_one_opened_is_its_watchs() {
     assert_eq!(app.bench.take.watch, "Pepsi");
     assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
     assert!(!app.bench.recording.quick_listen);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take given a watch once it had begun, copied out of Watches by hand,
+/// opens as that watch's: its session file names it, and its session.json
+/// what it was begun on (#4344).
+#[test]
+fn a_take_outside_watches_opens_as_the_watch_its_session_file_names() {
+    let (mut app, base) = two("own-outside");
+    let dir = base.join("copied out");
+    drop(super::tests::opened_recording(&dir, "audio-001.wav", 10.0));
+    let record = r#"{"watch":"","position":"DU","lift_deg":52.0,"bph":null}"#;
+    std::fs::write(dir.join("session.json"), record).unwrap();
+    let toml = "watch = \"Pepsi\"\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    std::fs::write(dir.join("session.toml"), toml).unwrap();
+    app.list_pick(watch_id(&app, "Seiko"));
+    app.open_recording_as(&dir, true, false);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let pepsi = watch_id(&app, "Pepsi");
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
     let _ = std::fs::remove_dir_all(&base);
 }
 

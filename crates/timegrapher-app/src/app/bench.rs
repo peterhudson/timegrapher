@@ -60,6 +60,11 @@ pub(super) struct Bench {
     /// called off. A take tab with no take goes whenever it is let go
     /// ([`TimegrapherApp::take_tab_settled`]).
     pub(super) back_to: Option<(usize, View)>,
+    /// Why what listened here stopped by itself, and whether that is an
+    /// error: on its own tab's status bar until something is said or done
+    /// here, whatever other tabs say (#4372,
+    /// [`TimegrapherApp::message_here`]).
+    pub(super) stopped_why: Option<(String, bool)>,
 }
 
 impl Bench {
@@ -142,6 +147,7 @@ impl Bench {
             station: 0,
             take_only: false,
             back_to: None,
+            stopped_why: None,
         }
     }
 
@@ -338,14 +344,16 @@ impl TimegrapherApp {
 
     /// Why the bench on show can't listen now, if it can't: a take's own
     /// tab ([`Self::mic_refused`]), a watch another station listens to
-    /// ([`Self::watch_taken_why`], #3109), or Find listening on the
-    /// stations' microphones ([`Self::find_listens_why`]). Every way to listen asks this
-    /// first, through [`Self::refuse_mic`].
+    /// ([`Self::watch_taken_why`], #3109), Find listening on the
+    /// stations' microphones ([`Self::find_listens_why`]), or no
+    /// microphone picked beside other stations ([`Self::mic_unpicked`]).
+    /// Every way to listen asks this first, through [`Self::refuse_mic`].
     pub(super) fn listen_refused(&self) -> Option<String> {
         self.mic_refused()
             .map(str::to_string)
             .or_else(|| self.watch_taken_why())
             .or_else(|| self.find_listens_why())
+            .or_else(|| self.mic_unpicked())
     }
 
     /// Whether the bench on show refuses to listen

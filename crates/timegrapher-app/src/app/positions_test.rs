@@ -405,6 +405,7 @@ impl TimegrapherApp {
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
         self.bench.results.bg.results_on_auto = false;
+        self.bench.results.bg.results_as_kept = true;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
             // At what is on show for an opened take: a beat rate or Auto
@@ -740,7 +741,8 @@ impl TimegrapherApp {
     /// With a guided test's take on show and no test on the Bench, how
     /// long each of its positions was read, as the `kind` of pane's table gives it, so the
     /// two never disagree (Walter on #1843): the Complication Test's own
-    /// stretches on its pane, else the This Take table's. One length to
+    /// stretches on its pane, what a Positions Test measured beside its own
+    /// figures ([`Self::kept_lengths`]), else the This Take table's. One length to
     /// the second, or "1 to 2 min" where they differ (Hugh, #1733). None
     /// until the table is read, or with nothing read, the fields then
     /// staying the app's.
@@ -760,6 +762,8 @@ impl TimegrapherApp {
             // test; its lengths are in the table's Duration (Hugh on
             // #1969: a 67 h take showed "67:29:10" as Each Position).
             return None;
+        } else if let Some(kept) = self.kept_lengths(kind) {
+            kept
         } else {
             let t = self.free_table_shown(ctx)?;
             t.six
@@ -770,6 +774,32 @@ impl TimegrapherApp {
                 .collect()
         };
         lengths_words(&lengths)
+    }
+
+    /// Beside the figures a Positions Test kept, how long each was measured
+    /// over, by the marks it kept, less what was masked then: some of that
+    /// sound can be gone since (#4336). None where they were read again, from
+    /// what is left, or the test kept no marks.
+    fn kept_lengths(&self, kind: guided::Kind) -> Option<Vec<f64>> {
+        let full = self.positions_saved()?;
+        // As the file has them: those on show move with a change dragged,
+        // which the kept figures don't until it is saved (#4326).
+        let (marks, _) = self.bench.results.bg.opened_marks.as_ref()?;
+        if kind != guided::Kind::Positions
+            || !self.bench.results.bg.results_as_kept
+            || self.bench.test.guided_measured.is_empty()
+        {
+            return None;
+        }
+        let lengths = marks
+            .measured
+            .iter()
+            .zip(&full.positions)
+            .map(|(&(a, b), row)| {
+                let masked = timegrapher_core::session::masked_spans(&row.masked);
+                timegrapher_core::session::settled_s(&masked, a, b)
+            });
+        Some(lengths.collect())
     }
 
     /// With a guided test's take on show and no test on the Bench, how
