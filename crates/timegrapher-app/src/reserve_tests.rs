@@ -1514,6 +1514,34 @@ fn whole_hours(rates: &[f64]) -> Vec<power_reserve::Hour> {
         .collect()
 }
 
+/// A running test's whole hours are kept as the rest are measured again,
+/// unless it is read at another lift angle or escapement, or with other
+/// masks, by then: one reading says what they all were read at (#4344).
+#[test]
+fn whole_hours_so_far_are_kept_only_at_what_they_were_read_at() {
+    use timegrapher_core::escapement::Escapement;
+    let at = |lift_deg, escapement| power_reserve::ReadAt {
+        lift_deg,
+        escapement,
+        masked: Vec::new(),
+    };
+    let lever = at(52.0, Escapement::default());
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    t.so_far = whole_hours(&[4.5, 2.5]);
+    t.so_far_at = Some(lever.clone());
+    assert_eq!(t.settled_at(&lever), 2);
+    assert_eq!(t.settled_at(&at(44.0, Escapement::default())), 0);
+    assert_eq!(t.settled_at(&at(52.0, Escapement::CoAxial)), 0);
+    let masked = power_reserve::ReadAt {
+        masked: vec![(20.0, 30.0)],
+        ..lever.clone()
+    };
+    assert_eq!(t.settled_at(&masked), 0);
+    t.settled = Some(1);
+    assert_eq!(t.settled_at(&lever), 1);
+    assert_eq!(t.settled_at(&at(44.0, Escapement::default())), 0);
+}
+
 /// One hour hovered in the table or the charts is the same hour in
 /// both: its row outlined, its figures in the charts' title rows, and
 /// the hours under the bottom chart naming it (#1729).

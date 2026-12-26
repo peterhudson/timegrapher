@@ -116,13 +116,18 @@ impl TimegrapherApp {
         }
     }
 
-    /// The session's take moved from `from`, in a watch, to `to`: where
-    /// its file let that watch go, so does its wind here
+    /// The session's take moved from `from`, in a watch or given one and
+    /// not filed under it yet (#4344), to `to`: where its file let that
+    /// watch go, so does its wind here
     /// (core [`full_wind`]'s `left_watch`), for the next watch to give its
     /// own (Felix 89 on #4321).
     pub(super) fn wind_left(&mut self, from: &Path, to: &Path) {
         let Ok(Some(l)) = &self.library else { return };
-        let Some(was) = l.watch_of(from) else { return };
+        let name = &self.bench.take.watch;
+        let given = || l.watches.iter().find(|w| w.watch.name == *name);
+        let Some(was) = l.watch_of(from).or_else(given) else {
+            return;
+        };
         let watchs = (was.watch.full_wind.as_deref()).and_then(full_wind::unix_of_utc);
         let named = read_manifest(to).ok().flatten().and_then(|(m, _)| m.watch);
         if named.is_some_and(|w| w.is_empty()) {

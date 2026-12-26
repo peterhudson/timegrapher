@@ -398,7 +398,7 @@ fn move_take(library: Option<&Path>, take: &Path, to: &str) -> Result<Done, Stri
     // Read before the move, so a calibre file that can't be read refuses it.
     let user = user_calibres()?;
     let take = absolute(take);
-    let from = lib.watch_of(&take).map(|f| f.watch.clone());
+    let from = lib.watch_left(&take).map(|f| f.watch.clone());
     let moved = lib.move_take(&take, &w.id)?;
     // What it is read with from now on, as the app's move writes it (#2453).
     let (settings_changed, left) = match library::file_take_under(&moved, from.as_ref(), &w, &user)

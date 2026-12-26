@@ -1755,6 +1755,28 @@ fn the_take_after_one_opened_is_its_watchs() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take given a watch once it had begun, copied out of Watches by hand,
+/// opens as that watch's: its session file names it, and its session.json
+/// what it was begun on (#4344).
+#[test]
+fn a_take_outside_watches_opens_as_the_watch_its_session_file_names() {
+    let (mut app, base) = two("own-outside");
+    let dir = base.join("copied out");
+    drop(super::tests::opened_recording(&dir, "audio-001.wav", 10.0));
+    let record = r#"{"watch":"","position":"DU","lift_deg":52.0,"bph":null}"#;
+    std::fs::write(dir.join("session.json"), record).unwrap();
+    let toml = "watch = \"Pepsi\"\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    std::fs::write(dir.join("session.toml"), toml).unwrap();
+    app.list_pick(watch_id(&app, "Seiko"));
+    app.open_recording_as(&dir, true, false);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let pepsi = watch_id(&app, "Pepsi");
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Sound found unsaved after a crash opens as the watch it was heard
 /// with, whichever is picked, so Save… can only keep it there; one of a
 /// watch no longer in Watches, or opened with Just Open It, as none

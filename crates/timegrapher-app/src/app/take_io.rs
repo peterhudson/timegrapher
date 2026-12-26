@@ -1965,10 +1965,15 @@ impl TimegrapherApp {
             (Some(e), _) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
             (Some(e), _) => watches_view::Picked::watch(e.watch.id.clone()),
             (None, _) if no_watch => watches_view::Picked::NOTHING,
-            (None, Some(setup)) => heard_with(&setup.watch)
-                .map_or(watches_view::Picked::NOTHING, |e| {
-                    watches_view::Picked::watch(e.watch.id.clone())
-                }),
+            (None, Some(setup)) => {
+                // A saved take's session file says whose it is now (#4344).
+                let now = read_manifest(&take).ok().flatten();
+                let now = now.and_then(|(m, _)| m.watch).filter(|w| !w.is_empty());
+                heard_with(now.as_ref().unwrap_or(&setup.watch))
+                    .map_or(watches_view::Picked::NOTHING, |e| {
+                        watches_view::Picked::watch(e.watch.id.clone())
+                    })
+            }
             (None, None) => return,
         };
         if self.watches_view.is_picked(&own) {
