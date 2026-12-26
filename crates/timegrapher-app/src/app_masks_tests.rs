@@ -1796,8 +1796,8 @@ fn two_rate_changes_keep_the_positions() {
 fn a_rate_change_keeps_a_settling_cut_by_a_drag() {
     let take = two_position_take("cut-settling");
     let file = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
-    let settled = file.replace("end_s = 15.0", "start_s = 6.0\nend_s = 15.0");
-    std::fs::write(take.join(MANIFEST), settled).unwrap();
+    let settled = file.replace("end_s = 15.0", "settle_s = 6.0\nend_s = 15.0");
+    std::fs::write(take.join(MANIFEST), settled + "settle_s = 0.0\n").unwrap();
     let mut app = reopened(&take);
     let before = app.positions_now();
     assert_eq!(app.bench.session.settles()[0], (0.0, 6.0));
