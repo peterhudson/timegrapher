@@ -139,12 +139,12 @@ const BESIDE_HZ: [i32; 6] = [-280, -240, -120, 120, 240, 280];
 /// Least median lead of the agreeing lines, dB, for them to be the USB
 /// bus's and not the harmonics of a steady watch's beat, which stand on
 /// whole kilohertz too, off by the watch's rate. A line's lead is its
-/// height less the highest near [`BESIDE_HZ`]. On the corpus's microphones
-/// the lines of a whole file lead by 17.3 dB or more, of 60 s by 7.8 (one
-/// piece of 313 is under 8) and of 30 s by 7.7 (one of 844): those read
-/// once more sound is heard. The beats of 3,600 made-up watches, 1,119 of
-/// them clear and agreeing as lines do, lead by 5.3 at most, on an even
-/// noise floor (Norm 262 on #4394).
+/// height less the highest near [`BESIDE_HZ`]. On the corpus's takes
+/// outside the holdout the lines of a whole file lead by 17.3 dB or more,
+/// of 60 s by 7.8 (one piece of 313 is under 8) and of 30 s by 7.7 (one of
+/// 844): those read once more sound is heard. The beats of 3,600 made-up
+/// watches, 1,119 of them clear and agreeing as lines do, lead by 5.3 at
+/// most, on an even noise floor (Norm 262 on #4394).
 const MIN_LEAD_DB: f64 = 8.0;
 /// Lines further than this from their median are dropped, ppm.
 const AGREE_PPM: f64 = 1.0;
