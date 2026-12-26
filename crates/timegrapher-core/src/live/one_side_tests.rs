@@ -210,6 +210,30 @@ fn a_file_with_a_side_back_names_no_other_rate() {
     }
 }
 
+/// A 14,400 watch in noise, read whole at a set 28,800, keeps its name: the
+/// noise found in the side it leaves empty is not a side heard (Norm 263 on
+/// #4473).
+#[test]
+fn a_file_at_half_the_rate_set_in_noise_stays_named() {
+    for seed in [7, 8, 10, 11, 12] {
+        let watch = SynthConfig {
+            duration_s: 70.0,
+            bph: 14_400,
+            snr_db: 12.0,
+            beat_error_ms: 0.6,
+            seed,
+            ..Default::default()
+        };
+        let cfg = crate::analysis::AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let audio = generate(&watch, |_| 270.0, |_| 0.0);
+        let s = crate::analysis::analyze(&audio, &cfg).summary;
+        assert_eq!(s.bph_heard, Some(14_400), "seed {seed}: {s:?}");
+    }
+}
+
 /// A 14,400 watch at a set 28,800 keeps its name: at 12 dB it is locked on
 /// to at its own rate, both its sides heard, and at 15 dB noise fills the
 /// side it leaves empty (Norm 263 on #4424).

@@ -8,7 +8,7 @@ use crate::beats::Beat;
 /// the side that holds most of them last a piece
 /// ([`crate::timing::MIN_PIECE_S`]), fill two thirds of its places or more and
 /// come regularly, by the test every run of beats takes
-/// ([`super::regular_run`]). So the sounds of an empty stand, one-sided by
+/// ([`crate::beats::NO_WATCH_JITTER_FRACTION`]). So the sounds of an empty stand, one-sided by
 /// chance, are not a side, nor is something heard once in two oscillations
 /// (the limit is a maths ruling on #4355).
 ///
@@ -22,7 +22,8 @@ pub(crate) fn heard(beats: &[Beat], from_s: f64, bph: u32) -> bool {
         return false;
     }
     let even = good.iter().filter(|b| b.index % 2 == 0).count();
-    comes(&good, i64::from(2 * even < good.len()), bph)
+    let side = i64::from(2 * even < good.len());
+    comes(&good, side, bph, crate::beats::NO_WATCH_JITTER_FRACTION)
 }
 
 /// The length, in seconds, of the pieces [`both_heard`] judges. With 12 and
@@ -35,8 +36,10 @@ const PIECE_STEP_S: f64 = 10.0;
 
 /// Whether each side of a watch is heard, read at `bph`: in one piece of
 /// [`PIECE_S`] of `beats`, one starting every [`PIECE_STEP_S`] from `from_s`
-/// on, each side alone comes as [`heard`] asks of one. Noise in the places
-/// of a silent side comes at any time, so it is no side (Norm 263 on #4424).
+/// on, each side alone comes as [`heard`] asks of one, but scatters under
+/// [`crate::beats::NOISE_DOUBT_FRACTION`] of a beat. The beats found in noise,
+/// in the places of a silent side, mostly scatter by 1 to 3%, so under the 2%
+/// of [`heard`] such noise could pass (Norm 263 on #4473).
 /// The newest piece is judged before it is full. `judged` counts the full
 /// pieces, which are not judged again as beats come in. `beats` are in time
 /// order.
@@ -52,7 +55,7 @@ pub(crate) fn both_heard(beats: &[Beat], from_s: f64, bph: u32, judged: &mut u32
         let at = |t: f64| beats.partition_point(|b| b.time < t);
         let piece = &beats[at(start)..at(start + PIECE_S)];
         let good: Vec<Beat> = piece.iter().filter(|b| b.is_good()).copied().collect();
-        if (0..2).all(|side| comes(&good, side, bph)) {
+        if (0..2).all(|side| comes(&good, side, bph, crate::beats::NOISE_DOUBT_FRACTION)) {
             return true;
         }
         if last.time < start + PIECE_S {
@@ -63,8 +66,9 @@ pub(crate) fn both_heard(beats: &[Beat], from_s: f64, bph: u32, judged: &mut u32
 }
 
 /// Whether those of the `good` beats on `side` (0 or 1) are a watch's, by
-/// [`heard`]'s test of one side.
-fn comes(good: &[Beat], side: i64, bph: u32) -> bool {
+/// [`heard`]'s test of one side: their timing scatter is under `limit`, as a
+/// share of a beat.
+fn comes(good: &[Beat], side: i64, bph: u32, limit: f64) -> bool {
     let own: Vec<Beat> = (good.iter())
         .filter(|b| b.index.rem_euclid(2) == side)
         .map(|b| Beat {
@@ -78,7 +82,9 @@ fn comes(good: &[Beat], side: i64, bph: u32) -> bool {
     let places = last.index - first.index + 1;
     crate::timing::spans_piece(first, last)
         && 3 * own.len() as i64 >= 2 * places
-        && super::regular_run(crate::timing::fit(&own, bph / 2).as_ref(), bph)
+        && crate::timing::fit(&own, bph / 2)
+            .and_then(|f| crate::beats::timing_scatter_fraction(Some(f.jitter_us), bph))
+            .is_some_and(|scatter| scatter < limit)
 }
 
 #[cfg(test)]
