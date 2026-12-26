@@ -440,6 +440,7 @@ impl TimegrapherApp {
         self.follow_stand();
         self.follow_card_turn();
         self.follow_stand_watch();
+        self.follow_plan_mic();
         self.follow_not_known();
         self.plan_tick();
     }

@@ -775,7 +775,9 @@ works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
-recording into. On one another station is recording, the status bar
+recording into. Move To and Delete… are greyed out too on a Full Wind
+test's take while the plan that made it runs and its 24 Hours After step
+hasn't ended (#4242). On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
 saved, Move To waits, saying "… moves to … once it is saved.", as does each
@@ -1206,7 +1208,10 @@ waits to start a step, its station's stand is listed every 2 s
 (`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
 said under the plan's title, after a warning mark, and on the status bar:
 "Station 1's stand isn't connected. Step 2 needs it." It goes once the
-stand is plugged in again (#3863). Plans are made
+stand is plugged in again (#3863). So is its microphone, "Station 1's
+microphone isn't connected. Step 2 needs it.", looked for every 5 min and,
+once gone, every 10 s, as on Linux listing the inputs opens each for a moment
+(`stand::pairing::MIC_LIST_EVERY_S`, `MIC_GONE_LIST_EVERY_S`, #4245). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
 the width below that), then a **New Plan** tile.
@@ -1276,7 +1281,9 @@ step's input or recording fails, a Cycle ends at the Power Reserve
 Test's time limit with its Until not met (#3421), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
 kept. It stops too, saying so, when a step's take couldn't be saved
-(#3960). The
+(#3960). Each step after the first take listens at the beat rate set for the
+plan's step before it (on Auto, on Auto again), or one picked on that step's
+take since, though the watch was given another (#4243). The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat, the stand's first turn and any
