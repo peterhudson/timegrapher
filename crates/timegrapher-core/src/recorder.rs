@@ -389,11 +389,24 @@ fn lock_path(dir: &Path) -> PathBuf {
 }
 
 /// Hold the lock beside `dir`, so [`in_use`] says it is being recorded into
-/// till the file given is dropped; [`remove_stale_lock`] then clears it.
+/// till the lock is let go of ([`let_go`]).
 /// Best effort: a system that can't lock only loses that check.
 pub fn hold(dir: &Path) -> Option<File> {
-    let lock = File::create(lock_path(dir)).ok()?;
+    // Never emptied: a file of that name may be the user's own.
+    let mut open = fs::OpenOptions::new();
+    let lock = (open.create(true).truncate(false).write(true))
+        .open(lock_path(dir))
+        .ok()?;
     lock.try_lock().is_ok().then_some(lock)
+}
+
+/// Let go of the `lock` [`hold`] gave for `dir`, and clear its file. It is
+/// unlocked first, as Windows can hold a closed file's lock a moment longer.
+pub fn let_go(dir: &Path, lock: Option<File>) {
+    if let Some(f) = lock {
+        let _ = f.unlock();
+    }
+    remove_stale_lock(dir);
 }
 
 /// Whether the recording folder `dir` is being recorded into now, by this

@@ -397,11 +397,10 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     // not to say the file is missing (#4432).
     let session = (placed.library.is_some() && placed.reserve_take.is_none())
         .then(|| library::resolved(o.dir()));
-    let held = session.as_deref().map(recorder::hold);
+    let held = session.as_deref().and_then(recorder::hold);
     let recorded = record_in(&o, &placed);
-    drop(held);
     if let Some(dir) = &session {
-        recorder::remove_stale_lock(dir);
+        recorder::let_go(dir, held);
     }
     if recorded.is_err() && made {
         // Only an empty folder goes: one holding a take is kept.
