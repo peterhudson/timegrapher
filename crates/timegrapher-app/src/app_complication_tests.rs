@@ -1338,3 +1338,97 @@ fn the_offs_line_ends_at_the_ring(app: &mut TimegrapherApp) {
         assert!(nearest < 5.0, "{nearest} from the ring at {ring:?}");
     }
 }
+
+/// A Complication Test's take in `base`, kept as a finished one is: three
+/// stretches of 20 s on 5 s settles, and 0.4 s of sound after the last.
+fn kept_test(base: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 75.4,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &sound).unwrap();
+    let mut text = "bph = 28800\nlift = 52\n".to_string();
+    for (of, from) in [("off", 5), ("on", 30), ("off", 55)] {
+        text += &format!(
+            "[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n\
+             start_s = {from}.0\nend_s = {}.0\ncomplication = \"{of}\"\n",
+            from + 20
+        );
+    }
+    std::fs::write(base.join(MANIFEST), text).unwrap();
+}
+
+/// The last stretch masked but for a sliver, up to its end and into the
+/// 0.4 s after it: the cards and the status bar's chip never say no beats
+/// were heard, however few are left; with enough left to read, they do
+/// not say Masked (#4420).
+#[test]
+fn a_last_stretch_masked_to_a_sliver_says_masked() {
+    let base = std::env::temp_dir().join(format!("tg-app-4420-{}", std::process::id()));
+    kept_test(&base);
+    let mut app = super::tests::reopened(&base);
+    let masked = timegrapher_core::measure::Wait::Masked.title();
+    for average in [10.0, 30.0] {
+        app.bench.take.average_s = average;
+        for to in [74.3, 74.4, 74.6, 74.8, 74.95, 75.0, 75.2, 75.39] {
+            app.set_masked(vec![(54.0, to)]);
+            assert!(app.whole_take().is_some());
+            let says = app.cards_unheard().map(|w| w.0);
+            assert_eq!(says.as_ref(), Some(&masked), "{to} over {average} s");
+            let chip = app.status_limits();
+            assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
+        }
+        // From the first beats left enough to read, back to 2 s of them.
+        for tenths in 730..=742 {
+            app.set_masked(vec![(54.0, f64::from(tenths) / 10.0)]);
+            assert!(app.whole_take().is_some());
+            let says = app.cards_unheard().map(|w| w.0);
+            let heard = timegrapher_core::measure::Wait::NoBeatsHeard.title();
+            assert!(says.is_some() && says != Some(heard), "{tenths}");
+            assert!(says.as_ref() != Some(&masked), "{tenths}");
+        }
+        // The strip moved back to just after a mask.
+        app.set_masked(vec![(35.0, 40.0)]);
+        app.bench.panes_view.strip_end = Some(40.3);
+        let says = app.cards_unheard().map(|w| w.0);
+        assert_eq!(says.as_ref(), Some(&masked), "moved back, {average} s");
+        let chip = app.status_limits();
+        assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
+        app.bench.panes_view.strip_end = None;
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An opened test's Each Stretch, and Measured in its copied text, follow
+/// the masks at once, as an opened Positions Test's Each Position: less
+/// what is masked, and with no length for a stretch masked under the 10 s
+/// a reading needs (#4419).
+#[test]
+fn an_opened_tests_each_stretch_follows_its_masks() {
+    let base = std::env::temp_dir().join(format!("tg-app-4419-each-{}", std::process::id()));
+    kept_test(&base);
+    let mut app = super::tests::reopened(&base);
+    let ctx = egui::Context::default();
+    for (masks, each, measured) in [
+        (vec![], "20 s", Some("20")),
+        (vec![(3.0, 9.0)], "16 to 20 s", None),
+        (vec![(3.0, 9.0), (29.0, 46.0)], "16 to 20 s", None),
+        (
+            vec![(3.0, 9.0), (40.0, 44.0), (50.0, 59.0)],
+            "16 s",
+            Some("16"),
+        ),
+    ] {
+        app.set_masked(masks.clone());
+        let said = app.recorded_lengths(&ctx, guided::Kind::Complication);
+        assert_eq!(said.as_deref(), Some(each), "{masks:?}");
+        let _ = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+        let text = app.complication_export(&ctx, '\t').expect("a table");
+        let line = text.lines().find_map(|l| l.strip_prefix("Measured (s)\t"));
+        assert_eq!(line, measured, "{masks:?}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

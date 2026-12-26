@@ -1144,7 +1144,7 @@ fn invalid_clock_store_blocks_fresh_listening_and_keep_without_hardware() {
     app.bench.recording.devices_listed = false;
     app.start_microphone();
     assert!(app.bench.recording.capture.is_none() && app.bench.recording.batch.is_none());
-    assert!(app.bench.recording.devices.is_empty());
+    assert!(app.devices.is_empty());
     assert!(
         !app.bench.recording.devices_listed,
         "invalid store must prevent device enumeration"
