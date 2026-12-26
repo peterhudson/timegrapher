@@ -4100,7 +4100,10 @@ opens with its positions up to there, and the status bar says "Some of its sound
 gone from the middle, so its positions after that aren't known." Its masks and
 positions can't be saved, nor its analysis alone kept, until the file is put
 back; a Power Reserve Test turned through several positions shows no results
-(#4254). A Power Reserve Test with Analysis Only
+(#4254). A 24 Hours After test, or a test of positions picked, still shows the
+figures it kept, with **Each Position** as long as they were measured over
+(#4336), unless they are read again, as for another lift angle or changes saved
+since. Any other Positions Test shows what is left. A Power Reserve Test with Analysis Only
 that stopped before its take was written leaves no sound but its
 analysis kept in parts: the next start offers it the same way, "An
 unsaved Power Reserve Test was found (Analysis Only): started …,
