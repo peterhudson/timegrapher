@@ -1723,6 +1723,31 @@ fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
     }
 }
 
+/// A take begun on the watch "Tank", which sets nothing, or for "waiting"
+/// on none, and the ids of that watch and of "Wrong", for the test below.
+fn begun_beside_a_wrong_watch(way: &str) -> (TimegrapherApp, PathBuf, String, String) {
+    let (mut app, base) = with_watch(&format!("4360-{way}"), "Tank");
+    let tank = app.open_watch().unwrap().watch.id.clone();
+    let mut wrong = library::Watch::new("Wrong");
+    match way {
+        "picked" => wrong.bph = Some(28_800),
+        _ => wrong.calibre = Some("Rolex 3235".into()),
+    }
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    lib.add(&wrong).unwrap();
+    let wrong = lib.find("Wrong").unwrap().watch.id.clone();
+    if way == "waiting" {
+        wind_watch(&mut app, &tank, guided::unix_now() - 3.0 * 3600.0);
+        wind_watch(&mut app, &wrong, guided::unix_now() - 5.0 * 3600.0);
+        app.pick_unsorted();
+    }
+    begin_take(&mut app, &base.join("live"));
+    app.bench.recording.quick_listen = way == "waiting";
+    (app, base, tank, wrong)
+}
+
 /// A take just stopped, with a mask not saved yet, moved to a wrong watch
 /// and back, or on to Unsorted Takes, is read and saved again as it was
 /// recorded, the mask with it (#4360): also saved again while in the wrong
@@ -1739,25 +1764,7 @@ fn a_stopped_take_not_saved_since_moves_back_as_recorded() {
         "picked",
         "waiting",
     ] {
-        let (mut app, base) = with_watch(&format!("4360-{way}"), "Tank");
-        let tank = app.open_watch().unwrap().watch.id.clone();
-        let mut wrong = library::Watch::new("Wrong");
-        match way {
-            "picked" => wrong.bph = Some(28_800),
-            _ => wrong.calibre = Some("Rolex 3235".into()),
-        }
-        let Ok(Some(lib)) = &mut app.library else {
-            panic!("no library")
-        };
-        lib.add(&wrong).unwrap();
-        let wrong = lib.find("Wrong").unwrap().watch.id.clone();
-        if way == "waiting" {
-            wind_watch(&mut app, &tank, guided::unix_now() - 3.0 * 3600.0);
-            wind_watch(&mut app, &wrong, guided::unix_now() - 5.0 * 3600.0);
-            app.pick_unsorted();
-        }
-        begin_take(&mut app, &base.join("live"));
-        app.bench.recording.quick_listen = way == "waiting";
+        let (mut app, base, tank, wrong) = begun_beside_a_wrong_watch(way);
         let _tx = queued_capture(&mut app, &base);
         app.stop_listening();
         let at = |app: &TimegrapherApp| {
