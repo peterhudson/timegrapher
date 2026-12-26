@@ -2107,7 +2107,7 @@ impl TimegrapherApp {
             });
         }
         let error = self.bench.session.recording_fault().is_some()
-            || matches!(self.message, Some((_, true)));
+            || matches!(self.message_here(), Some((_, true)));
         if error && !self.setup_sheet {
             let short = match (self.bench.session.recording_fault(), self.message_here()) {
                 (Some(_), _) => "Recording Stopped…".to_string(),

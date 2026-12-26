@@ -3051,6 +3051,7 @@ fn a_pause_is_not_counted_as_silence() {
         said.starts_with("Stopped listening. No beat heard since "),
         "{said}"
     );
+    assert_eq!(app.bench.stopped_why, Some((said, false)), "kept (#4372)");
     let _ = std::fs::remove_dir_all(&base);
 }
 

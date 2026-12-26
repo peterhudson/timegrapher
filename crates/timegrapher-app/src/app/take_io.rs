@@ -134,6 +134,7 @@ impl TimegrapherApp {
         self.bench.panes_view.strip_end = None;
         self.bench.recording.meter.level = Level::of(&[]);
         self.bench.recording.meter.clipped_at = None;
+        self.bench.stopped_why = None;
         // What a plan's last wait couldn't save is still to be read.
         self.message = (self.bench.test.plan_run.as_mut()).and_then(|r| r.not_kept.take());
         self.bench.take.not_known = None;
@@ -2491,7 +2492,7 @@ impl TimegrapherApp {
     /// seconds first, as at a quit, unless the user said they may go
     /// (Vernon 416 on #3956).
     pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
-        self.message = None;
+        self.message_past();
         self.stop();
         if !self.said_may_go() {
             self.save_last_seconds();
@@ -2529,18 +2530,38 @@ impl TimegrapherApp {
     pub(super) fn say(&mut self, m: String, error: bool) {
         self.message = Some((m, error));
         self.message_from = Some(self.tab_of(&self.bench));
+        self.bench.stopped_why = None;
+    }
+
+    /// Whatever the status bar said is past, why the bench stopped too.
+    pub(super) fn message_past(&mut self) {
+        self.message = None;
+        self.bench.stopped_why = None;
     }
 
     /// The message as the tab on show reads it: one that another tab's
-    /// bench said is led by that tab's name, "Bravo: Saved…" (#3992).
+    /// bench said is led by that tab's name, "Bravo: Saved…" (#3992), and
+    /// comes after why this tab's bench stopped by itself (#4372).
     pub(super) fn message_here(&self) -> Option<(String, bool)> {
-        let (m, error) = self.message.clone()?;
         let own = self.tab_of(&self.bench);
-        let from = (self.message_from.as_ref())
-            .filter(|f| **f != own)
-            .map(|f| self.name_of(f))
-            .filter(|f| !m.starts_with(f.as_str()));
-        Some((from.map_or(m.clone(), |f| format!("{f}: {m}")), error))
+        let own_said = self.message_from.as_ref() == Some(&own);
+        let said = self.message.clone().map(|(m, error)| {
+            let from = (self.message_from.as_ref())
+                .filter(|_| !own_said)
+                .map(|f| self.name_of(f))
+                .filter(|f| !m.starts_with(f.as_str()));
+            (from.map_or(m.clone(), |f| format!("{f}: {m}")), error)
+        });
+        let Some((why, bad)) = self.bench.stopped_why.clone() else {
+            return said;
+        };
+        match said {
+            Some((m, error)) if own_said && m.starts_with(&why) => Some((m, error)),
+            // One line, unless it is a notice's.
+            Some((m, false)) if !bad => Some((format!("{why} {m}"), false)),
+            Some((m, _)) => Some((format!("{why}\n{m}"), true)),
+            None => Some((why, bad)),
+        }
     }
 
     pub(super) fn info_msg(&mut self, m: String) {
@@ -2558,28 +2579,33 @@ impl TimegrapherApp {
     /// and why, or that a test plan stopped (#4158), or that the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
-        self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
+        self.bench.stopped_why = self.message.clone();
     }
 
     /// Say that the take is saved, or its test read again. What
-    /// [`Self::stand_error`] said stays while it is on the status bar, `m`
-    /// under it in place of any such line before (#3742). Any other message
-    /// goes: a save that works puts right the one that failed.
+    /// [`Self::stand_error`] said stays while it is on the status bar, or
+    /// was said by this bench, `m` under it in place of any such line
+    /// before (#3742). Any other message goes: a save that works puts
+    /// right the one that failed.
     pub(super) fn done_msg(&mut self, m: String) {
-        let shown = self.message.as_ref().filter(|(_, error)| *error);
-        let why = (self.stand_said.clone())
-            .filter(|why| shown.is_some_and(|(all, _)| all.starts_with(why.as_str())));
-        let from = self.message_from.clone();
-        self.info_msg(m);
-        if let (Some(why), Some((m, _))) = (why, self.message.clone()) {
+        let own = self.tab_of(&self.bench);
+        let reason = |b: &bench::Bench| b.stopped_why.clone().filter(|(_, error)| *error);
+        let here = reason(&self.bench);
+        let shown = (self.benches())
+            .find(|b| self.message_from.as_ref() == Some(&self.tab_of(b)))
+            .and_then(reason)
+            .filter(|(why, _)| (self.message.as_ref()).is_some_and(|(all, _)| all.starts_with(why)))
+            .zip(self.message_from.clone());
+        self.info_msg(m.clone());
+        self.bench.stopped_why = here.clone();
+        if let Some(((why, _), from)) = shown.or(here.zip(Some(own.clone()))) {
             // Another tab's line under it names its own tab.
-            let own = self.tab_of(&self.bench);
-            let m = match from.as_ref() == Some(&own) {
+            let m = match from == own {
                 true => m,
                 false => format!("{}: {m}", self.name_of(&own)),
             };
             self.message = Some((format!("{why}\n{m}"), true));
-            self.message_from = from;
+            self.message_from = Some(from);
         }
     }
 

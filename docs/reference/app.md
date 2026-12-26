@@ -971,7 +971,11 @@ from the File menu, analysed all at once. While a recording is being
 analysed the Paper Strip shows how far the analysis has got, in hours of sound and time
 left, with **Cancel**; a problem shows in the status bar behind a red
 failure icon, its
-whole message and Dismiss a click away, so nothing in the window moves. A recording that can't be opened leaves the one
+whole message and Dismiss a click away, so nothing in the window moves. The status bar holds one message for every
+tab, led by its station's name on the others'; but why a station's
+listening stopped by itself (its input went, its stand couldn't turn, no
+beat heard) stays on its own tab, any other station's message after it,
+until something is said or done there (#4372). A recording that can't be opened leaves the one
 shown in place. The app follows the
 desktop's light or dark setting (Appearance, in Settings, overrides it),
 and uses the Inter typeface with figures of even width, so readings don't
