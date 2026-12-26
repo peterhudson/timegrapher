@@ -1835,8 +1835,8 @@ impl TimegrapherApp {
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
         // A take in Watches is opened by its name there, however it was given.
-        let library =
-            (saved.as_ref().and_then(|s| s.library.clone())).or_else(library::default_location);
+        let library = (saved.as_ref().and_then(|s| s.library.clone()))
+            .or_else(library_folder::default_library);
         let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
         let mut app = Self::with_devices(Vec::new(), file);
         app.bench.recording.devices_listed = false;

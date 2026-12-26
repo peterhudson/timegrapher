@@ -4166,7 +4166,8 @@ of what was heard." If that take has
 since been moved or deleted, or another recording put in its place, what is left of the copy is the only one, and it is offered
 as unsaved sound like any other. The take is looked at again as **Delete Copy…** and **Delete** are
 pressed: if what was said of it is no longer true, nothing is deleted and the question says what is true
-now (#4493). Where the take held its earlier hours
+now (#4493). A take the app moved itself, to another watch or with the
+whole Watches folder, is still that take where it is now (#4532). Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
 the take it was recording into held the rest, and has since been moved
 or deleted", Delete… says that last part can't be got back, and Open

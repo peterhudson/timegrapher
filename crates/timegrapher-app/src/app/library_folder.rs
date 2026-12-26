@@ -113,10 +113,19 @@ pub(super) const WAV_KEEP_HINT: &str = "Takes saved before recordings were kept 
      checked sample for sample before its WAV is deleted, and a take being recorded is left \
      alone.";
 
+/// The Watches folder with none chosen, `~/Timegrapher Data`; under test,
+/// one of the test's own, never the home folder's (#4533).
+pub(super) fn default_library() -> Option<PathBuf> {
+    #[cfg(test)]
+    return tests::own_watches();
+    #[cfg(not(test))]
+    library::default_location()
+}
+
 impl TimegrapherApp {
     /// The library's folder: the one chosen, else `~/Timegrapher Data`.
     pub(super) fn library_root(&self) -> Option<PathBuf> {
-        self.library_dir.clone().or_else(library::default_location)
+        self.library_dir.clone().or_else(default_library)
     }
 
     /// Read the library afresh: none yet where the default folder holds no
@@ -275,7 +284,7 @@ impl TimegrapherApp {
     /// is a drive that isn't there ([`Self::read_library`]).
     pub(super) fn use_library(&mut self, dir: Option<PathBuf>) {
         // The default chosen by name is the default.
-        self.library_dir = dir.filter(|d| Some(d) != library::default_location().as_ref());
+        self.library_dir = dir.filter(|d| Some(d) != default_library().as_ref());
         self.read_library();
         if (self.library_dir.as_deref()).is_some_and(|d| !library::Library::is_library(d)) {
             self.make_library();
@@ -655,6 +664,36 @@ impl TimegrapherApp {
 pub(super) mod tests {
     use super::*;
 
+    /// A test's own Watches folder, gone when the test ends.
+    struct OwnWatches(PathBuf);
+
+    impl Drop for OwnWatches {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Set in the child process whose home folder is a test's own.
+    const MARKER: &str = "TG_FIRST_WATCH_HOME";
+
+    /// The Watches folder of the test on this thread, each on its own, not
+    /// made until something opens it; the real default in a child process
+    /// with a home folder of its own.
+    pub(super) fn own_watches() -> Option<PathBuf> {
+        if std::env::var_os(MARKER).is_some() {
+            return library::default_location();
+        }
+        thread_local! {
+            static OWN: OwnWatches = {
+                let (pid, thread) = (std::process::id(), std::thread::current().id());
+                let dir = std::env::temp_dir().join(format!("otg-watches-{pid}-{thread:?}"));
+                let _ = std::fs::remove_dir_all(&dir);
+                OwnWatches(dir)
+            };
+        }
+        Some(OWN.with(|o| o.0.clone()))
+    }
+
     /// The copy of the app left open when the other closes takes the
     /// Watches folder over with no click (#3491), and then keeps a saved
     /// hour still a WAV there as FLAC, as a launch does.
@@ -821,7 +860,6 @@ pub(super) mod tests {
     /// folder in the home folder, and not before.
     #[test]
     fn the_first_watch_of_a_new_user_makes_the_default_folder() {
-        const MARKER: &str = "TG_FIRST_WATCH_HOME";
         let Some(home) = std::env::var_os(MARKER).map(PathBuf::from) else {
             // A home folder of its own, in a child test process.
             let home =
