@@ -1823,14 +1823,8 @@ impl LiveAnalyzer {
             return true;
         };
         let mut anchor_t = local[anchor].time + off;
-        let (mut numbered, mut count_off) = beats::number_after(
-            local,
-            off,
-            anchor,
-            &self.beats,
-            self.breaks.last().copied(),
-            beat,
-        );
+        let (mut numbered, mut count_off) =
+            beats::number_after(local, off, anchor, &self.beats, beat);
         if by_timing {
             // Only the beats the rate's fit keeps: a peak or a run of them
             // off the watch's beat (the window's template slid on to the
