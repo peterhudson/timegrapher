@@ -1626,7 +1626,8 @@ fn csv(s: &Session) -> String {
         t.push_str(&format!(
             "{},{},{},{:.1},{},{:.3},{},{},{},{},{},{},{},{},{},{:.4},{},{},{}",
             csv::field(&r.label, ','),
-            r.position,
+            // A typed angle's name holds a comma (#4381).
+            csv::field(&r.position.to_string(), ','),
             num(r.wind_h, 1).replace('-', ""),
             m.measured_s(),
             beats,
@@ -2572,6 +2573,52 @@ mod tests {
             header.split(',').count(),
             "{text}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A typed angle with a tilt and a rotation has a comma in its name:
+    /// it is quoted in `readings.csv`, so every figure stays under its
+    /// own header (#4381).
+    #[test]
+    fn a_typed_angle_keeps_each_figure_under_its_header_in_the_csv() {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let dir = std::env::temp_dir().join(format!("tg-session-csvangle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 3.0);
+        audio::write_wav(&dir.join("wrist.wav"), &audio).unwrap();
+        fs::write(
+            dir.join("session.toml"),
+            "bph = 28800\nlift = 52\n\n[[recording]]\nfile = \"wrist.wav\"\nposition = \"Wrist Out (tilt 30°, rotation 90°)\"\n",
+        )
+        .unwrap();
+        let out = dir.join("out");
+        let o = Options {
+            settle: Some(5.0),
+            out: Some(out.clone()),
+            ..options(None, None, None)
+        };
+        run(std::slice::from_ref(&dir), &o).unwrap();
+        let text = fs::read_to_string(out.join("readings.csv")).unwrap();
+        let mut lines = text.lines();
+        let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let figures = lines
+            .next()
+            .unwrap()
+            .strip_prefix("wrist.wav,\"Wrist Out (tilt 30°, rotation 90°)\",")
+            .expect(&text);
+        let cells: Vec<&str> = ["wrist.wav", "Wrist Out"]
+            .into_iter()
+            .chain(figures.split(','))
+            .collect();
+        assert_eq!(cells.len(), header.len(), "{text}");
+        let at = header.iter().position(|h| *h == "amplitude_deg").unwrap();
+        let amplitude: f64 = cells[at].parse().expect(&text);
+        assert!((amplitude - 280.0).abs() < 5.0, "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 
