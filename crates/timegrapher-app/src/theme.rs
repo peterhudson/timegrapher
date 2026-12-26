@@ -3238,6 +3238,57 @@ pub fn popups_above_dialogs(ctx: &egui::Context) {
     }
 }
 
+/// The ring round what has the keyboard: how wide, and the gap inside it,
+/// which shows it round a button of its own colour.
+const FOCUS_RING_W: f32 = 1.5;
+const FOCUS_RING_GAP: f32 = 1.0;
+
+/// Ring whatever has the keyboard, so Tab shows where it is and what Enter
+/// will press (#4455). Called once a frame, after everything is drawn: the
+/// one place that marks it, for egui's own controls and the app's alike. A
+/// field typed in shows its cursor instead.
+pub fn focus_ring(ctx: &egui::Context) {
+    let Some(on) = ctx.memory(|m| m.focused()) else {
+        return;
+    };
+    if !ctx.input(|i| i.focused) || egui::TextEdit::load_state(ctx, on).is_some() {
+        return;
+    }
+    // Drawn this frame, and not scrolled out of view.
+    let Some(w) = ctx.viewport(|v| v.this_pass.widgets.get(on).copied()) else {
+        return;
+    };
+    if !w.interact_rect.is_positive() {
+        return;
+    }
+    let window = ctx.content_rect();
+    let out = FOCUS_RING_GAP + FOCUS_RING_W;
+    // Whole at the window's edge; cut where what it is on is cut, as in a
+    // list scrolled part way.
+    let ring = w.rect.expand(out).intersect(window);
+    let seen = w.interact_rect;
+    let side = |seen: f32, whole: f32, ring: f32| if seen == whole { ring } else { seen };
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(
+            side(seen.left(), w.rect.left(), ring.left()),
+            side(seen.top(), w.rect.top(), ring.top()),
+        ),
+        egui::pos2(
+            side(seen.right(), w.rect.right(), ring.right()),
+            side(seen.bottom(), w.rect.bottom(), ring.bottom()),
+        ),
+    );
+    let accent = palette(ctx.style().visuals.dark_mode).accent;
+    ctx.layer_painter(w.layer_id)
+        .with_clip_rect(clip)
+        .rect_stroke(
+            ring,
+            CornerRadius::same(CONTROL_RADIUS + 2),
+            Stroke::new(FOCUS_RING_W, accent),
+            egui::StrokeKind::Inside,
+        );
+}
+
 /// Where the submenus [`popups_above_dialogs`] lifts last are kept for
 /// the frame.
 const SUBMENUS_ON_TOP: &str = "submenus on top";

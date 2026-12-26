@@ -3417,6 +3417,10 @@ impl eframe::App for TimegrapherApp {
         self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
+        // Never in a pane's picture, which is cut from the window.
+        if self.bench.panes_view.export.is_none() {
+            theme::focus_ring(ctx);
+        }
         self.draw_again(ctx, was_working);
     }
 
