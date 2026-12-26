@@ -474,20 +474,37 @@ fn hide_outliers_counts_and_marks_the_hours_off_the_scale() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let ctx = super::tests::themed();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h));
-        let pass = |app: &mut TimegrapherApp| {
+        let pass_with = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 screen_rect: Some(screen),
+                events,
                 ..Default::default()
             };
             // The hour read −2590.3 s/d, as with the pointer on it.
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("reserve hover"), Some(64_usize)));
             ctx.run(input, |ctx| app.panels(ctx))
         };
+        let pass = |app: &mut TimegrapherApp| pass_with(app, Vec::new());
+        // A click on the switch, where the toolbar drew it.
+        let click = |app: &mut TimegrapherApp| {
+            let tools = theme::tools_drawn_at(&ctx);
+            let at = tools.iter().find(|t| t.0 == "Power Reserve/Hide Outliers");
+            let pos = at.unwrap_or_else(|| panic!("{w}: {tools:?}")).1.center();
+            pass_with(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let button = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                pass_with(app, vec![button]);
+            }
+        };
         for _ in 0..3 {
             pass(&mut app);
         }
         open_wild_run(&mut app, &format!("wild-{w}"));
-        assert!(app.reserve_has_outliers());
         let arrows = |out: &egui::FullOutput| {
             let up = |c: &&egui::epaint::ClippedShape| {
                 matches!(&c.shape, egui::Shape::Path(p) if p.closed && p.points.len() == 3
@@ -522,16 +539,21 @@ fn hide_outliers_counts_and_marks_the_hours_off_the_scale() {
         assert_eq!(texts.iter().any(|t| t.0 == "Copy"), w > 800.0, "{w}");
         // Two stretches a chart, either side of the hour with no figure.
         assert_eq!(arrows(&out), 4, "{w}");
-        app.bench.panes_view.reserve_hide_outliers = false;
+        click(&mut app);
+        assert!(!app.bench.panes_view.reserve_hide_outliers, "{w}");
         let out = pass(&mut app);
         let texts = clipped_texts(&out);
         assert!(!texts.iter().any(|t| t.0.starts_with("Off the")), "{w}");
         assert_eq!(arrows(&out), 0, "{w}");
         // Every hour on the scale, down to the thousands.
         assert!(texts.iter().any(|t| t.0.ends_with("000")), "{w}");
-        assert!(app.reserve_has_outliers(), "off, it can go on again");
+        click(&mut app);
+        assert!(app.bench.panes_view.reserve_hide_outliers, "{w}: on again");
+        // The amplitude alone has no such hour: greyed, a click does nothing.
         app.bench.panes_view.reserve_series = [false, true, false];
-        assert!(!app.reserve_has_outliers(), "the amplitude has none");
+        pass(&mut app);
+        click(&mut app);
+        assert!(app.bench.panes_view.reserve_hide_outliers, "{w}: greyed");
     }
 }
 

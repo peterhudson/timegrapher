@@ -50,7 +50,7 @@ impl TimegrapherApp {
 
     /// Whether a chart the pane draws has an hour far off the rest, on a
     /// run-down, a run in progress or an ended one alike (#4520).
-    pub(super) fn reserve_has_outliers(&self) -> bool {
+    fn reserve_has_outliers(&self) -> bool {
         let shown = self.bench.panes_view.reserve_series;
         let (hours, so_far) = if self.bench.test.run_down.is_some() {
             (self.run_down_read().map(|s| &s.hours), false)

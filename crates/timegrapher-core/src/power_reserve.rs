@@ -2042,11 +2042,13 @@ mod chart_tests {
         assert!(!has_outliers(&hours, SeriesKind::Rate));
         // Quartiles 0.1 s/d apart: 2 s/d away is across the gap, but the
         // least span takes it in.
-        let mut rates: Vec<f64> = (0..20).map(|i| 5.0 + 0.01 * f64::from(i)).collect();
-        rates.push(7.0);
-        let near = chart_scale(&run(&rates, &[]), SeriesKind::Rate, true).unwrap();
-        assert!((near.axis[0]..=near.axis[1]).contains(&7.0));
-        assert_eq!(near.off_words(), None);
+        for far in [3.0, 7.0] {
+            let mut rates: Vec<f64> = (0..20).map(|i| 5.0 + 0.01 * f64::from(i)).collect();
+            rates.push(far);
+            let near = chart_scale(&run(&rates, &[]), SeriesKind::Rate, true).unwrap();
+            assert!((near.axis[0]..=near.axis[1]).contains(&far), "{near:?}");
+            assert_eq!(near.off_words(), None, "{far}");
+        }
     }
 
     /// A steady run's rate axis, widened to the least span, moves steadily
