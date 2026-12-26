@@ -142,9 +142,9 @@ fn a_tab_with_no_microphone_is_not_free() {
     assert_eq!(app.free_stations(), Vec::<usize>::new());
     assert_eq!(app.new_take_on_words(), None);
     assert_eq!(app.station_rows()[1].busy.as_deref(), Some(why));
-    // Shown, with none picked, it listens to the System Default as before.
+    // Shown, it isn't either: the System Default may be Station 1's (#4376).
     app.show_bench(1);
-    assert_eq!(app.station_busy(1), None);
+    assert_eq!(app.station_busy(1).as_deref(), Some(why));
 }
 
 /// With one station, New Take's words are the Bench's as before: busy

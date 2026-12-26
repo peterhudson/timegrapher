@@ -94,6 +94,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
+    app.bench.recording.device = Some("coreaudio:a".into());
     let log = Log::default();
     open_fakes(&log);
     crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
@@ -4856,8 +4857,8 @@ fn a_waiting_plans_watch_is_kept_from_other_stations() {
     let own = lib.find("W").unwrap().watch.id.clone();
     lib.add(&library::Watch::new("Seiko")).unwrap();
     let seiko = lib.find("Seiko").unwrap().watch.id.clone();
-    b.app.stations.push(Default::default());
-    let i = b.app.add_bench(1).expect("a second station's tab");
+    let i = b.app.add_station_on(Some("coreaudio:b".into()));
+    let i = b.app.add_bench(i).expect("a second station's tab");
     let why = "Station 1 is running a test plan on this watch.";
     assert_eq!(b.app.listen_refused(), None, "its own plan goes on");
     // A take of Seiko opened on the plan's station picks Seiko there.
