@@ -163,10 +163,9 @@ impl TimegrapherApp {
         } else {
             format!("Runs in {named}, set on the {card} card")
         };
-        ui.add(egui::Label::new(
-            RichText::new(words).color(pal.text_secondary),
-        ))
-        .on_hover_text(if running {
+        // Counted among the row's controls, so what follows it folds in time.
+        let line = egui::Label::new(RichText::new(words).color(pal.text_secondary));
+        let hint = if running {
             "The one position the watch runs down in, from wind to stop. Stop Test to \
                  change it."
                 .to_string()
@@ -176,7 +175,8 @@ impl TimegrapherApp {
                  the {} card (or its key) when Start Test is pressed.",
                 self.bench.test.position_card_title
             )
-        });
+        };
+        theme::bar_item(ui, "Runs In", |ui| ui.add(line).on_hover_text(hint));
     }
 
     /// The Power Reserve pane's toolbar after its positions: the keeping,

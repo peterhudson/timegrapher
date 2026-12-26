@@ -2011,6 +2011,7 @@ mod chart_tests {
         for (i, h) in hours[..64].iter_mut().enumerate() {
             h.beat_error_ms = Some(0.1 + 0.006 * i as f64);
         }
+        hours[63].beat_error_ms = Some(0.88);
         let be = chart_scale(&hours, SeriesKind::BeatError, true).unwrap();
         assert_eq!(be.axis[..2], [0.0, 1.0]);
         assert_eq!(be.off[64..], [Some(OffSide::Above); 3]);

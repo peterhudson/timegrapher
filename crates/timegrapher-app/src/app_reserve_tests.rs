@@ -517,6 +517,9 @@ fn hide_outliers_counts_and_marks_the_hours_off_the_scale() {
                 "{w}: {figure} runs into {count}"
             );
         }
+        // The toolbar with the switch fits, its last control folded into
+        // "…" where it wouldn't be whole.
+        assert_eq!(texts.iter().any(|t| t.0 == "Copy"), w > 800.0, "{w}");
         // Two stretches a chart, either side of the hour with no figure.
         assert_eq!(arrows(&out), 4, "{w}");
         app.bench.panes_view.reserve_hide_outliers = false;

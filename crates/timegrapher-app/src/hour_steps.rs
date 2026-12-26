@@ -460,6 +460,7 @@ fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hove
         font.clone(),
         pal.text_secondary,
     );
+    let mut end = name.right();
     if let Some(h) = hover {
         let words = match c.steps.get(h).cloned().flatten() {
             // Degrees close up to the figure, as everywhere: "328°".
@@ -471,22 +472,18 @@ fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hove
             Some(s) if !s.grey => series_colour(c.kind, pal),
             _ => pal.text_secondary,
         };
-        painter.text(
-            egui::pos2(name.right() + 8.0, y),
-            egui::Align2::LEFT_CENTER,
-            words,
-            font.clone(),
-            ink,
-        );
+        let at = egui::pos2(end + 8.0, y);
+        let drawn = painter.text(at, egui::Align2::LEFT_CENTER, words, font.clone(), ink);
+        end = drawn.right();
     }
     if let Some(off) = &c.off_words {
-        painter.text(
-            egui::pos2(frame.right(), y),
-            egui::Align2::RIGHT_CENTER,
-            off,
-            font,
-            pal.text_secondary,
-        );
+        let galley = painter.layout_no_wrap(off.clone(), font, pal.text_secondary);
+        let at = egui::pos2(frame.right() - galley.size().x, y - galley.size().y / 2.0);
+        // Never over the hovered hour's figure: a narrow chart leaves the
+        // count out while a long one shows.
+        if at.x >= end + 8.0 {
+            painter.galley(at, galley, pal.text_secondary);
+        }
     }
 }
 
