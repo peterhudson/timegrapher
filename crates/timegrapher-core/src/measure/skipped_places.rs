@@ -14,18 +14,19 @@
 use crate::beats::Beat;
 use std::collections::BTreeMap;
 
-/// The longest cycle looked for, in oscillations: 5, the 4:5 of two
-/// standard rates (14,400 to 18,000, 17,280 to 21,600, 28,800 to 36,000).
-/// The standard rates in small ratios are 1:2, 2:3, 3:4, 4:5 and 5:6
-/// (18,000 to 21,600), so every pair of them repeats within 5
-/// oscillations of one side, but for a watch read at 25,200
-/// ([`LONGEST_HALF_SKIPPED`]).
+/// The longest cycle, in oscillations, in which one place skipped on both
+/// sides is enough: 5, the 4:5 of two standard rates (14,400 to 18,000,
+/// 17,280 to 21,600, 28,800 to 36,000). The standard rates in small ratios
+/// are 1:2, 2:3, 3:4, 4:5 and 5:6 (18,000 to 21,600), and repeat within 5
+/// oscillations of one side. A watch read at 25,200 takes 7
+/// ([`LONGEST_HALF_SKIPPED`]). Some pairs take more and are not found
+/// here: read at 19,800, a watch at 28,800 takes 11.
 pub const LONGEST_CYCLE: i64 = 5;
 
 /// The longest cycle looked for, in oscillations, where one side skips
 /// half its places or more: 7. Read at 25,200 bph, a watch at 14,400,
-/// 18,000, 21,600, 28,800 or 36,000 falls on the grid once every 7 of its
-/// beats, so each side holds one place of 7 (#4335). Up to
+/// 18,000, 21,600, 28,800 or 36,000 falls on the grid once every 7 of the
+/// grid's beats, so each side holds one place of 7 (#4335). Up to
 /// [`LONGEST_CYCLE`] a single place skipped on both sides is enough; past
 /// it that would also take in a 25,200 watch beside a sound once a
 /// second, 7 of its beats, which falls at one place of 7 on each side.
@@ -65,18 +66,17 @@ pub const SHORT_BY_SD: f64 = 2.5;
 /// Whether the beats of `beats` from `from_s` on fall on only some of the
 /// places of the beat rate they were found at: both sides skip a place at
 /// some cycle of 2 to [`LONGEST_CYCLE`] oscillations, or one side skips
-/// half the places of a cycle or more, and more than a sound once a
-/// second beside a watch at the rate read at, as a clock on the bench,
-/// could empty there: it falls at one place of a cycle of 2 to 5 on one
-/// side, which at 14,400 bph is half a cycle of 2 and 2 of a cycle of 4
-/// (Vernon 183 on #2904). A side
-/// skips a place where that place
-/// both weighs under [`PLACE_WEIGHT_SHARE`] of the heaviest place, and
-/// holds fewer good beats ([`Beat::is_good`]) than the fullest place by
-/// [`SHORT_BY_SD`] standard deviations or more (Norm 142 on #2904: no
-/// false alarm on a watch at the rate read at, down to 6 dB). Each beat's
-/// side and oscillation come from its number ([`Beat::index`]). `beats`
-/// are in time order. The one rule every reader's verdict takes
+/// half the places of a cycle of 2 to [`LONGEST_HALF_SKIPPED`] or more, and
+/// more than a sound once a second beside a watch at the rate read at, as a
+/// clock on the bench, could empty there: it falls at one place of a cycle
+/// of 2 to 5 on one side, which at 14,400 bph is half a cycle of 2 and 2 of
+/// a cycle of 4 (Vernon 183 on #2904). A side skips a place where that
+/// place both weighs under [`PLACE_WEIGHT_SHARE`] of the heaviest place,
+/// and holds fewer good beats ([`Beat::is_good`]) than the fullest place by
+/// [`SHORT_BY_SD`] standard deviations or more (Norm 142 on #2904: no false
+/// alarm on a watch at the rate read at, down to 6 dB). Each beat's side
+/// and oscillation come from its number ([`Beat::index`]). `beats` are in
+/// time order. The one rule every reader's verdict takes
 /// ([`super::no_watch_reason_of`]).
 ///
 /// The beats are judged together, and in pieces of [`PIECE_S`]: where more
@@ -130,7 +130,8 @@ fn skips(held: &impl Places, beats: &[Beat]) -> Option<bool> {
 /// good beats to judge every cycle ([`LEAST_BEATS_PER_PLACE`] per place
 /// at [`LONGEST_CYCLE`]), and no place skipped, judged together. Only
 /// then is a fit at that rate the watch's own beats, whose rate is a
-/// measurement (Norm 142 on #2904, #2918).
+/// measurement (Norm 142 on #2904, #2918). Ask [`skips_places`] first, as
+/// every caller does: the pieces it also judges are not judged here.
 pub fn holds_every_place(beats: &[Beat], from_s: f64) -> bool {
     let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
     holds(&Sides::of(beats), beats).unwrap_or(false)
@@ -222,34 +223,38 @@ trait Places {
     fn median(&self, side: usize, cycle: i64, place: i64) -> (f64, f64);
 }
 
-/// The good beats of each side, read through each time.
-struct Sides<'a>([Vec<&'a Beat>; 2]);
+/// The good beats of each side, and how many fall at each place.
+struct Sides<'a> {
+    beats: [Vec<&'a Beat>; 2],
+    good: [[usize; PLACES]; 2],
+}
 
 impl<'a> Sides<'a> {
     fn of(beats: &'a [Beat]) -> Self {
-        Self([0, 1].map(|side| {
-            beats
-                .iter()
-                .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
-                .collect()
-        }))
-    }
-
-    fn at(&self, side: usize, cycle: i64, place: i64) -> impl Iterator<Item = &Beat> {
-        self.0[side]
-            .iter()
-            .filter(move |b| b.index.div_euclid(2).rem_euclid(cycle) == place)
-            .copied()
+        let mut of = Self {
+            beats: [Vec::new(), Vec::new()],
+            good: [[0; PLACES]; 2],
+        };
+        for b in beats.iter().filter(|b| b.is_good()) {
+            let (side, places) = falls_at(b);
+            of.beats[side].push(b);
+            for place in places {
+                of.good[side][place] += 1;
+            }
+        }
+        of
     }
 }
 
 impl Places for Sides<'_> {
     fn good(&self, side: usize, cycle: i64, place: i64) -> usize {
-        self.at(side, cycle, place).count()
+        self.good[side][slot(cycle, place)]
     }
 
     fn median(&self, side: usize, cycle: i64, place: i64) -> (f64, f64) {
-        let quality = self.at(side, cycle, place).map(|b| f64::from(b.quality));
+        let here = |b: &&&Beat| b.index.div_euclid(2).rem_euclid(cycle) == place;
+        let quality = self.beats[side].iter().filter(here);
+        let quality = quality.map(|b| f64::from(b.quality));
         let median = crate::dsp::median_of(quality).unwrap_or(0.0);
         (median, median)
     }
@@ -280,9 +285,17 @@ struct Place {
 /// The places of every cycle of 2 to [`LONGEST_HALF_SKIPPED`], on one side.
 const PLACES: usize = 27;
 
-/// Where a place is in its side's half of [`RunningPlaces::at`].
+/// Where a place is among its side's [`PLACES`].
 fn slot(cycle: i64, place: i64) -> usize {
     places(cycle * (cycle - 1) / 2 - 1 + place)
+}
+
+/// The side `b` is on, and where its place in each cycle is ([`slot`]).
+fn falls_at(b: &Beat) -> (usize, impl Iterator<Item = usize>) {
+    let oscillation = b.index.div_euclid(2);
+    let at = move |c| slot(c, oscillation.rem_euclid(c));
+    let side = usize::from(b.index.rem_euclid(2) == 1);
+    (side, (2..=LONGEST_HALF_SKIPPED).map(at))
 }
 
 /// The step of quality a good beat's `quality` lies in: 128 to each
@@ -370,10 +383,9 @@ impl RunningPlaces {
 
     fn each(&mut self, beats: &[Beat], f: impl Fn(&mut Place, u32)) {
         for b in beats.iter().filter(|b| b.is_good()) {
-            let side = usize::from(b.index.rem_euclid(2) == 1);
-            for c in 2..=LONGEST_HALF_SKIPPED {
-                let place = b.index.div_euclid(2).rem_euclid(c);
-                f(&mut self.at[side][slot(c, place)], step_of(b.quality));
+            let (side, places) = falls_at(b);
+            for place in places {
+                f(&mut self.at[side][place], step_of(b.quality));
             }
         }
     }
