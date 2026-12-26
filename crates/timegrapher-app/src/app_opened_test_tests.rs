@@ -269,6 +269,19 @@ fn an_opened_tests_reasons_are_copied_and_saved() {
     let ctx = egui::Context::default();
     let t = app.free_table(&ctx).expect("a table");
     assert_eq!(app.no_export(true), None);
+    // Its sound gone, there is nothing to wait for.
+    std::fs::remove_file(dir.join("take.wav")).unwrap();
+    let mut gone = TimegrapherApp::with_devices(Vec::new(), None);
+    gone.start_batch(&dir);
+    let started = Instant::now();
+    while gone.bench.recording.batch.is_some()
+        || gone.free_table_shown(&ctx).is_none() && gone.free_table_reading()
+    {
+        assert!(started.elapsed().as_secs() < 120, "never read");
+        gone.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(gone.no_export(true), None);
     let _ = std::fs::remove_dir_all(&dir);
     let saved = app.positions_saved().expect("its own table").clone();
     let notes = guided::saved_test_notes(&saved, &t);
