@@ -2854,6 +2854,7 @@ mod tests {
                 run_s: 166_320.0,
                 wind_s: 0.0,
                 ending: timegrapher_core::power_reserve::Ending::Stopped,
+                silent_s: Some(0.0),
                 position: "CL".into(),
             }),
             ..all.clone()
@@ -2904,6 +2905,7 @@ mod tests {
                 run_s: 113.6,
                 wind_s: 0.0,
                 ending: timegrapher_core::power_reserve::Ending::ByHand,
+                silent_s: Some(0.0),
                 position: "DU".into(),
             }),
             wind_h: None,

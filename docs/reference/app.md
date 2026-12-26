@@ -2185,7 +2185,11 @@ Again; its analysis stays as it was kept (#4047).
 One the app stopped in is called unsaved until it is in Watches, and its
 Info panel says its beats and readings are kept without sound (#3617). The Watches view lists it as "Power Reserve 46 h 12 min", adding
 how it ended when the watch didn't stop it ("Stopped by hand while the
-watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran"),
+watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran",
+or, with no beat heard for the last 30 s or more it listened, "Stopped by hand, with no beat
+heard for the last 9 min 10 s", and so for each; one kept before the app
+noted that silence says only "Stopped by hand", but for one v1.2.1 kept, which
+gets it from its take's `session.json` where no sound was lost),
 and, like a Positions Test's take, without its last window's figures,
 which don't stand for the test.
 Every pane reads the take as any other.
@@ -2310,13 +2314,14 @@ six hours or more from its first beat heard to its last (core
 `power_reserve::from_long_take`), fills the pane the same way: the stop
 found as a test finds it (a stretch masked by hand counts as no silence,
 #4379), else "The take ended while the watch still
-ran", then the same charts and table. So does a take still listening,
+ran", or "The take ended, with no beat heard for the last 4 min 05 s", then the same charts and table. So does a take still listening,
 once it passes six hours in one position, as the Positions Test pane
 fills while listening: its run so far is read in the background once a
 minute of take, "Still listening, no stop found yet" in place of
 the take's end (core `Results::still_listening`), and once more where
 listening stops; a second position clears it. Its wind at the start is not known,
-so its run is never called a power reserve: the Info panel's sentence
+so its run is never called a power reserve (nor is there one where no hour
+of it holds a regular beat): the Info panel's sentence
 reads "Ran 40 h 12 min in … from the take's start" ("Ran at least…" when
 the take ended first), adding "Read from a long take, not a Power Reserve
 Test", the pane shows the grey chip "From a long take, not a Power
@@ -2329,13 +2334,15 @@ gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
 `position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `plan_ended`
-(its test plan ended the step, or stopped on its own), `limit`,
+(its test plan ended the step, or stopped on its own), `take_ended` (a
+recording ran out), `limit`,
 `stop_not_confirmed` (a stop the live check found that the saved reading
 doesn't show, core `power_reserve::confirmed`), or `recording_failed`,
 `input_failed` or `turn_back_failed` (the stand couldn't turn the watch back
 after Set Up), each of the last four "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
-(true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
+(true seconds from the first to the last), `silent_s` (seconds listened to
+after the last beat; left out where not known), `pauses[]` (`from_s`, `to_s`:
 the silences of 30 s or more inside the run), `times` (below) and
 `hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
@@ -4207,7 +4214,8 @@ it), Delete… and Later. Opened, it reads to its last part, is named
 take wasn't saved: the app stopped while recording. It recorded 41 h
 10 min. The watch may have run on after that."; the Power Reserve pane
 reads it as the test, "Power reserve at least 41 h 09 min … The
-recording was cut off while the watch still ran", unless the watch's stop was
+recording was cut off while the watch still ran" (or "with no beat heard
+for the last …"), unless the watch's stop was
 already heard. What was recorded runs to the last part's end; the run,
 from the first beat heard to the last in true time, is no longer. Keep Analysis Only… refuses
 such a take: it has no sound to keep. A folder

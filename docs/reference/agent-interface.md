@@ -512,14 +512,18 @@ beats fit best, and its run and stop at the one the watch was heard at last
 the take read as `session` reads it (core `power_reserve::of_test`,
 `confirmed`), and writes the run to the session folder's `power-reserve.json` (in the
 take's own folder instead when the session file doesn't list the take; see [app.md](app.md), Power Reserve: the
-start, position, `ending` (`stopped`, `by_hand` for a recording that ended
-while the watch still ran, `plan_ended` for an app test its test plan
+start, position, `ending` (`stopped`, `by_hand` for one a person stopped,
+here with `--stop-file`, `take_ended` for a recording whose sound ran out,
+such as a `--file`, `plan_ended` for an app test its test plan
 ended, `limit`, `stop_not_confirmed` for a stop the
 live check found that the saved reading doesn't show (its last beat less
 than 10 minutes before the end, core `power_reserve::confirmed`), or
 `recording_failed`, `input_failed` or `turn_back_failed` (an app test whose
 stand couldn't turn the watch back after Set Up), each of the last four "at least" as
-long as heard), the first and last beats heard,
+long as heard), the first and last beats heard, `silent_s` (seconds
+listened to after the last beat; left out where not known: from 30 on, the
+text says "with no beat heard for the last …" and not that the watch still
+ran),
 `run_s` in true seconds, `wind_s` (a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0; the power reserve
 is `wind_s + run_s`, core `Results::reserve_s`), the silences of 30 s or
@@ -535,8 +539,12 @@ is one take in the watch's `takes/`, as the app files one (core
 `library::power_reserve_take_dir`): the recording itself, in a folder named
 by the date and time and "Power Reserve", holding its own `session.toml`
 (`file = "."`, the `session_file`) and `power-reserve.json`, so the app
-opens it on its run. The `--json` document
-adds `power_reserve` with the same contents. Take the values from there: for
+opens it on its run. Where no hour of it can be read as a watch's (noise
+alone, a watch at another beat rate than the one given, but for half of it,
+or under 10 s of one), there is no run: the report says "No power reserve run: the sound
+couldn't be read as a watch's", no `power-reserve.json`
+is written, and the take is kept and listed as any other. The `--json` document
+adds `power_reserve` with the same contents, null where there is no run. Take the values from there: for
 v1.2.1's sake the file itself keeps `plan_ended`, `turn_back_failed` and the
 caveats `unlock_too_faint`, `rate_guessed` and `every_second_beat` in another way
 ([app.md](app.md) says how). `session FOLDER --json` gives

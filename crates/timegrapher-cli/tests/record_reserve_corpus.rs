@@ -137,7 +137,7 @@ fn a_relock_on_real_shop_noise_does_not_end_the_test_as_stopped() {
         "--json",
     ]);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["power_reserve"]["ending"], "by_hand", "{doc}");
+    assert_eq!(doc["power_reserve"]["ending"], "take_ended", "{doc}");
     // The last beat is the file's last tick (771.92 s to the hundredth, as
     // #2496 and #2527 give it), not a beat from before the noise.
     let last = doc["power_reserve"]["last_beat_s"].as_f64().unwrap();

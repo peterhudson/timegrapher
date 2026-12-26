@@ -303,6 +303,7 @@ impl Test {
             self.keep_sound,
             to_true,
         )?;
+        r.silent_s = self.heard.silent_s(self.now_s);
         if let Some(c) = cycle {
             c.keep(&mut r);
         }
@@ -557,6 +558,7 @@ pub(crate) fn info_lines_in(
                 power_reserve::sentence(
                     t.run_so_far_s(),
                     ending,
+                    None,
                     power_reserve::Source::Test,
                     position,
                     None,

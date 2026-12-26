@@ -253,7 +253,7 @@ The same job then runs `crates/timegrapher-cli/tests/record_reserve_corpus.rs`
 (#2531). It builds the #2496 reporter's R16 file from synthetic sound around
 the smoke take `shopvoices_28800_DU_14s` (checked against `corpus.json`, and
 the built file against the report's SHA-256), runs `record --power-reserve`
-on it, and expects `by_hand` at 772.0 s. Without the corpus it skips, unless
+on it, and expects `take_ended` at 772.0 s. Without the corpus it skips, unless
 `TIMEGRAPHER_REQUIRE_CORPUS` is set.
 
 ## Updating CI's corpus revision

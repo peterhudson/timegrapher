@@ -76,32 +76,33 @@ pub const READ_COLUMN: (&str, &str, &str) = (
 pub enum Ending {
     /// No beat was heard for [`STOP_AFTER_S`] after the last.
     Stopped,
-    /// The test was stopped by hand while the watch still ran.
+    /// A person stopped the test.
     ByHand,
-    /// The test plan it was a step of ended it while the watch still ran:
+    /// The test plan it was a step of ended it before the watch stopped:
     /// its Until was met, or the plan stopped on its own (#3318). Stop
     /// Plan is [`Ending::ByHand`].
     PlanEnded,
     /// The stand couldn't turn the watch back after Set Up, so the test
-    /// stopped while the watch still ran: the run is at least as long as
-    /// heard, never a stop of the watch (#3738).
+    /// ended: the run is at least as long as heard, never a stop of the
+    /// watch (#3738).
     TurnBackFailed,
     /// The test reached [`LIMIT_S`].
     Limit,
-    /// A take that wasn't a Power Reserve Test ended while the watch
-    /// still ran ([`from_long_take`]).
+    /// The take ended before the watch stopped: one that wasn't a Power
+    /// Reserve Test ([`from_long_take`]), or a recording a test was made
+    /// from.
     TakeEnded,
     /// A take that isn't a Power Reserve Test, read while still being
     /// heard, with no stop found yet ([`STOP_AFTER_S`] of silence not yet
     /// passed; [`Results::still_listening`]): the run so far.
     Listening,
     /// The recording failed (a full disk, say), or the app stopped before
-    /// it was saved (#3871), while the watch still ran:
-    /// the run is at least as long as heard, never a stop of the watch.
+    /// it was saved (#3871): the run is at least as long as heard, never a
+    /// stop of the watch.
     RecordingFailed,
-    /// The input failed (a microphone unplugged, or no sound arriving)
-    /// while the watch still ran: the run is at least as long as heard,
-    /// never a stop of the watch (#1882).
+    /// The input failed (a microphone unplugged, or no sound arriving):
+    /// the run is at least as long as heard, never a stop of the watch
+    /// (#1882).
     InputFailed,
     /// The live check found a stop that the test's saved sound doesn't
     /// show ([`confirmed`], #2502): the run is at least as long as heard,
@@ -110,34 +111,52 @@ pub enum Ending {
 }
 
 impl Ending {
-    /// How the run ended, as a sentence without its full stop, the same
-    /// on every surface: "No beat heard for 10 min", "Stopped by hand
-    /// while the watch still ran", "Reached the 80 h limit while the watch
-    /// still ran". A stopped watch and a pickup that slipped sound the
-    /// same, so a run no beat ended says only what was heard (#1895);
-    /// where the last beat's time is known, [`Ending::text_since`] gives
-    /// it.
+    /// How a run whose watch was heard up to its end ended, as a sentence
+    /// without its full stop, the same on every surface: "No beat heard for
+    /// 10 min", "Stopped by hand while the watch still ran", "Reached the
+    /// 80 h limit while the watch still ran". A stopped watch and a pickup
+    /// that slipped sound the same, so a run no beat ended says only what
+    /// was heard (#1895); where the last beat's time is known,
+    /// [`Ending::text_since`] gives it.
     pub fn text(self) -> String {
+        let ended = self.ended();
+        match self {
+            Ending::Stopped | Ending::Listening => ended,
+            _ => format!("{ended} while the watch still ran"),
+        }
+    }
+
+    /// [`Ending::text`] of a run with no beat heard for the last `silent_s`
+    /// seconds listened to ([`Results::silent_s`]): from [`PAUSE_S`] on, the
+    /// same silence as a stop on the way, it says how long and not that the
+    /// watch still ran (Norm 268 on #4513). Not known, it says neither.
+    pub fn text_after(self, silent_s: Option<f64>) -> String {
+        match (self, silent_s) {
+            (Ending::Stopped | Ending::Listening, _) => self.text(),
+            (_, None) => self.ended(),
+            (_, Some(s)) if s >= PAUSE_S => {
+                let (ended, silent) = (self.ended(), run_text(s));
+                format!("{ended}, with no beat heard for the last {silent}")
+            }
+            _ => self.text(),
+        }
+    }
+
+    /// What ended the run, saying nothing of whether the watch still ran.
+    fn ended(self) -> String {
         match self {
             Ending::Stopped => format!("No beat heard for {} min", STOP_AFTER_S / 60.0),
-            Ending::ByHand => "Stopped by hand while the watch still ran".to_string(),
-            Ending::PlanEnded => "Ended by its test plan while the watch still ran".to_string(),
+            Ending::ByHand => "Stopped by hand".to_string(),
+            Ending::PlanEnded => "Ended by its test plan".to_string(),
             Ending::TurnBackFailed => {
-                "The stand couldn't turn the watch back, so the test ended while the watch \
-                 still ran"
-                    .to_string()
+                "The stand couldn't turn the watch back, so the test ended".to_string()
             }
-            Ending::Limit => format!(
-                "Reached the {} limit while the watch still ran",
-                limit_text()
-            ),
-            Ending::TakeEnded => "The take ended while the watch still ran".to_string(),
+            Ending::Limit => format!("Reached the {} limit", limit_text()),
+            Ending::TakeEnded => "The take ended".to_string(),
             Ending::Listening => "Still listening, no stop found yet".to_string(),
-            Ending::RecordingFailed => {
-                "The recording was cut off while the watch still ran".to_string()
-            }
-            Ending::InputFailed => "The sound input failed while the watch still ran".to_string(),
-            Ending::StopNotConfirmed => "Ended early while the watch still ran".to_string(),
+            Ending::RecordingFailed => "The recording was cut off".to_string(),
+            Ending::InputFailed => "The sound input failed".to_string(),
+            Ending::StopNotConfirmed => "Ended early".to_string(),
         }
     }
 
@@ -400,7 +419,10 @@ pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
 /// them; the
 /// ending is `live` checked against `own` ([`confirmed`]), the
 /// independent backstop that must not share the live check's rate (Norm
-/// on #2543). `None` when no beat was heard at the test's rate.
+/// on #2543). Its silence at the end runs from the later of the two
+/// readings' last beats, so none the take's own hears is called silence
+/// (Norm 268 on #4513). `None` when no watch was heard at the test's rate
+/// ([`Results::of_a_watch`]).
 #[allow(clippy::too_many_arguments)]
 pub fn of_test(
     at_rate: &crate::stream::BeatLog,
@@ -421,13 +443,15 @@ pub fn of_test(
         crate::clean::true_time(clock, breaks, s)
     })?;
     r.times = Some(Times::Sound);
+    let silent = [&run, &saved].map(|h| h.silent_s(own.duration_s));
+    r.silent_s = silent.into_iter().flatten().reduce(f64::min);
     r.read_hours(&Sound {
         log: at_rate,
         clock,
         breaks,
         masked: &[],
     });
-    Some(r)
+    r.of_a_watch()
 }
 
 /// The length of one beat, seconds, at the beat rate heard (`bph`), or
@@ -704,6 +728,20 @@ pub struct Hour {
 }
 
 impl Hour {
+    /// Whether a watch is heard in it: it is read, holds 10 s of beats or
+    /// more, enough to judge, and they come regularly, if only every second
+    /// one: a watch heard on one side alone, or read at twice its beat rate
+    /// (Norm 268 on #4549).
+    fn of_a_watch(&self) -> bool {
+        use crate::measure::Caveat::{NoWatch, ShortSpan};
+        let read = self.read_s > 0.0 || !self.caveats.is_empty();
+        let not = |c: &crate::measure::Caveat| match c {
+            NoWatch { reason } => !reason.beats_were_regular(),
+            _ => matches!(c, ShortSpan { .. }),
+        };
+        read && !self.caveats.iter().any(not)
+    }
+
     /// Its beat error as an angle ([`crate::be_angle`]), from its own
     /// amplitude and beat error at the balance's own period, from its
     /// beat rate and rate, as the table writes them (no ±). None without
@@ -949,6 +987,10 @@ fn chart_axis<'a>(hours: impl IntoIterator<Item = &'a Hour>, kind: SeriesKind) -
     Some([lo, hi, step])
 }
 
+/// What is said of a test with no run ([`of_test`]): noise alone, a watch
+/// read at another beat rate than its own, or one heard too short a time.
+pub const NO_RUN: &str = "No power reserve run: the sound couldn't be read as a watch's";
+
 /// What a test's run is measured from, as the pane says it under the run.
 pub const RUN_MEASURED: &str = "The run is from the first beat heard to the last, in true time.";
 
@@ -1101,6 +1143,11 @@ pub struct Results {
     pub last_beat_s: f64,
     /// True time from the first beat heard to the last, seconds.
     pub run_s: f64,
+    /// Seconds of sound listened to after the last beat heard
+    /// ([`Heard::silent_s`]), as [`Ending::text_after`] says them; left out
+    /// where not known, as in a file kept before #4513.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_s: Option<f64>,
     /// True time from the watch's full wind to the first beat heard,
     /// seconds: a plan's Cycle begun after the wind Start Plan set counts
     /// its power reserve from that wind ([`Results::reserve_s`], #3272).
@@ -1163,6 +1210,7 @@ impl Results {
             first_beat_s: a,
             last_beat_s: b,
             run_s: to_true(b) - to_true(a),
+            silent_s: None,
             wind_s: 0.0,
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
@@ -1172,6 +1220,14 @@ impl Results {
             hours_read: None,
             times: None,
         })
+    }
+
+    /// These results where a watch was heard: one of its hours at least is
+    /// read as a watch's ([`Hour::of_a_watch`]), which keeps the whole run,
+    /// up to its last beat. Else the beats are noise's and there is no run
+    /// (Norm 268 on #4512).
+    fn of_a_watch(self) -> Option<Results> {
+        self.hours.iter().any(Hour::of_a_watch).then_some(self)
     }
 
     /// The text of [`FILE`], readable to v1.2.1 ([`KEPT_AS`]).
@@ -1458,7 +1514,7 @@ fn se(
 /// by hand alone, those beats out of its log; `settlings` are what the
 /// hours leave out besides, whose beats are the run's still (#1233).
 /// `positions` are the ones the take lists. `None` for a take in more than one position (its hours would
-/// mix them), with no beat heard, or whose run is shorter than
+/// mix them), with no watch heard ([`Results::of_a_watch`]), or whose run is shorter than
 /// [`LONG_TAKE_S`]. The take's start is not known to be at full wind, so
 /// the results say where they came from ([`Source::LongTake`]).
 pub fn from_long_take(
@@ -1470,7 +1526,7 @@ pub fn from_long_take(
 ) -> Option<Results> {
     let mut r = long_run_of(sound, positions, started_utc, sound_kept)?;
     r.hours = run_hours(sound, settlings, &r, 0);
-    Some(r)
+    r.of_a_watch()
 }
 
 /// [`from_long_take`] of a take heard here, so with its sound, on a clock
@@ -1510,7 +1566,7 @@ pub fn from_long_take_so_far(
         rest = run_hours(sound, settlings, &r, 0);
     }
     r.hours.extend(rest);
-    Some(r)
+    r.of_a_watch()
 }
 
 /// The run of a Power Reserve Test kept as its analysis alone whose save
@@ -1528,7 +1584,7 @@ pub fn from_parts(
     let unstopped = Ending::RecordingFailed;
     let mut r = run_of(sound, positions, started_utc, false, unstopped)?;
     r.hours = run_hours(sound, settlings, &r, 0);
-    Some(r)
+    r.of_a_watch()
 }
 
 /// The hours of the run `r` from hour `from` on ([`hours_from`]), its
@@ -1595,9 +1651,11 @@ fn run_of(
     } else {
         unstopped
     };
-    Results::of(&heard, ending, started_utc, position, sound_kept, |s| {
+    let mut r = Results::of(&heard, ending, started_utc, position, sound_kept, |s| {
         crate::clean::true_time(sound.clock, sound.breaks, s)
-    })
+    })?;
+    r.silent_s = heard.silent_s(log.duration_s);
+    Some(r)
 }
 
 /// A run time in words ([`run_text`] of `run_s`), "at least" for a long
@@ -1620,8 +1678,9 @@ pub fn run_words(run_s: f64, ending: Ending, source: Source) -> String {
     }
 }
 
-/// A run in sentences, with `position` as the surface names it and
-/// `last_beat` when its last beat was heard ([`last_beat_words`]), the
+/// A run in sentences, `silent_s` as [`Ending::text_after`] takes it,
+/// `position` as the surface names it and `last_beat` when its last beat
+/// was heard ([`last_beat_words`]), the
 /// same on every surface: "Power reserve 41 h 12 min in DU. No beat heard
 /// since 17 Nov 22:42." for a test. A long take, not known to start fully
 /// wound, has its run named a run from the take's start, never a power
@@ -1629,16 +1688,26 @@ pub fn run_words(run_s: f64, ending: Ending, source: Source) -> String {
 pub fn sentence(
     run_s: f64,
     ending: Ending,
+    silent_s: Option<f64>,
     source: Source,
     position: &str,
     last_beat: Option<&str>,
 ) -> String {
     worded(
         &run_words(run_s, ending, source),
-        &ending.text_since(last_beat),
+        &ended_text(ending, silent_s, last_beat),
         source,
         position,
     )
+}
+
+/// How a run ended: when its last beat was heard for one no beat ended
+/// ([`Ending::text_since`]), else [`Ending::text_after`].
+fn ended_text(ending: Ending, silent_s: Option<f64>, last_beat: Option<&str>) -> String {
+    match ending {
+        Ending::Stopped => ending.text_since(last_beat),
+        _ => ending.text_after(silent_s),
+    }
 }
 
 /// [`sentence`] from the run and its ending already in words. A run whose
@@ -1658,7 +1727,7 @@ fn worded(run: &str, ended: &str, source: Source, position: &str) -> String {
 /// than [`STOP_AFTER_S`]: a take of [`LONG_TAKE_S`] or more is read as a
 /// run ([`from_long_take`]), whose end says "No beat heard" only when its
 /// sound goes on [`STOP_AFTER_S`] past the last beat, so a shorter stop
-/// would have it say the take ended while the watch still ran. No more
+/// would have it say the take ended, not that no beat was heard. No more
 /// than an hour: past that, the setting records the silence it is there
 /// to stop.
 pub const NO_BEAT_STOP_MIN: std::ops::RangeInclusive<u32> =
@@ -1782,10 +1851,14 @@ impl Results {
         last_beat_words(&self.started_utc, self.first_beat_s, self.run_s)
     }
 
-    /// How this run ended, as [`Ending::text_since`] says it with the
-    /// time of its last beat.
+    /// How this run ended, with the time of its last beat where no beat
+    /// ended it, or how long none was heard ([`Results::silent_s`]).
     pub fn ending_text(&self) -> String {
-        self.ending.text_since(self.last_beat_words().as_deref())
+        ended_text(
+            self.ending,
+            self.silent_s,
+            self.last_beat_words().as_deref(),
+        )
     }
 
     /// [`sentence`] of this run.
@@ -1809,7 +1882,7 @@ impl Results {
     }
 
     /// A long take's run read while the take is still being heard: one
-    /// whose watch still ran at its last sound ([`Ending::TakeEnded`])
+    /// with no stop found by its last sound ([`Ending::TakeEnded`])
     /// is a run so far ([`Ending::Listening`]), since the take hasn't
     /// ended. A stop already found stands.
     pub fn still_listening(mut self) -> Results {
@@ -1828,6 +1901,9 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wind_s: f64,
     pub ending: Ending,
+    /// [`Results::silent_s`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_s: Option<f64>,
     pub position: String,
 }
 
@@ -1837,6 +1913,7 @@ impl Results {
             run_s: self.run_s,
             wind_s: self.wind_s,
             ending: self.ending,
+            silent_s: self.silent_s,
             position: self.position.clone(),
         }
     }
@@ -2210,6 +2287,48 @@ mod tests {
         assert_eq!(Ending::RecordingFailed.short(), "Recording cut off");
     }
 
+    /// #4513: each ending as a run's sentence gives it (Hugh 217's words):
+    /// with the watch heard up to the end, after nine minutes of silence,
+    /// and where that isn't known. A silence is one from [`PAUSE_S`] on
+    /// (Norm 268), and a watch's own stop reads as it did.
+    #[test]
+    fn an_ending_says_the_watch_still_ran_only_where_it_was_heard() {
+        let of = |e, silent_s| sentence(7260.0, e, silent_s, Source::Test, "DU", None);
+        let run = |e| run_words(7260.0, e, Source::Test);
+        for (e, ended) in [
+            (Ending::ByHand, "Stopped by hand"),
+            (Ending::PlanEnded, "Ended by its test plan"),
+            (
+                Ending::TurnBackFailed,
+                "The stand couldn't turn the watch back, so the test ended",
+            ),
+            (Ending::Limit, "Reached the 80 h limit"),
+            (Ending::TakeEnded, "The take ended"),
+            (Ending::RecordingFailed, "The recording was cut off"),
+            (Ending::InputFailed, "The sound input failed"),
+            (Ending::StopNotConfirmed, "Ended early"),
+        ] {
+            let says = |rest: &str| format!("Power reserve {} in DU. {ended}{rest}.", run(e));
+            for heard in [0.0, PAUSE_S - 1.0] {
+                assert_eq!(of(e, Some(heard)), says(" while the watch still ran"));
+            }
+            assert_eq!(
+                of(e, Some(PAUSE_S)),
+                says(", with no beat heard for the last 30 s")
+            );
+            assert_eq!(
+                of(e, Some(550.08)),
+                says(", with no beat heard for the last 9 min 10 s")
+            );
+            assert_eq!(of(e, None), says(""));
+        }
+        for e in [Ending::Stopped, Ending::Listening] {
+            for silent_s in [None, Some(0.0), Some(700.0)] {
+                assert_eq!(e.text_after(silent_s), e.text());
+            }
+        }
+    }
+
     /// The last beat's time is the take's start on by the first beat and
     /// the run, to the minute, in the time zone given (#1895).
     #[test]
@@ -2251,7 +2370,14 @@ mod tests {
     #[test]
     fn a_run_whose_recording_failed_reads_at_least() {
         assert_eq!(
-            sentence(7260.0, Ending::RecordingFailed, Source::Test, "DU", None),
+            sentence(
+                7260.0,
+                Ending::RecordingFailed,
+                Some(0.0),
+                Source::Test,
+                "DU",
+                None
+            ),
             "Power reserve at least 2 h 01 min in DU. The recording was cut off while the \
              watch still ran."
         );
@@ -2264,7 +2390,14 @@ mod tests {
     #[test]
     fn a_run_whose_input_failed_reads_at_least() {
         assert_eq!(
-            sentence(7260.0, Ending::InputFailed, Source::Test, "DU", None),
+            sentence(
+                7260.0,
+                Ending::InputFailed,
+                Some(0.0),
+                Source::Test,
+                "DU",
+                None
+            ),
             "Power reserve at least 2 h 01 min in DU. The sound input failed while the watch \
              still ran."
         );
@@ -2277,7 +2410,14 @@ mod tests {
     #[test]
     fn a_run_its_plan_ended_says_so() {
         assert_eq!(
-            sentence(7260.0, Ending::PlanEnded, Source::Test, "DU", None),
+            sentence(
+                7260.0,
+                Ending::PlanEnded,
+                Some(0.0),
+                Source::Test,
+                "DU",
+                None
+            ),
             "Power reserve 2 h 01 min in DU. Ended by its test plan while the watch still ran."
         );
         assert_eq!(
@@ -2293,7 +2433,14 @@ mod tests {
     #[test]
     fn a_run_its_stand_stopped_reads_at_least() {
         assert_eq!(
-            sentence(7260.0, Ending::TurnBackFailed, Source::Test, "DU", None),
+            sentence(
+                7260.0,
+                Ending::TurnBackFailed,
+                Some(0.0),
+                Source::Test,
+                "DU",
+                None
+            ),
             "Power reserve at least 2 h 01 min in DU. The stand couldn't turn the watch back, \
              so the test ended while the watch still ran."
         );
@@ -2310,7 +2457,14 @@ mod tests {
     #[test]
     fn a_stop_not_confirmed_reads_at_least() {
         assert_eq!(
-            sentence(7260.0, Ending::StopNotConfirmed, Source::Test, "DU", None),
+            sentence(
+                7260.0,
+                Ending::StopNotConfirmed,
+                Some(0.0),
+                Source::Test,
+                "DU",
+                None
+            ),
             "Power reserve at least 2 h 01 min in DU. Ended early while the watch still ran."
         );
         assert_eq!(
@@ -2846,6 +3000,103 @@ mod tests {
         assert_eq!(r.ending, Ending::StopNotConfirmed);
     }
 
+    /// #4513 (Norm 268): a test's silence runs from the later of its two
+    /// readings' last beats, whichever that is, to the last sound, lost
+    /// sound not counted. A live stop the take's own beats contradict still
+    /// says that the watch ran.
+    #[test]
+    fn a_tests_silence_runs_from_the_later_last_beat() {
+        let of = |at_rate: &_, own: &_, breaks: &[_], live| {
+            of_test(at_rate, None, own, None, breaks, live, "", "DU", true).unwrap()
+        };
+        // Beats to 605 s and to 305 s, in 705 s of sound.
+        let (late, early) = (take_of(600.0, 100.0), take_of(300.0, 400.0));
+        for (at_rate, own) in [(&late, &early), (&early, &late)] {
+            let r = of(at_rate, own, &[], Ending::ByHand);
+            assert!((r.silent_s.unwrap() - 100.2).abs() < 1e-6, "{r:?}");
+            assert_eq!(
+                r.ending_text(),
+                "Stopped by hand, with no beat heard for the last 1 min 40 s"
+            );
+            let back = Results::from_json(&r.to_json()).unwrap();
+            assert_eq!(back.ending_text(), r.ending_text());
+        }
+        // Sound lost in it is time nobody listened, so it isn't counted.
+        let lost = [crate::breaks::Break {
+            audio_s: 610.0,
+            gap_s: 80.0,
+        }];
+        let r = of(&late, &late, &lost, Ending::InputFailed);
+        assert!((r.silent_s.unwrap() - 100.2).abs() < 1e-6, "{r:?}");
+        let to_its_end = take_of(700.0, 0.0);
+        let r = of(&early, &to_its_end, &[], Ending::Stopped);
+        assert_eq!(r.ending, Ending::StopNotConfirmed);
+        assert_eq!(r.ending_text(), "Ended early while the watch still ran");
+    }
+
+    /// Beats at random times, as a detector finds them in noise, over
+    /// `from..to` seconds: the same each run.
+    fn noise(from: f64, to: f64) -> Vec<Beat> {
+        let mut heard = beats(from, to, 0.2, 1.0);
+        for b in &mut heard {
+            let x = (b.index as f64 * 12.9898).sin() * 43_758.545_3;
+            b.time += (x - x.floor()) * 0.19;
+        }
+        heard
+    }
+
+    /// #4512 (Norm 268's rule): beats found in noise are no run, for a test,
+    /// a long take or a test kept in parts. Forty minutes of a watch at
+    /// either end keep the whole run up to its last beat, and so do 10 s of
+    /// one alone; less is too short to judge.
+    #[test]
+    fn a_run_needs_an_hour_that_reads_as_a_watchs() {
+        let test = |log: &crate::stream::BeatLog| {
+            of_test(log, None, log, None, &[], Ending::ByHand, "", "DU", true)
+        };
+        let long = |log: &_| from_long_take(log, None, &[], &[], &["DU"], "", true);
+        let parts = |log: &_| from_parts(log, None, &[], &[], &["DU"], "");
+        let run = LONG_TAKE_S + 1800.0;
+        let mut log = take_of(run, 60.0);
+        assert!(test(&log).is_some() && long(&log).is_some() && parts(&log).is_some());
+        log.beats = noise(5.0, 5.0 + run);
+        assert_eq!((test(&log), long(&log), parts(&log)), (None, None, None));
+        let mut an_hour = take_of(60.0, 0.0);
+        an_hour.beats = noise(5.0, 65.0);
+        assert_eq!(test(&an_hour), None);
+        // The watch for the first 40 minutes only, then for the last.
+        for (a, b) in [(5.0, 2405.0), (run - 2395.0, run + 5.0)] {
+            log.beats = [noise(5.0, a), beats(a, b, 0.2, 1.0), noise(b, run + 5.0)].concat();
+            let last = heard(&log.beats, 0.2).last_s.unwrap();
+            for r in [test(&log), long(&log), parts(&log)] {
+                assert_eq!(r.expect("a watch's hour").last_beat_s, last);
+            }
+        }
+        assert!(test(&take_of(11.0, 0.0)).is_some());
+        assert_eq!(test(&take_of(9.0, 0.0)), None);
+        // One side silent all through, then a watch at half the rate set,
+        // with 2 ms of beat error: no figure can be read, but the beats
+        // come regularly, so each keeps its run.
+        let whole = beats(5.0, 5.0 + run, 0.2, 1.0);
+        for apart_s in [0.0, 0.001] {
+            log.beats = whole.iter().step_by(2).cloned().collect();
+            for b in &mut log.beats {
+                b.time += if b.index % 4 == 0 { apart_s } else { -apart_s };
+            }
+            let last = log.beats.last().unwrap().time;
+            for r in [test(&log), long(&log), parts(&log)] {
+                let r = r.expect("a watch's beats");
+                assert_eq!(r.last_beat_s, last);
+                let reasons = r
+                    .hours
+                    .iter()
+                    .map(|h| crate::measure::no_watch_reason_in(&h.caveats));
+                let every_second = crate::measure::NoWatchReason::EverySecondBeat;
+                assert!(reasons.into_iter().all(|w| w == Some(every_second)));
+            }
+        }
+    }
+
     /// A take of `run_s` of beats at 18,000 bph from 5 s in, then
     /// `after_s` of silence.
     fn take_of(run_s: f64, after_s: f64) -> crate::stream::BeatLog {
@@ -2888,6 +3139,10 @@ mod tests {
         .expect("a long take");
         assert_eq!(r.source, Source::LongTake);
         assert_eq!(r.ending, Ending::TakeEnded);
+        assert_eq!(
+            r.ending_text(),
+            "The take ended, with no beat heard for the last 1 min 00 s"
+        );
         assert_eq!(r.position, "DU");
         assert!((r.run_s - (run - 0.2)).abs() < 1e-6, "{}", r.run_s);
         assert_eq!(r.hours.len(), 7, "six whole hours and the half left");

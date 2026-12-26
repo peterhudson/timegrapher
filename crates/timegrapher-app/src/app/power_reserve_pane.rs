@@ -777,7 +777,7 @@ impl TimegrapherApp {
     pub(super) fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
         if let Some(e) = self.bench.test.reserve.as_ref().and_then(|t| t.ending) {
-            applog::info(&format!("power reserve test ended: {}", e.text()));
+            applog::info(&format!("power reserve test ended: {}", e.short()));
         }
         self.read_reserve();
         self.keep_cycle_results();

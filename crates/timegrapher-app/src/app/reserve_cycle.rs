@@ -672,9 +672,11 @@ impl TimegrapherApp {
         if rs.kept.as_ref() == Some(&now) {
             return;
         }
-        let Some(r) = t.run_so_far(rs.turning_from, self.to_true()) else {
+        let Some(mut r) = t.run_so_far(rs.turning_from, self.to_true()) else {
             return;
         };
+        // Its sound goes on past this: how silent it ends isn't known yet.
+        r.silent_s = None;
         let Some(rec) = self.bench.session.recorder.as_ref() else {
             return;
         };
