@@ -162,6 +162,17 @@ impl Summary {
         }
     }
 
+    /// Where `other_watches` are left out and leave too few beats to time,
+    /// no watch is heard at the rate read at, as a take's reading says it:
+    /// the caveat [`crate::measure::Caveat::OtherRateHeard`] names the rate
+    /// heard (Felix 93 on #4411).
+    fn no_watch_but_others(&mut self, other_watches: bool) {
+        if other_watches && self.overall.is_none() && self.heard_as_watch() {
+            self.withhold_readings();
+            self.watch_heard = false;
+        }
+    }
+
     /// Clear every reading, as when no regular beat is found: they would
     /// describe noise. What says so (`watch_heard`, `jitter_us`,
     /// `timing_scatter_fraction`, `beats_found`) and what describes the recording and the sound card
@@ -673,11 +684,7 @@ fn analyze_read(
         bph_heard,
         rate_guessed: false,
         beats_found: beats.len(),
-        beats_found_fraction: if heard.expected > 0.0 {
-            beats.len() as f64 / heard.expected
-        } else {
-            0.0
-        },
+        beats_found_fraction: heard.found_fraction(beats.len()),
         watch_heard,
         overall: fits.overall.map(|f| heard.scatter_of(f)),
         beat_error_source: None,
@@ -710,6 +717,7 @@ fn analyze_read(
         awaiting: heard.awaiting,
     };
     summary.withhold_while_awaiting();
+    summary.no_watch_but_others(!others.is_empty());
     settle_beat_error(&mut summary, fits.figures.drop_why());
     Analysis {
         summary,
@@ -759,6 +767,15 @@ struct Heard {
 }
 
 impl Heard {
+    /// `found` beats over those expected; 0 where none are.
+    fn found_fraction(&self, found: usize) -> f64 {
+        if self.expected > 0.0 {
+            found as f64 / self.expected
+        } else {
+            0.0
+        }
+    }
+
     /// The whole take's `fit` with its jitter the scatter within the 10 s
     /// windows, where one is fitted: about one line through the take, a
     /// rate that drifts counts as scatter (Norm 263 on #3638).
