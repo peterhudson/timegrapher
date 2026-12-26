@@ -554,7 +554,8 @@ enum Command {
         #[arg(long)]
         save: Option<PathBuf>,
         /// Make the listed mixer changes (Linux): sets the peak to about
-        /// −10 dBFS and turns automatic gain off, then checks again.
+        /// −10 dBFS (6 dB down on an input that clips) and turns automatic
+        /// gain off, then checks again.
         /// Ask the watch's owner before using this: it changes their
         /// computer's settings.
         #[arg(long)]
