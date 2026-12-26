@@ -2552,15 +2552,13 @@ impl TimegrapherApp {
                 .filter(|f| !m.starts_with(f.as_str()));
             (from.map_or(m.clone(), |f| format!("{f}: {m}")), error)
         });
-        let Some((why, bad)) = self.bench.stopped_why.clone() else {
+        let Some(why) = self.bench.stopped_why.clone() else {
             return said;
         };
         match said {
-            Some((m, error)) if own_said && m.starts_with(&why) => Some((m, error)),
-            // One line, unless it is a notice's.
-            Some((m, false)) if !bad => Some((format!("{why} {m}"), false)),
-            Some((m, _)) => Some((format!("{why}\n{m}"), true)),
-            None => Some((why, bad)),
+            Some(said) if own_said && said.0.starts_with(&why.0) => Some(said),
+            Some(said) => Some(said_after(why, said)),
+            None => Some(why),
         }
     }
 
@@ -2582,29 +2580,28 @@ impl TimegrapherApp {
         self.bench.stopped_why = self.message.clone();
     }
 
-    /// Say that the take is saved, or its test read again. What
-    /// [`Self::stand_error`] said stays while it is on the status bar, or
-    /// was said by this bench, `m` under it in place of any such line
-    /// before (#3742). Any other message goes: a save that works puts
-    /// right the one that failed.
+    /// Say that the take is saved, or its test read again. Why a bench
+    /// stopped by itself ([`bench::Bench::stopped_why`]) stays while it is
+    /// on the status bar, or was said by this bench, `m` after it in place
+    /// of any such line before (#3742). Any other message goes: a save that
+    /// works puts right the one that failed.
     pub(super) fn done_msg(&mut self, m: String) {
         let own = self.tab_of(&self.bench);
-        let reason = |b: &bench::Bench| b.stopped_why.clone().filter(|(_, error)| *error);
-        let here = reason(&self.bench);
+        let here = self.bench.stopped_why.clone();
         let shown = (self.benches())
             .find(|b| self.message_from.as_ref() == Some(&self.tab_of(b)))
-            .and_then(reason)
+            .and_then(|b| b.stopped_why.clone())
             .filter(|(why, _)| (self.message.as_ref()).is_some_and(|(all, _)| all.starts_with(why)))
             .zip(self.message_from.clone());
         self.info_msg(m.clone());
         self.bench.stopped_why = here.clone();
-        if let Some(((why, _), from)) = shown.or(here.zip(Some(own.clone()))) {
+        if let Some((why, from)) = shown.or(here.zip(Some(own.clone()))) {
             // Another tab's line under it names its own tab.
             let m = match from == own {
                 true => m,
                 false => format!("{}: {m}", self.name_of(&own)),
             };
-            self.message = Some((format!("{why}\n{m}"), true));
+            self.message = Some(said_after(why, (m, false)));
             self.message_from = Some(from);
         }
     }
@@ -3745,6 +3742,13 @@ pub(super) fn open_in_background(
             Err(e) => std::panic::resume_unwind(e),
         }
     });
+}
+
+/// The status bar's `why` with `said` after it: on one line, or under it
+/// where either is an error, whose notice has the room.
+fn said_after((why, bad): (String, bool), (said, error): (String, bool)) -> (String, bool) {
+    let gap = if bad || error { '\n' } else { ' ' };
+    (format!("{why}{gap}{said}"), bad || error)
 }
 
 /// What listening says about a break core's gap rule found: sound the

@@ -3051,7 +3051,22 @@ fn a_pause_is_not_counted_as_silence() {
         said.starts_with("Stopped listening. No beat heard since "),
         "{said}"
     );
-    assert_eq!(app.bench.stopped_why, Some((said, false)), "kept (#4372)");
+    // Why stays through the stop's own save, till the next take (#4372).
+    let second = timegrapher_core::capture::Block {
+        samples: vec![0.0; chunk],
+        at: std::time::SystemTime::now(),
+    };
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&second).unwrap();
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let (now, error) = app.message_here().unwrap();
+    assert!(now.starts_with(&format!("{said} Saved 0:01 of ")), "{now}");
+    assert!(!error);
+    app.info_msg("Another's.".into());
+    app.bench.stopped_why = Some((said, false));
+    app.reset_session(RATE, "next".into());
+    assert_eq!(app.message_here(), None);
     let _ = std::fs::remove_dir_all(&base);
 }
 
