@@ -87,6 +87,7 @@ fn search_at(period_s: f64) -> Period {
         other_periods_s: vec![],
         harmonic_of: None,
         other_harmonic_of: vec![],
+        rate_s_per_day: 0.0,
     }
 }
 

@@ -552,3 +552,41 @@ fn the_search_gates_a_short_line_on_its_ms_swing() {
             .collect::<Vec<_>>()
     );
 }
+
+/// A timing line named at a size its unit can show, and found under that
+/// once the slow change is read with it out, goes from the names; the rest
+/// stay. With none left the readings are as they were found.
+#[test]
+fn a_timing_line_too_small_once_sized_again_is_not_named() {
+    // 1 ms every 120 s, and 0.0002 ms every 12 s where 0.0005 ms shows.
+    let (big, small) = (sine(120.0), sine(12.0));
+    let found = |p: f64| {
+        let size = 1e-3;
+        let shape = (0..24).map(|i| size / 2.0 * sine(24.0)(i as f64));
+        let c = Component {
+            peak_to_peak: size,
+            shape: shape.collect(),
+            ..component_at(p, 1.0, &[])
+        };
+        let sines = CycleSines {
+            period_s: p,
+            periods: vec![p],
+            own: 1,
+        };
+        (c, sines)
+    };
+    let how = SlowChange {
+        window_s: DETREND_S,
+        slow: Slow::Sloped,
+        starts: &[],
+    };
+    let left = |periods: &[f64], half: f64| {
+        let g = series(2400, 0.5, |t| half * big(t) + 1e-7 * small(t), 0.0, 1);
+        let (mut named, sines): (Vec<_>, Vec<_>) = periods.iter().map(|&p| found(p)).unzip();
+        let read = size_again(&mut named, &sines, &g, g.clone(), how);
+        let named: Vec<f64> = named.iter().map(|c| c.period_s).collect();
+        (named, read.y == g.y)
+    };
+    assert_eq!(left(&[120.0, 12.0], 5e-4), (vec![120.0], false));
+    assert_eq!(left(&[12.0], 0.0), (vec![], true));
+}
