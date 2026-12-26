@@ -1705,3 +1705,95 @@ fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
         }
     }
 }
+
+/// A take just stopped, with a mask not saved yet, moved to a wrong watch
+/// and back, or on to Unsorted Takes, is read and saved again as it was
+/// recorded, the mask with it (#4360): also saved again while in the wrong
+/// watch, or where that watch's settings couldn't be written in it. A lift
+/// angle picked and not saved stays, where no watch sets one.
+#[test]
+fn a_stopped_take_not_saved_since_moves_back_as_recorded() {
+    for way in ["back", "unsorted", "saved there", "unwritten", "picked"] {
+        let (mut app, base) = with_watch(&format!("4360-{way}"), "Tank");
+        let tank = app.open_watch().unwrap().watch.id.clone();
+        let mut wrong = library::Watch::new("Wrong");
+        match way {
+            "picked" => wrong.bph = Some(28_800),
+            _ => wrong.calibre = Some("Rolex 3235".into()),
+        }
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&wrong).unwrap();
+        let wrong = lib.find("Wrong").unwrap().watch.id.clone();
+        begin_take(&mut app, &base.join("live"));
+        let _tx = queued_capture(&mut app, &base);
+        app.stop_listening();
+        let at = |app: &TimegrapherApp| {
+            let saved = app.bench.session.saved_to().map(Path::to_path_buf);
+            saved.unwrap_or_else(|| panic!("{way}: {:?}", app.message))
+        };
+        // The last save of a take in a watch, and the read at Stop.
+        let settle = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.take_refusal(&at(app), false).is_some() {
+                assert!(began.elapsed().as_secs() < 60, "{way}: {:?}", app.message);
+                app.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        app.save_again();
+        app.wait_for_save();
+        settle(&mut app);
+        app.set_masked(vec![(0.2, 0.4)]);
+        if way == "picked" {
+            app.set_lift(47.0);
+        }
+        let set = |app: &TimegrapherApp| {
+            let take = &app.bench.take;
+            let known = app.lift_known();
+            (take.calibre.clone(), take.lift_deg, known, take.bph)
+        };
+        let move_to = |app: &mut TimegrapherApp, id: &str| {
+            settle(app);
+            app.watches_view.take_readings.wait();
+            assert!(app.metadata_unsaved(), "{way}: the mask is still to save");
+            app.move_take(&at(app), id);
+        };
+        let recorded = set(&app);
+        let file = at(&app).join(MANIFEST);
+        let text = std::fs::read_to_string(&file).unwrap();
+        if way == "unwritten" {
+            std::fs::write(&file, "not a session file").unwrap();
+        }
+        move_to(&mut app, &wrong);
+        let wrongs = match way {
+            "picked" => (String::new(), 47.0, true, Some(28_800)),
+            _ => ("Rolex 3235".to_string(), 55.0, true, Some(28_800)),
+        };
+        assert_eq!(set(&app), wrongs, "{way}: {:?}", app.message);
+        if way == "unwritten" {
+            std::fs::write(at(&app).join(MANIFEST), &text).unwrap();
+        }
+        if way == "saved there" {
+            app.save_again();
+            app.wait_for_save();
+            settle(&mut app);
+            app.set_masked(vec![(0.2, 0.5)]);
+        }
+        move_to(&mut app, if way == "unsorted" { "" } else { &tank });
+        assert_eq!(set(&app), recorded, "{way}: {:?}", app.message);
+        assert!(app.metadata_unsaved(), "{way}: the mask is still to save");
+        app.save_again();
+        app.wait_for_save();
+        let (m, entries) = read_manifest(&at(&app)).unwrap().unwrap();
+        let (_, lift, known, _) = recorded;
+        assert_eq!((m.calibre, m.lift), (None, Some(lift)), "{way}");
+        assert_eq!((m.lift_known, m.bph), (Some(known), None), "{way}");
+        assert_eq!(entries[0].masked.len(), 1, "{way}");
+        let auto = timegrapher_core::set_rate::recorded_on_auto(&at(&app));
+        assert!(auto, "{way}");
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

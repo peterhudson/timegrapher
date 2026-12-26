@@ -2995,6 +2995,29 @@ fn put_back(
     marked
 }
 
+/// The settings `now`, held for the take in `take` and not in its file yet,
+/// once it is moved out of the watch `from`: as [`file_take_under`] and
+/// [`unname_take`] leave its file, by the same [`put_back`] (#4360). A beat
+/// rate in `now` is one set, never Auto's guess. None where nothing changes,
+/// as in a take kept as its analysis alone.
+pub fn let_go_of_watch(
+    take: &Path,
+    from: &Watch,
+    now: &Manifest,
+    user: &crate::calibre_store::UserCalibres,
+) -> Option<Manifest> {
+    if crate::checkpoint::is_kept(take) {
+        return None;
+    }
+    let mut doc: toml_edit::DocumentMut = toml::to_string(now).ok()?.parse().ok()?;
+    let was = read_with(&doc);
+    put_back(&mut doc, take, false, from, user);
+    if read_with(&doc) == was {
+        return None;
+    }
+    toml::from_str(&doc.to_string()).ok()
+}
+
 /// The number the session file `doc` gives for `key`.
 fn number(doc: &toml_edit::DocumentMut, key: &str) -> Option<f64> {
     let i = doc.get(key)?;
