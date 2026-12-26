@@ -1032,19 +1032,51 @@ fn a_short_runs_hours_are_on_the_cards_clock_after_stop() {
         hear(&mut app, &tx, 0, 120);
         app.bench_frame(true);
         app.reserve_follow();
+        if sound {
+            // Recording into its folder, as it does each few seconds.
+            app.wait_for_save();
+            app.save_again_as(Streamed::Yes);
+            app.wait_for_save();
+            assert!(app.bench.session.saved_to().is_some(), "into its folder");
+        }
         app.stop_listening();
         let heard = table(&app);
         let on = if sound { 5.0 } else { 9.32 };
         assert!((heard - on).abs() < 0.1, "{heard}");
         let was = app.bench.test.reserve.as_ref().unwrap().results.clone();
+        // Its take is still being written as they are read again, on what
+        // the save took at Stop.
         let t = std::time::Instant::now();
-        while app.bench.session.saved_to().is_none() {
+        while !app.saving_asked() && !app.kept_saving_under(&base) {
+            assert!(t.elapsed().as_secs() < 120, "no save");
+            app.pump();
+        }
+        assert_eq!(table(&app), heard, "before the save");
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        if let Some(s) = app.bench.keeping.saving.as_mut() {
+            let file = s.dest.join(FILE);
+            let write = std::mem::replace(
+                &mut s.thread,
+                std::thread::spawn(|| Err(std::io::ErrorKind::Other.into())),
+            );
+            s.thread = std::thread::spawn(move || {
+                let done = write.join().unwrap();
+                let took = std::fs::read(&file).unwrap();
+                let _ = held.recv();
+                std::fs::write(&file, took).unwrap();
+                done
+            });
+        } else {
+            app.hold_kept_write(held);
+        }
+        on_true_time(&mut app, "stopped");
+        drop(go);
+        let t = std::time::Instant::now();
+        while app.bench.keeping.saving.is_some() || app.bench.session.saved_to().is_none() {
             assert!(t.elapsed().as_secs() < 120, "never saved");
-            app.wait_for_save();
             app.pump();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        on_true_time(&mut app, "stopped");
         let take = app.bench.session.saved_to().expect("saved").to_path_buf();
         let kept = read_in(&take).unwrap().expect("its run");
         assert_eq!(kept.hours[0].rate_s_per_day, Some(table(&app)), "kept");

@@ -166,6 +166,9 @@ impl TimegrapherApp {
         let Some(take) = self.bench.session.saved_to().map(Path::to_path_buf) else {
             return;
         };
+        if (self.bench.keeping.saving.as_ref()).is_some_and(|s| s.dest == take) {
+            return;
+        }
         if !self.metadata_unsaved() {
             self.write_reserve_into(take);
         } else if let Some(r) = self.run_as_saved() {
