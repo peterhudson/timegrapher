@@ -685,7 +685,7 @@ under it its calibre, beat rate, lift angle and added fields, with
   "the mean of 5 of the 6 positions measured" where one gave no reading),
   worked out again from the take, blank meanwhile, where the take is read
   at another lift angle, beat rate or escapement now than the test's results
-  were, or with other masks (#4223), as
+  were, with other masks (#4223), or with a change of position dragged since (#4273), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -1626,8 +1626,8 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind, the
 Full Wind Against N Hours table and the Full Wind table again (with no
 Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
-with another lift angle or beat rate, or saved with other masks (#4223),
-its own figures are worked out again
+with another lift angle or beat rate, or saved with other masks (#4223) or
+a change of position dragged (#4273), its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696), a
 position with under 10 s left having none; the
 full-wind test's stay as they were. Compare With

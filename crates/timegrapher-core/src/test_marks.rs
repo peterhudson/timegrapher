@@ -6,6 +6,7 @@
 //! release that reads session files still opens the take; a take with
 //! none reads as it always has.
 
+use crate::session::RecordingEntry;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -31,6 +32,10 @@ pub const TEST_NOTE: &str = concat!(
 );
 /// What the file says it is.
 pub const FORMAT: &str = "timegrapher.test-marks/1";
+
+/// Seconds within which two times are one: a change of position dragged
+/// away and back can differ in its last bits, far under a sample.
+const SAME_TIME_S: f64 = 1e-6;
 
 /// What one stretch of a test's take was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +128,17 @@ impl TestMarks {
         self.test != Test::Complication && self.measured.is_empty()
     }
 
+    /// Whether one of `entries`, the session file's now, starts or ends
+    /// elsewhere than what the test measured: a change of position was
+    /// dragged since (#4273). An end left out runs to the sound's, which
+    /// isn't known here, so it is not compared.
+    pub fn moved_since(&self, entries: &[RecordingEntry]) -> bool {
+        let moved = |a: f64, b: f64| (a - b).abs() > SAME_TIME_S;
+        self.measured.iter().zip(entries).any(|(&(from, to), e)| {
+            moved(from, e.start_s.unwrap_or(0.0)) || e.end_s.is_some_and(|end| moved(to, end))
+        })
+    }
+
     /// The file's text.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
@@ -201,5 +217,29 @@ mod tests {
         std::fs::write(dir.join(FILE), "{").unwrap();
         assert!(TestMarks::read(&dir).unwrap_err().starts_with(FILE));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stretch dragged to start or end elsewhere is told from what the
+    /// test measured, at any position; one put back, its last bits off, or
+    /// with its end left out, is not (#4273).
+    #[test]
+    fn a_stretch_moved_since_is_told() {
+        let m = TestMarks::new(Test::Positions, vec![], vec![(20.0, 60.0), (80.0, 120.0)]);
+        let moved = |spans: [(Option<f64>, Option<f64>); 2]| {
+            m.moved_since(&spans.map(|(start_s, end_s)| RecordingEntry {
+                start_s,
+                end_s,
+                ..Default::default()
+            }))
+        };
+        let (a, b) = ((Some(20.0), Some(60.0)), (Some(80.0), Some(120.0)));
+        assert!(!moved([a, b]));
+        assert!(!moved([(Some(20.0 + 1e-9), Some(60.0)), b]));
+        assert!(!moved([a, (Some(80.0), None)]));
+        assert!(moved([(Some(20.1), Some(60.0)), b]));
+        assert!(moved([(None, Some(60.0)), b]));
+        assert!(moved([(Some(20.0), Some(60.1)), b]));
+        assert!(moved([a, (Some(80.1), Some(120.0))]));
+        assert!(moved([a, (Some(80.0), Some(119.9))]));
     }
 }
