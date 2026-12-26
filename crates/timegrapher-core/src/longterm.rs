@@ -2310,7 +2310,9 @@ mod tests {
         let g = Grid { t0: 0.0, step, y };
         let r = analyse_timing(&g, &cfg);
         assert!(!r.components.is_empty());
-        let (mix, flicker, _) = misfit_without(&r.detrended, &r.components, &cfg);
+        // As the search read it, its cycles still in the slow change (#4395).
+        let read = detrend_pieces(&g, cfg.detrend_s, Slow::Sloped, &[]);
+        let (mix, flicker, _) = misfit_without(&read, &r.components, &cfg);
         let at = |m: f64, f: f64| {
             null::levelling(NullModel::Timing, g.span(), step, m, f).and_then(|l| l.misfit_p99)
         };
