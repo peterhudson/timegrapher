@@ -1011,6 +1011,72 @@ fn no_line_or_figure_crosses_a_mask_that_leaves_two_readings() {
     }
 }
 
+/// A reading left alone by a mask is drawn as a dot, and the pointer on the
+/// dot reads it on every chart, not only at its very time, which a mouse
+/// hardly hits; in the rest of the mask it reads nothing (#4453).
+#[test]
+fn the_pointer_on_a_reading_left_alone_reads_it() {
+    let mut app = synthetic(180.0, 12.0);
+    app.set_average(30.0);
+    app.bench.panes_view.chart_series = [true; 3];
+    app.set_masked(vec![(28.5, 180.0)]);
+    app.refresh_trend();
+    let ctx = themed();
+    let mut pass = |at: Option<egui::Pos2>| {
+        let mut out = egui::FullOutput::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280.0, 700.0),
+                )),
+                events: vec![at.map_or(egui::Event::PointerGone, egui::Event::PointerMoved)],
+                ..Default::default()
+            };
+            out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.charts_pane(ui));
+            });
+        }
+        out
+    };
+    let figures = |out: &egui::FullOutput| {
+        let text = painted_text(out);
+        [" s/d", "°", " ms"].map(|unit| text.lines().filter(|l| l.ends_with(unit)).count())
+    };
+    let away = pass(None);
+    // Larger ones are the key's marks.
+    let dot = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Circle(d) if (2.0..2.9).contains(&d.radius) => Some(d.center),
+        _ => None,
+    };
+    let dots: Vec<_> = away.shapes.iter().filter_map(dot).collect();
+    assert_eq!(dots.len(), 3, "a dot on each chart");
+    let none = figures(&away);
+    let mut read = |at| {
+        let now = figures(&pass(Some(at)));
+        [0, 1, 2].map(|k| now[k] - none[k] > 0)
+    };
+    for dot in dots {
+        for off in [-2.0, -1.0, 0.0, 1.0, 2.0] {
+            assert_eq!(read(dot + Vec2::new(off, 0.0)), [true; 3], "{off} from it");
+        }
+        for off in [-8.0, -5.0, 5.0, 8.0, 400.0] {
+            assert_eq!(read(dot + Vec2::new(off, 0.0)), [false; 3], "{off} from it");
+        }
+    }
+}
+
+/// Of two dots the pointer is on, the nearer is read; a line's own readings
+/// are no dots.
+#[test]
+fn the_nearer_of_two_dots_is_read() {
+    let line = vec![[4.0, 1.0], [4.5, 1.0]];
+    let runs = vec![vec![[1.0, 1.0]], vec![[2.0, 1.0]], line];
+    assert_eq!(charts::dot_at(&runs, 1.4, 1.0), Some(1.0));
+    assert_eq!(charts::dot_at(&runs, 1.6, 1.0), Some(2.0));
+    assert_eq!(charts::dot_at(&runs, 3.8, 1.0), None);
+}
+
 /// A long take's charts worked out again keep a reading every 20 s or
 /// so, and those read live since come every half second: the line runs
 /// on through both, and the value under the pointer is found in both,

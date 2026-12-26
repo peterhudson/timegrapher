@@ -1206,6 +1206,9 @@ struct Row<'a> {
     pal: &'static theme::Palette,
 }
 
+/// The radius of a reading's dot on Readings Over Time, pt.
+const READING_R: f32 = 1.4;
+
 /// The readings over the session, with the level changes and the two
 /// levels; the time under the pointer on it. While the pointer is over
 /// any row's, the time there and the reading drawn nearest it are read
@@ -1230,7 +1233,6 @@ fn readings_plot(
     let g = &s.grids[i];
     let drawn = steady_views::thin_readings(g);
     let pts: Vec<[f64; 2]> = drawn.iter().map(|d| [d.t, d.mean]).collect();
-    let near = pts.clone();
     // A long series is drawn in chunks, each the band from its lowest
     // reading to its highest, on the scale of the readings themselves: a
     // band reaching past it is clipped at the plot's edge (#1034).
@@ -1285,7 +1287,7 @@ fn readings_plot(
                 .collect();
             p.bar_chart(BarChart::new("bands", bars));
         }
-        p.points(Points::new("readings", pts).color(colour).radius(1.4_f32));
+        p.points(Points::new("readings", pts).color(colour).radius(READING_R));
         for [a, b] in level_lines(c) {
             p.line(
                 Line::new("level", vec![a, b])
@@ -1313,7 +1315,12 @@ fn readings_plot(
     if let Some(x) = hover.or(over) {
         let painter = ui.painter_at(*resp.transform.frame());
         strength::time_line(&painter, &resp.transform, x, Strength::Axis, pal);
-        let value = crate::app::nearest_at(&near, x).map(|j| drawn[j].readout_parts(k));
+        // A reading is read over its own time, and as far as its dot is
+        // drawn: none in a mask, however alike in length two of them are.
+        let dot = f64::from(READING_R) / resp.transform.dpos_dvalue_x().abs();
+        let at =
+            crate::app::nearest_within(drawn.iter().map(|d| (d.t, d)), x, dot.max(width / 2.0));
+        let value = at.map(|d| d.readout_parts(k));
         let time = hover.map(|x| readout_time(x, r.opts.joined_in));
         let edge = (title_rect, readout_right(ui.max_rect().right(), covered));
         paint_readout(ui, edge, (time, value.unwrap_or_default()), colour);
