@@ -90,7 +90,8 @@ within one and a half beats of the last, so a lone click is not the
 watch. With only the Tick or only the Tock heard, eight of those in a row,
 evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
 or more inside it is counted as a stop on the way. Time the app lost the
-sound for is no silence. A run still going at
+sound for is no silence, nor is a stretch you mask in a long take read as
+a run: to keep such a run's stop, leave 10 minutes of its silence unmasked. A run still going at
 80 hours ends there.
 
 The take is kept in the watch's history, named by its local start time

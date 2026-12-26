@@ -16,8 +16,10 @@
 //! √(SE_on² + (SE_off1² + SE_off2²)/4) when evenly spaced. The joined
 //! line is the one the plots draw, so the gap they show is the table's
 //! figure even when the watchmaker waited before pressing Start. The
-//! middles are on true time, so a break between the stretches or in one
-//! counts too ([`Measurement::mean_true_s`], #4391).
+//! middles are on true time, and of the sound each figure is read from, so
+//! a break between the stretches or in one counts, and a mask on one side
+//! of a stretch moves its middle ([`crate::session::ReadAt`], #4391,
+//! #4408).
 //!
 //! The beat error is from one source in all three stretches, the unlock's
 //! or the drop's, never one less the other ([`figures_of`], #4392).
@@ -321,13 +323,11 @@ pub fn change(q: SeriesKind, stretches: &[Measurement]) -> Option<Change> {
     );
     let figs = figures_of(stretches);
     let [off1, on, off2] = [0, 1, 2].map(|i| figure(q, &figs[i]));
-    // A median's at the middle of its windows, a fit's at the mean of its
-    // beats.
     let drop = figs[1].beat_error_source == Some(BeatErrorSource::Drop);
-    let fitted = q == SeriesKind::Rate || (q == SeriesKind::BeatError && drop);
-    let [t1, t_on, t2] = [a, b, c].map(|m| match fitted {
-        true => m.mean_true_s,
-        false => m.middle_true_s,
+    let [t1, t_on, t2] = [a, b, c].map(|m| match q {
+        SeriesKind::Amplitude => m.read_at.amplitude_s,
+        SeriesKind::BeatError if !drop => m.read_at.unlock_s,
+        _ => m.read_at.fit_s,
     });
     let off = off_at(off1?, t1, off2?, t2, t_on)?;
     let on_less_off = difference([(off1, t1), (on, t_on), (off2, t2)])?;

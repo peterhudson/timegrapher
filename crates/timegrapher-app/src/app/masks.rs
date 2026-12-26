@@ -418,14 +418,20 @@ impl TimegrapherApp {
     /// shades as settling, one list (Hugh, Norm, #1233); the time before
     /// the test began, or that it didn't use, is read as any listening is.
     pub(super) fn settlings(&self, open_to: f64) -> Vec<(f64, f64)> {
+        let mut all = self.settles_apart();
+        all.extend(self.cycle_settles(open_to));
+        timegrapher_core::session::with_holes(&[], &all)
+    }
+
+    /// The settling after each move, then a guided test's by its marks:
+    /// each its own, so one a second move cut short ends there.
+    pub(super) fn settles_apart(&self) -> Vec<(f64, f64)> {
         let test = (self.bench.test.guided_unused.iter())
             .filter(|s| s.2 == crate::guided::SETTLING)
             .map(|&(a, b, _)| (a, b));
-        let all: Vec<(f64, f64)> = (self.bench.session.settles().into_iter())
+        (self.bench.session.settles().into_iter())
             .chain(test)
-            .chain(self.cycle_settles(open_to))
-            .collect();
-        timegrapher_core::session::with_holes(&[], &all)
+            .collect()
     }
 
     /// Give the engine its masks ([`Self::engine_masked`]).

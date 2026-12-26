@@ -9,6 +9,7 @@ mod auto_guess;
 mod breaks;
 mod coaxial;
 mod coaxial_sides;
+mod complication_masked;
 mod diagnose;
 mod drift_jitter;
 mod drop_look_back;

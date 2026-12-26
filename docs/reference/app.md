@@ -1989,7 +1989,8 @@ Off, On and Off, with Amplitude first, then Rate and Beat Error, then
 **On less Off** with its ±: core's `complication::change`, the On stretch
 less the two Offs joined in a straight line at its middle (with evenly
 spaced stretches, their mean), so a steady run-down drops out. The middles
-are on true time, a pause counted (#4391). The beat errors, in the rows and
+are on true time, a pause counted (#4391), and of the sound each figure is
+read from, so a mask on one side of a stretch counts too (#4408). The beat errors, in the rows and
 in On less Off, are all from the unlock, or all from the drop where a
 stretch lacks the unlock's (#4392). Beside it,
 or over it on a narrow pane, three plots share one time axis in min:s,
@@ -2278,7 +2279,8 @@ step's own choice.
 A take opened whole that isn't a Power Reserve Test, in one position, with
 six hours or more from its first beat heard to its last (core
 `power_reserve::from_long_take`), fills the pane the same way: the stop
-found as a test finds it, else "The take ended while the watch still
+found as a test finds it (a stretch masked by hand counts as no silence,
+#4379), else "The take ended while the watch still
 ran", then the same charts and table. So does a take still listening,
 once it passes six hours in one position, as the Positions Test pane
 fills while listening: its run so far is read in the background once a
@@ -3035,8 +3037,8 @@ Witschi's: the size of the sine wave at each period, log-log, in the
 series' own units, the rate's as the swing peak to peak it makes in 10 s
 rate readings, in s/d, from 20 s up, worked out from the beat timing's
 spectrum (a timing sine of *a* ms at period *P* swings the rate by
-2·*a*·2π/*P*·86.4 s/d, of which a 10 s reading, a line fitted through
-its beats, keeps 3(sin *x* − *x* cos *x*)/*x*³, *x* = π·10/*P*); **Timing** in its toolbar draws rate as the beat timing's own
+2·*a*·2π/*P*·86.4 s/d, of which a 10 s reading, read from its
+two halves, keeps (sin *x*/*x*)², *x* = π·10/(2·*P*)); **Timing** in its toolbar draws rate as the beat timing's own
 spectrum, in ms, at every period; the wheels' periods are marked and the
 tallest peak labelled: the highest point above both its neighbours, so a
 spectrum still climbing at either end of its axis, as the rate's slow
@@ -4144,8 +4146,8 @@ such a take: it has no sound to keep. A folder
 another copy of the app is recording into is never offered. The
 microphone's own settings are kept aside while recordings are open and
 come back with the next take on the microphone.
-Stopped during a move's settling time, the rate card gives the reading
-from before the move and says so.
+Stopped while the watch settles, the Rate card gives the reading from
+before the settle and says so.
 
 **The cards keep their height.** Every card is 134 points tall at every
 window width, whatever it shows: its three rows have their places whether
@@ -4197,7 +4199,10 @@ cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
 Stopped during a settle, a cycled run's turn included (#3681), the cards
-read up to the move and the Rate card says "Before the Move".
+read up to where it began and the Rate card says "Before the Settle", a
+guided test's take opened again too, with Current Position the one it was
+settling in (#4406). In the first settle, with nothing before it, they say
+"Ended in Settle".
 With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the

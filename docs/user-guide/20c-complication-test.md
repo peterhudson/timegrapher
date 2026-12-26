@@ -77,7 +77,9 @@ stretches evenly spaced, as the guided test spaces them, `w₁ = w₂ = ½`
 and Off at On is the mean of the two Offs. A run-down that moves the
 watch steadily over the test moves both Offs and On alike, and drops out.
 The middles are in time really passed, so a pause counts, although the
-plots' time axis leaves it out.
+plots' time axis leaves it out. Where part of a stretch is masked, its
+middle here is that of the sound left, although the plots keep its point
+at the middle of the whole stretch.
 
 The beat error comes from one place in all three stretches: from the
 unlock where each of them has it, else from the drop, which gives no ±.
