@@ -438,10 +438,10 @@ pub struct Measurement {
     pub start_s: f64,
     pub end_s: f64,
     /// When the stretch's figures are of, true seconds from the start of
-    /// the recording: one fitted over its beats, the mean of its sound
-    /// ([`crate::clean::Cuts::mean_time`]); a median of its windows, its
-    /// sound's middle. A break inside sets the two apart (#4391). Not
-    /// written out.
+    /// the recording: one fitted over its beats, the mean of the beats the
+    /// fit reads (`timing::fitted_mean_s`); a median of its
+    /// windows, the median of their middles. A break or a mask inside sets
+    /// the two apart (#4391, #4408). Not written out.
     #[serde(skip)]
     pub mean_true_s: f64,
     #[serde(skip)]
@@ -1384,6 +1384,12 @@ pub(crate) fn measure_reading_joined(
     let cells = window_cells(&holes, log.duration_s, part, from_s, to_s);
     let figures = floor_figures(figures, &amp, cells);
     let amps: Vec<f64> = amp.iter().filter_map(|w| w.mean()).collect();
+    // When the figures are of. With nothing read there is none, and the
+    // stretch's own middle stands in.
+    let middle = map((from_s + to_s) / 2.0);
+    let mean_true_s = timing::fitted_mean_s(&beats, &cuts).unwrap_or(middle);
+    let read = amp.iter().filter(|w| w.mean().is_some());
+    let middle_true_s = median_of(read.map(|w| holes.window_middle(w))).unwrap_or(middle);
     // On true time, as the rate samples are, so a pause is a hole in the
     // two-state blocks.
     let amp_samples: Vec<twostate::Sample> = amp
@@ -1464,8 +1470,8 @@ pub(crate) fn measure_reading_joined(
         recordings: Vec::new(),
         start_s: from_s,
         end_s: to_s,
-        mean_true_s: holes.mean_time(from_s, to_s),
-        middle_true_s: map((from_s + to_s) / 2.0),
+        mean_true_s,
+        middle_true_s,
         breaks: breaks
             .iter()
             .filter(|b| b.audio_s > from_s && b.audio_s < to_s)

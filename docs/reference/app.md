@@ -1980,7 +1980,8 @@ Off, On and Off, with Amplitude first, then Rate and Beat Error, then
 **On less Off** with its ±: core's `complication::change`, the On stretch
 less the two Offs joined in a straight line at its middle (with evenly
 spaced stretches, their mean), so a steady run-down drops out. The middles
-are on true time, a pause counted (#4391). The beat errors, in the rows and
+are on true time, a pause counted (#4391), and of the sound each figure is
+read from, so a mask on one side of a stretch counts too (#4408). The beat errors, in the rows and
 in On less Off, are all from the unlock, or all from the drop where a
 stretch lacks the unlock's (#4392). Beside it,
 or over it on a narrow pane, three plots share one time axis in min:s,
