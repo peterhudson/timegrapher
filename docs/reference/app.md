@@ -2273,7 +2273,8 @@ step's own choice.
 A take opened whole that isn't a Power Reserve Test, in one position, with
 six hours or more from its first beat heard to its last (core
 `power_reserve::from_long_take`), fills the pane the same way: the stop
-found as a test finds it, else "The take ended while the watch still
+found as a test finds it (a stretch masked by hand counts as no silence,
+#4379), else "The take ended while the watch still
 ran", then the same charts and table. So does a take still listening,
 once it passes six hours in one position, as the Positions Test pane
 fills while listening: its run so far is read in the background once a

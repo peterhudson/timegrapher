@@ -976,12 +976,16 @@ fn long_run_of(
 ) -> Option<power_reserve::Results> {
     power_reserve::of_take(
         Some(&c.base.join(&e.file)),
-        &read.log,
-        read.clock.as_ref(),
-        // Cut at its settling's end, as a take read whole is
-        // ([`whole_take_run`]) and as the app cuts the take it opens (#3218).
-        &read.reading_breaks(),
-        &session::with_holes(&read.masked, &read.holes()),
+        &power_reserve::Sound {
+            log: &read.log,
+            clock: read.clock.as_ref(),
+            // Cut at its settling's end, as a take read whole is
+            // ([`whole_take_run`]) and as the app cuts the take it opens
+            // (#3218).
+            breaks: &read.reading_breaks(),
+            masked: &read.masked,
+        },
+        &read.holes(),
         &positions_listed(c),
         read.kept.is_none(),
     )
@@ -1324,15 +1328,17 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
     // Cut where the take's readings are cut, as the app cuts the take it
     // opens.
     let breaks = ctx.reading_breaks(c.m);
-    // Its settlings left out as a mask is (#1233); the run still starts at
-    // its first beat.
-    let masked = session::with_holes(&ctx.masked, &ctx.holes(c.m));
     Ok(power_reserve::of_take(
         Some(c.base),
-        &log,
-        ctx.clock.as_ref(),
-        &breaks,
-        &masked,
+        &power_reserve::Sound {
+            log: &log,
+            clock: ctx.clock.as_ref(),
+            breaks: &breaks,
+            masked: &ctx.masked,
+        },
+        // Its settlings left out of its hours as a mask is (#1233); the run
+        // still starts at its first beat.
+        &ctx.holes(c.m),
         &positions_listed(c),
         !ctx.files.is_empty(),
     ))
