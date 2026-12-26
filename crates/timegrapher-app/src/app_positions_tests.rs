@@ -2436,6 +2436,95 @@ fn a_take_set_against_is_read_again_once_changed() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take of another watch set against, its lift from a calibre of the
+/// user's own, is read again once that calibre's lift is changed, and once
+/// its session file, unreadable for a while, is mended (#4505): before, it
+/// kept the old lift until it was picked again.
+#[test]
+fn a_take_set_against_follows_its_calibre_and_a_mended_file() {
+    use timegrapher_core::calibre_store::{default_path, CustomCalibre, UserCalibres};
+    const MARKER: &str = "OTG_COMPARED_CALIBRE";
+    if std::env::var_os(MARKER).is_none() {
+        // The user's calibres are in the settings folder: one of its own, in
+        // a child test process.
+        let root = std::env::temp_dir().join(format!("otg-4505-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = module_path!().split_once("::").unwrap().1;
+        let name = "a_take_set_against_follows_its_calibre_and_a_mended_file";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{out}\n{err}");
+        assert!(out.contains("1 passed"), "{out}");
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let calibres = default_path().unwrap();
+    let keep = |lift: f64| {
+        let own = format!("name = \"Own\"\nlift_angle_deg = {lift:?}\nbph = 28800\n");
+        let own: CustomCalibre = toml::from_str(&own).unwrap();
+        let user = UserCalibres {
+            custom: vec![own],
+            ..Default::default()
+        };
+        user.save(&calibres).unwrap();
+    };
+    keep(49.0);
+    let stops = &guided::Kind::Positions.order()[..2];
+    let (mut app, base) = super::poise_tests::saved_and_opened("follow4505", stops);
+    let dir = PathBuf::from(&app.bench.keeping.opened_path);
+    let file = dir.join(MANIFEST);
+    let mut m = super::poise_tests::keep_watch_and_lift(&dir, "Reference", 49.0);
+    let with_lift = m.clone();
+    (m.lift, m.lift_known, m.calibre) = (None, None, Some("Own".into()));
+    std::fs::write(&file, toml::to_string(&m).unwrap()).unwrap();
+    app.bench.take.watch = "Different".into();
+    let ctx = egui::Context::default();
+    let land = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        app.compare_with_each_frame(&ctx);
+        while app.bench.test.compare_take.is_some() {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            app.compare_with_each_frame(&ctx);
+        }
+        let full = app.bench.test.guided_earlier.as_ref();
+        let full = full.unwrap_or_else(|| panic!("{:?}", app.message));
+        (
+            full.lift_angle_deg,
+            full.positions[0].amplitude_deg.unwrap(),
+        )
+    };
+    app.read_compare_take(dir.clone());
+    let first = land(&mut app);
+    assert_eq!(first.0, Some(49.0));
+    keep(55.0);
+    let raised = land(&mut app);
+    assert_eq!(raised.0, Some(55.0));
+    assert!(raised.1 > first.1 + 20.0, "{raised:?} from {first:?}");
+    // Its session file, then the calibres: what was read stays meanwhile.
+    std::fs::write(&file, "[").unwrap();
+    assert_eq!(land(&mut app), raised);
+    assert!(app.message.take().is_some_and(|m| m.1), "said");
+    assert_eq!(land(&mut app), raised);
+    assert_eq!(app.message, None, "said once");
+    std::fs::write(&file, toml::to_string(&with_lift).unwrap()).unwrap();
+    assert_eq!(land(&mut app), first);
+    std::fs::write(&file, toml::to_string(&m).unwrap()).unwrap();
+    assert_eq!(land(&mut app), raised);
+    std::fs::write(&calibres, "[").unwrap();
+    assert_eq!(land(&mut app), raised);
+    keep(49.0);
+    assert_eq!(land(&mut app), first);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Each kept row has the ±s the take's own table reads it with
 /// (`FigureSes::of` of that row's reading), and one is not none, so the
 /// Full Wind side writes them (Vernon 211 on #2995).
