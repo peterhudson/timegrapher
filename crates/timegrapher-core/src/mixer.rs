@@ -409,7 +409,7 @@ pub enum InputGain {
     /// `pactl`.
     SoundServer { server: String },
     /// An ALSA card opened directly: PipeWire's volume for that card where
-    /// it keeps one ([`server_source`]), else the card's capture control,
+    /// it keeps one ([`kept_volume`]), else the card's capture control,
     /// through `amixer`.
     Alsa { card: String },
 }
@@ -460,7 +460,7 @@ impl InputGain {
     }
 
     /// The level as it stands, and the card's automatic gain switch. A
-    /// sound server's level is read through `wpctl` or `pactl`, which wait
+    /// sound server's level is read through `wpctl`, `pactl` or `pw-dump`, which wait
     /// for as long as the server is stuck: never read it on a window's
     /// frame (#2736).
     pub fn read(&self) -> Option<GainState> {
@@ -477,8 +477,8 @@ impl InputGain {
                 Some(server_level(level, agc))
             }
             InputGain::Alsa { card } => {
-                if let Some(source) = server_source(card) {
-                    return Some(server_level(source.level, agc));
+                if let Some(kept) = kept_volume(card) {
+                    return Some(server_level(kept.level, agc));
                 }
                 let m = mixer?;
                 let c = m.capture_level()?;
@@ -507,9 +507,9 @@ impl InputGain {
                 })
             }
             InputGain::Alsa { card } => {
-                if let Some(source) = server_source(card) {
-                    let p = format!("{:.0}%", level * 100.0);
-                    return run(&["pactl", "set-source-volume", &source.name, &p]);
+                if let Some(kept) = kept_volume(card) {
+                    let (id, param) = (kept.device.to_string(), kept.route_param(level));
+                    return run(&["pw-cli", "set-param", &id, "Route", &param]);
                 }
                 let m = read_alsa(card).ok_or("can't read the sound card's mixer")?;
                 let c = m.capture_level().ok_or("the card has no capture level")?;
@@ -547,55 +547,84 @@ fn server_level(level: f64, agc: Option<bool>) -> GainState {
     }
 }
 
-/// A sound server's input, and its volume (1 is 100%).
+/// The input volume PipeWire keeps for a sound card: its place on the
+/// card's device in PipeWire (a "route"), and the volume (1 is 100%).
 #[derive(Debug, Clone, PartialEq)]
-struct ServerSource {
-    name: String,
+struct KeptVolume {
+    device: u64,
+    route: u64,
+    route_device: u64,
+    channels: usize,
     level: f64,
 }
 
-/// PipeWire's one input on ALSA `card` (its number or id), where its
-/// volume is the card's own gain. PipeWire writes the volume it
-/// keeps back onto the card whenever headphones or a microphone are
-/// plugged in or unplugged, even while a program has the card open
-/// directly, and 100% when it keeps none (#4519). It doesn't keep a gain
-/// set on the card itself, so the gain is set here instead.
-fn server_source(card: &str) -> Option<ServerSource> {
-    sound_server()?;
+impl KeptVolume {
+    /// What `pw-cli set-param DEVICE Route` is given to set the volume to
+    /// `level` and keep it. PipeWire's own scale is the cube of the
+    /// percentage that sound settings show.
+    fn route_param(&self, level: f64) -> String {
+        let volumes = vec![format!("{:.6}", level.powi(3)); self.channels].join(", ");
+        format!(
+            "{{ index: {}, device: {}, props: {{ channelVolumes: [ {volumes} ] }}, save: true }}",
+            self.route, self.route_device
+        )
+    }
+}
+
+/// The input volume PipeWire keeps for ALSA `card` (its number or id),
+/// where it is the card's own gain. PipeWire writes it back onto the card
+/// whenever headphones or a microphone are plugged in or unplugged, even
+/// while a program has the card open directly, and 100% when it keeps none
+/// (#4519). It doesn't keep a gain set on the card itself, so the gain is
+/// set here instead. It is the card's, not that of the input PipeWire
+/// lists for it: that input is gone after PipeWire tried to open the card
+/// while the app had it.
+fn kept_volume(card: &str) -> Option<KeptVolume> {
+    if sound_server()? != "PipeWire" {
+        return None;
+    }
     let number = match card.parse::<u32>() {
         Ok(n) => n,
         Err(_) => alsa_cards().into_iter().find(|c| c.1 == card)?.0,
     };
-    // Its words are translated otherwise.
-    let out = Command::new("pactl")
-        .env("LC_ALL", "C")
-        .args(["list", "sources"])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| parse_pactl_sources(&String::from_utf8_lossy(&out.stdout), number))?
+    parse_routes(&output(&["pw-dump"])?, number)
 }
 
-/// PipeWire's input on ALSA card `number` in what `pactl list sources`
-/// prints, if its volume is the card's own (`HW_VOLUME_CTRL`): a volume
-/// the server only works out itself never reaches a card opened directly.
-/// None on a card with two such inputs, as many laptops have: which of
-/// them is open isn't known here, and each has a gain of its own.
-fn parse_pactl_sources(text: &str, number: u32) -> Option<ServerSource> {
-    let card = format!("alsa.card = \"{number}\"");
-    let mut inputs = text.split("Source #").skip(1).filter_map(|source| {
-        let line = |key: &str| source.lines().find_map(|l| l.trim().strip_prefix(key));
-        let ours = source.lines().any(|l| l.trim() == card)
-            && line("Driver:")?.trim() == "PipeWire"
-            && line("Monitor of Sink:")?.trim() == "n/a"
-            && line("Flags:")?.contains("HW_VOLUME_CTRL");
-        ours.then_some(ServerSource {
-            name: line("Name:")?.trim().to_string(),
-            level: parse_pactl_volume(line("Volume:")?)?,
+/// The input route in use on ALSA card `number` in what `pw-dump` prints,
+/// if its volume is the card's own (`route.hw-volume`): a volume PipeWire
+/// only works out itself never reaches a card opened directly. None on a
+/// card with two such inputs, as many laptops have: which of them is open
+/// isn't known here, and each has a gain of its own.
+fn parse_routes(json: &str, number: u32) -> Option<KeptVolume> {
+    use serde_json::Value;
+    let all: Vec<Value> = serde_json::from_str(json).ok()?;
+    // A number, or the same in quotes.
+    let quoted = Value::from(number.to_string());
+    let is_card = |v: &Value| *v == number || *v == quoted;
+    let card = all.iter().find(|o| {
+        o["type"] == "PipeWire:Interface:Device" && is_card(&o["info"]["props"]["api.alsa.card"])
+    })?;
+    let own_gain = |r: &Value| {
+        r["info"].as_array().is_some_and(|i| {
+            i.windows(2)
+                .any(|w| w[0] == "route.hw-volume" && w[1] == "true")
         })
-    });
-    inputs.next().filter(|_| inputs.next().is_none())
+    };
+    let mut inputs = card["info"]["params"]["Route"]
+        .as_array()?
+        .iter()
+        .filter(|r| r["direction"] == "Input" && own_gain(r));
+    let (Some(r), None) = (inputs.next(), inputs.next()) else {
+        return None;
+    };
+    let volumes = r["props"]["channelVolumes"].as_array()?;
+    Some(KeptVolume {
+        device: card["id"].as_u64()?,
+        route: r["index"].as_u64()?,
+        route_device: r["device"].as_u64()?,
+        channels: volumes.len(),
+        level: volumes.first()?.as_f64()?.cbrt(),
+    })
 }
 
 /// `wpctl get-volume` prints `Volume: 0.62`, with ` [MUTED]` when muted.
@@ -825,66 +854,49 @@ Simple mixer control 'Auto Gain Control',0
         );
     }
 
-    // `pactl list sources` of PipeWire 1.6.2, cut to the lines read: the
-    // monitor of card 0's output, a card whose volume the server works out
-    // itself, then card 0's own input.
-    const SOURCES: &str = "\
-Source #43
-\tName: alsa_output.pci-0000_00_04.0.analog-stereo.monitor
-\tDriver: PipeWire
-\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB
-\tMonitor of Sink: alsa_output.pci-0000_00_04.0.analog-stereo
-\tFlags: HARDWARE HW_VOLUME_CTRL DECIBEL_VOLUME LATENCY\u{20}
-\tProperties:
-\t\talsa.card = \"0\"
-Source #45
-\tName: alsa_input.usb-stand.mono-fallback
-\tDriver: PipeWire
-\tVolume: mono: 65536 / 100% / 0.00 dB
-\tMonitor of Sink: n/a
-\tFlags: HARDWARE DECIBEL_VOLUME LATENCY\u{20}
-\tProperties:
-\t\talsa.card = \"1\"
-Source #44
-\tName: alsa_input.pci-0000_00_04.0.analog-stereo
-\tDriver: PipeWire
-\tVolume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB
-\t        balance 0.00
-\tBase Volume: 20724 /  32% / -30.00 dB
-\tMonitor of Sink: n/a
-\tFlags: HARDWARE HW_MUTE_CTRL HW_VOLUME_CTRL DECIBEL_VOLUME LATENCY\u{20}
-\tProperties:
-\t\tapi.alsa.card = \"0\"
-\t\talsa.card = \"0\"
-";
+    // `pw-dump` of PipeWire 1.6.2, cut to what is read: the program that
+    // plays, then card 0 with its output and its one input.
+    const PW_DUMP: &str = r#"[
+      { "id": 40, "type": "PipeWire:Interface:Client", "info": { "props": {} } },
+      { "id": 42, "type": "PipeWire:Interface:Device", "info": {
+        "props": { "api.alsa.card": 0, "media.class": "Audio/Device" },
+        "params": { "Route": [
+          { "index": 3, "direction": "Output", "device": 5,
+            "info": [ 2, "port.type", "line", "route.hw-volume", "true" ],
+            "props": { "channelVolumes": [ 0.063997, 0.063997 ] } },
+          { "index": 1, "direction": "Input", "device": 0,
+            "info": [ 2, "port.type", "mic", "route.hw-volume", "true" ],
+            "props": { "channelVolumes": [ 0.021952, 0.021952 ] }, "save": false }
+        ] } } }
+    ]"#;
 
-    /// A card opened directly has its gain set where the sound server
-    /// keeps it, so plugging in headphones doesn't put 100% back (#4519):
-    /// on the card's input, not on its output's monitor, and only where
-    /// that volume is the card's own gain.
+    /// A card opened directly has its gain set where PipeWire keeps it, so
+    /// plugging in headphones doesn't put 100% back (#4519): on the card's
+    /// one input, not on its output, and only where that volume is the
+    /// card's own gain.
     #[test]
-    fn a_direct_cards_gain_is_the_one_the_server_keeps() {
+    fn a_direct_cards_gain_is_the_one_pipewire_keeps() {
+        let kept = parse_routes(PW_DUMP, 0).expect("card 0's input");
+        assert_eq!((kept.device, kept.route, kept.route_device), (42, 1, 0));
+        assert!((kept.level - 0.28).abs() < 1e-6, "{}", kept.level);
         assert_eq!(
-            parse_pactl_sources(SOURCES, 0),
-            Some(ServerSource {
-                name: "alsa_input.pci-0000_00_04.0.analog-stereo".into(),
-                level: 0.4,
-            })
+            kept.route_param(0.5),
+            "{ index: 1, device: 0, props: { channelVolumes: [ 0.125000, 0.125000 ] }, save: true }"
         );
-        assert_eq!(parse_pactl_sources(SOURCES, 1), None, "not the card's own");
-        assert_eq!(parse_pactl_sources(SOURCES, 2), None, "no such card");
-        assert_eq!(parse_pactl_sources("", 0), None);
-        let pulse = SOURCES.replace("Driver: PipeWire", "Driver: module-alsa-card.c");
-        assert_eq!(parse_pactl_sources(&pulse, 0), None, "only PipeWire's");
+        let quoted = PW_DUMP.replace("\"api.alsa.card\": 0", "\"api.alsa.card\": \"0\"");
+        assert_eq!(parse_routes(&quoted, 0), Some(kept));
+
+        assert_eq!(parse_routes(PW_DUMP, 1), None, "no such card");
+        assert_eq!(parse_routes("", 0), None);
+        let worked_out = PW_DUMP.replace(
+            "\"mic\", \"route.hw-volume\", \"true\"",
+            "\"mic\", \"route.hw-volume\", \"false\"",
+        );
+        assert_eq!(parse_routes(&worked_out, 0), None, "not the card's own");
         // A laptop's built-in microphone and headset socket on one card:
         // neither is taken for the other.
-        let two = SOURCES
-            .replace("alsa.card = \"1\"", "alsa.card = \"0\"")
-            .replace(
-                "Flags: HARDWARE DECIBEL_VOLUME",
-                "Flags: HARDWARE HW_VOLUME_CTRL DECIBEL_VOLUME",
-            );
-        assert_eq!(parse_pactl_sources(&two, 0), None, "two inputs");
+        let two = PW_DUMP.replace("\"Output\"", "\"Input\"");
+        assert_eq!(parse_routes(&two, 0), None, "two inputs");
     }
 
     #[test]

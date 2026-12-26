@@ -3697,7 +3697,7 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   (`wpctl`, or `pactl` on PulseAudio), which the server writes back onto
   the microphone each time it opens it, so setting the card's own control
   there would not last. For a direct device it is the volume
-  PipeWire keeps for that card (`pactl`), where that volume is the card's
+  PipeWire keeps for that card (`pw-dump`, `pw-cli`), where that volume is the card's
   own gain: PipeWire writes it back onto the card whenever something is
   plugged into or out of the computer's sound sockets, even during a
   direct recording (#4519). Without PipeWire, or on a card with no such
