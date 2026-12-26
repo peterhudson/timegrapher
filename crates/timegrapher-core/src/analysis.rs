@@ -858,7 +858,8 @@ fn hear(
         expected: crate::beats::expected_beats(listened_s, bph),
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
-        every_place: crate::measure::skipped_places::holds_every_place(beats, from_s),
+        every_place: no_watch != Some(NoWatchReason::SkipsPlaces)
+            && crate::measure::skipped_places::holds_every_place(beats, from_s),
     }
 }
 
