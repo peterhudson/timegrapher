@@ -53,11 +53,17 @@ fn swapped((a, b): (u32, u32), b_s: f64) -> Vec<f32> {
     x
 }
 
+/// Reads `sound` from a sample on.
+fn read_from(sound: &[f32]) -> impl Fn(usize, &StreamConfig) -> Result<BeatLog, AudioError> + '_ {
+    |from, cfg| Ok(stream::analyze_samples(&sound[from..], FS, cfg))
+}
+
 /// `sound` read on Auto with the other watches' parts left out.
 fn heard(sound: &[f32]) -> BeatLog {
     let cfg = StreamConfig::default();
     let mut log = stream::analyze_samples(sound, FS, &cfg);
-    find_and_leave_out(&mut log, &cfg, &|s, t| feed_held(sound, s, t)).unwrap();
+    let feed: Feed = &|s, t| feed_held(sound, s, t);
+    find_and_leave_out(&mut log, &cfg, feed, &read_from(sound)).unwrap();
     log
 }
 
@@ -146,8 +152,11 @@ fn reads(m: &Measurement, of: (f64, f64), bph: u32, (from, to): (f64, f64)) {
     };
     assert_eq!(heard, bph);
     assert!((a - from).abs() < 2.0 && (b - to).abs() < 2.0, "{a} to {b}");
-    // Left out as a mask is, but not said to be masked by hand.
-    assert!((m.masked_s - (b - a)).abs() < 1e-9, "{}", m.masked_s);
+    assert!(m.start_s <= a || m.start_s >= b, "{}", m.start_s);
+    // Left out as a mask is, what the reading's span holds of it, but not
+    // said to be masked by hand.
+    let held_s = (b.min(m.end_s) - a.max(m.start_s)).max(0.0);
+    assert!((m.masked_s - held_s).abs() < 1e-9, "{}", m.masked_s);
     let hand = |c: &Caveat| matches!(c, Caveat::Masked { .. });
     assert!(!m.caveats.iter().any(hand), "{:?}", m.caveats);
 }
@@ -185,6 +194,8 @@ fn each_named_in_the_others_reading((a, b): (u32, u32)) {
     let (log, second) = read(&name, sound, Some(b), &[]);
     assert_eq!(log.bph, b);
     reads(&second, B, a, (0.0, A_TO));
+    let start = second.start_s;
+    assert!((start - B_FROM).abs() < 2.0, "{start}");
 }
 
 #[test]
@@ -471,7 +482,7 @@ fn heard_and_given(sound: &[f32], silent_s: f64) -> (Vec<OtherRate>, f64) {
             take(i, block);
         })
     };
-    find_and_leave_out(&mut log, &cfg, &feed).unwrap();
+    find_and_leave_out(&mut log, &cfg, &feed, &read_from(sound)).unwrap();
     let given = given.into_inner() as f64 / f64::from(FS);
     (log.other_rates, given / silent_s)
 }
@@ -761,4 +772,314 @@ fn a_watch_first_heard_after_60_s_is_not_the_rate_named() {
     assert_eq!(named(60.0), Some(28_800), "from where it is put on");
     assert_eq!(named(0.0), None, "from the take's start");
     let _ = std::fs::remove_file(file);
+}
+
+/// A second watch of another sound than [`watch`]'s: its unlock is loud, and
+/// its drop deep and long.
+fn another_watch(bph: u32, seconds: f64) -> Vec<f32> {
+    let sound = |gain, freq_hz, decay_s| crate::synth::Sound {
+        gain,
+        freq_hz,
+        decay_s,
+    };
+    let cfg = SynthConfig {
+        sample_rate: FS,
+        bph,
+        duration_s: seconds,
+        rate_s_per_day: B.0,
+        beat_error_ms: 0.8,
+        snr_db: 20.0,
+        seed: 2,
+        sounds: [
+            sound(1.0, 2600.0, 0.0012),
+            sound(0.5, 7400.0, 0.0002),
+            sound(0.9, 2100.0, 0.0015),
+        ],
+        ..Default::default()
+    };
+    generate(&cfg, |_| B.1, |_| 0.0).samples
+}
+
+/// Read at the second watch's rate, a file is read as that watch's own cut
+/// is: on the sound of its own beats, not of the first watch's (Norm 268 on
+/// #3702). A saved take and `analyze` each.
+#[test]
+fn the_second_watch_is_read_on_its_own_sound() {
+    let b = 21_600;
+    let own = another_watch(b, 60.0);
+    let (_, alone) = read("own-alone", own.clone(), Some(b), &[]);
+    let cfg = AnalysisConfig {
+        bph: Some(b),
+        ..Default::default()
+    };
+    let summary = |samples| {
+        let audio = crate::audio::Audio {
+            sample_rate: FS,
+            samples,
+        };
+        crate::analysis::analyze(&audio, &cfg).summary
+    };
+    let near = |what: &str, got: [Option<f64>; 3], want: [Option<f64>; 3]| {
+        for ((got, want), by) in got.into_iter().zip(want).zip([0.1, 0.05, 3.0]) {
+            let (got, want) = (got.expect(what), want.expect(what));
+            assert!((got - want).abs() < by, "{what}: {got} against {want}");
+        }
+    };
+    let of_take = |m: &Measurement| [m.rate_s_per_day, m.beat_error_ms, m.amplitude_deg];
+    let of_file = |s: &crate::analysis::Summary| {
+        let fit = s.overall.map(|f| f.beat_error_ms);
+        [s.rate_s_per_day, fit, s.amplitude_deg]
+    };
+    let file_alone = summary(own.clone());
+    for stand_s in [0.0, 20.0] {
+        let mut x = watch(28_800, A_TO, A, 1);
+        x.extend(stand(stand_s));
+        x.extend(&own);
+        let (log, m) = read("own-sound", x.clone(), Some(b), &[]);
+        near("a take", of_take(&m), of_take(&alone));
+        // On the take's own time, all of it.
+        let first = log.beats.first().unwrap().time;
+        assert!((first - A_TO - stand_s).abs() < 0.5, "{first}");
+        assert!((log.duration_s - x.len() as f64 / f64::from(FS)).abs() < 1e-9);
+        near("a file", of_file(&summary(x)), of_file(&file_alone));
+    }
+}
+
+/// The noise between another watch and the take's own is told as left out
+/// with its seconds, not as beats the own one missed (Vernon 412 on #4217): on
+/// a saved take, on `analyze`, and with noise before the other one too.
+#[test]
+fn noise_between_two_watches_is_no_beats_missed() {
+    let own = another_watch(21_600, 60.0);
+    let cfg = AnalysisConfig {
+        bph: Some(21_600),
+        ..Default::default()
+    };
+    for (before_s, between_s) in [(0.0, 0.0), (0.0, 10.0), (0.0, 40.0), (15.0, 10.0)] {
+        let mut x = stand(before_s);
+        x.extend(watch(28_800, A_TO, A, 1));
+        x.extend(stand(between_s));
+        x.extend(&own);
+        let (_, take) = read("noise-between", x.clone(), Some(21_600), &[]);
+        let audio = crate::audio::Audio {
+            sample_rate: FS,
+            samples: x,
+        };
+        let file = crate::analysis::analyze(&audio, &cfg).summary;
+        // Nor does the other's part lower its share of beats kept, against a
+        // read of its own 60 s that kept four in five.
+        let mut fewer = file.clone();
+        fewer.caveats.clear();
+        fewer.duration_s = 60.0;
+        let kept = &mut fewer.overall.as_mut().unwrap().beats_used;
+        *kept = *kept * 4 / 5;
+        assert!(crate::analysis::reads_better(&file, &fewer));
+        for (what, caveats) in [("take", take.caveats), ("file", file.caveats)] {
+            let left = caveats.iter().find_map(|c| match *c {
+                Caveat::LeadLeftOut { seconds } => Some(seconds),
+                _ => None,
+            });
+            let noise_s = before_s + between_s;
+            let near = left.map_or(noise_s == 0.0, |s| (s - noise_s).abs() < 1.0);
+            assert!(near, "{what}, {noise_s} s: {caveats:?}");
+            let missed = |c: &Caveat| matches!(c, Caveat::BeatsMissing { .. });
+            assert!(!caveats.iter().any(missed), "{what}: {caveats:?}");
+        }
+    }
+}
+
+/// Quiet before the first beat is a lead only where another watch was heard in
+/// it, inside the stretch read, and a second or more is left after that one
+/// (Vernon 412 on #4217).
+#[test]
+fn quiet_before_the_first_beat_is_a_lead_only_after_another_watch() {
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(21_600);
+    let mut log = stream::analyze_samples(&another_watch(21_600, 60.0), FS, &cfg);
+    log.beats.retain(|b| b.time > 20.0);
+    let first_s = log.beats[0].time;
+    let mut lead = |other: Option<(f64, f64)>, from_s: f64| {
+        let named = |(from_s, to_s)| OtherRate {
+            bph: 28_800,
+            from_s,
+            to_s,
+        };
+        log.other_rates = other.map(named).into_iter().collect();
+        let held = spans(&log.other_rates);
+        crate::session::lead_s(&log, None, &[], &held, from_s, log.duration_s)
+    };
+    assert_eq!(lead(Some((5.0, 10.0)), 0.0), Some(first_s));
+    assert_eq!(lead(None, 0.0), None);
+    assert_eq!(lead(Some((5.0, 10.0)), 12.0), None);
+    assert_eq!(lead(Some((50.0, 55.0)), 0.0), None);
+    assert_eq!(lead(Some((0.0, first_s - 0.5)), 0.0), None);
+}
+
+/// A few beats at the take's rate found after another watch are no watch's
+/// start, and the seconds before them no lead of noise (Felix 91 on #4217).
+#[test]
+fn a_few_beats_after_another_watch_make_no_lead() {
+    let mut x = watch(28_800, A_TO, A, 1);
+    x.extend(stand(20.0));
+    x.extend(another_watch(21_600, 60.0));
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(21_600);
+    let mut log = stream::analyze_samples(&x, FS, &cfg);
+    let feed: Feed = &|s, t| feed_held(&x, s, t);
+    find_and_leave_out(&mut log, &cfg, feed, &read_from(&x)).unwrap();
+    let from_s = log.beats[0].time;
+    let lead = |log: &BeatLog| crate::session::lead_s(log, None, &[], &[], 0.0, log.duration_s);
+    assert_eq!(lead(&log), Some(from_s));
+    log.beats.retain(|b| b.time < from_s + 3.0);
+    assert_eq!(lead(&log), None);
+}
+
+/// After two other watches, the take's own is read from past the end of the
+/// last of them (Vernon 412 on #4217).
+#[test]
+fn a_third_watch_is_read_from_past_the_second() {
+    let own = 21_600;
+    for tail_s in [20.0, 20.2, 20.3, 20.4] {
+        let mut x = watch(28_800, 25.0, A, 1);
+        x.extend(watch(25_200, tail_s, A, 3));
+        x.extend(another_watch(own, 60.0));
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.bph = Some(own);
+        let mut log = stream::analyze_samples(&x, FS, &cfg);
+        let feed: Feed = &|s, t| feed_held(&x, s, t);
+        let from_s = std::cell::Cell::new(0.0);
+        let read = |from: usize, cfg: &StreamConfig| {
+            from_s.set(from as f64 / f64::from(FS));
+            read_from(&x)(from, cfg)
+        };
+        find_and_leave_out(&mut log, &cfg, feed, &read).unwrap();
+        let ends: Vec<f64> = log.other_rates.iter().map(|o| o.to_s).collect();
+        assert_eq!(ends.len(), 2, "{ends:?}");
+        assert!(from_s.get() >= ends[1], "{} {ends:?}", from_s.get());
+    }
+}
+
+/// The log of the second read is on the take's own time in every field
+/// (Vernon 412 on #4217).
+#[test]
+fn every_time_of_the_second_read_is_the_takes_own() {
+    let b = 21_600;
+    let mut x = watch(28_800, A_TO, A, 1);
+    x.extend(stand(20.0));
+    x.extend(another_watch(b, 60.0));
+    // A clipped stretch of each watch, a step in the second's beats.
+    let at = |s: f64| (s * f64::from(FS)) as usize;
+    for r in [at(10.0)..at(12.0), at(90.0)..at(92.0)] {
+        x[r].iter_mut()
+            .for_each(|v| *v = (*v * 40.0).clamp(-1.0, 1.0));
+    }
+    x.drain(at(100.0)..at(100.07));
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(b);
+    let plain = stream::analyze_samples(&x, FS, &cfg);
+    let mut log = plain.clone();
+    let feed: Feed = &|s, t| feed_held(&x, s, t);
+    find_and_leave_out(&mut log, &cfg, feed, &read_from(&x)).unwrap();
+    assert_eq!(log.other_rates.len(), 1);
+    assert_eq!(log.sound_answers.len(), plain.sound_answers.len());
+    let jumps = &log.jumps;
+    assert!(jumps.iter().any(|j| (j - 100.0).abs() < 5.0), "{jumps:?}");
+    let clipped = &log.clipped_beats;
+    assert!(!clipped.is_empty() && clipped.iter().all(|t| (89.0..93.0).contains(t)));
+    assert!(log.amplitude_windows.iter().all(|w| w.start_s > 60.0));
+    assert!(log.sided.iter().chain(&log.by_count).all(|&t| t > 60.0));
+    assert!(log.snippets.iter().all(|s| s.0 > 60.0));
+    assert_eq!(log.clipped_samples, plain.clipped_samples);
+    let last = |l: &BeatLog| l.beats.last().unwrap().time;
+    assert!((last(&log) - last(&plain)).abs() < 0.3);
+}
+
+/// A take whose own watch is on first is read once: another put on between
+/// is left out, and nothing of its own is read again.
+#[test]
+fn a_take_of_the_first_watch_is_not_read_again() {
+    let mut x = swapped((28_800, 21_600), 40.0);
+    x.extend(watch(28_800, 45.0, A, 3));
+    let cfg = StreamConfig::default();
+    let mut log = stream::analyze_samples(&x, FS, &cfg);
+    let feed: Feed = &|s, t| feed_held(&x, s, t);
+    find_and_leave_out(&mut log, &cfg, feed, &|_, _| panic!("read again")).unwrap();
+    assert_eq!(log.other_rates.len(), 1, "{:?}", log.other_rates);
+}
+
+/// A lead of noise after another watch counts its own seconds, not that
+/// watch's, which is named by itself (#3702).
+#[test]
+fn a_lead_after_another_watch_counts_its_noise_alone() {
+    let rms = crate::synth::noise_rms(20.0) * crate::synth::SCALE;
+    let mut rng = crate::synth::Rng::new(5);
+    let n = 60 * FS as usize;
+    let mut x: Vec<f32> = (0..n).map(|_| (rms * rng.normal()) as f32).collect();
+    x.extend(watch(28_800, 60.0, B, 2));
+    let mut log = stream::analyze_samples(&x, FS, &StreamConfig::default());
+    let read = |log: &BeatLog| {
+        crate::session::measure_from_lead(log, None, &[], &[], (0.0, 120.0), &[], 0.0)
+    };
+    let lead = |m: &Measurement| {
+        let of = |c: &Caveat| match *c {
+            Caveat::LeadLeftOut { seconds } => Some(seconds),
+            _ => None,
+        };
+        m.caveats.iter().find_map(of).expect("the noise named")
+    };
+    let all = lead(&read(&log));
+    assert!((55.0..70.0).contains(&all), "{all}");
+    let other = OtherRate {
+        bph: 21_600,
+        from_s: 0.0,
+        to_s: 30.0,
+    };
+    leave_out(&mut log, vec![other]);
+    let m = read(&log);
+    assert!((lead(&m) - (all - 30.0)).abs() < 1e-9, "{:?}", m.caveats);
+    assert_eq!(named(&m), [(21_600, 0.0, 30.0)]);
+}
+
+/// A watch put on for less time than the one after it is named too: Auto
+/// locks on to the longer one first (Norm 268 on #4151). Felix 89's rows,
+/// and one at real watches' rates.
+#[test]
+fn a_shorter_watch_before_a_longer_one_is_named() {
+    for on in [
+        &[(21_600, 12.0), (25_200, 30.0)][..],
+        &[(18_000, 14.0), (36_000, 14.0)],
+        &[(18_000, 20.0), (36_000, 20.0)],
+        &[(21_600, 20.0), (18_000, 20.0), (36_000, 20.0)],
+    ] {
+        let mut x = watch(28_800, 58.0, A, 1);
+        let mut named = Vec::new();
+        for (&(bph, s), seed) in on.iter().zip(2..) {
+            let from = x.len() as f64 / f64::from(FS);
+            x.extend(watch(bph, s, B, seed));
+            named.push((bph, from, from + s));
+        }
+        x.extend(watch(28_800, 56.0, A, 9));
+        finds(&heard(&x).other_rates, &named);
+    }
+}
+
+/// A watch that fades is named once: as the corpus's Reverso was found, fading
+/// over 43 s between two turns of the Peacock.
+#[test]
+fn a_second_watch_that_fades_is_named_once() {
+    let other = |(bph, from_s, to_s)| OtherRate { bph, from_s, to_s };
+    let joined = |found: &[(u32, f64, f64)]| {
+        let mut out: Vec<OtherRate> = found.iter().copied().map(other).collect();
+        join_turns(&mut out, crate::live::LiveConfig::default().update_s);
+        out.iter()
+            .map(|o| (o.bph, o.from_s, o.to_s))
+            .collect::<Vec<_>>()
+    };
+    let faded = [(21_600, 60.1, 70.3), (21_600, 70.4, 99.8)];
+    assert_eq!(joined(&faded), [(21_600, 60.1, 99.8)]);
+    // Put on twice, or two watches, they are two.
+    let twice = [(21_600, 60.1, 70.3), (21_600, 82.3, 99.8)];
+    assert_eq!(joined(&twice), twice);
+    let two = [(21_600, 60.1, 70.3), (25_200, 70.4, 99.8)];
+    assert_eq!(joined(&two), two);
 }
