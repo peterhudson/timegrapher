@@ -1745,6 +1745,24 @@ fn a_copied_watch_folder_is_a_watch_of_its_own() {
     assert!(lib.update(&w).unwrap_err().contains("already a watch"));
 }
 
+/// A watch renamed in the app keeps its id when its folder, which keeps
+/// the first name, is then copied to one of the new name (#4260).
+#[test]
+fn a_renamed_watch_keeps_its_id_from_a_copy_of_the_new_name() {
+    let root = scratch("copied-renamed");
+    let mut lib = Library::create(&root).unwrap();
+    let mut first = Watch::new("Submariner");
+    let dir = lib.add(&first).unwrap();
+    first.name = "Diver".into();
+    lib.update(&first).unwrap();
+    let copy = root.join("Diver");
+    fs::create_dir_all(&copy).unwrap();
+    fs::copy(dir.join(WATCH_FILE), copy.join(WATCH_FILE)).unwrap();
+    lib.scan();
+    let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
+    assert_eq!(with_id.unwrap().dir, dir);
+}
+
 /// The id a copy shares never moves to it, so a change made on the first
 /// watch is never written over the copy's file: not while the first's file
 /// can't be read, not once its folder is gone (#4260). A folder renamed by
