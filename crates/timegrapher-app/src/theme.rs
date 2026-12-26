@@ -9,8 +9,9 @@
 //! selected. The rest is greys: a warning is a triangle in the text colour.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
-    Layout, Margin, Response, RichText, Sense, Shadow, Stroke, TextStyle, Theme, Ui, Vec2,
+    self, Align, AtomExt as _, Color32, CornerRadius, FontData, FontDefinitions, FontFamily,
+    FontId, Frame, Layout, Margin, Response, RichText, Sense, Shadow, Stroke, TextStyle, Theme, Ui,
+    Vec2,
 };
 use std::sync::Arc;
 use timegrapher_core::palette as core_palette;
@@ -3305,6 +3306,26 @@ pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
         inner
     });
     shown.inner
+}
+
+/// The widest a watch's name runs in a menu before it is cut short, points:
+/// at 800 wide, a menu of them is narrow enough for one side of the menu it
+/// opens from.
+pub const MENU_NAME_W: f32 = 300.0;
+
+/// A watch's `name` as an item of a menu, drawn by `item`: a very long one
+/// is cut short, and whole in its hover (#4434).
+pub fn menu_name<'a>(
+    ui: &mut Ui,
+    name: &'a str,
+    item: impl FnOnce(&mut Ui, egui::Atom<'a>) -> Response,
+) -> Response {
+    let item = item(ui, name.atom_max_width(MENU_NAME_W));
+    let cut = item.intrinsic_size.is_some_and(|s| s.x > item.rect.width());
+    match cut {
+        true => item.on_hover_text(name),
+        false => item,
+    }
 }
 
 /// Whether a widget at `rect` is an item of the scrolled menu `ui`: not its

@@ -136,7 +136,7 @@ impl TimegrapherApp {
             Some(root) if library::Library::is_library(&root) => {
                 // Its scans leave a changed take's clock for later, read
                 // on the reading thread (#2413).
-                library::Library::open_with(&root, library::Clocks::Later).map(Some)
+                library::Library::open(&root).map(Some)
             }
             Some(root) if self.library_dir.is_some() => Err(library::not_there(&root)),
             _ => Ok(None),
@@ -301,9 +301,7 @@ impl TimegrapherApp {
     /// Make the library at its folder.
     pub(super) fn make_library(&mut self) {
         self.library = match self.library_root() {
-            Some(root) => {
-                library::Library::open_or_create_with(&root, library::Clocks::Later).map(Some)
-            }
+            Some(root) => library::Library::open_or_create(&root).map(Some),
             None => Err("there is no folder for it: choose one in Settings".into()),
         };
     }

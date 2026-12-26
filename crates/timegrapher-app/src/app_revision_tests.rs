@@ -755,7 +755,7 @@ fn a_reopened_takes_rate_says_why_its_usb_lines_are_not_used() {
         .expect("core's reading kept");
     assert!((lines.ppm - 151.0).abs() < 0.1, "{lines:?}");
     let note = app.clock_read_note(Some(4.3)).expect("said with a rate");
-    assert_eq!(Some(note.clone()), lines.not_used_text());
+    assert_eq!(Some(note.clone()), lines.not_used_text(None));
     assert!(
         note.starts_with("The USB lines read the card 151 ppm off"),
         "{note}"

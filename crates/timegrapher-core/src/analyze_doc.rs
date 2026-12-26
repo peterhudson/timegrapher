@@ -140,7 +140,7 @@ pub fn measured(summary: &Summary, ppm: Option<f64>) -> Option<crate::timing::Me
 pub fn usb_clock(summary: &Summary) -> Option<(f64, String)> {
     summary
         .usb_clock
-        .and_then(crate::usbclock::UsbClock::applied)
+        .and_then(|c| c.applied(None))
         .map(|c| c.correction())
 }
 

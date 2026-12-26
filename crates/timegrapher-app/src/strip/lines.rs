@@ -10,7 +10,7 @@ pub(super) fn joined(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<([f64; 
     (lo.max(1)..hi)
         .filter(|&i| !gap_before(points, i))
         .map(|i| (points[i - 1], points[i]))
-        .filter(|(a, b)| a[0] >= from_s && a[1].is_finite() && b[1].is_finite())
+        .filter(|(a, _)| a[0] >= from_s)
         .collect()
 }
 
@@ -19,7 +19,7 @@ pub(super) fn joined(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<([f64; 
 /// Drawn a pair at a time, a level pair under a point long, as amplitude's
 /// close readings make on a long strip, was rounded to the pixel at both
 /// ends into nothing.
-pub(super) fn runs(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<Vec<[f64; 2]>> {
+pub(crate) fn runs(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<Vec<[f64; 2]>> {
     let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
     for (a, b) in joined(points, from_s, to_s) {
         match out.last_mut() {
@@ -72,7 +72,6 @@ pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
     for (i, p) in points.iter().enumerate() {
         broken |= gap_before(points, i);
         if !p[1].is_finite() {
-            broken = true;
             continue;
         }
         if std::mem::take(&mut broken) && p[0] - before > column_s {

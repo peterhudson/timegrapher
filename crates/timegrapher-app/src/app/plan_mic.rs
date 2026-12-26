@@ -57,7 +57,7 @@ impl TimegrapherApp {
         self.station_mic(i).is_some_and(|mic| {
             let kept = (self.stands.pairing).mic_kept(mic, self.stations[i].mic_sure);
             let is_it = |d: &InputDevice| d.id == kept || inputs::kept_id(&d.id) == kept;
-            self.bench.recording.devices.iter().any(is_it)
+            self.devices.iter().any(is_it)
         })
     }
 

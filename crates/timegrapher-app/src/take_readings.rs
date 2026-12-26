@@ -789,13 +789,13 @@ mod tests {
     /// unread again has it asked for again.
     #[test]
     fn a_clock_left_for_later_is_read_on_the_reading_thread() {
-        use timegrapher_core::library::{Clocks, TAKES, UNSORTED};
+        use timegrapher_core::library::{TAKES, UNSORTED};
         let (lib, base) = library("clocks-later");
         let root = lib.root.clone();
         drop(lib);
         let dir = root.join(UNSORTED).join(TAKES).join("t");
         clock_take(&dir, 8000);
-        let mut lib = Library::open_with(&root, Clocks::Later).unwrap();
+        let mut lib = Library::open(&root).unwrap();
         assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
         let ctx = egui::Context::default();
         let mut x = TakeReadings::default();
@@ -856,13 +856,13 @@ mod tests {
     /// (Windows refuses to).
     #[test]
     fn a_take_whose_clock_is_read_is_being_read() {
-        use timegrapher_core::library::{Clocks, TAKES, UNSORTED};
+        use timegrapher_core::library::{TAKES, UNSORTED};
         let (lib, base) = library("clock-being-read");
         let root = lib.root.clone();
         drop(lib);
         let dir = root.join(UNSORTED).join(TAKES).join("t");
         clock_take(&dir, 48_000);
-        let lib = Library::open_with(&root, Clocks::Later).unwrap();
+        let lib = Library::open(&root).unwrap();
         let ctx = egui::Context::default();
         let mut x = TakeReadings::default();
         x.want_clocks(lib.clocks_unread(), &ctx);

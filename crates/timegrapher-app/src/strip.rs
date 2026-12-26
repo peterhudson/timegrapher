@@ -263,14 +263,18 @@ pub struct Overlay {
 }
 
 /// Whether the step to `points[i]` from the one before (points sorted by
-/// time) is a gap in the readings rather than their spacing: more than
-/// half again the steps either side of it. Readings worked out again over
-/// a long take and those read live since are spaced differently and join
-/// up; a stretch with none read (a mask, a pause, beats not found) is a
-/// gap. With no step beside it to go by, it isn't one.
+/// time) is a gap in the readings rather than their spacing: either has no
+/// value (NaN), or it is more than half again the steps either side of it.
+/// Readings worked out again over a long take and those read live since are
+/// spaced differently and join up; a stretch with none read (a mask, a
+/// pause, beats not found) is a gap. With no step beside it to go by, it
+/// isn't one.
 pub fn gap_before(points: &[[f64; 2]], i: usize) -> bool {
     if i == 0 || i >= points.len() {
         return false;
+    }
+    if !(points[i - 1][1].is_finite() && points[i][1].is_finite()) {
+        return true;
     }
     let step = |j: usize| points[j][0] - points[j - 1][0];
     let beside = [

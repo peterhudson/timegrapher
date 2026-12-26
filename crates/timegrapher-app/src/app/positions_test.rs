@@ -755,8 +755,7 @@ impl TimegrapherApp {
             return None;
         }
         let lengths: Vec<f64> = if kind == guided::Kind::Complication {
-            let t = self.bench.test.complication_saved.as_ref()?;
-            t.stretches().iter().map(|s| s.2 - s.1).collect()
+            self.stretch_lengths(self.bench.test.complication_saved.as_ref()?)
         } else if !self.bench.test.positions_take && !self.opened_poise_test() {
             // A plain take: the toolbar keeps the settings, for the next
             // test; its lengths are in the table's Duration (Hugh on
@@ -774,6 +773,17 @@ impl TimegrapherApp {
                 .collect()
         };
         lengths_words(&lengths)
+    }
+
+    /// How long each stretch of the opened Complication Test `t` is read,
+    /// less what is masked now: one that holds no reading has no length, as
+    /// a position's (#4419).
+    pub(super) fn stretch_lengths(&self, t: &guided::Test) -> Vec<f64> {
+        use timegrapher_core::session::{holds_reading, settled_s, POSITION_MIN_S};
+        (t.stretches().iter())
+            .map(|s| settled_s(&self.bench.take.masked, s.1, s.2))
+            .filter(|&held| holds_reading(held, POSITION_MIN_S))
+            .collect()
     }
 
     /// Beside a Positions Test's own figures, how long each was measured

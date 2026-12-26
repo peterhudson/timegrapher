@@ -1492,7 +1492,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
 }
 
 /// A full-wind test for Compare With, from the watch named `watch`.
-fn full_wind_named(watch: &str) -> guided::FullWind {
+pub(super) fn full_wind_named(watch: &str) -> guided::FullWind {
     guided::FullWind {
         wind_h: None,
         against: None,

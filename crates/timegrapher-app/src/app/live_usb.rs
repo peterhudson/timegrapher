@@ -4,7 +4,7 @@
 
 use super::*;
 use std::sync::mpsc::Receiver;
-use timegrapher_core::clock::ClockFit;
+use timegrapher_core::clock::{ClockFit, Timing};
 use timegrapher_core::usbclock::{self, LiveClock};
 
 /// The USB lines of the sound heard, measured off the window's thread.
@@ -15,6 +15,10 @@ pub(super) struct LiveUsb {
     job: Option<(f64, Receiver<LiveClock>)>,
     /// The recording's breaks already cut at.
     cut: usize,
+    /// The card timed against the computer's clock, as last measured: it
+    /// stands through a break, while the timing starts afresh, until there
+    /// is a new one.
+    timing: Option<Timing>,
     /// What the readings' clock was last put together from: the lines, the
     /// kept correction and, stopped with no read of the take whole, the
     /// seconds of sound its clock log is of.
@@ -28,6 +32,7 @@ impl LiveUsb {
             sample_rate,
             job: None,
             cut: 0,
+            timing: None,
             applied: None,
         }
     }
@@ -78,9 +83,14 @@ impl LiveUsb {
         }
     }
 
-    /// Where the clock stands.
+    /// The card timed again.
+    pub(super) fn timed(&mut self, timing: Timing) {
+        self.timing = Some(timing);
+    }
+
+    /// Where the clock stands, judged by the card's timing (#3920).
     pub(super) fn clock(&self) -> LiveClock {
-        self.live.clock()
+        self.live.clock().timed(self.timing.as_ref())
     }
 }
 
@@ -122,9 +132,9 @@ impl TimegrapherApp {
             return self.reread_ended_test();
         }
         let fit = timegrapher_core::take::live_clock(&now.0, ppm, duration_s);
-        let source = match now.0 {
-            LiveClock::Measured { clock, .. } => Some(clock.correction().1),
-            _ => self.bench.recording.clock.as_ref().map(|c| c.source_text()),
+        let source = match now.0.applied() {
+            Some(lines) => Some(lines.correction().1),
+            None => self.bench.recording.clock.as_ref().map(|c| c.source_text()),
         };
         let source = source.filter(|_| fit.is_some());
         self.put_take_clock(fit, source);
@@ -146,16 +156,12 @@ impl TimegrapherApp {
     /// log can be read, or none corrects a take that paused: live's then.
     fn heard_clock(&self, usb: LiveClock, length_s: f64) -> Option<(ClockFit, Option<String>)> {
         let r = self.bench.session.recorder.as_ref()?;
-        let lines = match usb {
-            LiveClock::Measured { clock, .. } => Some(clock),
-            _ => None,
-        };
         let kept = self.bench.recording.clock.as_ref();
         let read = timegrapher_core::take::heard_clock(
             r.dir(),
             (r.info().sample_rate, r.bytes_per_frame()),
             length_s,
-            lines,
+            usb.lines(),
             kept.map(|c| (c.ppm, c.source_text())),
         );
         let read = read.map_err(|e| applog::warn(&format!("The clock at Stop: {e}")));
@@ -524,5 +530,126 @@ mod tests {
         assert!((saved.ppm - kept.ppm).abs() < 1e-9, "{saved:?} {kept:?}");
         on_true_clock(&app, "stopped");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// 250 s of a watch heard by a card `card_ppm` fast, its sound arriving
+    /// by the computer's clock, with the bus's lines reading the card
+    /// `usb_ppm` fast: listened to and recorded in `base`, the lines read.
+    /// Also what the Rate said of the lines after 200 s.
+    fn heard_past_the_usual(
+        base: &std::path::Path,
+        usb_ppm: f64,
+        card_ppm: f64,
+    ) -> (TimegrapherApp, Option<String>) {
+        use std::time::{Duration, Instant};
+        use timegrapher_core::capture::{Block, Event};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let cfg = SynthConfig {
+            duration_s: 250.0,
+            ..Default::default()
+        };
+        let mut watch = generate(&cfg, |_| 280.0, |_| 0.0);
+        for k in 3..=10 {
+            let w = std::f64::consts::TAU * 1000.0 * f64::from(k) * (1.0 - usb_ppm * 1e-6) / 48e3;
+            for (i, v) in watch.samples.iter_mut().enumerate() {
+                *v += (0.004 * (w * i as f64).sin()) as f32;
+            }
+        }
+        let _ = std::fs::remove_dir_all(base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "test".into());
+        app.bench.session.listen();
+        let info = app.info("test", 48000, 16);
+        app.bench.session.recorder =
+            Some(timegrapher_core::recorder::Recorder::start(&base.join("live"), info).unwrap());
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "test".into(),
+            id: None,
+            port: None,
+            shown: "test".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48000),
+            next_s: usbclock::TIMED_FROM_S,
+            fit: None,
+        });
+        let (capture, tx) = crate::app::tests::quiet_input(base);
+        app.bench.recording.capture = Some(capture);
+        app.bench.recording.opened_at = Instant::now();
+        let mut early = None;
+        for (k, b) in watch.samples.chunks(4800).enumerate() {
+            let heard_s = (k + 1) as f64 * 0.1;
+            let at = Duration::from_secs_f64(1.79e9 + heard_s * (1.0 - card_ppm * 1e-6));
+            let block = Block {
+                samples: b.to_vec(),
+                at: std::time::UNIX_EPOCH + at,
+            };
+            tx.send(Event::Audio(block)).unwrap();
+            if k + 1 == 2000 || k + 1 == 2500 {
+                while app.poll_for(Duration::from_secs(60)) > 0 {}
+                let t = Instant::now();
+                let over_s = if k + 1 == 2000 { 120.0 } else { 240.0 };
+                let read = |app: &TimegrapherApp| {
+                    let clock = app.bench.recording.live_usb.as_ref().unwrap().clock();
+                    matches!(clock, LiveClock::Timed { over_s: s, .. } if s == over_s)
+                };
+                while !read(&app) {
+                    assert!(t.elapsed() < Duration::from_secs(120), "never read");
+                    app.follow_live_usb();
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                app.follow_live_usb();
+                if k + 1 == 2000 {
+                    early = app.live_usb_read_note();
+                    assert!(app.clock_note().is_some(), "the chip shows meanwhile");
+                    assert!(app.bench.take.take_clock.is_none(), "not judged yet");
+                }
+            }
+        }
+        (app, early)
+    }
+
+    /// Lines that read the card 116 ppm off, either way, set the live rate
+    /// once the card's timing agrees with them, and the take stopped reads
+    /// on them too; a hub's, 151 ppm against a card 9.3 ppm fast, are refused
+    /// live and stopped (#3920). Until the card is timed the Rate says the
+    /// app is checking. Keep is offered at 20 minutes, as before.
+    #[test]
+    fn lines_past_the_usual_are_used_once_the_computers_clock_agrees() {
+        for (name, usb, card) in [
+            ("+", 116.0, 116.0),
+            ("-", -116.0, -116.0),
+            ("hub", 151.0, 9.3),
+        ] {
+            let base =
+                std::env::temp_dir().join(format!("tg-usb-far{name}-{}", std::process::id()));
+            let (mut app, early) = heard_past_the_usual(&base, usb, card);
+            let early = early.expect("said while checking");
+            assert!(early.contains("The app is checking"), "{early}");
+            let used = name != "hub";
+            let live = app.bench.take.take_clock.as_ref().map(|c| c.ppm);
+            let said = app.live_usb_read_note().expect("said");
+            if used {
+                assert!((live.unwrap() - usb).abs() < 0.2, "{live:?}");
+                assert!(said.contains("the computer's clock agrees"), "{said}");
+            } else {
+                assert_eq!(live, None);
+                assert!(said.contains("clock doesn't agree"), "{said}");
+            }
+            assert!(app.clock_measured().is_none(), "Keep waits for 20 min");
+            assert_eq!(app.clock_note().is_none(), used, "the chip goes once used");
+            app.pause();
+            let t = std::time::Instant::now();
+            while app.stopped_take().is_none() {
+                assert!(t.elapsed().as_secs() < 120, "never read");
+                app.poll_stop_read();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let take = app.stopped_take().unwrap();
+            let kept = take.clock.as_ref().expect("a clock");
+            assert!(kept.corrects());
+            assert_eq!(take.usb_not_used.is_none(), used);
+            let want = if used { live.unwrap() } else { card };
+            assert!((kept.ppm - want).abs() < 0.2, "{} for {want}", kept.ppm);
+            let _ = std::fs::remove_dir_all(base);
+        }
     }
 }

@@ -18,6 +18,7 @@
 //!   never listens, and its × closes it.
 
 use super::*;
+use eframe::egui::AtomExt as _;
 
 /// A bench tab's room beside its name for the ×, kept whether the × shows
 /// or not, so hovering a tab moves nothing.
@@ -613,6 +614,7 @@ impl TimegrapherApp {
         e: &library::WatchEntry,
         name: &str,
     ) -> Option<TakePick> {
+        let name = name.atom_max_width(theme::MENU_NAME_W);
         if e.takes.is_empty() {
             ui.add_enabled(false, egui::Button::new(name))
                 .on_disabled_hover_text(NO_TAKES_YET);

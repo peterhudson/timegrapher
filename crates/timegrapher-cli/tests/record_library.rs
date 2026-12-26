@@ -56,6 +56,45 @@ fn doc(out: &Output) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+/// A recording into a library is never listed as one that can't be read,
+/// neither while its sound comes in nor after, while `record` measures it
+/// before it writes the session's `session.toml` (#4432).
+#[test]
+fn a_session_being_recorded_is_not_called_unreadable() {
+    let d = scratch("not-unreadable");
+    let root = d.join("Timegrapher Data");
+    let dir = (Library::create(&root).unwrap())
+        .add(&Watch::new("Pepsi"))
+        .unwrap();
+    let wav = d.join("watch.wav");
+    let made = ["synth", wav.to_str().unwrap(), "--duration", "900"];
+    assert!(bin().args(made).output().unwrap().status.success());
+    let mut child = bin()
+        .args(["record", "--watch", "Pepsi", "--position", "DU", "--json"])
+        .args(["--seconds", "900", "--library", root.to_str().unwrap()])
+        .args(["--file", wav.to_str().unwrap()])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut before_its_file = 0;
+    let status = loop {
+        let lib = Library::read(&root).unwrap();
+        assert!(lib.unreadable.is_empty(), "{:?}", lib.unreadable);
+        before_its_file += u32::from(lib.watches[0].takes.is_empty());
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert!(status.success());
+    assert!(before_its_file > 1, "looked while it recorded");
+    let lib = Library::read(&root).unwrap();
+    assert_eq!(lib.watches[0].takes.len(), 1);
+    let left = fs::read_dir(dir.join(TAKES)).unwrap().count();
+    assert_eq!(left, 1, "no lock file is left");
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[test]
 fn record_files_a_test_under_a_library_watch() {
     let d = scratch("watch");

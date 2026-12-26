@@ -161,7 +161,9 @@ Work through them in this order. The reasons are in
    the one read at: check the beat rate set; where `set_rate_disagrees`
    is there too, its `heard` is the rate to read at. With `rate_guessed`,
    it may be noise or a very quiet watch: set the beat rate and read it
-   again, or bring the microphone closer. Readings that are
+   again, or bring the microphone closer. With `every_second_beat`, only
+   every second beat was heard: bring the microphone closer, and check the
+   beat rate set. Readings that are
    absent (null) beside `watch_heard` false mean the same. Then
    `caveats` (on `analyze`, on each `session` reading, and on `long` and
    `series`): what limits the readings, each code with

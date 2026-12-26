@@ -804,7 +804,7 @@ fn the_microphone_standing_in_picked_by_hand_is_kept() {
     let size = (1600.0, 1000.0);
     let ctx = themed();
     let mut app = three();
-    let listed = app.bench.recording.devices.clone();
+    let listed = app.devices.clone();
     app.bench.recording.device = Some("coreaudio:own".into());
     app.inputs_listed(listed);
     let kept = |app: &TimegrapherApp| app.stations_kept()[0].mic.clone();
@@ -827,7 +827,7 @@ fn the_microphone_menu_opens_tall_enough_for_rescan() {
     use crate::app::recording::inputs::PLUGGED_IN;
     let size = (1600.0, 1000.0);
     let plug_in = |n: usize| {
-        let a = three().bench.recording.devices[0].clone();
+        let a = three().devices[0].clone();
         let mic = |i: usize| InputDevice {
             id: format!("coreaudio:{i}"),
             name: format!("Mic {i}"),
@@ -849,7 +849,7 @@ fn the_microphone_menu_opens_tall_enough_for_rescan() {
     for (n, two) in [(2, false), (3, false), (12, false), (12, true)] {
         let ctx = themed();
         let mut app = three();
-        app.bench.recording.devices.clear();
+        app.devices.clear();
         app.bench.recording.devices_listed = false;
         app.bench.recording.device = None;
         if two {
@@ -887,7 +887,7 @@ fn the_menu_says_system_default_may_be_another_microphone_here() {
             "alsa:hw:CARD=B,DEV=0",
             "alsa:default",
         ];
-        for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+        for (d, id) in app.devices.iter_mut().zip(ids) {
             d.id = id.into();
         }
         app.bench.recording.device = Some(ids[0].into());
@@ -1482,7 +1482,7 @@ mod alike {
     fn plugged(ports: &[u32]) -> Vec<InputDevice> {
         let id = |n: usize| format!("alsa:hw:CARD={n},DEV=0");
         PORTS.set((ports.iter().enumerate().map(|(n, p)| (id(n), port(*p)))).collect());
-        let a = three().bench.recording.devices[0].clone();
+        let a = three().devices[0].clone();
         let mic = |n: usize| InputDevice {
             id: id(n),
             name: "USB PnP Sound Device".into(),
@@ -1617,6 +1617,42 @@ mod alike {
         assert_eq!(on(&app), [port(1), port(2)]);
     }
 
+    /// A microphone plugged in, or unplugged, and listed on one station's
+    /// tab reads so on every tab, in the card's menu as drawn: the inputs
+    /// are one list, whichever tab listed them (#4422). A tab that never
+    /// listed them says so too.
+    #[test]
+    fn a_microphone_reads_connected_or_not_whichever_tab_listed_it() {
+        let ctx = themed();
+        for tab_listed in [true, false] {
+            let mut app = two();
+            app.inputs_listed(plugged(&[1]));
+            app.show_station(1);
+            if tab_listed {
+                app.inputs_listed(plugged(&[1]));
+            } else {
+                app.bench.recording.devices_listed = false;
+            }
+            app.show_station(0);
+            for (ports, gone) in [(&[1, 2][..], false), (&[1], true), (&[1, 2], false)] {
+                PLUGGED_IN.set(plugged(ports));
+                app.rescan();
+                for tab in [1, 0] {
+                    app.show_station(tab);
+                    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+                    let drawn = (out.shapes.iter()).any(|c| match &c.shape {
+                        egui::Shape::Text(t) => t.galley.text().contains("(not connected)"),
+                        _ => false,
+                    });
+                    let at = format!("{ports:?} on Station {}'s tab", tab + 1);
+                    assert_eq!(drawn, gone, "{at}: {}", app.mic_label(1));
+                    let menu = app.input_choices().len();
+                    assert_eq!(menu, ports.len(), "{at}");
+                }
+            }
+        }
+    }
+
     /// While another stands in for a station's own, neither is taken for
     /// a third that has its name, and its own comes back from its port.
     #[test]
@@ -1663,7 +1699,7 @@ mod alike {
                 let _ = plugged(ports);
                 PLUGGED_IN.set(Vec::new());
                 open(&mut app);
-                assert_eq!(app.bench.recording.devices.len(), 2, "not listed again");
+                assert_eq!(app.devices.len(), 2, "not listed again");
             }
         }
     }
@@ -1691,7 +1727,7 @@ mod alike {
         app.start_microphone();
         assert_eq!(inputs::ASKED.take(), Some(port(1)));
         assert_eq!(app.mic_to_open(1), Some("alsa:hw:CARD=1,DEV=0".into()));
-        assert_eq!(app.bench.recording.devices.len(), 2);
+        assert_eq!(app.devices.len(), 2);
     }
 
     /// With one plugged in alone, a name in doubt is the other station's by
@@ -1844,7 +1880,7 @@ mod alike {
         kept.device = Some("alsa:hw:CARD=0,DEV=0".into());
         kept.stations.clear();
         let mut back = three();
-        back.bench.recording.devices.clear();
+        back.devices.clear();
         back.bench.recording.devices_listed = false;
         back.apply_settings(kept);
         PLUGGED_IN.set(plugged(&[1, 2]));
@@ -1873,7 +1909,7 @@ mod alike {
     fn a_switch_turned_on_before_the_first_listen_stays_on() {
         use timegrapher_core::whine::UsbWhine;
         let mut back = three();
-        back.bench.recording.devices.clear();
+        back.devices.clear();
         back.bench.recording.devices_listed = false;
         PLUGGED_IN.set(plugged(&[1, 2]));
         back.apply_settings(two().settings());
@@ -2035,7 +2071,7 @@ mod alike {
                 source: "set".into(),
             });
             let mut back = three();
-            back.bench.recording.devices.clear();
+            back.devices.clear();
             back.bench.recording.devices_listed = false;
             back.apply_settings(app.settings());
             back.kept_clocks = Ok(store);
@@ -2113,7 +2149,7 @@ mod alike {
         assert_eq!(app.kept_row_names(), [app.mic_label(0), app.mic_label(1)]);
         let kept = app.settings();
         let mut back = three();
-        back.bench.recording.devices.clear();
+        back.devices.clear();
         back.bench.recording.devices_listed = false;
         back.apply_settings(kept);
         back.kept_clocks = Ok(store);

@@ -162,6 +162,44 @@ fn the_list_holds_the_other_wind_only_newest_first() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Compare With, open, stays open when a test it lists is read and left
+/// out, having no position measured (#4433).
+#[test]
+fn the_open_list_stays_when_a_test_is_left_out() {
+    let (mut app, base, takes) = with_watch("open", true);
+    let [gone, kept] = [1, 2].map(|day| {
+        let (name, utc) = (
+            format!("2026-11-0{day} 10.00"),
+            format!("2026-11-0{day}T10:00:00Z"),
+        );
+        take(&takes, &name, &utc, Some(Some(Wind::LetDown)))
+    });
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.scan();
+    }
+    let name = |d: &Path| d.file_name().unwrap().to_string_lossy().into_owned();
+    let mut w = crate::app::long_menu_tests::Window::new(Vec2::new(1280.0, 800.0));
+    let out = w.pass(&mut |ui| app.poise_settings(ui), vec![]);
+    let button = w.shown(&out, "None").unwrap();
+    let out = w.click(&mut |ui| app.poise_settings(ui), button);
+    assert!(w.shown(&out, &name(&gone)).is_some());
+    let empty = Other {
+        readings: Vec::new(),
+        wind_h: None,
+        marked: None,
+    };
+    app.bench
+        .test
+        .poise_compare
+        .read
+        .insert(gone.clone(), Ok(empty));
+    let out = w.pass(&mut |ui| app.poise_settings(ui), vec![]);
+    assert!(w.shown(&out, &name(&gone)).is_none(), "left out");
+    assert!(w.shown(&out, &name(&kept)).is_some(), "still open");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The tests listed are read one at a time, each a whole take's read
 /// (Trevor 165 on #2721); one that can't be read says so only once it is
 /// picked; and a test picked on one watch is let go when another is.

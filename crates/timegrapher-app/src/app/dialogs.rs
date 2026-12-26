@@ -1502,7 +1502,7 @@ pub(super) fn test_keep_buttons(
             egui::Popup::menu(&keep).show(|ui| {
                 theme::long_menu(ui, |ui| {
                     for (id, name) in watches {
-                        if ui.button(name).clicked() {
+                        if theme::menu_name(ui, name, |ui, n| ui.button(n)).clicked() {
                             *answer = Some(Some(Some(id.clone())));
                         }
                     }
@@ -1533,7 +1533,7 @@ pub(super) fn test_keep_buttons(
 
 /// What Open asks: the watch `a` is added to, from `watches`, or a new
 /// watch's name.
-fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String)]) {
+pub(super) fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String)]) {
     let shown = if a.new_watch {
         "New Watch…"
     } else {
@@ -1547,13 +1547,15 @@ fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String
         "Watch",
         Some("The watch the recording is added to"),
         |ui| {
-            egui::ComboBox::from_id_salt("open into watch")
+            egui::ComboBox::from_id_salt(("open into watch", watches.len()))
                 .width(ui.available_width())
+                .truncate()
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for (id, name) in watches {
                         let on = !a.new_watch && a.watch.as_ref() == Some(id);
-                        if ui.selectable_label(on, name).clicked() {
+                        let item = theme::menu_name(ui, name, |ui, n| ui.selectable_label(on, n));
+                        if item.clicked() {
                             a.watch = Some(id.clone());
                             a.new_watch = false;
                         }

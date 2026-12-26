@@ -313,7 +313,7 @@ pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>
 ///
 /// Test (b) is judged first, naming the rate measured, where the beats
 /// are known to fall on every place of the set rate's (`every_place`,
-/// [`crate::measure::skipped_places::holds_every_place`]): the fit at the
+/// [`crate::measure::skipped_places::holds_every_beat`]): the fit at the
 /// set rate is the watch's own beats then. Where they skip places, or are
 /// too few yet to tell, the fit may be an alias's and its rate means
 /// nothing, so only the guess, under (a), names the rate (Norm 142 on
@@ -370,7 +370,7 @@ pub fn disagrees_with(
 /// Whether a watch at `bph` beats a whole number of times, 1 or more, to
 /// each oscillation (2 beats) of the rate `set`, to within
 /// [`crate::timing::in_standard_reach`]: then every oscillation holds its
-/// beats alike, and [`crate::measure::skipped_places::holds_every_place`],
+/// beats alike, and [`crate::measure::skipped_places::holds_every_beat`],
 /// which judges each side by its oscillations, can't tell it from a watch
 /// at `set`.
 fn beats_whole_an_oscillation(bph: u32, set: u32) -> bool {

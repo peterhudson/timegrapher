@@ -209,7 +209,8 @@ When the recording has USB lines (see
 instead of the log, however well the log measured: they time the card
 against the computer's USB clock to about 0.1 ppm. The log then only
 places its breaks, the report names both, and `withheld` gives what the
-log measured with `reason` `usb_lines`.
+log measured with `reason` `usb_lines`. Lines more than 100 ppm off are
+used only where the log measures the card within 5 ppm of them.
 
 Without a log, or with one that corrects nothing, `long` uses the card's error stored with `timegrapher
 clock` (see [agent-interface.md](agent-interface.md#clock)): the one for

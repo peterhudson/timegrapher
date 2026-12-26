@@ -585,11 +585,11 @@ fn the_run_line_moves_into_its_homes() {
     if let Some(r) = t.results.as_mut() {
         r.source = power_reserve::Source::LongTake;
         r.hours[1].beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Drop);
+        r.pauses.push(power_reserve::Pause {
+            from_s: 10.0,
+            to_s: 20.0,
+        });
     }
-    t.heard.pauses.push(power_reserve::Pause {
-        from_s: 10.0,
-        to_s: 20.0,
-    });
     assert_eq!(
         run_title(&t),
         "Ran 31 s \u{b7} Stopped by hand \u{b7} Restarted once"
@@ -793,10 +793,14 @@ fn a_running_runs_title_and_info_follow_the_beats() {
 fn a_saved_runs_info_says_where_it_is_kept() {
     let mut t = finished_run(2);
     t.saved = Some(PathBuf::from("/takes/2026-11-13 08.00 Power Reserve"));
-    t.heard.pauses.push(power_reserve::Pause {
-        from_s: 10.0,
-        to_s: 20.0,
-    });
+    t.results
+        .as_mut()
+        .unwrap()
+        .pauses
+        .push(power_reserve::Pause {
+            from_s: 10.0,
+            to_s: 20.0,
+        });
     let hours = t.results.as_ref().unwrap().hours.clone();
     let lines = info_lines(&t, "Pepsi", &hours);
     // The run, where it's kept, the pauses, then the grey key: these

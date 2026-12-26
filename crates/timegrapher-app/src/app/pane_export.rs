@@ -91,7 +91,7 @@ impl TimegrapherApp {
             if self.moving_refuses(&path) {
                 return;
             }
-            let doc = export::svg(&shapes, rect, background);
+            let doc = export::svg(&export::with_cells(ctx, shapes), rect, background);
             self.export_done(pane, &path, std::fs::write(&path, doc));
         } else {
             e.rect = Some(rect);

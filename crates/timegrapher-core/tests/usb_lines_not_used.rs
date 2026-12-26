@@ -51,7 +51,7 @@ fn settings() -> EntrySettings {
 /// The `usb_lines_not_used` caveat's ppm, when a reading has it.
 fn not_used(caveats: &[Caveat]) -> Option<f64> {
     caveats.iter().find_map(|c| match c {
-        Caveat::UsbLinesNotUsed { ppm } => Some(*ppm),
+        Caveat::UsbLinesNotUsed { ppm, .. } => Some(*ppm),
         _ => None,
     })
 }

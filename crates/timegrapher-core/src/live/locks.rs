@@ -316,7 +316,14 @@ impl LiveAnalyzer {
         // too short to say whether they fall on every place: kept count of
         // as they settle, not gone through again for every reading (#3553).
         let run = self.beats_from_to(lock.from_s, t);
-        heard(self.places.holds(&self.beats, run))
+        // A watch at another rate can fill them all too, over a long lock
+        // or at 3/2 of the rate (#4335, #4345): its latest beats tell.
+        let latest_s = lock.from_s.max(t - measure::skipped_places::LATEST_S);
+        let latest = &self.beats[self.beats_from_to(latest_s, t)];
+        heard(
+            self.places.holds(&self.beats, run)
+                && !measure::skipped_places::another_rates(latest, latest_s, set),
+        )
     }
 
     /// The beats from `from_s` to `to`, by place in the list.

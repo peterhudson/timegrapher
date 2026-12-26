@@ -203,7 +203,7 @@ impl TimegrapherApp {
 
     /// The test the pane shows as text, fields split by `sep`. An opened
     /// take's says when it began and its lengths by the marks the take
-    /// kept, and leaves out what they don't say (#3904).
+    /// kept, less what is masked, and leaves out what they don't say (#3904).
     pub(super) fn complication_export(&self, ctx: &egui::Context, sep: char) -> Option<String> {
         let about = self.guided_about();
         if let Some(t) = self.complication_test() {
@@ -214,8 +214,8 @@ impl TimegrapherApp {
             .opened_test_began_s()
             .zip(self.take_wall(ctx))
             .map(|(s, wall)| wall.unix_at(s));
-        let each: Vec<f64> = t.stretches().iter().map(|s| s.2 - s.1).collect();
-        let lengths = (one_length(&self.settled_lengths()), one_length(&each));
+        let each = one_length(&self.stretch_lengths(t));
+        let lengths = (one_length(&self.settled_lengths()), each);
         Some(guided::opened_complication_text(
             t, &about, began, lengths, sep,
         ))

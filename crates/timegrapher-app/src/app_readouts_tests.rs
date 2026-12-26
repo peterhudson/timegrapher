@@ -1026,6 +1026,88 @@ fn a_pane_is_exported_as_an_svg_drawing() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A map saved as SVG has each cell in its place in its colour, and
+/// nothing where none was read (#4387).
+#[test]
+fn a_map_is_exported_to_svg_with_its_cells() {
+    let nan = f64::NAN;
+    let m = timegrapher_core::timefreq::TimeFrequency {
+        series: "amplitude",
+        method: "stft",
+        unit: "deg",
+        step_s: 2.0,
+        window_s: Some(1200.0),
+        hop_s: Some(300.0),
+        period_s: vec![100.0, 10.0, 1.0],
+        // The window at 1200 s was left out.
+        t_s: vec![600.0, 900.0, 1500.0],
+        values: vec![
+            vec![1.0, 2.0, nan],
+            vec![0.0, nan, 4.0],
+            vec![nan, nan, 2.0],
+        ],
+    };
+    let mut app = synthetic(2.0, 0.0);
+    let dir = export_dir("map");
+    let path = dir.join("Map.svg");
+    app.start_export(Pane::SteadyStft, path.clone());
+    let ctx = themed();
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let (base, id) = (egui_plot::Plot::new("map"), egui::Id::new("map"));
+            let label = |v: f64| format!("{v}");
+            crate::tfmap::draw(ui, base, id, &m, 3600.0, false, None, label, label);
+        });
+    });
+    let picture = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Mesh(m) if m.texture_id != Default::default() => Some(m.calc_bounds()),
+            _ => None,
+        })
+        .expect("the map's picture");
+    let rect = screen().screen_rect.unwrap();
+    app.pane_drawn_for_export(&ctx, rect, out.shapes, Color32::WHITE);
+    let doc = std::fs::read_to_string(&path).unwrap();
+    // The colour the SVG shows at `p` within the map, over its background.
+    let shown = |p: egui::Pos2| -> Option<String> {
+        let num = |line: &str, name: &str| -> f32 {
+            let from = line.split_once(&format!(" {name}=\"")).unwrap().1;
+            from.split_once('"').unwrap().0.parse().unwrap()
+        };
+        let rects = doc.lines().filter(|l| l.starts_with("<rect "));
+        let mut over = rects.filter(|l| {
+            let at = egui::pos2(num(l, "x"), num(l, "y"));
+            let size = egui::vec2(num(l, "width"), num(l, "height"));
+            egui::Rect::from_min_size(at, size).contains(p) && size.x < picture.width()
+        });
+        let fill = over.next_back()?.split_once("fill=\"").unwrap().1;
+        Some(fill[..7].to_string())
+    };
+    let scale = timegrapher_core::timefreq::Scale::of(&m.values, false).unwrap();
+    let image = crate::tfmap::image(&m, scale).unwrap();
+    assert_eq!(image.size, [4, 3]);
+    let cell = picture.size() / egui::vec2(4.0, 3.0);
+    for (i, c) in image.pixels.iter().enumerate() {
+        let (x, y) = ((i % 4) as f32, (i / 4) as f32);
+        // At the middle, near each side and near a corner: no cell reaches into one that
+        // wasn't read.
+        for (dx, dy) in [
+            (0.5, 0.5),
+            (0.02, 0.5),
+            (0.98, 0.5),
+            (0.5, 0.02),
+            (0.5, 0.98),
+            (0.02, 0.02),
+        ] {
+            let [r, g, b, a] = c.to_array();
+            let want = (a > 0).then(|| format!("#{r:02x}{g:02x}{b:02x}"));
+            let at = picture.min + cell * egui::vec2(x + dx, y + dy);
+            assert_eq!(shown(at), want, "cell {x}, {y} at {dx}, {dy}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Export as PNG: a screenshot is asked for, and the pane is cut from it.
 #[test]
 fn a_pane_is_exported_as_a_png_from_a_screenshot() {

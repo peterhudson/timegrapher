@@ -289,7 +289,7 @@ pub fn read_cycled(
             &mut measurement,
             opened.clock_ppm,
             &opened.clock_source,
-            opened.usb_not_used,
+            (opened.usb_not_used).map(|c| c.not_used(opened.clock.as_ref())),
         );
         let spans: Vec<(f64, f64)> = (stretches.iter())
             .filter(|t| t.0 == position)

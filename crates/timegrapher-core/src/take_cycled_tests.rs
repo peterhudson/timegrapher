@@ -314,7 +314,10 @@ fn each_reading_takes_the_gap_the_clock_and_the_doubts() {
         for c in [
             Caveat::LiftUnknown,
             Caveat::BreaksUnlisted { why },
-            Caveat::UsbLinesNotUsed { ppm: 151.0 },
+            Caveat::UsbLinesNotUsed {
+                ppm: 151.0,
+                clock_disagrees: false,
+            },
         ] {
             assert!(m.caveats.contains(&c), "{c:?}: {:?}", m.caveats);
         }

@@ -1867,6 +1867,50 @@ fn a_move_keeps_the_masks_painted_on_an_opened_take() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// A take moved, so read again, while a change dragged and not saved cuts
+/// its settling short: the app says the whole settling, then and once the
+/// change is dragged back (#4438).
+#[test]
+fn a_move_while_a_settling_is_cut_says_the_whole_one() {
+    let b = base("cut-settling");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let take = root.join("Daytona").join(library::TAKES).join("2026-12-26");
+    drop(super::tests::opened_recording(&take, "audio-001.wav", 30.0));
+    std::fs::write(
+        take.join(MANIFEST),
+        "watch = \"Daytona\"\nlift = 52.0\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n\
+         settle_s = 6.0\nend_s = 15.0\n\n[[recording]]\nfile = \".\"\nposition = \"CU\"\n\
+         start_s = 15.0\nsettle_s = 0.0\n",
+    )
+    .unwrap();
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let read = |app: &mut TimegrapherApp| {
+        let began = Instant::now();
+        while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    app.open_recording(&take, false);
+    read(&mut app);
+    let said = |app: &TimegrapherApp| {
+        let s = &app.bench.session;
+        (s.settles()[0].1, app.settle_shown(), s.settling_left(1.0))
+    };
+    assert_eq!(said(&app), (6.0, 6.0, Some(5.0)));
+    app.move_position_change(15.0, 4.0);
+    assert_eq!(said(&app), (4.0, 6.0, Some(5.0)), "cut");
+    app.move_take(&take, &reverso);
+    assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+    read(&mut app);
+    assert_eq!(app.bench.take.lift_deg, 44.0, "read again");
+    assert_eq!(said(&app), (4.0, 6.0, Some(5.0)), "cut, read again");
+    app.move_position_change(4.0, 15.0);
+    assert_eq!(said(&app), (6.0, 6.0, Some(5.0)), "dragged back");
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// A take open by its sound file is read again on a move, as one open by
 /// its folder is: with nothing unsaved, and with masks it keeps (#4096).
 /// Moved back to Unsorted Takes, the next Listen is a Quick Listen.

@@ -115,9 +115,8 @@ impl Bench {
         takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
     }
 
-    /// A bench listening to the first of `devices`, or reading `file`.
-    pub(super) fn new(devices: Vec<InputDevice>, file: Option<&PathBuf>) -> Self {
-        let device = capture::choices(&devices).first().map(|c| c.id.clone());
+    /// A bench listening to `device`, or reading `file`.
+    pub(super) fn new(device: Option<String>, file: Option<&PathBuf>) -> Self {
         Bench {
             panes_view: pane_view::PaneView::default(),
             test: guided_test::GuidedTest::default(),
@@ -130,7 +129,6 @@ impl Bench {
                 } else {
                     Input::Microphone
                 },
-                devices,
                 device,
                 file_path: file
                     .as_ref()
@@ -280,10 +278,9 @@ impl TimegrapherApp {
         if station >= self.stations.len() || self.station_has_bench(station) {
             return None;
         }
-        let mut b = Bench::new(self.bench.recording.devices.clone(), None);
+        let mut b = Bench::new(self.stations[station].mic.clone(), None);
         b.recording.devices_listed = self.bench.recording.devices_listed;
         b.recording.all_inputs = self.bench.recording.all_inputs;
-        b.recording.device = self.stations[station].mic.clone();
         b.station = station;
         b.panes_view = pane_view::PaneView::from_kept(
             self.stations[station]
@@ -316,11 +313,7 @@ impl TimegrapherApp {
     /// `take` in, last in tab order and not shown ([`Self::push_bench`]),
     /// its panes laid out as the bench on show's. Returns where it sits.
     pub(super) fn add_take_bench(&mut self, take: &Path) -> usize {
-        let mut b = Bench::new(
-            self.bench.recording.devices.clone(),
-            Some(&take.to_path_buf()),
-        );
-        b.recording.device = None;
+        let mut b = Bench::new(None, Some(&take.to_path_buf()));
         b.recording.devices_listed = self.bench.recording.devices_listed;
         b.take_only = true;
         b.panes_view = pane_view::PaneView::from_kept(self.bench.panes_view.kept());

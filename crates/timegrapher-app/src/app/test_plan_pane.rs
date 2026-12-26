@@ -181,7 +181,7 @@ impl TimegrapherApp {
             "Plan",
             "The plan to run, from the plans kept on this computer; Edit Plans… changes them in Settings",
             |ui| {
-                egui::ComboBox::from_id_salt("test plan")
+                egui::ComboBox::from_id_salt(("test plan", names.len()))
                     .selected_text(picked.as_deref().unwrap_or(CHOOSE_A_PLAN))
                     .show_ui(ui, |ui| {
                         for n in &names {
