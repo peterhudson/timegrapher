@@ -866,6 +866,14 @@ fn noise_between_two_watches_is_no_beats_missed() {
             samples: x,
         };
         let file = crate::analysis::analyze(&audio, &cfg).summary;
+        // Nor does the other's part lower its share of beats kept, against a
+        // read of its own 60 s that kept four in five.
+        let mut fewer = file.clone();
+        fewer.caveats.clear();
+        fewer.duration_s = 60.0;
+        let kept = &mut fewer.overall.as_mut().unwrap().beats_used;
+        *kept = *kept * 4 / 5;
+        assert!(crate::analysis::reads_better(&file, &fewer));
         for (what, caveats) in [("take", take.caveats), ("file", file.caveats)] {
             let left = caveats.iter().find_map(|c| match *c {
                 Caveat::LeadLeftOut { seconds } => Some(seconds),
@@ -878,6 +886,52 @@ fn noise_between_two_watches_is_no_beats_missed() {
             assert!(!caveats.iter().any(missed), "{what}: {caveats:?}");
         }
     }
+}
+
+/// Quiet before the first beat is a lead only where another watch was heard in
+/// it, inside the stretch read, and a second or more is left after that one
+/// (Vernon 412 on #4217).
+#[test]
+fn quiet_before_the_first_beat_is_a_lead_only_after_another_watch() {
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(21_600);
+    let mut log = stream::analyze_samples(&another_watch(21_600, 60.0), FS, &cfg);
+    log.beats.retain(|b| b.time > 20.0);
+    let first_s = log.beats[0].time;
+    let mut lead = |other: Option<(f64, f64)>, from_s: f64| {
+        let named = |(from_s, to_s)| OtherRate {
+            bph: 28_800,
+            from_s,
+            to_s,
+        };
+        log.other_rates = other.map(named).into_iter().collect();
+        let held = spans(&log.other_rates);
+        crate::session::lead_s(&log, None, &[], &held, from_s, log.duration_s)
+    };
+    assert_eq!(lead(Some((5.0, 10.0)), 0.0), Some(first_s));
+    assert_eq!(lead(None, 0.0), None);
+    assert_eq!(lead(Some((5.0, 10.0)), 12.0), None);
+    assert_eq!(lead(Some((50.0, 55.0)), 0.0), None);
+    assert_eq!(lead(Some((0.0, first_s - 0.5)), 0.0), None);
+}
+
+/// A few beats at the take's rate found after another watch are no watch's
+/// start, and the seconds before them no lead of noise (Felix 91 on #4217).
+#[test]
+fn a_few_beats_after_another_watch_make_no_lead() {
+    let mut x = watch(28_800, A_TO, A, 1);
+    x.extend(stand(20.0));
+    x.extend(another_watch(21_600, 60.0));
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(21_600);
+    let mut log = stream::analyze_samples(&x, FS, &cfg);
+    let feed: Feed = &|s, t| feed_held(&x, s, t);
+    find_and_leave_out(&mut log, &cfg, feed, &read_from(&x)).unwrap();
+    let from_s = log.beats[0].time;
+    let lead = |log: &BeatLog| crate::session::lead_s(log, None, &[], &[], 0.0, log.duration_s);
+    assert_eq!(lead(&log), Some(from_s));
+    log.beats.retain(|b| b.time < from_s + 3.0);
+    assert_eq!(lead(&log), None);
 }
 
 /// After two other watches, the take's own is read from past the end of the

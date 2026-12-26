@@ -176,7 +176,7 @@ pub fn lead_s(
     let left_out = masked.iter().copied().chain(listed);
     let on_time: Vec<(f64, f64)> = left_out.map(|(a, b)| (map(a), map(b))).collect();
     let Some(lead_t) = watch_lead_masked(&windows, log.bph, &jumps, &on_time) else {
-        return lead_after_another(log, masked, from_s, in_range.first()?.time);
+        return lead_after_another(log, masked, from_s, &in_range);
     };
     in_range
         .iter()
@@ -184,12 +184,22 @@ pub fn lead_s(
         .map(|b| b.time)
 }
 
-/// `first_s`, the first beat from `from_s` on, where another watch was heard
-/// before it and nothing for a second or more: the take's own is read from
-/// its own start then ([`crate::other_rate`]'s `read_own`), with no beats in
-/// the noise before it to judge, and they aren't beats it missed (Vernon 412
-/// on #4217).
-fn lead_after_another(log: &BeatLog, masked: Spans<'_>, from_s: f64, first_s: f64) -> Option<f64> {
+/// The first of `beats`, those from `from_s` on, where another watch was
+/// heard before it and nothing for a second or more: the take's own is read
+/// from its own start then ([`crate::other_rate`]'s `read_own`), with no beats
+/// in the noise before it to judge, and they aren't beats it missed (Vernon
+/// 412 on #4217). Not where its beats span too little to be judged a watch's:
+/// a few found in noise are no watch's start (Felix 91 there).
+fn lead_after_another(
+    log: &BeatLog,
+    masked: Spans<'_>,
+    from_s: f64,
+    beats: &[Beat],
+) -> Option<f64> {
+    let (first_s, last_s) = (beats.first()?.time, beats.last()?.time);
+    if last_s - first_s - masked_within(masked, first_s, last_s) < crate::measure::SHORT_SPAN_S {
+        return None;
+    }
     let before = |o: &crate::other_rate::OtherRate| o.to_s > from_s && o.to_s <= first_s;
     let left_s = first_s - from_s - masked_within(masked, from_s, first_s);
     (log.other_rates.iter().any(before) && left_s >= 1.0).then_some(first_s)

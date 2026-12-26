@@ -597,4 +597,10 @@ fn a_clean_start_before_a_listed_break_is_read() {
         [log, in_app, later].map(|l| session::lead_s(&l, None, &breaks, &[], 0.0, l.duration_s))
     };
     assert_eq!(lead(&clean), [None; 3]);
+    // A break of no length known, as a glitch lists.
+    let mut glitch = breaks;
+    glitch[0].gap_s = 0.0;
+    let log = stream::analyze_samples(&clean, watch.sample_rate, &cfg);
+    let lead = session::lead_s(&log, None, &glitch, &[], 0.0, log.duration_s);
+    assert_eq!(lead, None);
 }
