@@ -764,9 +764,10 @@ jobs:
       # without the corpus, so they run here where it is whole (#1362).
       - name: Required real-recording analyze/session equivalence
         if: matrix.check == 'engine' && steps.changes.outputs.full != 'false'
-        # 5.3 minutes at 7b311d7 (run 45669855332). The test binaries run one
-        # after another, so the multi-position take's test adds about 400 s.
-        timeout-minutes: 20
+        # 11 to 19 minutes on main on 12-25 and 12-26, by the runner's speed.
+        # The test binaries run one after another, so the multi-position
+        # take's test adds to the others.
+        timeout-minutes: 30
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-core --test equivalence --test wheel_lines --test take_context --test live_lag -- --nocapture 2>&1 | tee equivalence.txt
