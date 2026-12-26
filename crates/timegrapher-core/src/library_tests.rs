@@ -1837,9 +1837,9 @@ fn a_copy_first_seen_with_its_original_leaves_it_the_id() {
 
 /// A watch's folder without its `watch.toml`, and a take's without its
 /// session files, are named with what can't be read, not left out without
-/// a word (#4432). A folder with nothing in it is passed over, and so are
+/// a word (#4432). A folder with no sound in it is passed over, and so are
 /// Unsorted, which has no `watch.toml`, and a session being recorded, whose
-/// `session.toml` is written as it ends.
+/// `session.toml` is written as `record` ends.
 #[test]
 fn a_folder_without_its_file_is_listed_as_unreadable() {
     let root = scratch("missing-files");
@@ -1867,10 +1867,10 @@ fn a_folder_without_its_file_is_listed_as_unreadable() {
     fs::create_dir_all(good.join("nothing")).unwrap();
     take(&good.join("whole"), &wav, 1, at);
     take(&root.join(UNSORTED).join(TAKES).join("t"), &wav, 1, at);
-    // One recorded now: the recorder holds the lock beside its folder.
+    fs::create_dir_all(good.join("pictures").join("dial")).unwrap();
+    // One `record` holds, its sound over and its session.toml not written.
     take(&good.join("now").join("DU"), &wav, 1, at);
-    let lock = fs::File::create(good.join("now").join("DU.lock")).unwrap();
-    lock.try_lock().unwrap();
+    let lock = crate::recorder::hold(&good.join("now")).unwrap();
     lib.scan();
     let mut found: Vec<_> = lib.unreadable.iter().map(|u| (&*u.name, &*u.why)).collect();
     found.sort_unstable();

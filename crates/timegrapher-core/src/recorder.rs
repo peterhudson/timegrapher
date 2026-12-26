@@ -388,6 +388,14 @@ fn lock_path(dir: &Path) -> PathBuf {
     dir.with_file_name(name)
 }
 
+/// Hold the lock beside `dir`, so [`in_use`] says it is being recorded into
+/// till the file given is dropped; [`remove_stale_lock`] then clears it.
+/// Best effort: a system that can't lock only loses that check.
+pub fn hold(dir: &Path) -> Option<File> {
+    let lock = File::create(lock_path(dir)).ok()?;
+    lock.try_lock().is_ok().then_some(lock)
+}
+
 /// Whether the recording folder `dir` is being recorded into now, by this
 /// app or another copy of it: its lock is held. The system lets go of a
 /// lock when its holder quits or is killed, so a folder left behind reads
@@ -451,10 +459,7 @@ impl Recorder {
             name = format!("{name}_{}", safe_name(&info.position));
         }
         let dir = new_dir(parent, &name)?;
-        // Best effort: a system that can't lock only loses the in-use check.
-        let lock = File::create(lock_path(&dir))
-            .ok()
-            .filter(|f| f.try_lock().is_ok());
+        let lock = hold(&dir);
         let mut clock = BufWriter::new(File::create(dir.join(take::CLOCK_LOG))?);
         writeln!(
             clock,

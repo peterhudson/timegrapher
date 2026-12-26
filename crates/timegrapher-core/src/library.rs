@@ -1465,7 +1465,9 @@ impl Library {
         let mut takes = Vec::new();
         for t in subfolders(&dir.join(TAKES)) {
             if !is_take_folder(&t) {
-                if holds_sound(&t) {
+                // `timegrapher record` holds the session it records till
+                // its session.toml is written.
+                if holds_sound(&t) && !crate::recorder::in_use(&t) {
                     let name = format!("{folder}, {}", file_name(&t));
                     let why = missing(&t.join(take::MANIFEST));
                     self.unreadable.push(Unread { dir: t, name, why });
@@ -2144,11 +2146,10 @@ pub fn is_take_folder(dir: &Path) -> bool {
 
 /// Whether the folder `dir`, which is no take folder, holds a take's sound
 /// all the same: its own, or a recording's in a folder of its own, as
-/// `timegrapher record` makes a session, unless that is being recorded now
-/// (its session.toml is written as it ends).
+/// `timegrapher record` makes a session.
 fn holds_sound(dir: &Path) -> bool {
-    let recorded = |d: &PathBuf| is_take_folder(d) && !crate::recorder::in_use(d);
-    crate::recording_order::recordings_in(dir, &[]).is_ok() || subfolders(dir).iter().any(recorded)
+    crate::recording_order::recordings_in(dir, &[]).is_ok()
+        || subfolders(dir).iter().any(|d| is_take_folder(d))
 }
 
 /// Why a folder whose file `p` isn't there can't be read (#4432).

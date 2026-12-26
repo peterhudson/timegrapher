@@ -731,8 +731,7 @@ signed, from the unlock, else from the drop), not a new analysis, and `null` for
 without them. The app's figures are on the sound card's clock, so
 `at_end` adds `rate_corrected_s_per_day`, that rate corrected from the
 take's clock log as `session` reads it, when the take has a clock log
-that can be read; the text output and the app's Watches view show it in
-place of the rate as heard. A take is `incomplete` when a file its session file lists
+that can be read. A take is `incomplete` when a file its session file lists
 is not there, or a folder it lists holds no sound. A watch or take whose
 folder can't be read is not listed: `unreadable[]` gives its file and what is
 wrong with it, a `watch.toml` or `session.toml` that is missing among them
