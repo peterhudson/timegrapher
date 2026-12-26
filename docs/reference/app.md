@@ -1979,7 +1979,10 @@ complication on", with **Start On Measurement**; the strip marks the time
 Off, On and Off, with Amplitude first, then Rate and Beat Error, then
 **On less Off** with its ±: core's `complication::change`, the On stretch
 less the two Offs joined in a straight line at its middle (with evenly
-spaced stretches, their mean), so a steady run-down drops out. Beside it,
+spaced stretches, their mean), so a steady run-down drops out. The middles
+are on true time, a pause counted (#4391). The beat errors, in the rows and
+in On less Off, are all from the unlock, or all from the drop where a
+stretch lacks the unlock's (#4392). Beside it,
 or over it on a narrow pane, three plots share one time axis in min:s,
 Amplitude, Rate and Beat Error: each stretch at its middle with its ±,
 the Offs joined dashed, a ring where On would sit with the complication

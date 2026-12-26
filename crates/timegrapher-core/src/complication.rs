@@ -15,7 +15,12 @@
 //! quadrature: ± = √(SE_on² + w₁²·SE_off1² + w₂²·SE_off2²), which is
 //! √(SE_on² + (SE_off1² + SE_off2²)/4) when evenly spaced. The joined
 //! line is the one the plots draw, so the gap they show is the table's
-//! figure even when the watchmaker waited before pressing Start.
+//! figure even when the watchmaker waited before pressing Start. The
+//! middles are on true time, so a break between the stretches or in one
+//! counts too ([`Measurement::mean_true_s`], #4391).
+//!
+//! The beat error is from one source in all three stretches, the unlock's
+//! or the drop's, never one less the other ([`figures_of`], #4392).
 //!
 //! The line only interpolates: an On stretch outside the Offs gives no
 //! figure. Each stretch is read after its settling and none overlaps
@@ -30,7 +35,7 @@
 use crate::confidence::{clear_of_zero, CLEAR_SE};
 use crate::figure_text::figure_with_pm;
 use crate::poise::Term;
-use crate::session::{Manifest, Measurement, Position};
+use crate::session::{BeatErrorSource, Manifest, Measurement, Position};
 use crate::steadiness::{unit_after, SeriesKind};
 use serde::{Deserialize, Serialize};
 
@@ -164,11 +169,39 @@ pub struct Figures {
     pub amplitude: Option<Figure>,
     pub rate: Option<Figure>,
     pub beat_error: Option<Figure>,
+    /// What `beat_error` is read from.
+    pub beat_error_source: Option<BeatErrorSource>,
 }
 
-/// A stretch's [`Figures`] from its measurement, with the ±s core gives
-/// them.
-pub fn figures(m: &Measurement) -> Figures {
+/// The [`Figures`] of a run's `stretches`, so far or all three, in order,
+/// their beat errors from one source: the unlock's where every stretch
+/// with a beat error has it, else the drop's for all (Norm 262 on #4392).
+/// A co-axial's is never the drop's, so a stretch without the unlock's has
+/// none.
+pub fn figures_of<'a>(stretches: impl IntoIterator<Item = &'a Measurement>) -> Vec<Figures> {
+    let stretches: Vec<&Measurement> = stretches.into_iter().collect();
+    let drop = Some(BeatErrorSource::Drop);
+    let from_drop = stretches.iter().any(|m| m.beat_error_source == drop);
+    (stretches.into_iter())
+        .map(|m| match from_drop {
+            // No ±: the measurement's is the unlock's.
+            true => Figures {
+                beat_error: m.beat_error_ms.map(|v| Figure {
+                    value: v.abs(),
+                    se: None,
+                    no_pm: None,
+                }),
+                beat_error_source: m.beat_error_ms.and(drop),
+                ..figures(m)
+            },
+            false => figures(m),
+        })
+        .collect()
+}
+
+/// A stretch's [`Figures`] from its measurement alone, with the ±s core
+/// gives them.
+fn figures(m: &Measurement) -> Figures {
     let c = m.confidence;
     let with = |value: Option<f64>, r: Option<crate::confidence::Reading>| {
         value.map(|value| Figure {
@@ -181,6 +214,7 @@ pub fn figures(m: &Measurement) -> Figures {
         amplitude: with(m.amplitude_deg, c.map(|c| c.amplitude)),
         rate: with(m.rate_s_per_day, c.map(|c| c.rate)),
         beat_error: with(m.beat_error(), c.map(|c| c.beat_error)),
+        beat_error_source: m.beat_error_source,
     }
 }
 
@@ -265,7 +299,7 @@ pub struct Change {
     pub on_less_off: Term,
 }
 
-/// A stretch's middle, seconds of the take.
+/// A stretch's middle in the take's sound, seconds: where a plot puts it.
 pub fn middle(m: &Measurement) -> f64 {
     (m.start_s + m.end_s) / 2.0
 }
@@ -285,13 +319,18 @@ pub fn change(q: SeriesKind, stretches: &[Measurement]) -> Option<Change> {
             && c.start_s <= c.end_s,
         "the stretches are in order and none overlaps another (Norm)"
     );
-    let fig = |m: &Measurement| figure(q, &figures(m));
-    let off = off_at(fig(a)?, middle(a), fig(c)?, middle(c), middle(b))?;
-    let on_less_off = difference([
-        (fig(a), middle(a)),
-        (fig(b), middle(b)),
-        (fig(c), middle(c)),
-    ])?;
+    let figs = figures_of(stretches);
+    let [off1, on, off2] = [0, 1, 2].map(|i| figure(q, &figs[i]));
+    // A median's at the middle of its windows, a fit's at the mean of its
+    // beats.
+    let drop = figs[1].beat_error_source == Some(BeatErrorSource::Drop);
+    let fitted = q == SeriesKind::Rate || (q == SeriesKind::BeatError && drop);
+    let [t1, t_on, t2] = [a, b, c].map(|m| match fitted {
+        true => m.mean_true_s,
+        false => m.middle_true_s,
+    });
+    let off = off_at(off1?, t1, off2?, t2, t_on)?;
+    let on_less_off = difference([(off1, t1), (on, t_on), (off2, t2)])?;
     Some(Change { off, on_less_off })
 }
 
@@ -395,6 +434,9 @@ pub struct OnLessOff {
     pub amplitude_deg: Option<Found>,
     pub rate_s_per_day: Option<Found>,
     pub beat_error_ms: Option<Found>,
+    /// What all three stretches' beat errors are from here
+    /// ([`figures_of`]); null where one has none.
+    pub beat_error_source: Option<BeatErrorSource>,
 }
 
 /// What `session` gives of a Complication Test's take, in place of any
@@ -425,12 +467,15 @@ impl TakeResults {
         };
         // All three or none (Norm).
         let whole = test == Saved::Whole && stretches.len() == ORDER.len();
+        let beat_error_ms = found(SeriesKind::BeatError);
+        let source = || figures_of(&stretches).first()?.beat_error_source;
         TakeResults {
             test,
             on_less_off: whole.then(|| OnLessOff {
                 amplitude_deg: found(SeriesKind::Amplitude),
                 rate_s_per_day: found(SeriesKind::Rate),
-                beat_error_ms: found(SeriesKind::BeatError),
+                beat_error_source: beat_error_ms.as_ref().and_then(|_| source()),
+                beat_error_ms,
             }),
         }
     }
@@ -444,11 +489,16 @@ impl TakeResults {
                     Some(f) => format!("{name} {}", f.text),
                     None => format!("{name} not read in every stretch"),
                 };
+                // A reading's own line may give the unlock's.
+                let beat_error = match d.beat_error_source {
+                    Some(BeatErrorSource::Drop) => "beat error from the drop",
+                    _ => "beat error",
+                };
                 format!(
                     ", {DIFFERENCE_NAME}: {}; {}; {}.",
                     of("amplitude", &d.amplitude_deg),
                     of("rate", &d.rate_s_per_day),
-                    of("beat error", &d.beat_error_ms)
+                    of(beat_error, &d.beat_error_ms)
                 )
             }
             (None, Saved::Whole) => {
@@ -838,5 +888,67 @@ mod tests {
         assert!((off_at(a, 0.0, b, 2.0, 1.0).unwrap().value - 266.0).abs() < 1e-12);
         assert!((off_at(a, 0.0, b, 4.0, 1.0).unwrap().value - 267.0).abs() < 1e-12);
         assert!((off_at(a, 1.0, b, 1.0, 1.0).unwrap().value - 266.0).abs() < 1e-12);
+    }
+
+    /// Three stretches of a steady watch, 60 s each, the unlock's beat
+    /// error, over 1 ms from the drop's, left out of those `drop_only`.
+    fn run_of(drop_only: [bool; 3], escapement: crate::escapement::Escapement) -> Vec<Measurement> {
+        let s = crate::scenarios::steady_red(180.0, 0.0, 7);
+        let mut log = crate::scenarios::beat_log(&s, 7);
+        log.escapement = escapement;
+        for w in &mut log.amplitude_windows {
+            let i = (w.start_s / 60.0) as usize;
+            w.beat_error_unlock_ms = match drop_only.get(i) {
+                Some(false) => Some(0.4 + w.start_s % 7.0 / 1000.0),
+                _ => None,
+            };
+        }
+        for b in &mut log.beats {
+            b.time += if b.index % 2 == 0 { 0.0007 } else { -0.0007 };
+        }
+        (0..3)
+            .map(|i| f64::from(i) * 60.0)
+            .map(|t| crate::session::measure(&log, None, t, t + 60.0))
+            .collect()
+    }
+
+    /// A stretch where the unlock isn't heard puts all three on the drop's
+    /// beat error, so what sets the two sources apart is never read as the
+    /// complication's (#4392).
+    #[test]
+    fn the_beat_errors_of_a_run_are_from_one_source() {
+        use crate::escapement::Escapement::{CoAxial, SwissLever};
+        let q = SeriesKind::BeatError;
+        let sources = |m: &[Measurement]| -> Vec<_> {
+            figures_of(m).iter().map(|f| f.beat_error_source).collect()
+        };
+        let (unlock, drop) = (Some(BeatErrorSource::Unlock), Some(BeatErrorSource::Drop));
+        for drop_only in [
+            [false, true, false],
+            [true, false, false],
+            [false, false, true],
+        ] {
+            let mut m = run_of(drop_only, SwissLever);
+            let own: Vec<f64> = m.iter().filter_map(|m| m.beat_error()).collect();
+            let apart = (own[0] - own[1]).abs().max((own[1] - own[2]).abs());
+            assert!(apart > 0.5, "the sources differ: {own:?}");
+            assert_eq!(sources(&m), [drop; 3], "{drop_only:?}");
+            for c in m.iter_mut().filter_map(|m| m.confidence.as_mut()) {
+                c.beat_error.se = Some(0.01);
+            }
+            for f in figures_of(&m) {
+                assert_eq!(f.beat_error.unwrap().se, None, "that ± is the unlock's");
+            }
+            let d = change(q, &m).unwrap().on_less_off;
+            assert!(d.value.abs() < 0.05, "{drop_only:?}: {d:?}");
+        }
+        let all = run_of([false; 3], SwissLever);
+        assert_eq!(sources(&all), [unlock; 3]);
+        assert!(change(q, &all).is_some());
+        // A co-axial's is never the drop's: its Offs keep theirs, and there
+        // is no difference.
+        let m = run_of([false, true, false], CoAxial);
+        assert_eq!(sources(&m), [unlock, None, unlock]);
+        assert_eq!(change(q, &m), None);
     }
 }

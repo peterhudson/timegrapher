@@ -1214,3 +1214,71 @@ fn new_test_shows_the_start_test_it_names() {
         assert!(app.bench.panes_view.show_readings, "{kind:?}");
     }
 }
+
+/// An opened take with no clock log, of a watch losing amplitude steadily
+/// and 20° lower with the complication on, paused 4 minutes before On: its
+/// On less Off counts the pause, as `session`'s does (#4391). Where On's
+/// unlock isn't heard, every row and On less Off are the drop's (#4392).
+#[test]
+fn an_opened_test_counts_a_pause_and_keeps_to_one_beat_error() {
+    use timegrapher_core::complication;
+    use timegrapher_core::session::BeatErrorSource::Drop;
+    use timegrapher_core::steadiness::SeriesKind;
+    let base =
+        std::env::temp_dir().join(format!("tg-app-complication-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let real = |t: f64| if t < 62.0 { t } else { t + 240.0 };
+    let on = |t: f64| (62.0..127.0).contains(&t);
+    let cfg = SynthConfig {
+        duration_s: 190.0,
+        ..Default::default()
+    };
+    let amp = |t: f64| 290.0 - real(t) / 10.0 - if on(t) { 20.0 } else { 0.0 };
+    let sound = generate(&cfg, amp, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &sound).unwrap();
+    let about = serde_json::json!({"sample_rate": 48_000, "segments": ["audio-001.wav"],
+        "breaks": [{"frame": 62 * 48_000, "audio_s": 62.0, "gap_s": 240.0}]});
+    std::fs::write(base.join("session.json"), about.to_string()).unwrap();
+    let mut text = "bph = 28800\nlift = 52\n".to_string();
+    for (of, from, to) in [("off", 0, 60), ("on", 65, 125), ("off", 130, 190)] {
+        text += &format!(
+            "[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n\
+             start_s = {from}.0\nend_s = {to}.0\ncomplication = \"{of}\"\n"
+        );
+    }
+    std::fs::write(base.join(MANIFEST), text).unwrap();
+
+    let mut app = super::tests::reopened(&base);
+    let _ = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+    let read = measurements(app.complication_shown().expect("its rows"));
+    let d = complication::change(SeriesKind::Amplitude, &read).unwrap();
+    assert!((d.on_less_off.value + 20.0).abs() < 1.0, "{d:?}");
+    session_finds_the_same(&app, &base, &read);
+
+    let test = app.bench.test.complication_saved.as_mut().unwrap();
+    let rows = test.readings.as_mut().unwrap();
+    for r in rows.iter_mut() {
+        r.measurement.beat_error_ms = Some(1.43);
+    }
+    let on = &mut rows[1].measurement;
+    (on.beat_error_unlock_ms, on.beat_error_source) = (None, Some(Drop));
+    let copied = app
+        .complication_export(&egui::Context::default(), '\t')
+        .expect("a table");
+    for row in ["Off", "On"] {
+        let of = |l: &&str| l.starts_with(&format!("{row}\t"));
+        assert!(copied.lines().any(|l| of(&l)), "{copied}");
+        for l in copied.lines().filter(of) {
+            assert!(l.ends_with("\t1.43"), "{copied}");
+        }
+    }
+    let drawn = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+    let texts: Vec<&str> = drawn.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(
+        texts.iter().filter(|t| **t == "1.43").count(),
+        3,
+        "{texts:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

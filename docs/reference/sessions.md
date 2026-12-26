@@ -846,6 +846,11 @@ of one recording. For a test stopped early, or with a stretch left out, the
 sentence says so in its place, and there is still no average. An entry added
 by hand beside the test's is read and named by its position alone.
 
+Its beat error is from the unlock in all three stretches, or where one
+lacks it from the drop in all three, and says so: "beat error from the
+drop …" (#4392). Each reading's own line still gives its own, from the
+unlock where it was heard.
+
 In the JSON each of the test's readings has `complication`, `"off"` or
 `"on"`, and `report.complication` gives the figures.
 

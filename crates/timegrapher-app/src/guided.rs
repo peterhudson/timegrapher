@@ -508,6 +508,9 @@ pub struct Test {
     /// The Positions Test's list it runs: Six for the other tests.
     list: List,
     pub bph_set: Option<u32>,
+    /// The breaks an opened take lists, with their gaps: empty for a test
+    /// listening, which is read again from its take as saved.
+    pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// The lift angle the readings are read at, for setting them against
     /// a full-wind test read at another (#1884).
     pub lift_deg: Option<f64>,
@@ -647,6 +650,7 @@ impl Test {
             order: ORDER.to_vec(),
             list: List::Six,
             bph_set: None,
+            breaks: Vec::new(),
             lift_deg: None,
             step: 0,
             start: None,
@@ -1553,7 +1557,7 @@ impl Test {
     ) -> Option<Reading> {
         // Cut at every jump in the beats, as the whole take is, so no fit
         // runs across one.
-        let jumps = crate::steady::reading_breaks(Vec::new(), log);
+        let jumps = crate::steady::reading_breaks(self.breaks.clone(), log);
         // A stop too short for its own ± borrows its noise only from the
         // test's stops, never the turns between (core's rule, #1624).
         let mut stops: Vec<(f64, f64)> = self.spans.iter().map(|&(_, a, b)| (a, b)).collect();
