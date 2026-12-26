@@ -1132,6 +1132,14 @@ fn choices_are_kept_whichever_tab_is_on_show() {
     app.tab_pressed(tabs::TabPress::Bench(1));
     assert_eq!(app.shown_station(), Some(1));
     assert_eq!(at_the_next_start(&mut app), mine, "a second station");
+    // Its own are still those of the launch; a tab opened from it has
+    // the last set.
+    assert_ne!(chosen(&app), mine);
+    app.open_take_tab(a_take("choices-more", "More"));
+    read_whole(&mut app);
+    assert_eq!(chosen(&app), mine, "a new tab from a second station");
+    app.close_bench_now(true);
+    app.tab_pressed(tabs::TabPress::Bench(1));
 
     // Two set there, and the first station's others stay.
     app.set_positions_times(45.0, chosen(&app).1 .1);
