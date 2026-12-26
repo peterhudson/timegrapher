@@ -623,7 +623,7 @@ impl TimegrapherApp {
         let id = mic?;
         let card = recording::inputs::card_id(id);
         let id = card.as_deref().unwrap_or(id);
-        let name = (self.bench.recording.devices.iter())
+        let name = (self.devices.iter())
             .find(|d| d.id == id)
             .map(|d| d.name.clone())
             .unwrap_or_else(|| id.strip_prefix("alsa:").unwrap_or(id).to_string());

@@ -279,7 +279,7 @@ impl TimegrapherApp {
             (free && (listening || !self.station_taking(i)))
                 .then(|| (Mic::Station(i), mic.to_string()))
         });
-        let offered = (capture::choices(&self.bench.recording.devices).into_iter())
+        let offered = (capture::choices(&self.devices).into_iter())
             .filter(|c| self.mic_held_by(&c.id, usize::MAX).is_none())
             .map(|c| (Mic::Free(c.id.clone()), c.id));
         stations.chain(offered).collect()
