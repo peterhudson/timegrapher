@@ -1215,7 +1215,7 @@ said under the plan's title, after a warning mark, and on the status bar:
 "Station 1's stand isn't connected. Step 2 needs it." It goes once the
 stand is plugged in again (#3863). So is its microphone, "Station 1's
 microphone isn't connected. Step 2 needs it.", looked for every 5 min and,
-once gone, every 10 s, as on Linux listing the inputs opens each for a moment
+once gone, every 10 s
 (`stand::pairing::MIC_LIST_EVERY_S`, `MIC_GONE_LIST_EVERY_S`, #4245). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
@@ -3209,9 +3209,8 @@ the take where it went (#2763, #2764).
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
 
-**Listing the inputs.** Listing the inputs asks each one what it
-supports, which briefly opens it and can disturb another program recording
-from the same microphone (a long take running beside the app, say). So the
+**Listing the inputs.** Listing the inputs opens none of them, as opening
+one may silence another station's microphone (#4530), but the sound system can take seconds to answer. So the
 app lists them only when a microphone menu opens, **Rescan** in it is
 picked, Add Station is pressed, listening starts, or a station's card opens a USB microphone whose
 name on Linux may be another's now (#4116); until then the menu names the microphone kept from
@@ -3684,8 +3683,12 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   ids, as `timegrapher devices` does (the switch is in Settings under
   Microphone). With more than one station a microphone menu that offers
   the system default says it may be one of these microphones. If the input can't be opened, stops,
-  or sends no sound for 3 s, the app stops and says why above the
-  readings, rather than showing an empty strip. The status bar shows the
+  or sends no sound in its first 3 s, the app stops and says why above the
+  readings, rather than showing an empty strip. An input that has sent
+  sound and falls silent for 3 s is opened again, then every 10 s while
+  it stays silent, and the take goes on with the time lost as a break. The
+  status bar says "No sound is arriving from this input. The take carries
+  on, and ends if none comes for 10 min.", which it then does (#4530). The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes
   dropped files on (X11, Windows, macOS; not yet Wayland), dropping a file
   or a folder on the window analyses it. The app asks the device for 48 kHz in as few
@@ -4389,7 +4392,8 @@ still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
 sound arriving) ends there as Stop would end it, its take kept with its
 results: "Power reserve at least … The sound input failed while the watch still
 ran" (#1882). An input that only stalls (the computer busy, a USB hiccup) is
-waited out for as long as a watch is given without a beat, 10 min, with the
+waited out for as long as a watch is given without a beat, 10 min, and opened
+again meanwhile, in any take (#4530), with the
 status line saying so until sound arrives again. Any time lost is a break,
 as after a sleep, and a late backlog is read as it is, so one stall never
 ends a run of days (#2004). Where the input kept only the first of the sound,
