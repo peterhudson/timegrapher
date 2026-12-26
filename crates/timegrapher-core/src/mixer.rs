@@ -202,6 +202,21 @@ fn amixer(card: &str, control: &Control, value: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the check knows of the level, `change` dB from the target: how far
+/// the peak is from it, or on an input that clips, whose true peak is
+/// unknown, only the step to take (#4327).
+fn level_text(check: &SignalCheck, change: f64) -> String {
+    let db = change.abs();
+    if check.has(IssueCode::Clipping) {
+        return format!(
+            "The input clips, so its true peak is unknown: turn the input level down \
+             about {db:.0} dB and check again"
+        );
+    }
+    let side = if change < 0.0 { "above" } else { "below" };
+    format!("The peak is {db:.0} dB {side} -10 dBFS")
+}
+
 /// Linux fixes from the mixer state and the signal check.
 pub fn linux_fixes(check: &SignalCheck, mixer: Option<&Mixer>) -> Vec<Fix> {
     let mut fixes = Vec::new();
@@ -278,22 +293,22 @@ pub fn linux_fixes(check: &SignalCheck, mixer: Option<&Mixer>) -> Vec<Fix> {
                 ),
                 None => String::new(),
             };
+            let peak = if issue == IssueCode::Clipping {
+                ". The input clips, so its true peak is unknown."
+            } else {
+                ", which puts the peak at about -10 dBFS."
+            };
             fix(
                 issue,
-                format!(
-                    "Sets '{}' on card {} {to}, which puts the peak at about -10 dBFS.{lasting}",
-                    c.name, m.card
-                ),
+                format!("Sets '{}' on card {} {to}{peak}{lasting}", c.name, m.card),
                 Some(amixer(&m.card, c, &value)),
             );
         }
         None => fix(
             issue,
             format!(
-                "The peak is {:.0} dB {} -10 dBFS; no capture control was found on the \
-                 mixer to set it.",
-                change.abs(),
-                if change < 0.0 { "above" } else { "below" }
+                "{}; no capture control was found on the mixer to set it.",
+                level_text(check, change)
             ),
             None,
         ),
@@ -331,11 +346,7 @@ pub fn other_fixes(check: &SignalCheck, os: &str) -> Vec<Fix> {
         _ => "the microphone's input level in the sound settings",
     };
     let level = |change: Option<f64>| match change {
-        Some(c) => format!(
-            "The peak is {:.0} dB {} -10 dBFS. The input level is {place}.",
-            c.abs(),
-            if c < 0.0 { "above" } else { "below" }
-        ),
+        Some(c) => format!("{}. The input level is {place}.", level_text(check, c)),
         None => format!("The input level is {place}."),
     };
     if check.has(IssueCode::AgcSuspected) {
@@ -654,6 +665,71 @@ Simple mixer control 'Auto Gain Control',0
             shell_words(fixes[0].command.as_ref().unwrap()),
             "amixer -c 2 sset Mic 12"
         );
+    }
+
+    /// On an input that clips the true peak is unknown, so no fix on any
+    /// system gives its distance from -10 dBFS or says where the change
+    /// puts it: the 6 dB is worded as a step (#4327). An input that is hot
+    /// or quiet keeps the distance, which was measured.
+    #[test]
+    fn a_clipped_input_is_given_a_step_not_a_distance() {
+        let mut c = clipped();
+        let m = parse_scontents("2", &CMEDIA.replace("Playback [on]", "Playback [off]"));
+        let said = |c: &SignalCheck| {
+            [
+                other_fixes(c, "windows"),
+                other_fixes(c, "macos"),
+                linux_fixes(c, None),
+                linux_fixes(c, Some(&m)),
+            ]
+            .map(|fixes| fixes.last().unwrap().description.clone())
+        };
+        let step = "The input clips, so its true peak is unknown: turn the input level down \
+                    about 6 dB and check again";
+        let [windows, mac, no_control, control] = said(&c);
+        assert!(
+            windows.starts_with(&format!("{step}. The input level is ")),
+            "{windows}"
+        );
+        assert!(
+            mac.starts_with(&format!("{step}. The input level is ")),
+            "{mac}"
+        );
+        assert_eq!(
+            no_control,
+            format!("{step}; no capture control was found on the mixer to set it.")
+        );
+        let set = "Sets 'Mic' on card 2 by -6.0 dB. The input clips, so its true peak is unknown.";
+        assert!(control.starts_with(set), "{control}");
+
+        for (code, change, distance, by) in [
+            (
+                IssueCode::Hot,
+                -6.0,
+                "The peak is 6 dB above -10 dBFS",
+                "-6.0",
+            ),
+            (
+                IssueCode::TooQuiet,
+                25.0,
+                "The peak is 25 dB below -10 dBFS",
+                "+25.0",
+            ),
+        ] {
+            c.issues = vec![crate::diagnose::Issue {
+                code,
+                title: String::new(),
+                evidence: String::new(),
+            }];
+            c.suggested_gain_change_db = Some(change);
+            let [windows, mac, no_control, control] = said(&c);
+            for words in [windows, mac, no_control] {
+                assert!(words.starts_with(distance), "{words}");
+            }
+            let set =
+                format!("Sets 'Mic' on card 2 by {by} dB, which puts the peak at about -10 dBFS.");
+            assert!(control.starts_with(&set), "{control}");
+        }
     }
 
     fn m_without_db() -> String {
