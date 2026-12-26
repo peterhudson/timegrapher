@@ -1377,7 +1377,7 @@ fn print_summary(
             "Beat error   {}",
             crate::beat_error_text(
                 r.beat_error_unlock_ms,
-                r.escapement.drop_beat_error(Some(f.beat_error_ms)),
+                r.escapement.drop_beat_error(f.beat_error_ms),
                 &r.caveats
             )
         );

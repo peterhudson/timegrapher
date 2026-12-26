@@ -658,6 +658,7 @@ mod tests {
             total_s,
             usb,
             correction,
+            |_| {},
         )?;
         Ok(AppliedClock::of(c.fit, c.ppm, c.source))
     }
@@ -823,6 +824,7 @@ mod tests {
             other_periods_s: vec![],
             harmonic_of: None,
             other_harmonic_of: vec![],
+            rate_s_per_day: 0.0,
         };
         let mut r = report();
         r.series = vec![steady(None)];
@@ -869,6 +871,7 @@ mod tests {
             other_periods_s: vec![],
             harmonic_of: None,
             other_harmonic_of: vec![],
+            rate_s_per_day: 0.0,
         };
         check_series(
             SeriesKind::Amplitude,

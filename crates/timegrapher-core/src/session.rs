@@ -634,9 +634,10 @@ impl Measurement {
                 self.awaiting,
             ),
             no_watch != Some(crate::measure::NoWatchReason::SkipsPlaces)
-                && crate::measure::skipped_places::holds_every_place(
+                && crate::measure::skipped_places::holds_every_beat(
                     &log.beats[stretch_beats(&log.beats, self.start_s, self.end_s)],
                     self.start_s,
+                    log.bph,
                 ),
             None,
             lock_rate,
@@ -1501,7 +1502,9 @@ pub(crate) fn measure_reading_joined(
         clock_source: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
-        beat_error_ms: log.escapement.drop_beat_error(fit.map(|f| f.beat_error_ms)),
+        beat_error_ms: log
+            .escapement
+            .drop_beat_error(fit.and_then(|f| f.beat_error_ms)),
         beat_error_unlock_ms: figures.beat_error_unlock_ms,
         beat_error_source: None,
         amplitude_deg: figures.amplitude_deg,

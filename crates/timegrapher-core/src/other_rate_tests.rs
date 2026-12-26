@@ -551,6 +551,89 @@ fn a_watch_heard_after_the_one_found_is_named_too() {
     finds(&found, &expected);
 }
 
+/// A watch at 3/2 of the take's rate fills every place of it, and is
+/// named and left out all the same, after 20 s of the empty stand or put on
+/// at once: the 14,400 watch before it keeps its figures at a set 14,400
+/// (Norm 263 on #4345).
+#[test]
+fn a_watch_at_three_halves_of_the_takes_rate_is_named() {
+    let at_once = [watch(14_400, 45.0, A, 1), watch(21_600, 60.0, B, 2)].concat();
+    for (name, x, from) in [
+        ("two-thirds", swapped((14_400, 21_600), 60.0), B_FROM),
+        ("two-thirds-at-once", at_once, A_TO),
+    ] {
+        let end = x.len() as f64 / f64::from(FS);
+        let (log, r) = read(name, x, Some(14_400), &[]);
+        finds(&log.other_rates, &[(21_600, from, end)]);
+        assert!(r.watch_heard, "{name}: {:?}", r.caveats);
+        let rate = r.rate_s_per_day.expect("a rate");
+        assert!((rate - A.0).abs() < 2.0, "{name}: {rate}");
+    }
+}
+
+/// A 21,600 watch at a set 14,400, both of its sides held for the first
+/// 47 s and one for the rest: over the whole take that is a 14,400 watch
+/// with a side lost, so its rate is named only if all of the take is
+/// listened to (Walter 305 on #4411). With both sides held throughout the
+/// set rate is said to disagree instead.
+#[test]
+fn a_take_partly_told_as_anothers_is_listened_to_whole() {
+    let own_s = 3600.0 / 21_600.0;
+    let to = |both_s: f64| -> Vec<Beat> {
+        let kept = |i: i64| i % 3 == 0 || (i % 3 == 1 && i as f64 * own_s < both_s);
+        let beat = |i: i64| Beat {
+            index: i / 3 * 2 + i % 3,
+            time: i as f64 * own_s,
+            quality: 5.0,
+        };
+        (0..1440).filter(|&i| kept(i)).map(beat).collect()
+    };
+    let of = |beats: &[Beat]| {
+        silent(&Read {
+            beats,
+            bph: 14_400,
+            lock_rate: None,
+            duration_s: 240.0,
+            sample_rate: FS,
+        })
+    };
+    assert_eq!(of(&to(47.0)), [(0.0, 240.0)]);
+    assert_eq!(of(&to(240.0)), []);
+}
+
+/// A take left out whole as another watch's: `analyze` hears no watch at
+/// the rate set, counts no beats and names the other rate, as the take's
+/// reading does (Felix 93 on #4411).
+#[test]
+fn a_take_all_anothers_is_no_watch_to_analyze_too() {
+    let audio = crate::audio::Audio {
+        sample_rate: FS,
+        samples: watch(21_600, 150.0, B, 2),
+    };
+    let cfg = crate::analysis::AnalysisConfig {
+        bph: Some(14_400),
+        ..Default::default()
+    };
+    let mut a = crate::analysis::analyze(&audio, &cfg).summary;
+    a.count_no_watch();
+    let (_, r) = read("all-anothers", audio.samples, Some(14_400), &[]);
+    let rates = |caveats: &[Caveat]| -> Vec<u32> {
+        let heard = |c: &Caveat| match c {
+            Caveat::OtherRateHeard { heard, .. } => Some(*heard),
+            _ => None,
+        };
+        caveats.iter().filter_map(heard).collect()
+    };
+    assert_eq!((a.watch_heard, r.watch_heard), (false, false));
+    assert_eq!(
+        (rates(&a.caveats), rates(&r.caveats)),
+        (vec![21_600], vec![21_600])
+    );
+    assert_eq!((a.beats_found, a.beats_found_fraction), (0, 0.0));
+    assert_eq!((a.rate_s_per_day, r.rate_s_per_day), (None, None));
+    assert_eq!(a.amplitude_deg, None);
+}
+
 /// `seconds` of a watch at `bph` and 250 degrees, at `snr_db`.
 fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
     let cfg = SynthConfig {
@@ -827,7 +910,7 @@ fn the_second_watch_is_read_on_its_own_sound() {
     };
     let of_take = |m: &Measurement| [m.rate_s_per_day, m.beat_error_ms, m.amplitude_deg];
     let of_file = |s: &crate::analysis::Summary| {
-        let fit = s.overall.map(|f| f.beat_error_ms);
+        let fit = s.overall.and_then(|f| f.beat_error_ms);
         [s.rate_s_per_day, fit, s.amplitude_deg]
     };
     let file_alone = summary(own.clone());

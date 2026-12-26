@@ -62,7 +62,7 @@ pub(super) fn read_entries(
 pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     let read = read_entries(dir, m, settings).into_iter();
     read.map(|r| match r {
-        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Ok(r) => Ok(Ok((r.measurement.measured_s(), r.log.bph, r.measurement))),
         Err(EntryError::NoReading(why)) => Ok(Err(why.to_string())),
         Err(EntryError::Failed(why)) => Err(why),
     })
@@ -402,6 +402,19 @@ impl TimegrapherApp {
             }
             Ok(None) => {}
             Err(e) => self.info_msg(format!("The test's marks weren't read: {e}")),
+        }
+    }
+
+    /// An opened test's marks run to its sound's end, `end_s`
+    /// ([`TestMarks::run_to`]), as after Stop.
+    pub(super) fn end_test_marks(&mut self, end_s: f64) {
+        if !self.marks_opened() {
+            return;
+        }
+        if let Some((kept, shown, _)) = self.bench.results.bg.opened_marks.as_mut() {
+            kept.run_to(end_s);
+            *shown = unused_of(kept);
+            self.bench.test.guided_unused.clone_from(shown);
         }
     }
 

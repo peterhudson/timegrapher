@@ -544,7 +544,7 @@ to the watches, such as Customer; the choice is kept between runs, and
 shows the calibre while no watch has that field), how many takes it has and the date of the last, and the space
 they use once it is 1 MB or more; a "—" while the Bench records a take
 into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. Under the rows, a line with a warning mark names
-each watch or take whose folder can't be read (its `watch.toml` damaged, say): "Explorer II can't be read". A
+each watch or take whose folder can't be read (its `watch.toml` damaged or missing, say, or a take's `session.toml`; an empty folder is passed over, #4432): "Explorer II can't be read". A
 search leaves these lines. Its hover gives the file and what is wrong with it, and a click shows the folder, which is left as it is (#4038). While a search is typed, a line under the
 list says how many it shows of how many, "1 of 4 watches", and what it
 found in each row's name and the line under it is in the accent blue.
@@ -867,7 +867,11 @@ disk would be left with under 1.0 GB; it runs in the background, with a
 bar in the watch saying how far it is ("Copying "name": 4.2 GB of 11.2
 GB") and **Cancel**, which keeps nothing and leaves the original as it
 was. A copy left part way (the app closed, the computer stopped) is
-cleared the next time the watches are opened, an hour on (#1970).
+cleared the next time the watches are opened, an hour on (#1970). A take never
+saved, as **Unsaved Take Found…** opens, is saved as the watch's as it goes
+in: it gets a `session.toml` with its positions, as recorded, and the
+watch's calibre, lift angle and beat rate, where the watch has them
+(#4398). A saved take keeps its own.
 
 **Open Recording…** or **Open Folder…** in the File menu first asks where
 the recording goes (when there are watches and it isn't in them already):
@@ -1980,7 +1984,9 @@ Test… asks with the stretches kept by name ("The 2 stretches measured so
 far (Off, On) are kept."), adding, before the last Off, "On less Off is
 worked out only once the last Off is measured." The
 toolbar has New Test, then Settle and **Each Stretch**, the same two
-values every guided test shares (a change in one pane changes all), then
+values every guided test shares (a change in one pane changes all; on an
+opened test's take Each Stretch is how long its own were read, less
+masked time, #4419), then
 **Copy** and Export…, with **Info** at the right. The banner names each
 stretch ("Complication Off (1 of 3)") and between them says "Turn the
 complication on", with **Start On Measurement**; the strip marks the time
@@ -2326,7 +2332,8 @@ it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
 can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
-file (#4115). For the same reason the file keeps three other values as the
+file (#4115), and one where only every second beat was heard as
+`"every_second_beat": true` (#4355). For the same reason the file keeps three other values as the
 nearest one v1.2.1 knows, with their own name beside it (#4368):
 `plan_ended` as `"plan_ended": true, "ending": "take_ended"`,
 `turn_back_failed` as `"turn_back_failed": true, "ending": "stop_not_confirmed"`,
@@ -2431,7 +2438,7 @@ timing is only right when the computer's clock is kept by internet time
 gave no USB lines that correct the clock, a chip beside the Rate card's
 title says **Measuring Quartz Correction**, with or without a watch
 (#3916). Its click gives how much of the 20 minutes has been heard, and
-why USB lines that were read are not used. Once timed it says **Quartz
+why USB lines that were read are not used, or that they are being checked. Once timed it says **Quartz
 Correction Ready**, and its click gives the error, what it does to every
 rate and a **Keep** button, the same Keep as the station's card. In less
 room the chip says the share heard (**30%**), then **Keep**. On the
@@ -2468,7 +2475,15 @@ by how many ppm, and what the log measured. Where that log is good enough
 to correct on its own and the two measure the card more than 5 ppm apart
 (and more than twice the log's standard error), the status bar's right
 side warns of it, for instance "USB lines and clock log 100 ppm apart…",
-and a click gives both figures; the rate stays on the USB lines. The lines are read from the
+and a click gives both figures; the rate stays on the USB lines. Lines
+that read the card more than 100 ppm off set the rate only where the
+card's timing against the computer's clock is within 5 ppm of them
+(#3920): live, as timed from 4 minutes of listening on and each minute
+after, and on an opened take, by its clock log. That timing must run 3
+minutes or more, over 10 entries or more, with a standard error of at
+most 2.5 ppm. Until then the Rate's hover says the app is checking; where
+the two don't agree, or there is no log, the lines are not used, and it
+says why. The lines are read from the
 first ten minutes of the take's sound after it opens, and the figures
 and charts follow once they are. In the Watches view, a take's Rate is
 corrected the same way. A log
@@ -3019,8 +3034,8 @@ the turn of the longest wheel that fits: every cycle as dots,
 coloured by when it came on the time colour map, purple for the first to
 yellow for the last, so slow wander shows as a run of colour; a box round the middle half
 of each phase's readings, for a phase with at least four; the median shape
-as a line; and a note giving the line's swing, highest less lowest, beside
-the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
+as a line; and a note giving the cycle's size, free of the line's noise,
+beside the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
 dashed, the repeat marked and the Ljung–Box p-value), **Allan Deviation**
 (log-log, against the dashed line independent readings follow, named
 where it ends, with the averaging time of least scatter labelled, to the
@@ -4054,7 +4069,11 @@ not saved (masks, positions, and a saved take's settings, such as its lift
 angle, beat rate or watch) as about sound: one tab at a time, each shown as
 it is asked about. A take recording into its folder isn't asked about while its
 saves work, as quitting stops it and saves it whole; one whose last save
-failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
+failed, or whose folder has gone, is (#4117). A guided test recording into its
+folder on any tab, which quitting would end, is asked about first, with
+Stop Test…'s question: **Keep Measuring** calls the quit off, and **Stop
+Test** ends that test, and the quit goes on once its take is saved
+(#4457). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on
@@ -4180,7 +4199,8 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, as the Tick Tock Profile says it; while listening at the newest
+included, as the Tick Tock Profile says it, or, once the sound is over, a
+mask leaves less than six beats' time before the last beat there (#4420); while listening at the newest
 moment too, the settle's count showing once the stand is there or let go
 (#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch
@@ -4207,7 +4227,12 @@ With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
 beats' averaged sound for no unlock or drop, nothing more for a run too
-short (#2119). A regular beat
+short (#2119). Where every second beat comes regularly and those between
+aren't heard (core's `measure::one_side::heard`), as with one side of the
+watch silent, they say "Every 2nd Beat Heard" instead, and so does the
+strip's note, over the beats it draws (#4355). Listening, a watch at another
+rate gives such beats too, as one at half the rate set does: where its rate is
+named they say that, "21600 bph Heard", as they do after Stop. A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the

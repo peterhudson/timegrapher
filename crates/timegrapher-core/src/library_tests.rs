@@ -274,7 +274,6 @@ fn a_tests_facts_leave_out_its_last_window() {
             rate_s_per_day: Some(3.5),
             amplitude_deg: Some(281.0),
             beat_error_ms: Some(-0.4),
-            rate_corrected_s_per_day: None,
         }),
         power_reserve: None,
         wind_h: None,
@@ -661,244 +660,6 @@ fn a_take_copied_in_without_its_record_is_as_long_as_its_sound() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The rate a take keeps is as heard; its clock log corrects it, as
-/// reading the take does, and without a log it stays as heard.
-#[test]
-fn a_takes_rate_at_its_end_is_corrected_from_its_clock_log() {
-    let dir = scratch("clock-log");
-    fs::create_dir_all(&dir).unwrap();
-    let audio = crate::audio::Audio {
-        samples: vec![0.0; 8000 * 120],
-        sample_rate: 8000,
-    };
-    crate::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
-    // The card's clock 50 ppm off the computer's.
-    let mut log = String::from("unix_s,frames\n");
-    for k in 0..13 {
-        let audio_s = 10.0 * k as f64;
-        log += &format!(
-            "{:.6},{}\n",
-            1_700_000_000.0 + audio_s * (1.0 + 50e-6),
-            (audio_s * 8000.0) as u64
-        );
-    }
-    fs::write(dir.join("clock.csv"), log).unwrap();
-    fs::write(
-        dir.join("session.toml"),
-        "bph = 28800\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nclock = 'clock.csv'\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("session.json"),
-        r#"{"result":{"rate_s_per_day":3.5,"amplitude_deg":281.0,"beat_error_unlock_ms":-0.4}}"#,
-    )
-    .unwrap();
-    let a = read_take(&dir, 0).unwrap().at_end.unwrap();
-    assert_eq!(a.rate_s_per_day, Some(3.5));
-    let fit = crate::take::clock_of_files(
-        &dir,
-        Some("clock.csv"),
-        &[dir.join("audio-001.wav")],
-        None,
-        None,
-    )
-    .unwrap()
-    .unwrap();
-    assert!((fit.ppm.abs() - 50.0).abs() < 0.5, "{}", fit.ppm);
-    let want = crate::clockstore::correct_rate(3.5, fit.ppm);
-    assert_eq!(a.rate_corrected_s_per_day, Some(want));
-    assert!((want - 3.5).abs() > 4.0, "{want}");
-    assert_eq!(a.rate(), Some(want));
-    // A log that can't be read leaves the rate as heard.
-    fs::write(dir.join("clock.csv"), "unix_s,frames\n").unwrap();
-    let a = read_take(&dir, 0).unwrap().at_end.unwrap();
-    assert_eq!(a.rate_corrected_s_per_day, None);
-    assert_eq!(a.rate(), Some(3.5));
-}
-
-/// A take whose recording carries USB lines keeps its rate corrected
-/// by them, not by its clock log, which then only places breaks: as
-/// reading the take and `timegrapher series` do.
-/// A take in `dir` whose minute of sound carries USB lines from a card
-/// 20 ppm slow, with a clock log that would correct on its own at 50 ppm
-/// and an end rate of 3.5 s/d.
-fn usb_take(dir: &Path) {
-    fs::create_dir_all(dir).unwrap();
-    let fs_hz = 48_000u32;
-    let n = fs_hz as usize * 60;
-    // Quiet noise, and USB lines at 5, 6 and 7 kHz from a card 20 ppm
-    // slow.
-    let mut s = 7u64;
-    let mut samples: Vec<f32> = (0..n)
-        .map(|_| {
-            s = s
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (((s >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.02) as f32
-        })
-        .collect();
-    for (f, a) in [(5000.0, 0.002), (6000.0, 0.003), (7000.0, 0.002)] {
-        let f = f * (1.0 + 20e-6);
-        for (i, v) in samples.iter_mut().enumerate() {
-            *v += (a * (std::f64::consts::TAU * f * i as f64 / fs_hz as f64).sin()) as f32;
-        }
-    }
-    let audio = crate::audio::Audio {
-        samples,
-        sample_rate: fs_hz,
-    };
-    crate::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
-    // A log that would correct on its own, at 50 ppm.
-    let mut log = String::from("unix_s,frames\n");
-    for k in 0..13 {
-        let audio_s = 5.0 * k as f64;
-        log += &format!(
-            "{:.6},{}\n",
-            1_700_000_000.0 + audio_s * (1.0 + 50e-6),
-            (audio_s * fs_hz as f64) as u64
-        );
-    }
-    fs::write(dir.join("clock.csv"), log).unwrap();
-    fs::write(
-        dir.join("session.toml"),
-        "bph = 28800\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nclock = 'clock.csv'\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("session.json"),
-        r#"{"result":{"rate_s_per_day":3.5,"amplitude_deg":281.0,"beat_error_unlock_ms":-0.4}}"#,
-    )
-    .unwrap();
-}
-
-#[test]
-fn a_takes_usb_lines_set_its_rate_over_its_clock_log() {
-    let dir = scratch("usb-lines");
-    usb_take(&dir);
-    let a = read_take(&dir, 0).unwrap().at_end.unwrap();
-    let usb = crate::clock::usb_lines(&[dir.join("audio-001.wav")])
-        .unwrap()
-        .expect("lines found");
-    assert!((usb.ppm + 20.0).abs() < 0.5, "{}", usb.ppm);
-    // Core's reading of them, for every surface, is the same.
-    let files = [dir.join("audio-001.wav")];
-    assert_eq!(crate::take::usb(&files).unwrap(), Some(usb));
-    let want = crate::clockstore::correct_rate(3.5, usb.ppm);
-    assert_eq!(a.rate_corrected_s_per_day, Some(want));
-    // Without a clock log the USB lines still set it, as reading the
-    // take does.
-    fs::write(
-        dir.join("session.toml"),
-        "bph = 28800\n\n[[recording]]\nfile = '.'\nposition = 'DU'\n",
-    )
-    .unwrap();
-    let a = read_take(&dir, 0).unwrap().at_end.unwrap();
-    assert_eq!(a.rate_corrected_s_per_day, Some(want));
-}
-
-/// The library row reads a take's USB lines across its parts (#2991): a
-/// take whose first part is under 30 s, its break listed, has the lines
-/// of both, and the cache keys on every part and the `session.json`
-/// whose breaks cut them, not the first part alone.
-#[test]
-fn a_takes_row_reads_the_usb_lines_of_every_part() {
-    let dir = scratch("usb-parts");
-    usb_take(&dir);
-    let whole = crate::audio::load(&dir.join("audio-001.wav")).unwrap();
-    let cut = 12 * whole.sample_rate as usize;
-    for (name, part) in [
-        ("audio-001.wav", &whole.samples[..cut]),
-        ("audio-002.wav", &whole.samples[cut..]),
-    ] {
-        let a = crate::audio::Audio {
-            samples: part.to_vec(),
-            sample_rate: whole.sample_rate,
-        };
-        crate::audio::write_wav(&dir.join(name), &a).unwrap();
-    }
-    fs::write(
-        dir.join("session.json"),
-        format!(
-            r#"{{"segments":["audio-001.wav","audio-002.wav"],"breaks":[{{"audio_s":12.0,"frame":{cut},"gap_s":0.0}}]}}"#
-        ),
-    )
-    .unwrap();
-    let files = [dir.join("audio-001.wav"), dir.join("audio-002.wav")];
-    assert_eq!(crate::clock::usb_lines(&files[..1]).unwrap(), None);
-    let ppm = usb_ppm(&files).expect("the lines of both parts");
-    assert!((ppm + 20.0).abs() < 0.5, "{ppm}");
-    assert_eq!(usb_ppm_seen(&files), Some(Some(ppm)));
-    let key: Vec<PathBuf> = usb_key(&files).unwrap().into_iter().map(|k| k.0).collect();
-    assert_eq!(
-        key,
-        [files[0].clone(), files[1].clone(), dir.join("session.json")]
-    );
-    // The first part alone is another read, with no lines.
-    assert_eq!(usb_ppm(&files[..1]), None);
-}
-
-/// The end rate a take's USB lines correct, as [`usb_take`] makes it.
-fn usb_take_rate(dir: &Path) -> f64 {
-    let usb = crate::clock::usb_lines(&[dir.join("audio-001.wav")])
-        .unwrap()
-        .expect("lines found");
-    crate::clockstore::correct_rate(3.5, usb.ppm)
-}
-
-/// The app's scans leave a take's clock for later, so the frame doesn't
-/// wait on its sound (#2413): the take keeps its rate as heard, and is
-/// listed as unread until its USB lines are read on a thread of its own.
-/// A scan after that gives the take the corrected rate a scan that reads
-/// the clock at once gives, and the cache keeps it.
-#[test]
-fn a_scan_can_leave_a_takes_clock_for_later() {
-    let root = scratch("clocks-later");
-    Library::create(&root).unwrap();
-    let dir = root.join(UNSORTED).join(TAKES).join("t");
-    usb_take(&dir);
-    let mut lib = Library::open_with(&root, Clocks::Later).unwrap();
-    let a = lib.unsorted.takes[0].at_end.clone().unwrap();
-    assert_eq!(a.rate_s_per_day, Some(3.5));
-    assert_eq!(a.rate_corrected_s_per_day, None);
-    assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
-    // Unread, it is read again at each scan until its clock is read.
-    lib.scan();
-    assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
-    read_clock(&dir);
-    lib.scan();
-    let want = usb_take_rate(&dir);
-    let a = lib.unsorted.takes[0].at_end.clone().unwrap();
-    assert_eq!(a.rate_corrected_s_per_day, Some(want));
-    assert!(lib.clocks_unread().is_empty());
-    let cache: Cache = serde_json::from_slice(&fs::read(root.join(CACHE_FILE)).unwrap()).unwrap();
-    assert!(cache.clocks_unread.is_empty());
-    let kept = &cache.takes.values().next().unwrap().1;
-    assert_eq!(
-        kept.at_end.as_ref().unwrap().rate_corrected_s_per_day,
-        Some(want)
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// A take whose clock the app left for later is read in full by the
-/// command line, which lists its corrected end rate, though the cache
-/// holds the take as the app read it.
-#[test]
-fn a_clock_left_for_later_is_read_by_the_command_line() {
-    let root = scratch("clocks-later-cli");
-    Library::create(&root).unwrap();
-    let dir = root.join(UNSORTED).join(TAKES).join("t");
-    usb_take(&dir);
-    let app = Library::open_with(&root, Clocks::Later).unwrap();
-    assert_eq!(app.clocks_unread(), std::slice::from_ref(&dir));
-    let cli = Library::read(&root).unwrap();
-    let a = cli.unsorted.takes[0].at_end.clone().unwrap();
-    assert_eq!(a.rate_corrected_s_per_day, Some(usb_take_rate(&dir)));
-    assert!(cli.clocks_unread().is_empty());
-    drop(app);
-    let _ = fs::remove_dir_all(&root);
-}
-
 #[test]
 fn a_library_lists_its_watches_and_their_takes() {
     let root = scratch("lists");
@@ -951,7 +712,6 @@ fn a_library_lists_its_watches_and_their_takes() {
             rate_s_per_day: Some(3.5),
             amplitude_deg: Some(281.0),
             beat_error_ms: Some(-0.4),
-            rate_corrected_s_per_day: None,
         })
     );
     let file_bytes = |t: &str| -> u64 {
@@ -1831,6 +1591,63 @@ fn a_copy_first_seen_with_its_original_leaves_it_the_id() {
         let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
         assert_eq!(with_id.unwrap().dir, dir, "{copied}");
     }
+}
+
+/// A watch's folder without its `watch.toml`, and a take's without its
+/// session files, are named with what can't be read, not left out without
+/// a word (#4432). A folder with no sound in it is passed over, and so are
+/// Unsorted, which has no `watch.toml`, and a session being recorded, whose
+/// `session.toml` is written as `record` ends.
+#[test]
+fn a_folder_without_its_file_is_listed_as_unreadable() {
+    let root = scratch("missing-files");
+    let mut lib = Library::create(&root).unwrap();
+    let wav = [("audio-001.wav", "DU")];
+    let add = |lib: &mut Library, name: &str| lib.add(&Watch::new(name)).unwrap();
+    let pepsi = add(&mut lib, "Pepsi");
+    let pictured = add(&mut lib, "Pictured");
+    let empty = add(&mut lib, "Empty");
+    let good = add(&mut lib, "Seiko").join(TAKES);
+    let at = "2026-10-20T17:00:00Z";
+    take(&pepsi.join(TAKES).join("one"), &wav, 1, at);
+    fs::write(pictured.join(PHOTOS).join("dial.jpg"), b"jpeg").unwrap();
+    for w in [&pepsi, &pictured, &empty] {
+        fs::remove_file(w.join(WATCH_FILE)).unwrap();
+    }
+    let bare = good.join("bare");
+    take(&bare, &wav, 1, at);
+    for f in [take::MANIFEST, take::RECORD] {
+        fs::remove_file(bare.join(f)).unwrap();
+    }
+    // As `timegrapher record` leaves a session it was stopped in.
+    let session = good.join("session");
+    take(&session.join("DU"), &wav, 1, at);
+    fs::create_dir_all(good.join("nothing")).unwrap();
+    take(&good.join("whole"), &wav, 1, at);
+    take(&root.join(UNSORTED).join(TAKES).join("t"), &wav, 1, at);
+    fs::create_dir_all(good.join("pictures").join("dial")).unwrap();
+    // One `record` holds, its sound over and its session.toml not written.
+    take(&good.join("now").join("DU"), &wav, 1, at);
+    let lock = crate::recorder::hold(&good.join("now")).unwrap();
+    lib.scan();
+    let mut found: Vec<_> = lib.unreadable.iter().map(|u| (&*u.name, &*u.why)).collect();
+    found.sort_unstable();
+    let gone = |d: &Path, f: &str| format!("{}: the file is missing", d.join(f).display());
+    let want = [
+        ("Pepsi", &*gone(&pepsi, WATCH_FILE)),
+        ("Pictured", &*gone(&pictured, WATCH_FILE)),
+        ("Seiko, bare", &*gone(&bare, take::MANIFEST)),
+        ("Seiko, session", &*gone(&session, take::MANIFEST)),
+    ];
+    assert_eq!(found, want);
+    assert_eq!(lib.watches.len(), 1);
+    assert_eq!(lib.watches[0].takes.len(), 1);
+    assert_eq!(lib.unsorted.takes.len(), 1);
+    // Named by hand, it is not said to be missing.
+    let why = lib.named("pepsi").unwrap_err();
+    assert!(why.contains("is there but can't be read"), "{why}");
+    drop(lock);
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// A watch or take the library can't read is listed as unreadable, with

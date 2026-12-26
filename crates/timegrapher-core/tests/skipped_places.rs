@@ -96,6 +96,77 @@ fn a_watch_read_at_another_standard_rate_is_no_watch() {
     }
 }
 
+/// A watch read at two thirds of its rate fills every place of the grid, a
+/// third of a beat early and late in turn, and was heard at the set rate
+/// with figures that aren't its own, named at a rate no watch beats at
+/// (#4345, Norm 263): 28,800 at a set 19,800 read -2,549 s/d and 19,213
+/// bph (#3703). The whole take is now no watch at that rate, named at its
+/// own rate or none, and is one watch: 95 s of it read as two.
+#[test]
+fn a_watch_read_at_two_thirds_of_its_rate_is_no_watch() {
+    for (bph, set) in [(28_800, 19_800), (25_200, 17_280), (36_000, 25_200)] {
+        let (at, audio) = (
+            format!("{bph} read at {set}"),
+            watch(bph, 24.0, 1, 95.0, 5.0),
+        );
+        let m = read_at(&audio, set, &format!("two-thirds-{bph}"));
+        assert_eq!(
+            no_watch_reason_in(&m.caveats),
+            Some(NoWatchReason::SkipsPlaces),
+            "{at}"
+        );
+        assert_eq!(
+            (m.rate_s_per_day, m.beat_error_ms, m.amplitude_deg),
+            (None, None, None),
+            "{at}"
+        );
+        for c in &m.caveats {
+            if let Caveat::SetRateDisagrees { heard } | Caveat::OtherRateHeard { heard, .. } = c {
+                assert_eq!(*heard, bph, "{at}: {:?}", m.caveats);
+            }
+        }
+        let split = |c: &Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+        assert!(!m.caveats.iter().any(split), "{at}: {:?}", m.caveats);
+        let cfg = AnalysisConfig {
+            bph: Some(set),
+            ..Default::default()
+        };
+        let a = timegrapher_core::analysis::analyze(&audio, &cfg).summary;
+        assert_eq!(a.rate_s_per_day, None, "analyze: {at}");
+        assert_eq!(a.bph_heard, Some(bph), "analyze: {at}");
+        // Live gives no figure once judged, and names no rate but the
+        // watch's. At a set 25,200 it stops naming it after a minute, as
+        // each pass numbers the beats back onto the set rate.
+        let cfg = LiveConfig {
+            analysis: cfg,
+            ..Default::default()
+        };
+        let mut l = LiveAnalyzer::new(audio.sample_rate, cfg);
+        let (mut named, mut read) = (0, 0);
+        for (second, c) in audio.samples.chunks(audio.sample_rate as usize).enumerate() {
+            l.push(c);
+            if second < 12 {
+                continue;
+            }
+            for average in [10.0, 60.0] {
+                let r = l.reading(average);
+                assert_eq!(r.rate_s_per_day, None, "live, {second} s: {at}");
+                read += 1;
+                for c in &r.caveats {
+                    if let Caveat::SetRateDisagrees { heard } = c {
+                        assert_eq!(*heard, bph, "live, {second} s: {at}");
+                        named += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            named == read || set == 25_200,
+            "live, {named} of {read}: {at}"
+        );
+    }
+}
+
 /// Live listening at a rate set wrong (a 21,600 watch, 28,800 picked on
 /// the Calibre card) withholds the figures and names the rate to pick
 /// instead, where the figures would be, every second once judged and at
@@ -340,15 +411,16 @@ fn skipped_places_are_worded_as_regular_beats_at_another_rate() {
     let r = NoWatchReason::SkipsPlaces;
     assert_eq!(
         no_watch_text(r, Some(299.0), Some(28_800)),
-        "No regular beat found at this beat rate (the beats found come at only some of its \
-         beats, as a watch beating at another rate does)"
+        "No regular beat found at this beat rate (the beats found don't come when its beats \
+         would, as with a watch beating at another rate)"
     );
     assert_eq!(
         r.why_text().unwrap(),
-        "A watch read at its own beat rate is heard at every beat that rate expects. Here the \
-         beats found come at only some of them, as a watch beating at another rate does when \
-         read at this one. No rate, amplitude or beat error is shown then, since those figures \
-         would not be this watch's."
+        "A watch read at its own beat rate is heard at every beat that rate expects, when it \
+         expects it. Here the beats found come at only some of them, or a third of a beat early \
+         and late in turn, as a watch beating at another rate does when read at this one. No \
+         rate, amplitude or beat error is shown then, since those figures would not be this \
+         watch's."
     );
     assert_eq!(serde_json::to_value(r).unwrap(), "skips_places");
 }
@@ -444,47 +516,63 @@ fn a_clock_ticking_beside_the_watch_skips_no_place() {
 /// 0cabaa2): the tick falls once every 2 swings, at one place of one
 /// side's cycle of 2, half that side's places, and so at 2 of its cycle
 /// of 4. One side alone is not judged there, so read at a set 14,400 the
-/// watch keeps main's figures, its own by construction: +5.006 s/d,
-/// 0.400 ms and 280°.
+/// watch keeps its own figures by construction: +5.006 s/d, 0.4 ms from the
+/// unlock and 280°. The drop's beat error is withheld while the clock takes
+/// half of one side, as noise in a silent side's place can be as many and as
+/// steady (Norm 268 on #4407); over 2 minutes the clock drifts off the
+/// beats, and it is given: 0.400 ms.
 #[test]
 fn a_clock_ticking_beside_a_14400_watch_keeps_its_figures() {
-    let c = SynthConfig {
-        duration_s: 40.0,
-        bph: 14_400,
-        snr_db: 26.0,
-        seed: 3,
-        rate_s_per_day: 5.0,
-        ..Default::default()
-    };
-    let mut a = generate(&c, |_| 280.0, |_| 0.0);
-    let clean = generate(&SynthConfig { snr_db: 200.0, ..c }, |_| 280.0, |_| 0.0);
-    let loud = 5.0 * f64::from(clean.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs())));
-    let fs = f64::from(a.sample_rate);
-    for tick in 0..40 {
-        let i0 = ((0.08 + f64::from(tick)) * fs) as usize;
-        for (k, s) in a
-            .samples
-            .iter_mut()
-            .skip(i0)
-            .take((0.008 * fs) as usize)
-            .enumerate()
-        {
-            let t = k as f64 / fs;
-            *s += (loud * (-t / 0.001).exp() * (std::f64::consts::TAU * 3000.0 * t).sin()) as f32;
+    for (duration_s, drop_ms) in [(40.0, None), (120.0, Some(0.400))] {
+        let c = SynthConfig {
+            duration_s,
+            bph: 14_400,
+            snr_db: 26.0,
+            seed: 3,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        let mut a = generate(&c, |_| 280.0, |_| 0.0);
+        let clean = generate(&SynthConfig { snr_db: 200.0, ..c }, |_| 280.0, |_| 0.0);
+        let loud = 5.0 * f64::from(clean.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs())));
+        let fs = f64::from(a.sample_rate);
+        for tick in 0..duration_s as usize {
+            let i0 = ((0.08 + tick as f64) * fs) as usize;
+            for (k, s) in a
+                .samples
+                .iter_mut()
+                .skip(i0)
+                .take((0.008 * fs) as usize)
+                .enumerate()
+            {
+                let t = k as f64 / fs;
+                *s +=
+                    (loud * (-t / 0.001).exp() * (std::f64::consts::TAU * 3000.0 * t).sin()) as f32;
+            }
         }
+        let cfg = AnalysisConfig {
+            bph: Some(14_400),
+            ..Default::default()
+        };
+        let s = timegrapher_core::analysis::analyze(&a, &cfg).summary;
+        assert!(s.watch_heard, "{:?}", s.caveats);
+        let rate = s.rate_s_per_day.expect("a rate");
+        let drop = s.overall.and_then(|o| o.beat_error_ms);
+        let unlock = s.beat_error_unlock_ms.expect("the unlock's beat error");
+        let amp = s.amplitude_deg.expect("an amplitude");
+        assert!((rate - 5.006).abs() < 0.01, "{rate}");
+        assert!((unlock.abs() - 0.400).abs() < 0.02, "{unlock}");
+        assert_eq!(
+            drop.is_some(),
+            drop_ms.is_some(),
+            "{duration_s} s: {drop:?}"
+        );
+        if let (Some(d), Some(true_ms)) = (drop, drop_ms) {
+            let true_ms: f64 = true_ms;
+            assert!((d.abs() - true_ms).abs() < 0.005, "{d}");
+        }
+        assert!((amp - 280.0).abs() < 0.5, "{amp}");
     }
-    let cfg = AnalysisConfig {
-        bph: Some(14_400),
-        ..Default::default()
-    };
-    let s = timegrapher_core::analysis::analyze(&a, &cfg).summary;
-    assert!(s.watch_heard, "{:?}", s.caveats);
-    let rate = s.rate_s_per_day.expect("a rate");
-    let be = s.overall.map(|o| o.beat_error_ms).expect("a beat error");
-    let amp = s.amplitude_deg.expect("an amplitude");
-    assert!((rate - 5.006).abs() < 0.01, "{rate}");
-    assert!((be.abs() - 0.400).abs() < 0.005, "{be}");
-    assert!((amp - 280.0).abs() < 0.5, "{amp}");
 }
 
 /// A watch beating at 17,571 bph (18,000 at −2,059 s/d) at a set 18,000 is

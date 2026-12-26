@@ -172,7 +172,7 @@ fn watches_lists_and_shows_the_library_as_json() {
         String::from_utf8_lossy(&out.stderr)
     );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["schema"], "timegrapher.watch/1");
+    assert_eq!(doc["schema"], "timegrapher.watch/2");
     assert_eq!(doc["name"], "Pepsi");
     assert_eq!(doc["unsorted"], false);
     assert_eq!(doc["photos"], 0);
@@ -245,6 +245,53 @@ fn watches_lists_and_shows_the_library_as_json() {
         assert!(doc[k].is_null(), "{k}: {doc}");
     }
     assert_eq!(doc["takes"][0]["name"], "2026-10-22 09.15");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(config_dir());
+}
+
+/// A take whose USB lines corrected the rate its card showed keeps that rate
+/// at its end: `show --json` gives it as it was shown, beside the take's own
+/// reading, and no figure with the card's error taken out a second time
+/// (#4458).
+#[test]
+fn a_rate_corrected_as_it_was_heard_is_not_corrected_again() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let root = library("corrected-once");
+    let dir = (root.join("Pepsi").join(TAKES)).join("2026-10-20 14.32 Dial Up");
+    // A watch at +10.2 s/d reads +5.0 on a card 60 ppm fast, whose lines
+    // say so.
+    let ppm = 60.0;
+    let shown = timegrapher_core::clockstore::correct_rate(5.0, ppm);
+    let mut a = generate(
+        &SynthConfig {
+            duration_s: 40.0,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let step = std::f64::consts::TAU / f64::from(a.sample_rate);
+    for k in 3..=10 {
+        let w = 1000.0 * f64::from(k) * (1.0 - ppm * 1e-6) * step;
+        for (i, v) in a.samples.iter_mut().enumerate() {
+            *v += (0.001 * (w * i as f64).sin()) as f32;
+        }
+    }
+    timegrapher_core::audio::write_wav(&dir.join("take_part01-001.wav"), &a).unwrap();
+    let end = serde_json::json!({ "result": { "rate_s_per_day": shown } });
+    std::fs::write(dir.join("session.json"), end.to_string()).unwrap();
+    let lib = root.to_string_lossy().into_owned();
+    let out = run(&["watches", "show", "pepsi", "--library", &lib, "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let t = &doc["takes"][0];
+    let read = t["reading"]["rate_s_per_day"].as_f64().unwrap();
+    assert!((read - shown).abs() < 0.1, "{read} {shown}");
+    let rates: Vec<(&String, &Value)> = (t["at_end"].as_object().unwrap().iter())
+        .filter(|(k, _)| k.contains("rate"))
+        .collect();
+    let want = serde_json::json!(shown);
+    assert_eq!(rates, [(&"rate_s_per_day".to_string(), &want)]);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(config_dir());
 }

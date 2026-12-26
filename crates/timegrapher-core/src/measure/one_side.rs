@@ -1,0 +1,103 @@
+//! One side of a watch heard alone (#4355).
+
+use super::skipped_places::one_sided;
+use crate::beats::Beat;
+
+/// Whether the beats of `beats` from `from_s` on, read at `bph`, are one
+/// side's of a watch alone: the good ones are [`one_sided`], and those of
+/// the side that holds most of them last a piece
+/// ([`crate::timing::MIN_PIECE_S`]), fill two thirds of its places or more and
+/// come regularly, by the test every run of beats takes
+/// ([`super::regular_run`]). So the sounds of an empty stand, one-sided by
+/// chance, are not a side, nor is something heard once in two oscillations
+/// (the limit is a maths ruling on #4355).
+///
+/// Each beat of one side is numbered as a beat of a watch at half the rate,
+/// so the one fit ([`crate::timing::fit`]), which needs both sides, reads
+/// them. `beats` are in time order.
+pub(crate) fn heard(beats: &[Beat], from_s: f64, bph: u32) -> bool {
+    let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
+    let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+    if !one_sided(&good) {
+        return false;
+    }
+    let even = good.iter().filter(|b| b.index % 2 == 0).count();
+    let side = i64::from(2 * even < good.len());
+    let own: Vec<Beat> = (good.iter())
+        .filter(|b| b.index.rem_euclid(2) == side)
+        .map(|b| Beat {
+            index: b.index.div_euclid(2),
+            ..*b
+        })
+        .collect();
+    let [first, .., last] = &own[..] else {
+        return false;
+    };
+    let places = last.index - first.index + 1;
+    crate::timing::spans_piece(first, last)
+        && 3 * own.len() as i64 >= 2 * places
+        && super::regular_run(crate::timing::fit(&own, bph / 2).as_ref(), bph)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 20 s at 28,800: the beats numbered as `of` keeps them, each off its
+    /// time by what it gives, in beats.
+    fn beats(of: impl Fn(i64) -> Option<f64>) -> Vec<Beat> {
+        let beat = |i: i64| {
+            of(i).map(|off| Beat {
+                index: i,
+                time: (i as f64 + off) * 0.125,
+                quality: 5.0,
+            })
+        };
+        (0..160).filter_map(beat).collect()
+    }
+
+    /// Any number from -0.5 to 0.5, no two beats alike.
+    fn anywhere(i: i64) -> f64 {
+        (i * 61 % 97) as f64 / 97.0 - 0.5
+    }
+
+    /// Either side alone is heard, with noise in a few of the other's
+    /// places too, and with a quarter of its own beats missing.
+    #[test]
+    fn a_side_alone_is_heard() {
+        for side in [0, 1] {
+            let own = |i: i64| i.rem_euclid(2) == side;
+            assert!(heard(&beats(|i| own(i).then_some(0.0)), 0.0, 28_800));
+            let noisy = |i: i64| match own(i) {
+                true => (i % 8 != side).then_some(0.0),
+                false => (i % 14 == 1 - side).then(|| 0.4 * anywhere(i)),
+            };
+            assert!(heard(&beats(noisy), 0.0, 28_800));
+        }
+    }
+
+    /// A clock ticking once a second, read at 14,400: every fourth place,
+    /// with a few stray beats.
+    #[test]
+    fn a_clock_ticking_once_a_second_is_not_a_side_alone() {
+        let ticks = |i: i64| (i % 4 == 0 || i % 30 == 2).then_some(0.0);
+        let mut beats = beats(ticks);
+        beats.iter_mut().for_each(|b| b.time *= 2.0);
+        assert!(!heard(&beats, 0.0, 14_400));
+    }
+
+    /// Both sides, a side for under 10 s, a side with most of its beats
+    /// missing, and sounds at any time are not one side heard.
+    #[test]
+    fn nothing_else_is_a_side_alone() {
+        let even = |i: i64| i % 2 == 0;
+        let not = |of: &dyn Fn(i64) -> Option<f64>, from_s| {
+            assert!(!heard(&beats(of), from_s, 28_800));
+        };
+        not(&|_| Some(0.0), 0.0);
+        not(&|i| even(i).then_some(0.0), 11.0);
+        not(&|i| (i % 6 == 0).then_some(0.0), 0.0);
+        not(&|i| even(i).then(|| anywhere(i)), 0.0);
+        not(&|_| None, 0.0);
+    }
+}

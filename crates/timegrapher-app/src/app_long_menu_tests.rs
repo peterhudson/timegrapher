@@ -1,6 +1,6 @@
 //! The menus that list every watch, in a window too low for them all
 //! (#4265): Move To, Keep in a Watch, a test's Keep in a Watch… and "+" ›
-//! Open a Take.
+//! Open a Take. And the lists that grow after they first opened (#4433).
 
 use super::tests::{painted_text, themed};
 use super::*;
@@ -19,14 +19,14 @@ fn listed(n: usize) -> Vec<(String, String)> {
 }
 
 /// A window `size` big with one thing drawn in it.
-struct Window {
+pub(super) struct Window {
     ctx: egui::Context,
     time: f64,
     size: Vec2,
 }
 
 impl Window {
-    fn new(size: Vec2) -> Self {
+    pub(super) fn new(size: Vec2) -> Self {
         let ctx = themed();
         Self {
             ctx,
@@ -36,7 +36,7 @@ impl Window {
     }
 
     /// Some frames, the first with `events`; what the last painted.
-    fn pass(
+    pub(super) fn pass(
         &mut self,
         draw: &mut dyn FnMut(&mut egui::Ui),
         events: Vec<egui::Event>,
@@ -58,7 +58,11 @@ impl Window {
         out.unwrap()
     }
 
-    fn click(&mut self, draw: &mut dyn FnMut(&mut egui::Ui), at: egui::Pos2) -> egui::FullOutput {
+    pub(super) fn click(
+        &mut self,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+        at: egui::Pos2,
+    ) -> egui::FullOutput {
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -116,7 +120,7 @@ impl Window {
 
     /// Where `words` show whole: in the window, and not cut by the menu's
     /// edge.
-    fn shown(&self, out: &egui::FullOutput, words: &str) -> Option<egui::Pos2> {
+    pub(super) fn shown(&self, out: &egui::FullOutput, words: &str) -> Option<egui::Pos2> {
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, self.size);
         (out.shapes.iter()).rev().find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text() == words => {
@@ -329,6 +333,92 @@ fn a_menu_with_more_below_shows_its_bar_at_rest() {
     }
 }
 
+/// On a watch's page Move To's list is beside its take's menu, on the side
+/// with room, never under it, from "…" and from a right click, though the
+/// list is as tall as the window; and it still picks (#4445).
+#[test]
+fn a_move_to_as_tall_as_the_window_opens_beside_its_menu() {
+    use egui::PointerButton::{Primary, Secondary};
+    let base = std::env::temp_dir().join(format!("otg-long-beside-{}", std::process::id()));
+    let mut app = collection(&base, &[]);
+    let of = |app: &TimegrapherApp, i| {
+        let library = app.library.as_ref().unwrap().as_ref().unwrap();
+        library.find(&name(i)).unwrap().clone()
+    };
+    app.watches_view.view = View::Watches;
+    app.pick_watch(&of(&app, 1).watch.id);
+    let first = of(&app, 1);
+    app.bench.keeping.take_picked = Some(first.take_dir(&first.takes[0]));
+    let sizes = [(800.0, 1000.0), (1000.0, 700.5), (1600.0, 1000.0)];
+    for (size, button) in sizes.iter().flat_map(|s| [(s, Primary), (s, Secondary)]) {
+        let mut w = Window::new(Vec2::from(*size));
+        let mut frames = |events: Vec<egui::Event>| {
+            let mut events = Some(events);
+            let mut out = None;
+            for _ in 0..8 {
+                w.time += 0.1;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, w.size)),
+                    time: Some(w.time),
+                    events: events.take().unwrap_or_default(),
+                    ..Default::default()
+                };
+                out = Some(w.ctx.run(input, |ctx| {
+                    app.panels(ctx);
+                    theme::popups_above_dialogs(ctx);
+                }));
+            }
+            out.unwrap()
+        };
+        let press = |pos, button| {
+            [true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Default::default(),
+            })
+        };
+        let at = |out: &egui::FullOutput, words: &str| {
+            let all = Window::drawn(out, words);
+            all.last()
+                .unwrap_or_else(|| panic!("{size:?} {words}: {}", painted_text(out)))
+                .center()
+        };
+        let out = frames(vec![]);
+        let opener = match button {
+            Primary => at(&out, "…"),
+            _ => at(&out, "2026-12-27 09:00"),
+        };
+        frames(vec![egui::Event::PointerMoved(opener)]);
+        let out = frames(press(opener, button).to_vec());
+        let row = at(&out, "Move To");
+        let arrow = Window::drawn(&out, "⏵").last().unwrap().right();
+        let menu = Window::drawn(&out, "Delete…")[0].left()..=arrow;
+        let out = frames(vec![egui::Event::PointerMoved(row)]);
+        let listed: Vec<egui::Rect> = (2..=9)
+            .map(|i| *Window::drawn(&out, &name(i)).last().unwrap())
+            .collect();
+        for n in &listed {
+            assert!(
+                n.right() < *menu.start() || n.left() > *menu.end(),
+                "{size:?} {button:?}: {n:?} under {menu:?}"
+            );
+        }
+        // The last picks a watch; the others close the menu.
+        let picks = (*size, button) == (sizes[2], Secondary);
+        let to = if picks {
+            listed[3].center()
+        } else {
+            egui::pos2(1.0, 1.0)
+        };
+        frames(vec![egui::Event::PointerMoved(to)]);
+        frames(press(to, Primary).to_vec());
+    }
+    assert_eq!([1, 5].map(|i| of(&app, i).takes.len()), [0, 2]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Keep This Test?'s Keep in a Watch… scrolls to New Watch….
 #[test]
 fn a_tests_keep_in_a_watch_reaches_every_watch() {
@@ -464,4 +554,254 @@ fn the_arrow_keys_pass_over_a_watch_with_no_takes() {
     w.lights(&mut draw, down, none, &name(31));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The menu `opener` opens at 800 wide draws a watch of a very long name,
+/// `long`, short enough to fit beside the menu it opens from.
+fn cuts(draw: &mut dyn FnMut(&mut egui::Ui), opener: Option<&str>, long: &str) {
+    let mut w = Window::new(Vec2::new(800.0, 700.0));
+    let out = w.pass(draw, vec![]);
+    let at = opener.map_or(egui::pos2(24.0, 24.0), |o| w.shown(&out, o).unwrap());
+    let out = w.click(draw, at);
+    let at = Window::drawn(&out, long);
+    assert!(!at.is_empty(), "{opener:?}: {}", painted_text(&out));
+    assert!(at.iter().all(|r| r.width() < 325.0), "{opener:?}: {at:?}");
+}
+
+/// So do a test's Keep in a Watch…, the Save icon's Keep in a Watch, and
+/// "+" › Open a Take, for a watch with a take and one with none, and the
+/// Watch lists of Open and Add to a Watch (#4434).
+#[test]
+fn every_menu_of_watches_cuts_a_very_long_name_short() {
+    let long = |of: &str| format!("{of} with a long name, ").repeat(5);
+    let base = std::env::temp_dir().join(format!("otg-long-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    let names = ["A watch", "An empty watch"].map(|n| long(n).trim().to_string());
+    for n in &names {
+        lib.add(&library::Watch::new(n)).unwrap();
+    }
+    let takes = lib.find(&names[0]).unwrap().dir.join(library::TAKES);
+    super::plus_menu_tests::a_take(&takes.join("2026-12-01 09.00 Dial Up"));
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    for n in &names {
+        let mut plus = |ui: &mut egui::Ui| {
+            app.take_menu(ui);
+        };
+        cuts(&mut plus, Some(tabs::OPEN_A_TAKE), n);
+    }
+    assert!(app.quick_listen_ready(true));
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("unsaved"), app.info("", 48000, 16)).unwrap());
+    cuts(&mut |ui| app.save_menu(ui, 32.0), None, &names[0]);
+    let watches = [("id".to_string(), names[0].clone())];
+    let (mut answer, mut new) = (None, false);
+    let mut test =
+        |ui: &mut egui::Ui| dialogs::test_keep_buttons(ui, &watches, &mut answer, &mut new);
+    cuts(&mut test, Some("Keep in a Watch…"), &names[0]);
+    // The dialogs' lists, before the watch is picked and once it is.
+    let mut ask = open_ask();
+    let mut add = watches::Ask::Add {
+        from: "/nowhere/a take".into(),
+        watch: None,
+        keep_original: true,
+    };
+    for opener in ["Choose a Watch", &names[0]] {
+        let mut open = |ui: &mut egui::Ui| {
+            // As wide as the dialog.
+            ui.allocate_ui(Vec2::new(420.0, 60.0), |ui| {
+                dialogs::open_ask_watch(ui, &mut ask, &watches);
+            });
+        };
+        cuts(&mut open, Some(opener), &names[0]);
+        ask.watch = Some("id".into());
+        let mut to_watch = |ui: &mut egui::Ui| {
+            watches::ask_dialog(ui.ctx(), &mut add, &watches);
+        };
+        cuts(&mut to_watch, Some(opener), &names[0]);
+        if let watches::Ask::Add { watch, .. } = &mut add {
+            *watch = Some("id".into());
+        }
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A very long name is cut short, so the menu fits beside the one it opens
+/// from, and is whole in its hover; an ordinary one is whole as it is,
+/// with no hover (#4434).
+#[test]
+fn a_very_long_name_is_cut_short_and_whole_in_its_hover() {
+    let long = "A watch with a long name, ".repeat(5);
+    let ordinary = "Seiko 5 SNK809 of my father's, 1998".to_string();
+    let mut others = listed(1);
+    others.push(("ordinary".into(), ordinary.clone()));
+    others.push(("long".into(), long.clone()));
+    let mut draw = |ui: &mut egui::Ui| {
+        move_to(ui, &others);
+    };
+    let mut w = Window::new(Vec2::new(800.0, 700.0));
+    let out = w.pass(&mut draw, vec![]);
+    let button = w.shown(&out, "Move To").unwrap();
+    let out = w.click(&mut draw, button);
+    let font = egui::TextStyle::Button.resolve(&w.ctx.style());
+    let whole = (w.ctx).fonts_mut(|f| {
+        f.layout_no_wrap(ordinary.clone(), font, Color32::WHITE)
+            .size()
+            .x
+    });
+    assert!((230.0..300.0).contains(&whole), "{whole}");
+    let at = Window::drawn(&out, &ordinary)[0].width();
+    assert!((at - whole).abs() < 1.0, "{at} of {whole}");
+    for (words, hovers) in [(&name(1), 0), (&ordinary, 0), (&long, 1)] {
+        let at = Window::drawn(&out, words);
+        assert_eq!(at.len(), 1, "{words}");
+        // Under half the window: beside the menu it opens from, it fits.
+        assert!(at[0].width() < 325.0, "{words}: {:?}", at[0]);
+        let out = w.pass(&mut draw, vec![egui::Event::PointerMoved(at[0].center())]);
+        assert_eq!(Window::drawn(&out, words).len(), 1 + hovers, "{words}");
+    }
+}
+
+/// A list that opened short shows all it holds once it holds more: egui
+/// keeps a menu to the height it first had (#4433). `draw` draws it with
+/// few rows, then with more, the last of them `last`; `openers` are what
+/// its closed box says at each.
+fn grows(draw: &mut dyn FnMut(&mut egui::Ui, bool), openers: [&str; 2], last: &str) {
+    let mut w = Window::new(Vec2::new(1280.0, 1000.0));
+    for (opener, more) in openers.into_iter().zip([false, true]) {
+        let mut draw = |ui: &mut egui::Ui| draw(ui, more);
+        let out = w.pass(&mut draw, vec![]);
+        let button = w.shown(&out, opener).unwrap();
+        let out = w.click(&mut draw, button);
+        let text = painted_text(&out);
+        assert_eq!(w.shown(&out, last).is_some(), more, "{last}: {text}");
+        w.key(&mut draw, egui::Key::Escape, egui::Modifiers::NONE);
+    }
+}
+
+/// Compare With in Dynamic Poise, opened on a watch with no test, then on
+/// one with several.
+#[test]
+fn compare_with_in_dynamic_poise_grows() {
+    let base = std::env::temp_dir().join(format!("otg-long-poise-{}", std::process::id()));
+    let mut app = collection(&base, &[2]);
+    let ids: Vec<String> = [1, 2]
+        .map(|i| {
+            app.library
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .find(&name(i))
+                .unwrap()
+        })
+        .map(|e| e.watch.id.clone())
+        .to_vec();
+    let takes = base.join("Watches").join(name(1)).join(library::TAKES);
+    let mark = timegrapher_core::poise_test::Mark::new(None, None, &takes).text();
+    let test = |day| format!("2026-10-0{day} 10.00");
+    for day in 1..=6 {
+        let dir = takes.join(test(day));
+        super::plus_menu_tests::a_take(&dir);
+        std::fs::write(dir.join(library::POISE_TEST_FILE), &mark).unwrap();
+    }
+    if let Ok(Some(l)) = &mut app.library {
+        l.scan();
+    }
+    let mut on = None;
+    let mut draw = |ui: &mut egui::Ui, more: bool| {
+        if on.replace(more) != Some(more) {
+            app.pick_watch(&ids[usize::from(!more)]);
+        }
+        app.poise_settings(ui);
+    };
+    grows(&mut draw, ["None"; 2], &test(1));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Compare With in a Positions Test.
+#[test]
+fn compare_with_in_a_positions_test_grows() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let tests: Vec<guided::FullWind> = (1..=6)
+        .map(|day| guided::FullWind {
+            began_utc: format!("2026-10-0{day}T10:00:00Z"),
+            ..super::positions_tests::full_wind_named("W")
+        })
+        .collect();
+    let last = guided::choice_text(&tests[5], app.position_names);
+    let mut compare = |ui: &mut egui::Ui, more: bool| {
+        app.bench.test.guided_choices = tests[..if more { 6 } else { 0 }].to_vec();
+        app.compare_with(ui);
+    };
+    let none_then_some = ["None from 12 to 36 hours ago", "Pick a full-wind test"];
+    grows(&mut compare, none_then_some, &last);
+}
+
+/// The Watch list of Add to a Watch.
+#[test]
+fn the_watches_to_add_to_grow() {
+    let watches = |more| listed(if more { 6 } else { 1 });
+    let mut add = watches::Ask::Add {
+        from: "/nowhere/a take".into(),
+        watch: None,
+        keep_original: true,
+    };
+    let mut to_watch = |ui: &mut egui::Ui, more: bool| {
+        watches::ask_dialog(ui.ctx(), &mut add, &watches(more));
+    };
+    grows(&mut to_watch, ["Choose a Watch"; 2], &name(6));
+}
+
+/// What Open asks of a recording, with no watch picked yet.
+fn open_ask() -> OpenAsk {
+    OpenAsk {
+        path: "/nowhere/a recording.wav".into(),
+        add: true,
+        watch: None,
+        new_watch: false,
+        new_name: String::new(),
+        has: OpenHas::default(),
+        bph: None,
+        bph_refused: None,
+        lift: 52.0,
+        lift_set: false,
+        position: None,
+        started: String::new(),
+        error: None,
+        keeping: false,
+    }
+}
+
+/// The Watch list of Open Recording….
+#[test]
+fn the_watches_to_open_into_grow() {
+    let watches = |more| listed(if more { 6 } else { 1 });
+    let mut ask = open_ask();
+    let mut to_open = |ui: &mut egui::Ui, more: bool| {
+        dialogs::open_ask_watch(ui, &mut ask, &watches(more));
+    };
+    grows(&mut to_open, ["Choose a Watch"; 2], &name(6));
+}
+
+/// The Test Plan pane's Plan list, opened before the plans were made.
+#[test]
+fn the_plan_list_grows() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let plan = |i| timegrapher_core::plan::Plan {
+        name: format!("Plan {i}"),
+        steps: Vec::new(),
+    };
+    let mut draw = |ui: &mut egui::Ui, more: bool| {
+        let plans = (1..=if more { 6 } else { 0 }).map(plan).collect();
+        app.plans.kept.as_mut().unwrap().plans = plans;
+        app.plan_tools(ui, "Test Plan");
+    };
+    grows(&mut draw, ["Choose a Plan", "Plan 1"], "Plan 6");
 }

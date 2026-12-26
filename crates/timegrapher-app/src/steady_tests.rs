@@ -521,6 +521,7 @@ fn a_long_takes_periods_draw_what_the_plot_can_show() {
         other_periods_s: vec![],
         harmonic_of: None,
         other_harmonic_of: vec![],
+        rate_s_per_day: 0.0,
     });
 
     // Drawn first in a narrow pane, then widened: what was kept for the

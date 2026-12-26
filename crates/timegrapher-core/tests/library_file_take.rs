@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{
-    file_take_under, keep_take_pick, let_go_of_watch, unname_take, Library, TakePick, Watch, TAKES,
+    file_take_under, keep_take_pick, let_go_of_watch, never_saved, unname_take, Library, TakePick,
+    Watch, TAKES,
 };
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
@@ -1013,5 +1014,85 @@ fn settings_not_saved_yet_go_back_as_the_takes_file_does() {
     std::fs::write(dir.join(DIR).join(HEADER), "{}").unwrap();
     let now = toml::from_str(held).unwrap();
     assert!(let_go_of_watch(&dir, &recorded(), &wrong(), &now, &user).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take never saved, with only what its `session.json` says, given a
+/// watch: a session file with the watch's settings, what the watch leaves
+/// unset as recorded, and the positions, clock log and wind a saved take
+/// has (#4398). Where nobody knew its position, it names none and is masked.
+#[test]
+fn a_take_never_saved_gets_a_session_file_with_its_watch() {
+    let user = UserCalibres::default();
+    let dir = scratch("never-saved");
+    let sound = timegrapher_core::audio::Audio {
+        samples: vec![0.0; 100 * 8000],
+        sample_rate: 8000,
+    };
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &sound).unwrap();
+    std::fs::write(dir.join("clock.csv"), "unix_s,frames\n").unwrap();
+    let mut tank = Watch::new("Tank");
+    tank.lift = Some(48.0);
+    tank.full_wind = Some("2026-12-24T07:00:00.000Z".into());
+    let given = |json: &str, w: &Watch| {
+        let _ = std::fs::remove_file(dir.join(MANIFEST));
+        std::fs::write(dir.join(RECORD), json).unwrap();
+        assert!(never_saved(&dir));
+        let changed = file_take_under(&dir, None, w, &user).unwrap();
+        assert!(!never_saved(&dir));
+        (manifest(&dir), changed)
+    };
+    // On Auto, and moved 40 s in with a Settle of 5 s.
+    let auto = r#"{"watch": "", "started_utc": "2026-12-24T12:00:00.000Z", "lift_deg": 52.0,
+        "bph": null, "settle_s": 5.0, "first_position": "DU", "position": "CU",
+        "notes": [{"audio_s": 40.0, "utc": "", "text": "position CU"}]}"#;
+    let (m, changed) = given(auto, &tank);
+    assert!(changed);
+    assert_eq!(m.watch.as_deref(), Some("Tank"));
+    assert_eq!(
+        (m.lift, m.lift_known, m.bph),
+        (Some(48.0), Some(true), None)
+    );
+    let at = |m: &timegrapher_core::session::Manifest| -> Vec<_> {
+        (m.recordings.iter())
+            .map(|e| (e.position.clone(), e.start_s, e.end_s))
+            .collect()
+    };
+    let (du, cu) = (Some("DU".to_string()), Some("CU".to_string()));
+    assert_eq!(
+        at(&m),
+        [(du.clone(), Some(0.0), Some(40.0)), (cu, Some(45.0), None)]
+    );
+    for e in &m.recordings {
+        assert_eq!((e.wind_h, e.settle_s), (Some(5.0), Some(0.0)));
+        assert_eq!(e.clock.as_deref(), Some("clock.csv"));
+        assert!(e.masked.is_empty());
+    }
+    // A watch that sets nothing leaves all as recorded, but the take is read
+    // with its clock log from now on.
+    let set = r#"{"lift_deg": 50.0, "bph": 21600, "calibre": "ETA 2824-2",
+        "escapement": "co-axial", "first_position": "DU"}"#;
+    let (m, changed) = given(set, &Watch::new("Plain"));
+    assert!(changed);
+    assert_eq!(m.calibre.as_deref(), Some("ETA 2824-2"));
+    assert_eq!((m.lift, m.bph), (Some(50.0), Some(21_600)));
+    assert_eq!(m.escapement.map(|e| e.key()), Some("co-axial"));
+    assert_eq!(at(&m), [(du, None, None)]);
+    // The default lift angle stays an assumed one.
+    let bare = r#"{"lift_deg": 52.0, "bph": null, "first_position": ""}"#;
+    let (m, _) = given(bare, &Watch::new("Plain"));
+    assert_eq!((m.lift, m.lift_known), (Some(52.0), Some(false)));
+    assert_eq!(at(&m), [(None, None, None)]);
+    assert_eq!(m.recordings[0].masked, [[0.0, 100.0]]);
+    // A guided test's so far is not a save; one with no record says nothing.
+    let so_far = format!("{}lift = 52.0\n", timegrapher_core::recorder::SO_FAR);
+    std::fs::write(dir.join(MANIFEST), so_far).unwrap();
+    assert!(never_saved(&dir));
+    assert_eq!(file_take_under(&dir, None, &tank, &user), Ok(true));
+    assert_eq!(manifest(&dir).lift, Some(48.0));
+    std::fs::remove_file(dir.join(MANIFEST)).unwrap();
+    std::fs::write(dir.join(RECORD), "{}").unwrap();
+    assert_eq!(file_take_under(&dir, None, &tank, &user), Ok(false));
+    assert!(!dir.join(MANIFEST).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

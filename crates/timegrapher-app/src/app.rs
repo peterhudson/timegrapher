@@ -222,17 +222,29 @@ impl ClockTrack {
     /// Start timing afresh, after a gap the clock can't be timed across.
     fn restart(&mut self, sample_rate: u32) {
         self.tracker = timegrapher_core::clock::ClockTracker::new(sample_rate);
-        self.next_s = CLOCK_MEASURE_S;
+        self.next_s = timegrapher_core::usbclock::TIMED_FROM_S;
         self.fit = None;
     }
 
-    /// Count a block of audio that arrived at `at`, fitting once a minute.
-    fn push(&mut self, samples: usize, at: std::time::SystemTime) {
+    /// Count a block of audio that arrived at `at`, fitting once a minute:
+    /// what that measured, when it did.
+    fn push(
+        &mut self,
+        samples: usize,
+        at: std::time::SystemTime,
+    ) -> Option<timegrapher_core::clock::Timing> {
         self.tracker.push(samples, at);
-        if self.tracker.audio_s() >= self.next_s {
-            self.next_s = self.tracker.audio_s() + 60.0;
-            self.fit = self.tracker.fit();
+        let heard_s = self.tracker.audio_s();
+        if heard_s < self.next_s {
+            return None;
         }
+        while self.next_s <= heard_s {
+            self.next_s += 60.0;
+        }
+        let fit = self.tracker.fit();
+        let timing = fit.as_ref().and_then(|f| f.timing());
+        self.fit = fit.filter(|_| heard_s >= CLOCK_MEASURE_S);
+        timing
     }
 }
 
@@ -1756,9 +1768,9 @@ pub struct TimegrapherApp {
     station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
-    /// The window's close waits for a test plan to be stopped, or goes on
-    /// with it ([`Self::quit_asks_about_plans`]).
-    quit_stops_plan: bool,
+    /// The window's close waits for a test plan or a guided test to be
+    /// stopped, or goes on with it ([`Self::quit_asks_about_tests`]).
+    quit_stops_test: bool,
     /// Light, dark or following the system, kept for the next start.
     theme: egui::ThemePreference,
 
@@ -1776,6 +1788,9 @@ pub struct TimegrapherApp {
     /// draw nothing (#1830). A Positions Test's steps go on only while
     /// its bench shows.
     hidden: Vec<bench::Bench>,
+    /// The computer's inputs as last listed, whichever bench listed them
+    /// (#4422).
+    devices: Vec<InputDevice>,
     /// Each station with no bench's microphone level, as last read for
     /// its card in Settings › Stations (#3240), by its microphone.
     idle_levels: std::collections::HashMap<Option<String>, input_meter::InputMeter>,
@@ -1989,7 +2004,8 @@ impl TimegrapherApp {
         self.bench.recording.hearing.restore(hearing);
         let Some(d) = device else { return };
         let rec = &mut self.bench.recording;
-        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        let there =
+            !rec.devices_listed || capture::choices(&self.devices).iter().any(|c| c.id == d);
         match there {
             true => rec.device = Some(d),
             false => rec.unplugged = Some((d, rec.device.clone())),
@@ -2009,8 +2025,10 @@ impl TimegrapherApp {
     /// The app with a given device list. Tests pass an empty one: listing
     /// devices from several test threads at once crashes on Windows.
     pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
+        let device = capture::choices(&devices).first().map(|c| c.id.clone());
         let mut app = TimegrapherApp {
-            bench: bench::Bench::new(devices, file.as_ref()),
+            bench: bench::Bench::new(device, file.as_ref()),
+            devices,
             hidden: Vec::new(),
             idle_levels: Default::default(),
             name_edit: None,
@@ -2057,7 +2075,7 @@ impl TimegrapherApp {
             confirm: None,
             station_removing: None,
             may_close: false,
-            quit_stops_plan: false,
+            quit_stops_test: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
             agc_on: Vec::new(),
@@ -2267,9 +2285,7 @@ impl TimegrapherApp {
     /// The inputs the device menu offers.
     fn input_choices(&self) -> Vec<capture::InputChoice> {
         if self.bench.recording.all_inputs {
-            self.bench
-                .recording
-                .devices
+            self.devices
                 .iter()
                 .map(|d| capture::InputChoice {
                     id: d.id.clone(),
@@ -2279,7 +2295,7 @@ impl TimegrapherApp {
                 })
                 .collect()
         } else {
-            capture::choices(&self.bench.recording.devices)
+            capture::choices(&self.devices)
         }
     }
 
@@ -2288,6 +2304,7 @@ impl TimegrapherApp {
     /// hours ago, newest first, or loaded from a file.
     fn compare_with(&mut self, ui: &mut egui::Ui) {
         let shown = self.compare_with_text(ui);
+        let listed = self.bench.test.guided_choices.len();
         let mut picked: Option<usize> = None;
         let mut from_file = false;
         theme::tool_field(
@@ -2299,7 +2316,7 @@ impl TimegrapherApp {
                 guided::full_wind_ago()
             ),
             |ui| {
-                egui::ComboBox::from_id_salt("compare with")
+                egui::ComboBox::from_id_salt(("compare with", listed))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {
@@ -2646,7 +2663,6 @@ impl TimegrapherApp {
     }
 }
 
-/// The usual spacing of points sorted by x: the median gap.
 /// Points sorted by x in runs, split wherever one is missing: a gap in
 /// them ([`strip::gap_before`]), not a change in their spacing.
 fn segments(points: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
@@ -2659,6 +2675,8 @@ fn segments(points: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
             seg.push(p);
         }
     }
+    // One with no value is a run of its own.
+    out.retain(|seg| seg[0][1].is_finite());
     out
 }
 
@@ -2684,7 +2702,7 @@ pub(crate) fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
         _ if x - points[i - 1][0] < points[i][0] - x => i - 1,
         _ => i,
     };
-    Some(near)
+    Some(near).filter(|&i| points[i][1].is_finite())
 }
 
 /// The position a recording's file or folder name carries, as a word of
@@ -3251,7 +3269,7 @@ impl TimegrapherApp {
                     .into(),
             );
         }
-        if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
+        if self.library_moving.is_none() && self.quit_asks_about_tests(ctx) {
             return;
         }
         // Changes on the other tabs are asked about before a take recording

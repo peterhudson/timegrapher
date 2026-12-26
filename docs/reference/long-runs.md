@@ -20,12 +20,12 @@ Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
 Periodic changes in rate (the rate read from the beats, not 10 s readings):
   Shortest cycle searched: 3 s
-      60.00 s ±2.00   rate swing 37.06 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
+      60.00 s ±2.00   rate swing 36.98 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range
     The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.
   A rate cycle is found in the beat timing, which wanders as a walk, so a share of its variation says nothing about the cycle and none is given (–).
 Periodic changes in amplitude:
   Shortest cycle searched: 16 s
-      60.03 s ±2.00   11.5° peak to peak                  explains 100%  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
+      60.03 s ±2.00   11.5° peak to peak                  explains 100%  false alarm under 0.0003, beyond the simulated range
 Report       syn_long/report.html
 ```
 
@@ -209,7 +209,8 @@ When the recording has USB lines (see
 instead of the log, however well the log measured: they time the card
 against the computer's USB clock to about 0.1 ppm. The log then only
 places its breaks, the report names both, and `withheld` gives what the
-log measured with `reason` `usb_lines`.
+log measured with `reason` `usb_lines`. Lines more than 100 ppm off are
+used only where the log measures the card within 5 ppm of them.
 
 Without a log, or with one that corrects nothing, `long` uses the card's error stored with `timegrapher
 clock` (see [agent-interface.md](agent-interface.md#clock)): the one for
@@ -279,8 +280,10 @@ take with `long`, `series` or `session`.
    Under 20 minutes the pieces share one quadratic and each gets its own
    level, so a jump at a break comes out, and a piece of fewer than 10
    readings is left out. The
-   beat error's wheel lines, the time-frequency maps, the kurtograms and
-   the gappy spectra are detrended the same way.
+   beat error's wheel lines are detrended the same way. The time-frequency
+   maps, the kurtograms and the spectra are drawn from the search's own
+   series, its slow drift taken off again with the named cycles out
+   (step 4).
 3. **Score.** The timing's first and last 5% are faded in and out, so that
    a jump the detrend leaves at an end doesn't spread over every period
    (#3901). The power spectrum is divided by the shape of AR(1) noise,
@@ -319,7 +322,12 @@ take with `long`, `series` or `session`.
    score's own sum is highest, the series is
    folded at it (median per phase bin) to give the average cycle and the
    raster, that cycle is subtracted, and the search repeats, for up to four cycles. Where all four places are
-   taken they are the strongest four, not all there are. Wheel periods
+   taken they are the strongest four, not all there are. The slow drift
+   is then taken off again with the cycles out of the series, and each
+   cycle's shape, size and raster are read from what that leaves: on a
+   take of under an hour or so a running median, or a quadratic, holds
+   part of a cycle of minutes, and a true 6 s/d swing read 3.6 to 9.0
+   (#4395). Wheel periods
    are integer ratios of each other, so without the subtraction one fault
    would appear at several periods.
 5. **Name.** A component matches a wheel when their periods agree within

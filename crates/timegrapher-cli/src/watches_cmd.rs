@@ -149,11 +149,7 @@ fn list_none(root: &Path, all: bool, json: bool) -> Result<(), String> {
 /// at either end), or Unsorted, with every take.
 pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String> {
     let lib = open(library)?;
-    let e = if name.trim().eq_ignore_ascii_case(UNSORTED) {
-        &lib.unsorted
-    } else {
-        lib.named(name)?
-    };
+    let e = entry(&lib, name)?;
     let user = calibres_for(e.watch.calibre.as_deref())?;
     let readings = readings(e);
     if json {
@@ -185,6 +181,15 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
     print_watch(e, &readings, &user);
     warn_unreadable(&lib);
     Ok(())
+}
+
+/// The watch called `name`, or Unsorted.
+fn entry<'a>(lib: &'a Library, name: &str) -> Result<&'a WatchEntry, String> {
+    if name.trim().eq_ignore_ascii_case(UNSORTED) {
+        Ok(&lib.unsorted)
+    } else {
+        lib.named(name)
+    }
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {

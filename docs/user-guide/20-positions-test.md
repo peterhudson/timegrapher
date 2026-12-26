@@ -78,7 +78,8 @@ Settle and Each Position are kept between runs, and shared with the other guided
 
 **Stop Test…** on the Listen card ends the test early, after asking, with
 **Keep Measuring** the default; the positions measured so far keep their
-rows. Only the measured seconds in each position count.
+rows. **Quit** asks the same question first. Only the measured seconds in
+each position count.
 
 ## On a Motorised Stand
 

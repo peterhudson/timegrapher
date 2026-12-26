@@ -9,8 +9,9 @@
 //! selected. The rest is greys: a warning is a triangle in the text colour.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
-    Layout, Margin, Response, RichText, Sense, Shadow, Stroke, TextStyle, Theme, Ui, Vec2,
+    self, Align, AtomExt as _, Color32, CornerRadius, FontData, FontDefinitions, FontFamily,
+    FontId, Frame, Layout, Margin, Response, RichText, Sense, Shadow, Stroke, TextStyle, Theme, Ui,
+    Vec2,
 };
 use std::sync::Arc;
 use timegrapher_core::palette as core_palette;
@@ -3305,6 +3306,60 @@ pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
         inner
     });
     shown.inner
+}
+
+/// A button of a menu, `words`, that opens a [`long_menu`] of `items`
+/// beside it. egui tries each side with the list starting or ending at the
+/// button; one too tall for both went under its own menu, even with a side
+/// free (#4445). Such a list starts higher, as far as the window needs.
+pub fn long_submenu(ui: &mut Ui, words: &str, items: impl FnOnce(&mut Ui)) -> Response {
+    use egui::containers::menu::{is_in_menu, MenuState, SubMenu, SubMenuButton};
+    let items = |ui: &mut Ui| long_menu(ui, items);
+    if !is_in_menu(ui) {
+        return ui.menu_button(words, items).response;
+    }
+    let id = SubMenu::id_from_widget_id(ui.next_auto_id());
+    let SubMenuButton { button, sub_menu } = SubMenuButton::new(words);
+    // Lit while its list is open, as egui's own.
+    let widgets = ui.visuals().widgets.clone();
+    if MenuState::from_ui(ui, |state, _| state.open_item == Some(id)) {
+        ui.visuals_mut().widgets.inactive = widgets.open;
+    }
+    let response = ui.add(button);
+    ui.visuals_mut().widgets = widgets;
+    let mut beside = response.clone();
+    if let Some(tall) = egui::AreaState::load(ui.ctx(), id).and_then(|a| a.size) {
+        let window = ui.ctx().content_rect();
+        // egui lines the list's first item up with the button.
+        let above = Frame::menu(ui.style()).total_margin().sum().y / 2.0;
+        let row = response.interact_rect.expand2(egui::vec2(0.0, above));
+        if row.top() + tall.y > window.bottom() && row.bottom() - tall.y < window.top() {
+            let up = row.top() + tall.y - window.bottom();
+            beside.interact_rect = response.interact_rect.translate(egui::vec2(0.0, -up));
+        }
+    }
+    sub_menu.show(ui, &beside, items);
+    response
+}
+
+/// The widest a watch's name runs in a menu before it is cut short, points:
+/// at 800 wide, a menu of them is narrow enough for one side of the menu it
+/// opens from.
+pub const MENU_NAME_W: f32 = 300.0;
+
+/// A watch's `name` as an item of a menu, drawn by `item`: a very long one
+/// is cut short, and whole in its hover (#4434).
+pub fn menu_name<'a>(
+    ui: &mut Ui,
+    name: &'a str,
+    item: impl FnOnce(&mut Ui, egui::Atom<'a>) -> Response,
+) -> Response {
+    let item = item(ui, name.atom_max_width(MENU_NAME_W));
+    let cut = item.intrinsic_size.is_some_and(|s| s.x > item.rect.width());
+    match cut {
+        true => item.on_hover_text(name),
+        false => item,
+    }
 }
 
 /// Whether a widget at `rect` is an item of the scrolled menu `ui`: not its

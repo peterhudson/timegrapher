@@ -1649,6 +1649,63 @@ fn a_long_takes_run_counts_a_settlings_silence_and_not_a_masks() {
     assert_eq!(r.last_beat_s, run - 661.0);
 }
 
+/// An opened run says that its beats stopped and came back, in its title and
+/// in the Info panel: a Power Reserve Test's take, and a long take read as a
+/// run (#4429).
+#[test]
+fn an_opened_run_says_its_beats_stopped_and_came_back() {
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let says = |app: &TimegrapherApp, pauses: usize| {
+        let t = app.bench.test.reserve.as_ref().expect("a run opened");
+        assert_eq!(t.results.as_ref().unwrap().pauses.len(), pauses);
+        let title = reserve::run_title(t);
+        let lines = reserve::info_lines_in(t, "", &[], names);
+        let line = lines.iter().find(|l| l.starts_with("Beats stopped"));
+        (title, line.cloned())
+    };
+    // The test's take opened from its folder, without a pause and with two.
+    let dir = std::env::temp_dir().join(format!("tg-app-restarts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut r = reserve::finished_run(3).results.unwrap();
+    for n in [0, 2] {
+        r.pauses = [(5.0, 40.0), (50.0, 90.0)][..n]
+            .iter()
+            .map(|&(from_s, to_s)| power_reserve::Pause { from_s, to_s })
+            .collect();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        open_with_results(&mut app, &dir, Some(&r.to_json()));
+        assert!(app.reserve_is_test());
+        let (title, line) = says(&app, n);
+        assert_eq!(
+            title.ends_with(" \u{b7} Restarted 2 times"),
+            n == 2,
+            "{title}"
+        );
+        assert_eq!(title.contains("Restarted"), n == 2, "{title}");
+        let said = line.map(|l| l.starts_with("Beats stopped and came back 2 times on the way."));
+        assert_eq!(said, (n == 2).then_some(true));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A long take whose beats stop for 40 s.
+    let mut log = long_log(power_reserve::LONG_TAKE_S + 1800.0);
+    log.beats
+        .retain(|b| !(10_000.5..10_040.0).contains(&b.time));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.show_log(log, "long".into(), vec![], vec![]);
+    assert!(!app.reserve_is_test());
+    let (title, line) = says(&app, 1);
+    assert!(
+        title.ends_with("Take ended \u{b7} Restarted once"),
+        "{title}"
+    );
+    let line = line.expect("said in the Info panel");
+    assert!(
+        line.starts_with("Beats stopped and came back 1 time on the way."),
+        "{line}"
+    );
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a
@@ -4908,5 +4965,168 @@ fn hours_with_sound_gone_stand_only_with_their_own_masks() {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The app's own frames from `events` on, a close it asks for passed back to
+/// it as the window does: what the last one drew, or none once it closed.
+fn quit_frames(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    mut events: Vec<egui::Event>,
+) -> Option<egui::FullOutput> {
+    let mut close = false;
+    let mut quiet = 0;
+    loop {
+        let mut input = egui::RawInput {
+            events: std::mem::take(&mut events),
+            ..screen()
+        };
+        if close {
+            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            root.events.push(egui::ViewportEvent::Close);
+        }
+        let mut frame = eframe::Frame::_new_kittest();
+        let out = ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame));
+        let told = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        if close && !told.contains(&egui::ViewportCommand::CancelClose) {
+            return None;
+        }
+        close = told.contains(&egui::ViewportCommand::Close);
+        quiet = match close || app.bench.keeping.saving.is_some() {
+            true => 0,
+            false => quiet + 1,
+        };
+        if quiet > 4 {
+            return Some(out);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The press of `button` in the frame `out`.
+fn press_on(out: &egui::FullOutput, button: &str) -> Vec<egui::Event> {
+    let label = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == button => {
+            Some(t.visual_bounding_rect().center())
+        }
+        _ => None,
+    };
+    let pos = out.shapes.iter().rev().find_map(label).expect(button);
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(pos), press(true), press(false)]
+}
+
+fn ctrl_q() -> Vec<egui::Event> {
+    vec![egui::Event::Key {
+        key: egui::Key::Q,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }]
+}
+
+/// #4457: Ctrl+Q while guided tests run asks Stop Test…'s question of each,
+/// on its station. Keep Measuring calls the quit off with the test going on;
+/// Stop Test ends that one and keeps its take, and the app closes once none
+/// runs.
+#[test]
+fn quitting_asks_before_it_ends_a_guided_test() {
+    let (mut app, base, _tx) = reserve_listening("quit-asks", |_| {});
+    // A Positions Test of another watch on a second station, on show.
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.show_bench(1);
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("a library");
+    };
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    app.pick_watch(&pepsi);
+    app.reset_session(48_000, "a test".into());
+    app.bench.session.listen();
+    let info = app.info("", 48_000, 16);
+    let second = base.join("second");
+    app.bench.session.recorder = Some(Recorder::start(&second, info).unwrap());
+    let _tx2 = queued_capture(&mut app, &second);
+    app.bench.test.positions_take = true;
+    app.bench.test.guided = Some(guided::Test::of_positions(&app.test_positions()));
+    let ticks = generate(&SynthConfig::default(), |_| 280.0, |_| 0.0).samples;
+    hear(&mut app, &_tx2, &ticks, None);
+    app.watches_view.view = View::Watches;
+    let running = |a: &TimegrapherApp| {
+        [0, 1].map(|i| {
+            let t = &a.bench_at(i).test;
+            let guided = t.guided.as_ref().is_some_and(|t| t.readings.is_none());
+            guided || t.reserve.as_ref().is_some_and(|t| t.running())
+        })
+    };
+    assert_eq!(running(&app), [true, true]);
+
+    let ctx = super::tests::themed();
+    // Kept: nothing stops, and nothing closes later.
+    let out = quit_frames(&mut app, &ctx, ctrl_q()).expect("asks");
+    let said = painted_text(&out);
+    assert!(said.contains("Stop the Power Reserve Test?"), "{said}");
+    assert_eq!((app.shown_at, app.watches_view.view), (0, View::Bench));
+    assert_eq!(running(&app), [true, true], "nothing ends unanswered");
+    let keep = press_on(&out, "Keep Measuring");
+    let out = quit_frames(&mut app, &ctx, keep).expect("called off");
+    assert!(!painted_text(&out).contains("Stop the Power"));
+    assert_eq!(running(&app), [true, true]);
+
+    // Stopped one by one, each take kept.
+    let out = quit_frames(&mut app, &ctx, ctrl_q()).expect("asks again");
+    let stop = press_on(&out, "Stop Test");
+    let out = quit_frames(&mut app, &ctx, stop).expect("the other asks");
+    let said = painted_text(&out);
+    assert!(said.contains("Stop the Positions Test?"), "{said}");
+    assert_eq!((app.shown_at, running(&app)), (1, [false, true]));
+    let stop = press_on(&out, "Stop Test");
+    assert!(quit_frames(&mut app, &ctx, stop).is_none(), "closes");
+    assert_eq!(running(&app), [false, false]);
+    assert!([0, 1]
+        .iter()
+        .all(|&i| app.bench_at(i).session.saved_to().is_some()));
+    let take = app.bench_at(0).session.saved_to().unwrap();
+    assert_eq!(run_kept(take).ending, power_reserve::Ending::ByHand);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4457: a test Quit asks about already, its sound in no take, is asked
+/// about once; and Stop Test leaves the app open where its take can't be
+/// saved, Quit's question then asking about its sound.
+#[test]
+fn a_test_with_sound_to_lose_is_asked_about_once_at_quit() {
+    let none: fn(&mut TimegrapherApp) = |a| a.watches_view.watch_open = None;
+    let (mut app, base, _tx) = reserve_listening("quit-once", none);
+    assert!(!closes(&mut app));
+    assert!(!quit_answer(&mut app, "Cancel"));
+    assert!(app.reserve_running() && !app.bench.test.stop_test_ask);
+    assert!(!closes(&mut app));
+    assert!(quit_answer(&mut app, "Quit Without Saving"));
+    assert!(closes(&mut app), "not asked again");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+
+    let (mut app, base, _tx) = reserve_listening("quit-unsaved", |_| {});
+    let takes = app.watch_takes_dir().unwrap();
+    let ctx = super::tests::themed();
+    let out = quit_frames(&mut app, &ctx, ctrl_q()).expect("asks");
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    let stop = press_on(&out, "Stop Test");
+    let out = quit_frames(&mut app, &ctx, stop).expect("its take can't be saved");
+    let said = painted_text(&out);
+    assert!(said.contains("Quit Without Saving"), "{said}");
+    assert!(!app.reserve_running() && !app.may_close);
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

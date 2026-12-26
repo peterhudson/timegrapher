@@ -162,6 +162,17 @@ impl Summary {
         }
     }
 
+    /// Where `other_watches` are left out and leave too few beats to time,
+    /// no watch is heard at the rate read at, as a take's reading says it:
+    /// the caveat [`crate::measure::Caveat::OtherRateHeard`] names the rate
+    /// heard (Felix 93 on #4411).
+    fn no_watch_but_others(&mut self, other_watches: bool) {
+        if other_watches && self.overall.is_none() && self.heard_as_watch() {
+            self.withhold_readings();
+            self.watch_heard = false;
+        }
+    }
+
     /// Clear every reading, as when no regular beat is found: they would
     /// describe noise. What says so (`watch_heard`, `jitter_us`,
     /// `timing_scatter_fraction`, `beats_found`) and what describes the recording and the sound card
@@ -323,7 +334,7 @@ impl Summary {
         let source = self.beat_error_source?;
         let value = match source {
             BeatErrorSource::Unlock => self.beat_error_unlock_ms,
-            BeatErrorSource::Drop => self.overall.map(|f| f.beat_error_ms),
+            BeatErrorSource::Drop => self.overall.and_then(|f| f.beat_error_ms),
         }?;
         Some((value, source))
     }
@@ -673,11 +684,7 @@ fn analyze_read(
         bph_heard,
         rate_guessed: false,
         beats_found: beats.len(),
-        beats_found_fraction: if heard.expected > 0.0 {
-            beats.len() as f64 / heard.expected
-        } else {
-            0.0
-        },
+        beats_found_fraction: heard.found_fraction(beats.len()),
         watch_heard,
         overall: fits.overall.map(|f| heard.scatter_of(f)),
         beat_error_source: None,
@@ -699,7 +706,7 @@ fn analyze_read(
         clipping: heard.clipping,
         usb_clock: heard.usb_clock,
         rate_s_per_day: fits.overall.map(|f| f.rate_s_per_day),
-        rate_corrected_s_per_day: heard.usb_clock.and_then(UsbClock::applied).and_then(|c| {
+        rate_corrected_s_per_day: heard.usb_clock.and_then(|c| c.applied(None)).and_then(|c| {
             fits.overall
                 .map(|f| crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm))
         }),
@@ -710,6 +717,7 @@ fn analyze_read(
         awaiting: heard.awaiting,
     };
     summary.withhold_while_awaiting();
+    summary.no_watch_but_others(!others.is_empty());
     settle_beat_error(&mut summary, fits.figures.drop_why());
     Analysis {
         summary,
@@ -754,11 +762,20 @@ struct Heard {
     usb_clock: Option<UsbClock>,
     /// The beats after any lead of noise are enough to judge and fall on
     /// every place of the rate's
-    /// ([`crate::measure::skipped_places::holds_every_place`]).
+    /// ([`crate::measure::skipped_places::holds_every_beat`]).
     every_place: bool,
 }
 
 impl Heard {
+    /// `found` beats over those expected; 0 where none are.
+    fn found_fraction(&self, found: usize) -> f64 {
+        if self.expected > 0.0 {
+            found as f64 / self.expected
+        } else {
+            0.0
+        }
+    }
+
     /// The whole take's `fit` with its jitter the scatter within the 10 s
     /// windows, where one is fitted: about one line through the take, a
     /// rate that drifts counts as scatter (Norm 263 on #3638).
@@ -859,7 +876,7 @@ fn hear(
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
         every_place: no_watch != Some(NoWatchReason::SkipsPlaces)
-            && crate::measure::skipped_places::holds_every_place(beats, from_s),
+            && crate::measure::skipped_places::holds_every_beat(beats, from_s, bph),
     }
 }
 
@@ -880,7 +897,7 @@ fn set_rate_heard(
     let rate = fits.overall.map(|f| {
         heard
             .usb_clock
-            .and_then(UsbClock::applied)
+            .and_then(|c| c.applied(None))
             .map_or(f.rate_s_per_day, |c| {
                 crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm)
             })
@@ -919,7 +936,7 @@ fn assess_take(
         no_watch_reason: heard.no_watch.unwrap_or_default(),
         bph_heard,
         lift_known: cfg.lift_known,
-        clock_known: heard.usb_clock.and_then(UsbClock::applied).is_some(),
+        clock_known: heard.usb_clock.is_some_and(|c| c.applies(None)),
         beats: beats.len(),
         expected: heard.expected,
         clipped_fraction: heard.clipping.beat_fraction,
@@ -943,10 +960,13 @@ fn assess_take(
             crate::measure::Caveat::LeadLeftOut { seconds },
         );
     }
-    if let Some(c) = heard.usb_clock.filter(|c| !c.applies()) {
+    if let Some(c) = heard.usb_clock.filter(|c| !c.applies(None)) {
         crate::measure::add(
             &mut assessment.caveats,
-            crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
+            crate::measure::Caveat::UsbLinesNotUsed {
+                ppm: c.ppm,
+                clock_disagrees: false,
+            },
         );
     }
     // Why its amplitude is withheld, where the sides read out of range,
@@ -1189,7 +1209,7 @@ fn settle_beat_error(summary: &mut Summary, why: crate::measure::DropWhy) {
     let escapement = summary.escapement;
     summary.beat_error_source = crate::session::chosen_beat_error(
         summary.beat_error_unlock_ms,
-        escapement.drop_beat_error(summary.overall.map(|f| f.beat_error_ms)),
+        escapement.drop_beat_error(summary.overall.and_then(|f| f.beat_error_ms)),
     )
     .map(|(_, source)| source);
     if let Some(caveat) =
@@ -1467,7 +1487,7 @@ mod tests {
         let s = analyze(&audio, &cfg).summary;
         assert_eq!(s.beat_error_unlock_ms, None, "{s:?}");
         assert_eq!(s.beat_error_source, Some(BeatErrorSource::Drop));
-        assert!((s.overall.unwrap().beat_error_ms - 0.6).abs() < 0.05);
+        assert!((s.overall.unwrap().beat_error_ms.unwrap() - 0.6).abs() < 0.05);
         assert!(s.caveats.contains(&Caveat::BeatErrorFromDrop {
             why: DropWhy::UnlockInconsistent
         }));
@@ -1604,7 +1624,7 @@ mod tests {
             |_| 0.0,
         );
         let mut s = analyze(&a, &AnalysisConfig::default()).summary;
-        let drop = s.overall.unwrap().beat_error_ms;
+        let drop = s.overall.unwrap().beat_error_ms.unwrap();
         let unlock = s.beat_error_unlock_ms.unwrap();
         assert_eq!(
             s.headline_beat_error(),

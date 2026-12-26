@@ -301,14 +301,16 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
-    /// after a mask (Norm 260 on #3363). One read as no watch at a rate
+    /// after a mask (Norm 260 on #3363), and so does one side heard alone,
+    /// which no fit reads (#4355). One read as no watch at a rate
     /// only guessed gives no beat rate, but its beats were found, and its
     /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
-        let judged = measure::no_watch_reason_in(&self.caveats).is_some();
+        let reason = measure::no_watch_reason_in(&self.caveats);
+        let unfitted = self.finding_beat || reason == Some(measure::NoWatchReason::EverySecondBeat);
         no_beat(
-            self.bph.or(judged.then_some(0)),
-            usize::from(self.finding_beat).max(self.beats_used),
+            self.bph.or(reason.map(|_| 0)),
+            usize::from(unfitted).max(self.beats_used),
         )
     }
 
@@ -444,6 +446,7 @@ impl LiveReading {
                 span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
+                no_run: whole.no_run(),
                 ..self
             };
         }
@@ -2302,9 +2305,14 @@ impl LiveAnalyzer {
                 win
             }));
             self.judge_reach(new, env, numbered, (off, 2.0 * beat[0]));
+            // On every beat heard so far, as the sound held is a few seconds
+            // long, and again until the beats after a window are in.
+            let recent = start - crate::timing::MIN_PIECE_S;
+            let about = self.amp.partition_point(|x| x.start_s < recent).min(new);
+            amplitude::withhold_one_sided(&mut self.amp[about..], &self.beats);
             // The newest window's chunk waits for the rest of its windows.
             let open = crate::stream::amplitude_chunk_of(stop - w, w);
-            self.judge_amplitude(new, open);
+            self.judge_amplitude(about, open);
             self.next_amp_s = Some(stop);
         } else if self.next_amp_s.is_none() {
             self.next_amp_s = Some(start);
@@ -3056,6 +3064,8 @@ mod kept_tests;
 mod lost_rate_tests;
 #[cfg(test)]
 mod newest_tests;
+#[cfg(test)]
+mod one_side_tests;
 #[cfg(test)]
 mod pause_sides_tests;
 #[cfg(test)]

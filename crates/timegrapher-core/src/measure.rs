@@ -25,6 +25,7 @@
 //! near no beat error it is the take's first beat. Text shows the size.
 
 pub mod fit_span;
+pub(crate) mod one_side;
 mod side_caveats;
 pub mod skipped_places;
 mod waiting;
@@ -271,6 +272,12 @@ pub fn rate_given(set: bool, guessed: bool, watch_heard: bool, awaiting: bool) -
 /// [`confidence::MIN_BEAT_FRACTION`] of them, as `found` gives the share.
 pub fn beats_missing(found: f64) -> bool {
     found < confidence::MIN_BEAT_FRACTION
+}
+
+/// Puts `reason` in `caveats` as the one reason no watch is heard.
+pub(crate) fn say_no_watch(caveats: &mut Vec<Caveat>, reason: NoWatchReason) {
+    caveats.retain(|c| !matches!(c, Caveat::NoWatch { .. }));
+    add(caveats, Caveat::NoWatch { reason });
 }
 
 /// The reason on the `no_watch` caveat among `caveats`, if there is one.
@@ -586,13 +593,18 @@ pub fn no_watch_text(
         NoWatchReason::StopsEarly => crate::beats::no_regular_beat_text(None, None),
         // Hugh 120's words (#2904).
         NoWatchReason::SkipsPlaces => {
-            "No regular beat found at this beat rate (the beats found come at only some of its \
-             beats, as a watch beating at another rate does)"
+            "No regular beat found at this beat rate (the beats found don't come when its \
+             beats would, as with a watch beating at another rate)"
                 .into()
         }
         NoWatchReason::RateGuessed => {
             "No regular beat found (the beat rate was only guessed, and the beats found are \
              too uneven to tell from noise)"
+                .into()
+        }
+        NoWatchReason::EverySecondBeat => {
+            "Only every second beat heard (they come regularly, and the beats between \
+             aren't heard)"
                 .into()
         }
     }
@@ -650,8 +662,9 @@ pub enum NoWatchReason {
     /// ([`too_short`], Norm on #2257).
     TooShort,
     /// The beats were regular, but on a side they fall on only some
-    /// places of the beat rate's grid, as a watch beating at another rate
-    /// read at this one ([`skipped_places::skips_places`], #2656).
+    /// places of the beat rate's grid, or come a third of a beat early and
+    /// late in turn, as a watch beating at another rate read at this one
+    /// ([`skipped_places::another_rates`], #2656, #4345).
     SkipsPlaces,
     /// A watch was heard, but its fitted beats stop early in the reading's
     /// window, too few for its figures ([`fit_span::enough`]) and not
@@ -663,6 +676,10 @@ pub enum NoWatchReason {
     /// guessed scatter too much to tell a watch from noise
     /// ([`crate::beats::GUESSED_RATE_JITTER_FRACTION`], #3894).
     RateGuessed,
+    /// Every second beat came regularly, and the beats between weren't
+    /// heard: one side of the watch alone ([`one_side::heard`], #4355),
+    /// which no reading can be fitted to.
+    EverySecondBeat,
 }
 
 /// What helps where no watch is heard at a beat rate only guessed: a very
@@ -670,13 +687,28 @@ pub enum NoWatchReason {
 pub const GUESSED_RATE_HELP: &str =
     "If a watch is running, set its beat rate, or bring the microphone closer.";
 
+/// The heading of [`NoWatchReason::EverySecondBeat`] in a figure's place, and on
+/// the strip, which draws that side's beats (#4355).
+const EVERY_SECOND_BEAT_TITLE: &str = "Every 2nd Beat Heard";
+
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
-    /// [`NoWatchReason::TooShort`]. Words about beats that don't come at
-    /// regular intervals go beside every other reason, never beside this
-    /// one (Hugh, Vernon on #2311).
+    /// [`NoWatchReason::TooShort`] and [`NoWatchReason::EverySecondBeat`]. Words
+    /// about beats that don't come at regular intervals go beside every
+    /// other reason, never beside these (Hugh, Vernon on #2311).
     pub fn beats_were_regular(self) -> bool {
-        self == NoWatchReason::TooShort
+        matches!(
+            self,
+            NoWatchReason::TooShort | NoWatchReason::EverySecondBeat
+        )
+    }
+
+    /// What the reading cards say in a figure's place for this reason.
+    pub fn title(self) -> &'static str {
+        match self {
+            NoWatchReason::EverySecondBeat => EVERY_SECOND_BEAT_TITLE,
+            _ => NO_WATCH_TITLE,
+        }
     }
 
     /// Why this reason means no watch, said under [`no_watch_text`]'s
@@ -702,10 +734,18 @@ impl NoWatchReason {
             NoWatchReason::SkipsPlaces => {
                 return Some(
                     "A watch read at its own beat rate is heard at every beat that rate \
-                     expects. Here the beats found come at only some of them, as a watch \
-                     beating at another rate does when read at this one. No rate, amplitude \
+                     expects, when it expects it. Here the beats found come at only some of \
+                     them, or a third of a beat early and late in turn, as a watch beating \
+                     at another rate does when read at this one. No rate, amplitude \
                      or beat error is shown then, since those figures would not be this \
                      watch's."
+                        .into(),
+                )
+            }
+            NoWatchReason::EverySecondBeat => {
+                return Some(
+                    "The figures need the Tick and the Tock: here one side is too quiet to \
+                     hear, or the watch beats at another rate than the one read at."
                         .into(),
                 )
             }
@@ -783,10 +823,13 @@ pub fn too_short(
 /// beats that came in short regular runs, said as
 /// [`NoWatchReason::TooShort`] ([`too_short`] of `beats` since the take's
 /// start or latest cut, counting runs begun from `from_s`): the one
-/// reason every reader gives (Norm on #2257). Where that hears a watch,
+/// reason every reader gives (Norm on #2257). Where the beats of one side
+/// alone come regularly, it is [`NoWatchReason::EverySecondBeat`]
+/// ([`one_side::heard`], #4355). Where that hears a watch,
 /// beats from `from_s` on that fall on only some places of the beat
-/// rate's grid are [`NoWatchReason::SkipsPlaces`]
-/// ([`skipped_places::skips_places`], #2656).
+/// rate's grid, or a third of a beat early and late in turn, are
+/// [`NoWatchReason::SkipsPlaces`] ([`skipped_places::another_rates`],
+/// #2656, #4345).
 pub fn no_watch_reason_of(
     jitter_us: Option<f64>,
     (bph, guessed): (u32, bool),
@@ -794,10 +837,15 @@ pub fn no_watch_reason_of(
     (beats, from_s): (&[crate::beats::Beat], f64),
 ) -> Option<NoWatchReason> {
     match no_watch_reason(jitter_us, (bph, guessed), assessed, beat_sound) {
+        Some(NoWatchReason::Scatter) if one_side::heard(beats, from_s, bph) => {
+            Some(NoWatchReason::EverySecondBeat)
+        }
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }
-        None if skipped_places::skips_places(beats, from_s) => Some(NoWatchReason::SkipsPlaces),
+        None if skipped_places::another_rates(beats, from_s, bph) => {
+            Some(NoWatchReason::SkipsPlaces)
+        }
         r => r,
     }
 }
@@ -1220,8 +1268,14 @@ pub enum Caveat {
     /// The sound card's clock is not corrected.
     ClockUnknown,
     /// The recording's USB lines read the card `ppm` fast, past
-    /// [`crate::usbclock::MAX_CARD_PPM`], so they correct nothing (#2283).
-    UsbLinesNotUsed { ppm: f64 },
+    /// [`crate::usbclock::MAX_CARD_PPM`], so they correct nothing (#2283);
+    /// `clock_disagrees` where the take's clock log, long and sure enough
+    /// to judge them, measures the card otherwise (#3920).
+    UsbLinesNotUsed {
+        ppm: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clock_disagrees: bool,
+    },
     /// The recording's USB lines correct the rates, and its clock log, which
     /// would correct them on its own, measures the card differently by
     /// more than its own scatter ([`crate::clock::ClockFit::sources_disagree`]):
@@ -1584,7 +1638,7 @@ impl Caveat {
             Caveat::CoaxialEstimate => COAXIAL_ESTIMATE_SHORT.to_string(),
             Caveat::ClockUnknown => "input clock not corrected".to_string(),
             Caveat::ClockSourcesDisagree { .. } => self.sources_disagree()?.short(),
-            Caveat::UsbLinesNotUsed { ppm } => usb_not_used(*ppm).not_used_short()?,
+            Caveat::UsbLinesNotUsed { ppm, .. } => usb_not_used(*ppm).not_used_short(),
             Caveat::Breaks { count } => format!("{count} break{}", plural(*count)),
             Caveat::BreaksUnlisted { .. } => "breaks from the clock log".to_string(),
             Caveat::PausesUnseen { count } => {
@@ -1660,7 +1714,10 @@ impl Caveat {
                 let note = self.sources_disagree()?.note();
                 format!("{}{}.", note[..1].to_uppercase(), &note[1..])
             }
-            Caveat::UsbLinesNotUsed { ppm } => usb_not_used(*ppm).not_used_text()?,
+            Caveat::UsbLinesNotUsed {
+                ppm,
+                clock_disagrees,
+            } => usb_not_used(*ppm).not_used_words(*clock_disagrees),
             Caveat::Breaks { count } => format!(
                 "{count} break{} in this stretch: a hole in the sound, such as when the \
                  computer slept, or a stumble where the beats stepped off together by more \
@@ -2776,7 +2833,7 @@ mod tests {
                 end_s: i as f64 * 5.0 + 10.0,
                 fit: crate::timing::TimingFit {
                     rate_s_per_day: r,
-                    beat_error_ms: 0.0,
+                    beat_error_ms: Some(0.0),
                     period_s: 0.125,
                     jitter_us: 0.0,
                     beats_used: 80,
