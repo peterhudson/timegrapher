@@ -1732,4 +1732,67 @@ mod tests {
         // A leader of no length crosses nothing.
         assert!(!segments_cross([p(5.0, 5.0), p(5.0, 5.0)], x));
     }
+
+    /// Where names don't all fit, the one among the most crowded lines goes
+    /// first, a faint one before a strong one; a column just tall enough
+    /// for them all holds them all (#4347).
+    #[test]
+    fn the_names_left_out_are_where_lines_crowd() {
+        let at = |ys: [f32; 5], ranks: [Rank; 5]| [0, 1, 2, 3, 4].map(|i| (ys[i], 12.0, ranks[i]));
+        let all = 5.0 * 12.0 + 4.0 * NAME_CLEAR;
+        let crowded = at([0.0, 100.0, 120.0, 135.0, 300.0], [S; 5]);
+        assert_eq!(fitting(&crowded, all), [true; 5]);
+        let four = [true, true, false, true, true];
+        assert_eq!(fitting(&crowded, all - 1.0), four);
+        // Whatever order they come in.
+        let turned = at([300.0, 135.0, 0.0, 120.0, 100.0], [S; 5]);
+        assert_eq!(fitting(&turned, all - 1.0), [true, true, true, false, true]);
+        let faint = at([0.0, 100.0, 120.0, 135.0, 300.0], [F, S, S, S, S]);
+        assert_eq!(fitting(&faint, all - 1.0), [false, true, true, true, true]);
+    }
+
+    /// The pointer on a line whose name was left out still says it (#4347).
+    #[test]
+    fn a_line_left_unnamed_is_named_by_its_hover() {
+        let frame = egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(300.0, 40.0));
+        let ys = [45.0, 60.0, 75.0];
+        let lines = ys.map(|y| Across {
+            y,
+            name: format!("Name {y}"),
+            rank: S,
+            ink: Color32::WHITE,
+            hover: format!("Hover {y}"),
+        });
+        for y in ys {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+            let mut said = String::new();
+            for n in 0..6 {
+                let input = egui::RawInput {
+                    time: Some(f64::from(n)),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 200.0),
+                    )),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(150.0, y))],
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        lane_right(ui, frame, &lines, egui::Id::new("lane"));
+                    });
+                });
+                said = String::new();
+                for c in &out.shapes {
+                    if let egui::Shape::Text(t) = &c.shape {
+                        said += t.galley.text();
+                        said += "|";
+                    }
+                }
+            }
+            assert!(!said.contains("Name 60"), "{y}: {said}");
+            assert!(said.contains(&format!("Hover {y}")), "{y}: {said}");
+        }
+    }
 }
