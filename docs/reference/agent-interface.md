@@ -728,9 +728,9 @@ output shows its figures. `at_end`, to be retired once the app shows
 `reading`, is the readings the app showed when the
 take was saved (`rate_s_per_day`, `amplitude_deg`, `beat_error_ms`
 signed, from the unlock, else from the drop), not a new analysis, and `null` for a take saved
-without them. Its rate is as the app showed it: already corrected where
-the app knew the sound card's error by then, so never correct it again;
-`reading` is the rate on the take's best clock. A take is `incomplete` when a file its session file lists
+without them. Its rate is as the app showed it: it may be on the sound
+card's own clock or already corrected, and the take doesn't say which, so
+don't correct it; `reading` is the rate on the take's best clock. A take is `incomplete` when a file its session file lists
 is not there, or a folder it lists holds no sound. A watch or take whose
 folder can't be read is not listed: `unreadable[]` gives its file and what is
 wrong with it, a `watch.toml` or `session.toml` that is missing among them

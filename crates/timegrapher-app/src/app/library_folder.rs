@@ -1110,6 +1110,25 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A reading that comes in while the Watches list isn't on show is taken
+    /// in on the app's next frame, so Move Watches… isn't refused for it.
+    #[test]
+    fn a_reading_is_taken_in_with_the_watches_list_hidden() {
+        let dir = PathBuf::from("Timegrapher Data").join("a");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let ctx = egui::Context::default();
+        let x = &mut app.watches_view.take_readings;
+        x.want(&dir, &library::ReadingsRevision::default(), &ctx);
+        let t = std::time::Instant::now();
+        while app.watches_view.take_readings.asked_under(&dir) {
+            assert!(t.elapsed().as_secs() < 30, "never taken in");
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                app.reread_library_on_focus(ctx)
+            });
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// While the Watches folder is moved, the window coming back to the
     /// front doesn't scan it, so nothing opens its files as they are copied
     /// and removed; nothing is written there either.
