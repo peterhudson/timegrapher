@@ -841,13 +841,20 @@ impl TimegrapherApp {
             if self.says_stall() {
                 self.message = None;
             }
+            self.bench.recording.again = None;
             return false;
         }
         mic && !self.waits_out(self.input_quiet_s())
     }
 
-    /// Whether the message on show is a stall's.
+    /// Whether the message on show is a stall this bench said: another
+    /// station's stays until that one is heard or stops.
     pub(super) fn says_stall(&self) -> bool {
+        self.stall_said() && self.message_from == Some(self.tab_of(&self.bench))
+    }
+
+    /// Whether the message on show is a stall's, whichever bench said it.
+    fn stall_said(&self) -> bool {
         let said = self.message.as_ref().map(|m| m.0.as_str());
         said.is_some_and(|m| [true, false].iter().any(|&test| m == stall_words(test)))
     }
@@ -867,10 +874,14 @@ impl TimegrapherApp {
         if !(test || heard) || quiet_s > power_reserve::STOP_AFTER_S {
             return false;
         }
-        self.open_silent_again();
         let words = stall_words(test);
-        if self.message.as_ref().map(|m| &m.0) != Some(&words) {
-            applog::warn(&words);
+        // Once a stall, however many times the message is put back.
+        if self.bench.recording.again.is_none() {
+            applog::warn(&format!("Station {}: {words}", self.bench.station + 1));
+        }
+        self.open_silent_again();
+        // Two silent stations don't take turns at the one message.
+        if !self.stall_said() {
             self.say(words, false);
         }
         true

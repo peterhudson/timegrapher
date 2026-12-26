@@ -133,7 +133,6 @@ impl Recording {
     pub(super) fn input_opened(&mut self) {
         self.opened_at = Instant::now();
         (self.behind, self.audio_at, self.gaps) = (None, None, None);
-        self.again = None;
     }
 }
 
@@ -424,13 +423,18 @@ impl TimegrapherApp {
     /// system can take a while; what is lost is a break by core's gap rule,
     /// as after a sleep.
     pub(super) fn open_silent_again(&mut self) {
+        let n = self.bench.station + 1;
         let rec = &mut self.bench.recording;
         if let Some((began, away)) = &mut rec.again {
             if let Some(answer) = away.as_ref().and_then(Away::answer) {
                 *away = None;
                 match answer.and_then(|r| r) {
-                    Ok(()) => applog::info("the silent input was opened again"),
-                    Err(e) => applog::warn(&format!("the silent input didn't open again: {e}")),
+                    Ok(()) => {
+                        applog::info(&format!("Station {n}: the silent input was opened again"))
+                    }
+                    Err(e) => applog::warn(&format!(
+                        "Station {n}: the silent input didn't open again: {e}"
+                    )),
                 }
             }
             if away.is_some() || began.elapsed().as_secs_f64() < capture::OPEN_AGAIN_EVERY_S {

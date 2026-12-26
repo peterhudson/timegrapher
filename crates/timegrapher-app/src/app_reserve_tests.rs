@@ -2859,12 +2859,16 @@ fn reserve_heard(
 fn a_power_reserve_test_waits_out_an_input_stall() {
     use std::time::Duration;
     let (mut app, base, tx) = reserve_heard("stall");
+    let stream = capture::Stream::start(|| Ok(Box::new(()) as capture::OpenStream));
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
     app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(30));
     app.poll_for(Duration::from_millis(200));
     assert!(app.reserve_running(), "{:?}", app.message);
     assert!(app.bench.recording.capture.is_some() && app.bench.recording.input_fault.is_none());
     let (m, error) = app.message.clone().unwrap();
     assert!(!error && m.starts_with("No sound is arriving"), "{m}");
+    // Its input is opened again meanwhile (#4530).
+    assert!(app.bench.recording.again.is_some());
     let stall = m.clone();
     assert!(m.ends_with("if none comes for 10 min."), "{m}");
     // Sound arriving again, a late backlog with nothing lost, takes the

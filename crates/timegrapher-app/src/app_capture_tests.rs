@@ -503,6 +503,8 @@ fn a_silent_input_is_opened_again_and_its_take_goes_on() {
     assert!(app.bench.recording.input_fault.is_none());
     let said = app.message.clone().map(|m| m.0).unwrap_or_default();
     assert!(!said.contains("No sound is arriving"), "{said}");
+    // The next silence is opened again at once too.
+    assert!(app.bench.recording.again.is_none());
     app.stop();
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
