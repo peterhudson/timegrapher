@@ -731,11 +731,15 @@ impl TimegrapherApp {
     /// file of the take at `to`, moved out of it (core's
     /// [`library::let_go_of_watch`], #4360). Whether anything changed.
     fn let_go_of_watch(&mut self, to: &Path, from: &library::Watch) -> bool {
+        let Some(r) = self.bench.session.recorder.as_ref() else {
+            return false;
+        };
+        let recorded = r.copy_setup();
         let now = Manifest {
             bph: self.bench.take.bph,
             ..self.manifest_header()
         };
-        let Some(m) = library::let_go_of_watch(to, from, &now, &self.cal.user) else {
+        let Some(m) = library::let_go_of_watch(to, &recorded, from, &now, &self.cal.user) else {
             return false;
         };
         if m.calibre != now.calibre {
@@ -751,7 +755,6 @@ impl TimegrapherApp {
         if m.bph != now.bph {
             self.put_moved_bph(m.bph);
         }
-        self.note_settings();
         true
     }
 
@@ -1186,6 +1189,9 @@ impl TimegrapherApp {
             };
             if let Some((p, name)) = went {
                 if saved_here {
+                    // What is picked and not saved yet, a beat rate too, is
+                    // noted before the take is another watch's.
+                    self.note_settings();
                     self.wind_left(from, to);
                 }
                 match p.watch.clone() {
