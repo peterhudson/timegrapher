@@ -80,8 +80,8 @@ pub const STATIONS: &[&str] = &[
     "- The latest peak, in dBFS (decibels below the most the input can carry), is the \
      loudest sample in the last half second.",
     "- Input Level is the microphone's gain. It is the input volume the sound \
-     server keeps, which it puts back on the microphone by itself; for a direct device it \
-     keeps none for, the card's own capture level.",
+     server keeps, which it puts back on the microphone by itself; for some direct \
+     devices, the card's own capture level.",
     "## Clock",
     "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is \
      off by the same amount.",

@@ -408,9 +408,9 @@ pub enum InputGain {
     /// `wpctl`, or PulseAudio (or PipeWire's stand-in for it) through
     /// `pactl`.
     SoundServer { server: String },
-    /// An ALSA card opened directly: the sound server's volume for that
-    /// card where a server keeps one ([`server_source`]), else the card's
-    /// capture control, through `amixer`.
+    /// An ALSA card opened directly: PipeWire's volume for that card where
+    /// it keeps one ([`server_source`]), else the card's capture control,
+    /// through `amixer`.
     Alsa { card: String },
 }
 
@@ -554,8 +554,8 @@ struct ServerSource {
     level: f64,
 }
 
-/// The running sound server's input on ALSA `card` (its number or id),
-/// where its volume is the card's own gain. PipeWire writes the volume it
+/// PipeWire's one input on ALSA `card` (its number or id), where its
+/// volume is the card's own gain. PipeWire writes the volume it
 /// keeps back onto the card whenever headphones or a microphone are
 /// plugged in or unplugged, even while a program has the card open
 /// directly, and 100% when it keeps none (#4519). It doesn't keep a gain
@@ -577,21 +577,25 @@ fn server_source(card: &str) -> Option<ServerSource> {
         .then(|| parse_pactl_sources(&String::from_utf8_lossy(&out.stdout), number))?
 }
 
-/// The input on ALSA card `number` in what `pactl list sources` prints, if
-/// its volume is the card's own (`HW_VOLUME_CTRL`): a volume the server
-/// only works out itself never reaches a card opened directly.
+/// PipeWire's input on ALSA card `number` in what `pactl list sources`
+/// prints, if its volume is the card's own (`HW_VOLUME_CTRL`): a volume
+/// the server only works out itself never reaches a card opened directly.
+/// None on a card with two such inputs, as many laptops have: which of
+/// them is open isn't known here, and each has a gain of its own.
 fn parse_pactl_sources(text: &str, number: u32) -> Option<ServerSource> {
     let card = format!("alsa.card = \"{number}\"");
-    text.split("Source #").skip(1).find_map(|source| {
+    let mut inputs = text.split("Source #").skip(1).filter_map(|source| {
         let line = |key: &str| source.lines().find_map(|l| l.trim().strip_prefix(key));
         let ours = source.lines().any(|l| l.trim() == card)
+            && line("Driver:")?.trim() == "PipeWire"
             && line("Monitor of Sink:")?.trim() == "n/a"
             && line("Flags:")?.contains("HW_VOLUME_CTRL");
         ours.then_some(ServerSource {
             name: line("Name:")?.trim().to_string(),
             level: parse_pactl_volume(line("Volume:")?)?,
         })
-    })
+    });
+    inputs.next().filter(|_| inputs.next().is_none())
 }
 
 /// `wpctl get-volume` prints `Volume: 0.62`, with ` [MUTED]` when muted.
@@ -827,6 +831,7 @@ Simple mixer control 'Auto Gain Control',0
     const SOURCES: &str = "\
 Source #43
 \tName: alsa_output.pci-0000_00_04.0.analog-stereo.monitor
+\tDriver: PipeWire
 \tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB
 \tMonitor of Sink: alsa_output.pci-0000_00_04.0.analog-stereo
 \tFlags: HARDWARE HW_VOLUME_CTRL DECIBEL_VOLUME LATENCY\u{20}
@@ -834,6 +839,7 @@ Source #43
 \t\talsa.card = \"0\"
 Source #45
 \tName: alsa_input.usb-stand.mono-fallback
+\tDriver: PipeWire
 \tVolume: mono: 65536 / 100% / 0.00 dB
 \tMonitor of Sink: n/a
 \tFlags: HARDWARE DECIBEL_VOLUME LATENCY\u{20}
@@ -841,6 +847,7 @@ Source #45
 \t\talsa.card = \"1\"
 Source #44
 \tName: alsa_input.pci-0000_00_04.0.analog-stereo
+\tDriver: PipeWire
 \tVolume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB
 \t        balance 0.00
 \tBase Volume: 20724 /  32% / -30.00 dB
@@ -867,6 +874,17 @@ Source #44
         assert_eq!(parse_pactl_sources(SOURCES, 1), None, "not the card's own");
         assert_eq!(parse_pactl_sources(SOURCES, 2), None, "no such card");
         assert_eq!(parse_pactl_sources("", 0), None);
+        let pulse = SOURCES.replace("Driver: PipeWire", "Driver: module-alsa-card.c");
+        assert_eq!(parse_pactl_sources(&pulse, 0), None, "only PipeWire's");
+        // A laptop's built-in microphone and headset socket on one card:
+        // neither is taken for the other.
+        let two = SOURCES
+            .replace("alsa.card = \"1\"", "alsa.card = \"0\"")
+            .replace(
+                "Flags: HARDWARE DECIBEL_VOLUME",
+                "Flags: HARDWARE HW_VOLUME_CTRL DECIBEL_VOLUME",
+            );
+        assert_eq!(parse_pactl_sources(&two, 0), None, "two inputs");
     }
 
     #[test]
