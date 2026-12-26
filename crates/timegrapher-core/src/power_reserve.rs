@@ -645,7 +645,10 @@ fn close(run: Option<(f64, f64, usize)>, one_side: bool, out: &mut Heard) {
 /// any of these.
 const KEPT_AS: [(&str, &str); 5] = [
     (r#""reason": "rate_guessed""#, r#""rate_guessed": true"#),
-    (r#""reason": "one_side""#, r#""one_side": true"#),
+    (
+        r#""reason": "every_second_beat""#,
+        r#""every_second_beat": true"#,
+    ),
     // To v1.2.1: "The amplitude was read from 0 of 1800 windows".
     (
         r#""code": "unlock_too_faint""#,

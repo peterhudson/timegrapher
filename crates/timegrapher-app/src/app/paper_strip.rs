@@ -835,7 +835,9 @@ impl TimegrapherApp {
             use timegrapher_core::measure::{too_short_need_text, NoWatchReason};
             match reading.as_ref().and_then(super::readouts::no_watch_reason) {
                 Some(NoWatchReason::TooShort) => return Some(too_short_need_text()),
-                Some(one @ NoWatchReason::OneSide) => return Some(format!("{}.", one.title())),
+                Some(one @ NoWatchReason::EverySecondBeat) => {
+                    return Some(format!("{}.", one.title()))
+                }
                 _ => {}
             }
         }

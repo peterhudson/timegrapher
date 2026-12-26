@@ -49,7 +49,7 @@ fn one_side_alone_is_said_until_the_other_is_back() {
                 let r = live.reading_at(live.duration_s(), average_s);
                 let reason = measure::no_watch_reason_in(&r.caveats);
                 let at = format!("{bph} bph at {t} s over {average_s} s: {r:?}");
-                let one_side = reason == Some(NoWatchReason::OneSide);
+                let one_side = reason == Some(NoWatchReason::EverySecondBeat);
                 if t <= 40.0 {
                     assert!(!one_side, "{at}");
                 } else if (64.0..=130.0).contains(&t) && r.rate_s_per_day.is_none() {
@@ -80,5 +80,10 @@ fn a_file_with_one_side_alone_says_so() {
     cfg.bph = Some(21_600);
     let a = crate::analysis::analyze(&audio, &cfg);
     let reason = measure::no_watch_reason_in(&a.summary.caveats);
-    assert_eq!(reason, Some(NoWatchReason::OneSide), "{:?}", a.summary);
+    assert_eq!(
+        reason,
+        Some(NoWatchReason::EverySecondBeat),
+        "{:?}",
+        a.summary
+    );
 }

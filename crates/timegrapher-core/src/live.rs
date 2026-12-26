@@ -307,7 +307,7 @@ impl LiveReading {
     /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
         let reason = measure::no_watch_reason_in(&self.caveats);
-        let unfitted = self.finding_beat || reason == Some(measure::NoWatchReason::OneSide);
+        let unfitted = self.finding_beat || reason == Some(measure::NoWatchReason::EverySecondBeat);
         no_beat(
             self.bph.or(reason.map(|_| 0)),
             usize::from(unfitted).max(self.beats_used),

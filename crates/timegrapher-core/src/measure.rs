@@ -602,8 +602,8 @@ pub fn no_watch_text(
              too uneven to tell from noise)"
                 .into()
         }
-        NoWatchReason::OneSide => {
-            "Only one side heard (every second beat comes regularly, and the beats between \
+        NoWatchReason::EverySecondBeat => {
+            "Only every second beat heard (they come regularly, and the beats between \
              aren't heard)"
                 .into()
         }
@@ -679,7 +679,7 @@ pub enum NoWatchReason {
     /// Every second beat came regularly, and the beats between weren't
     /// heard: one side of the watch alone ([`one_side::heard`], #4355),
     /// which no reading can be fitted to.
-    OneSide,
+    EverySecondBeat,
 }
 
 /// What helps where no watch is heard at a beat rate only guessed: a very
@@ -687,23 +687,26 @@ pub enum NoWatchReason {
 pub const GUESSED_RATE_HELP: &str =
     "If a watch is running, set its beat rate, or bring the microphone closer.";
 
-/// The heading of [`NoWatchReason::OneSide`] in a figure's place, and on
+/// The heading of [`NoWatchReason::EverySecondBeat`] in a figure's place, and on
 /// the strip, which draws that side's beats (#4355).
-const ONE_SIDE_TITLE: &str = "One Side Heard";
+const EVERY_SECOND_BEAT_TITLE: &str = "Every Second Beat Heard";
 
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
-    /// [`NoWatchReason::TooShort`] and [`NoWatchReason::OneSide`]. Words
+    /// [`NoWatchReason::TooShort`] and [`NoWatchReason::EverySecondBeat`]. Words
     /// about beats that don't come at regular intervals go beside every
     /// other reason, never beside these (Hugh, Vernon on #2311).
     pub fn beats_were_regular(self) -> bool {
-        matches!(self, NoWatchReason::TooShort | NoWatchReason::OneSide)
+        matches!(
+            self,
+            NoWatchReason::TooShort | NoWatchReason::EverySecondBeat
+        )
     }
 
     /// What the reading cards say in a figure's place for this reason.
     pub fn title(self) -> &'static str {
         match self {
-            NoWatchReason::OneSide => ONE_SIDE_TITLE,
+            NoWatchReason::EverySecondBeat => EVERY_SECOND_BEAT_TITLE,
             _ => NO_WATCH_TITLE,
         }
     }
@@ -739,7 +742,7 @@ impl NoWatchReason {
                         .into(),
                 )
             }
-            NoWatchReason::OneSide => {
+            NoWatchReason::EverySecondBeat => {
                 return Some(
                     "The figures need the Tick and the Tock: here one side is too quiet to \
                      hear, or the watch beats at another rate than the one read at."
@@ -821,7 +824,7 @@ pub fn too_short(
 /// [`NoWatchReason::TooShort`] ([`too_short`] of `beats` since the take's
 /// start or latest cut, counting runs begun from `from_s`): the one
 /// reason every reader gives (Norm on #2257). Where the beats of one side
-/// alone come regularly, it is [`NoWatchReason::OneSide`]
+/// alone come regularly, it is [`NoWatchReason::EverySecondBeat`]
 /// ([`one_side::heard`], #4355). Where that hears a watch,
 /// beats from `from_s` on that fall on only some places of the beat
 /// rate's grid, or a third of a beat early and late in turn, are
@@ -835,7 +838,7 @@ pub fn no_watch_reason_of(
 ) -> Option<NoWatchReason> {
     match no_watch_reason(jitter_us, (bph, guessed), assessed, beat_sound) {
         Some(NoWatchReason::Scatter) if one_side::heard(beats, from_s, bph) => {
-            Some(NoWatchReason::OneSide)
+            Some(NoWatchReason::EverySecondBeat)
         }
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)

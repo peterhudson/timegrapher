@@ -2314,7 +2314,8 @@ it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
 can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
-file (#4115). For the same reason the file keeps three other values as the
+file (#4115), and one where only every second beat was heard as
+`"every_second_beat": true` (#4355). For the same reason the file keeps three other values as the
 nearest one v1.2.1 knows, with their own name beside it (#4368):
 `plan_ended` as `"plan_ended": true, "ending": "take_ended"`,
 `turn_back_failed` as `"turn_back_failed": true, "ending": "stop_not_confirmed"`,
@@ -4187,7 +4188,10 @@ With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
 beats' averaged sound for no unlock or drop, nothing more for a run too
-short (#2119). A regular beat
+short (#2119). Where every second beat comes regularly and those between
+aren't heard (core's `measure::one_side::heard`), as with one side of the
+watch silent, they say "Every Second Beat Heard" instead, and so does the
+strip's note, over the beats it draws (#4355). A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the

@@ -53,7 +53,7 @@ the line is 0.35%, and the `reason` is `rate_guessed`.
 Under 10 s of sound the scatter is not assessed. There `watch_heard` is
 false only when neither the Tick's nor the Tock's averaged sound shows an
 unlock or a drop, and the `no_watch` caveat's `reason` is
-`no_beat_sound` (over 10 s or more it is `scatter`, or `rate_guessed` as above, or `too_short` where the beats were regular but no run lasted 10 s, or `skips_places` where they were regular but fall on only some places of the beat rate's grid, or a third of a beat early and late in turn). The program's
+`no_beat_sound` (over 10 s or more it is `scatter`, or `rate_guessed` as above, or `too_short` where the beats were regular but no run lasted 10 s, or `skips_places` where they were regular but fall on only some places of the beat rate's grid, or a third of a beat early and late in turn, or `every_second_beat` where only every second beat was heard). The program's
 evidence: on the project's recordings every watch cut to 3, 5 or 9 s (135
 cuts) showed both on each side, and six recordings of hiss alone showed
 neither, though at 9 s hiss had read as a watch with readings.
@@ -99,6 +99,15 @@ again with its beat rate set (`--bph` or `--calibre`), or record it again
 with the microphone closer. A guessed rate is not the watch's: never quote
 one. Tell them: *"I can't tell this from noise. What is the watch's beat
 rate?"*
+
+For `every_second_beat`, every second beat came regularly, over 10 s or
+more, and the beats between weren't heard. Either one side of the watch
+(the Tick or the Tock) is too quiet to hear, or the watch beats at another
+rate than the one read at, as half of it. The readings need both sides, so
+there are none. Record again with the microphone closer or the watch turned
+on it, and check the beat rate set (`--bph` or the calibre's). Don't call
+the silent side a fault. Tell them: *"I heard only every second beat of the
+watch; let's move the microphone and try again."*
 
 ## How good is the measurement?
 
@@ -152,7 +161,7 @@ and say the ones that apply in plain words.
 
 | Code | Means | Do | Tell them |
 | --- | --- | --- | --- |
-| `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, or a third of a beat early and late in turn, as a watch beating at another rate does, or `rate_guessed`, no beat rate was set or settled on, and at the one guessed the beats are too uneven to tell from noise. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard a regular beat, but not for 10 seconds in one go." For `skips_places`: "The watch doesn't seem to beat at the rate I read it at." For `rate_guessed`: "I can't tell this from noise. What is the watch's beat rate?" |
+| `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, or a third of a beat early and late in turn, as a watch beating at another rate does, or `rate_guessed`, no beat rate was set or settled on, and at the one guessed the beats are too uneven to tell from noise, or `every_second_beat`, every second beat came regularly and the beats between weren't heard. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard a regular beat, but not for 10 seconds in one go." For `skips_places`: "The watch doesn't seem to beat at the rate I read it at." For `rate_guessed`: "I can't tell this from noise. What is the watch's beat rate?" For `every_second_beat`: "I heard only every second beat of the watch." |
 | `set_rate_disagrees` | The beat rate given (`--bph` or the calibre's) is not the one the recording runs at; `heard` is the one it does. | Quote no reading. Check the calibre; [read again at the right rate](#a-wrong-beat-rate). | "The watch isn't beating at the rate I was told; let me check which movement it is." |
 | `other_rate_heard` | From `from_s` to `to_s` the sound was heard at `heard`, another beat rate than the take is read at: another watch on the stand, or listening locked on to another rate there. That part is left out of the readings. | With readings beside it: quote them, they are the take's own watch's. To read the other watch, run again with `--bph` set to `heard`. With none (most often a guided test's position): measure that position again with the test's watch on the stand. | "Another watch was heard from 2:10 to 3:20, so I left that part out." With no readings: "That position was heard at another beat rate, so it has no reading; let's measure it again." |
 | `short_span` | Under 10 s of beats (`span_s`). | Quote no reading. Record longer. | "That was too short to judge; let's record it longer." |

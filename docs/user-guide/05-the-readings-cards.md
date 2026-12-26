@@ -299,6 +299,10 @@ such as a silent watch, they say **Waiting for Beats**.
 - **28800 bph Heard** instead means the watch was heard at another beat
   rate than the one set, on a stopped take or an opened recording. The
   hover names both; set the beat rate to the one heard.
+- **Every Second Beat Heard** means the beats between are not heard, so
+  there are no figures, though the Paper Strip still draws the ones that
+  are. Either the Tick or the Tock is too quiet: bring the microphone closer
+  or turn the watch on it. Or the beat rate set isn't the watch's: check it.
 - No reading is graded. The app never says whether a figure is good.
 
 When you put a watch on the stand after the app has been listening to

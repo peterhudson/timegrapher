@@ -376,7 +376,7 @@ impl LiveAnalyzer {
         let (mut watch_heard, mut finding_beat, mut fit_waiting) =
             self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
         // One side alone brings no figures however long the wait (#4355).
-        let one_side = verdict.no_watch == Some(NoWatchReason::OneSide)
+        let one_side = verdict.no_watch == Some(NoWatchReason::EverySecondBeat)
             || ((finding_beat || fit.is_none()) && self.one_side_heard(bph, end_s));
         if one_side {
             (watch_heard, finding_beat, fit_waiting) = (false, false, false);
@@ -414,7 +414,7 @@ impl LiveAnalyzer {
         );
         say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
         if one_side {
-            measure::say_no_watch(&mut caveats, NoWatchReason::OneSide);
+            measure::say_no_watch(&mut caveats, NoWatchReason::EverySecondBeat);
         }
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
