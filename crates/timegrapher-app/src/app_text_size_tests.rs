@@ -5,13 +5,15 @@
 use super::tabs_tests::{fits, row_of};
 use super::tests::themed;
 use super::*;
+use crate::text_size;
 
-/// The app in a window `size` pixels large, on a screen of one pixel a
-/// point, drawn through the app's own update as eframe calls it.
+/// The app in a window `size` large at the usual text size, drawn through the app's own update as eframe calls it.
 struct Window {
     app: TimegrapherApp,
     ctx: egui::Context,
     size: Vec2,
+    /// The screen's pixels a point.
+    scale: f32,
 }
 
 impl Window {
@@ -20,6 +22,7 @@ impl Window {
             app: TimegrapherApp::with_devices(Vec::new(), None),
             ctx: themed(),
             size: size.into(),
+            scale: 1.0,
         }
     }
 
@@ -34,7 +37,7 @@ impl Window {
             modifiers,
         });
         let mut frame = eframe::Frame::_new_kittest();
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             // A minimised window has no size, and eframe gives none.
             screen_rect: (self.size != Vec2::ZERO)
                 .then(|| egui::Rect::from_min_size(egui::Pos2::ZERO, self.size / self.text())),
@@ -42,6 +45,8 @@ impl Window {
             events: events.into_iter().collect(),
             ..Default::default()
         };
+        let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.native_pixels_per_point = Some(self.scale);
         let app = &mut self.app;
         self.ctx
             .run(input, |ctx| eframe::App::update(app, ctx, &mut frame))
@@ -177,4 +182,47 @@ fn smaller_text_is_left_alone() {
     win.frame(Some(egui::Key::Plus));
     win.settled();
     assert_eq!(win.text(), 0.8);
+}
+
+/// The least window size asked for in a frame, in pixels, as egui-winit
+/// gives it to the window.
+fn least_asked(win: &mut Window) -> Vec<Vec2> {
+    let out = win.frame(None);
+    let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::ViewportCommand::MinInnerSize(s) => Some(*s * out.pixels_per_point),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Opened with a text size kept from the last run, the window's least size
+/// is still 800 × 600 at the usual text size, on each screen it is moved
+/// to, and asked for once a screen. Opened at the usual size, eframe's own
+/// least size is left.
+#[test]
+fn the_least_window_is_the_same_whatever_text_was_kept() {
+    for kept in [0.5, 1.0, 1.3] {
+        let mut win = Window::new((2560.0, 1440.0));
+        win.ctx.set_zoom_factor(kept);
+        let _ = win.ctx.run(Default::default(), |_| {});
+        text_size::set_least_window(&win.ctx);
+        for scale in [2.0_f32, 1.0, 1.5] {
+            win.scale = scale;
+            let asked = least_asked(&mut win);
+            if kept == 1.0 {
+                assert!(asked.is_empty(), "{asked:?}");
+                continue;
+            }
+            let least = Vec2::new(800.0, 600.0) * scale;
+            assert_eq!(asked.len(), 1, "{kept} at {scale}: {asked:?}");
+            assert!(
+                (asked[0] - least).length() < 0.1,
+                "{kept} at {scale}: {asked:?}"
+            );
+            assert!(least_asked(&mut win).is_empty(), "asked again");
+        }
+    }
 }
