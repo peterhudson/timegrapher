@@ -1680,7 +1680,8 @@ Analysis Only it is read again the same way, from the analysis kept, and
 its results are written into that folder; a full save after that reads it
 from the sound (#2070).
 A position masked down to under 10 s has no figures there, as `session`
-leaves it out; the others have the saved take's (#4209).
+leaves it out; the others have the saved take's (#4209). A line under
+the table says why, also once the take is opened again (#4235).
 A lift angle, mask, beat rate or calibre with another escapement set
 after that has the table read from the saved take the same way, one
 reading at a time, with the same line meanwhile; the take's files keep
