@@ -856,7 +856,7 @@ fn a_scan_can_leave_a_takes_clock_for_later() {
     Library::create(&root).unwrap();
     let dir = root.join(UNSORTED).join(TAKES).join("t");
     usb_take(&dir);
-    let mut lib = Library::open_with(&root, Clocks::Later).unwrap();
+    let mut lib = Library::open(&root).unwrap();
     let a = lib.unsorted.takes[0].at_end.clone().unwrap();
     assert_eq!(a.rate_s_per_day, Some(3.5));
     assert_eq!(a.rate_corrected_s_per_day, None);
@@ -880,22 +880,22 @@ fn a_scan_can_leave_a_takes_clock_for_later() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A take whose clock the app left for later is read in full by the
-/// command line, which lists its corrected end rate, though the cache
-/// holds the take as the app read it.
+/// Opened to read only, as the command line lists it, the library leaves
+/// the takes' clocks for later too: reading them all took minutes before
+/// `watches list` said a word (#4431).
 #[test]
-fn a_clock_left_for_later_is_read_by_the_command_line() {
+fn a_library_only_read_leaves_the_clocks_for_later() {
     let root = scratch("clocks-later-cli");
     Library::create(&root).unwrap();
     let dir = root.join(UNSORTED).join(TAKES).join("t");
     usb_take(&dir);
-    let app = Library::open_with(&root, Clocks::Later).unwrap();
-    assert_eq!(app.clocks_unread(), std::slice::from_ref(&dir));
-    let cli = Library::read(&root).unwrap();
-    let a = cli.unsorted.takes[0].at_end.clone().unwrap();
+    let mut lib = Library::read(&root).unwrap();
+    assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
+    read_clock(&dir);
+    lib.scan();
+    let a = lib.unsorted.takes[0].at_end.clone().unwrap();
     assert_eq!(a.rate_corrected_s_per_day, Some(usb_take_rate(&dir)));
-    assert!(cli.clocks_unread().is_empty());
-    drop(app);
+    assert!(lib.clocks_unread().is_empty());
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1061,6 +1061,8 @@ fn the_cache_is_used_until_a_take_changes() {
         1,
         "2026-10-20T17:00:00Z",
     );
+    // A take whose clock isn't read is read again at every scan.
+    read_clock(&t);
     lib.scan();
     assert!(root.join(CACHE_FILE).is_file());
     // A cache entry is trusted while the take's files are unchanged...
@@ -1831,6 +1833,63 @@ fn a_copy_first_seen_with_its_original_leaves_it_the_id() {
         let with_id = lib.watches.iter().find(|e| e.watch.id == first.id);
         assert_eq!(with_id.unwrap().dir, dir, "{copied}");
     }
+}
+
+/// A watch's folder without its `watch.toml`, and a take's without its
+/// session files, are named with what can't be read, not left out without
+/// a word (#4432). A folder with no sound in it is passed over, and so are
+/// Unsorted, which has no `watch.toml`, and a session being recorded, whose
+/// `session.toml` is written as `record` ends.
+#[test]
+fn a_folder_without_its_file_is_listed_as_unreadable() {
+    let root = scratch("missing-files");
+    let mut lib = Library::create(&root).unwrap();
+    let wav = [("audio-001.wav", "DU")];
+    let add = |lib: &mut Library, name: &str| lib.add(&Watch::new(name)).unwrap();
+    let pepsi = add(&mut lib, "Pepsi");
+    let pictured = add(&mut lib, "Pictured");
+    let empty = add(&mut lib, "Empty");
+    let good = add(&mut lib, "Seiko").join(TAKES);
+    let at = "2026-10-20T17:00:00Z";
+    take(&pepsi.join(TAKES).join("one"), &wav, 1, at);
+    fs::write(pictured.join(PHOTOS).join("dial.jpg"), b"jpeg").unwrap();
+    for w in [&pepsi, &pictured, &empty] {
+        fs::remove_file(w.join(WATCH_FILE)).unwrap();
+    }
+    let bare = good.join("bare");
+    take(&bare, &wav, 1, at);
+    for f in [take::MANIFEST, take::RECORD] {
+        fs::remove_file(bare.join(f)).unwrap();
+    }
+    // As `timegrapher record` leaves a session it was stopped in.
+    let session = good.join("session");
+    take(&session.join("DU"), &wav, 1, at);
+    fs::create_dir_all(good.join("nothing")).unwrap();
+    take(&good.join("whole"), &wav, 1, at);
+    take(&root.join(UNSORTED).join(TAKES).join("t"), &wav, 1, at);
+    fs::create_dir_all(good.join("pictures").join("dial")).unwrap();
+    // One `record` holds, its sound over and its session.toml not written.
+    take(&good.join("now").join("DU"), &wav, 1, at);
+    let lock = crate::recorder::hold(&good.join("now")).unwrap();
+    lib.scan();
+    let mut found: Vec<_> = lib.unreadable.iter().map(|u| (&*u.name, &*u.why)).collect();
+    found.sort_unstable();
+    let gone = |d: &Path, f: &str| format!("{}: the file is missing", d.join(f).display());
+    let want = [
+        ("Pepsi", &*gone(&pepsi, WATCH_FILE)),
+        ("Pictured", &*gone(&pictured, WATCH_FILE)),
+        ("Seiko, bare", &*gone(&bare, take::MANIFEST)),
+        ("Seiko, session", &*gone(&session, take::MANIFEST)),
+    ];
+    assert_eq!(found, want);
+    assert_eq!(lib.watches.len(), 1);
+    assert_eq!(lib.watches[0].takes.len(), 1);
+    assert_eq!(lib.unsorted.takes.len(), 1);
+    // Named by hand, it is not said to be missing.
+    let why = lib.named("pepsi").unwrap_err();
+    assert!(why.contains("is there but can't be read"), "{why}");
+    drop(lock);
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// A watch or take the library can't read is listed as unreadable, with
