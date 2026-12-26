@@ -2298,8 +2298,12 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
-                if m.placed_to_s.is_some() {
+                if let Some(to) = m.placed_to_s {
                     self.add_open_note(timegrapher_core::recorder::SOUND_GONE);
+                    // Nor are the masks after that of what is on the strip.
+                    let masked = self.bench.take.masked.iter().filter(|m| m.0 < to);
+                    self.put_masked(masked.map(|m| (m.0, m.1.min(to))).collect());
+                    self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                     // Not one of its positions known, it is in none.
                     let end = timegrapher_core::take_length::of_files(&files);
                     if let Some(end) = end.filter(|_| out.0.is_empty()) {

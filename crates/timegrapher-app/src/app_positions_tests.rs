@@ -770,6 +770,102 @@ fn whichever_hour_is_gone_no_position_moves_to_other_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// With an hour gone, the positions painted again on the sound left are saved
+/// and read there when the take is opened again, whether they were painted
+/// before the hour went or since: the file can't say which (#4495). They take
+/// no notes, hours or masks of the sound that moved, saved again they are as
+/// they were, and nothing is saved over the times kept while all is masked.
+#[test]
+fn positions_painted_again_on_the_sound_left_are_saved() {
+    let base = std::env::temp_dir().join(format!("tg-app-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, mut four, _) = four_hours(&base);
+    for e in &mut four.recordings {
+        (e.notes, e.wind_h) = (e.position.clone(), Some(3.0));
+        e.clock = Some(timegrapher_core::take::CLOCK_LOG.into());
+    }
+    let mut one = four.clone();
+    one.recordings.truncate(1);
+    one.recordings[0].end_s = None;
+    one.recordings[0].masked = vec![[0.0, 6.0], [30.0, 70.0]];
+    let open = || {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.start_batch(&dir);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app
+    };
+    let file = dir.join(MANIFEST);
+    let away = base.join("away");
+    for (m, gone, notes) in [
+        (&four, 1, [None, None, None]),
+        (&one, 1, [None, None, None]),
+        (&four, 2, [Some("DU"), None, None]),
+        (&one, 2, [Some("DU"), None, None]),
+    ] {
+        let listed = toml::to_string(m).unwrap();
+        std::fs::write(&file, &listed).unwrap();
+        let hour = dir.join(format!("audio-00{gone}.flac"));
+        std::fs::rename(&hour, &away).unwrap();
+        let mut app = open();
+        let end = app.heard_now().unwrap();
+        let at = [(0.0, 20.0), (20.0, 40.0), (40.0, end)];
+        let codes = [Position::CrownUp, Position::CrownRight, Position::CrownLeft];
+        let codes = match gone {
+            1 => codes,
+            _ => [Position::DialUp, codes[1], codes[2]],
+        };
+        for ((a, b), p) in at.into_iter().zip(codes).skip(gone - 1) {
+            app.bench.take.brush = Some(p);
+            app.paint_position(a, b);
+        }
+        if gone == 1 {
+            app.save_marks();
+            assert!(app.marks_unsaved(), "all masked: {:?}", app.message);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), listed);
+            app.set_masked(Vec::new());
+        }
+        // Of those kept, the one of its own sound alone.
+        let masks = match (m.recordings.len(), gone) {
+            (1, 2) => vec![(0.0, 6.0)],
+            _ => Vec::new(),
+        };
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{:?}", app.message);
+        let mut app = open();
+        assert_eq!(app.bench.take.masked, masks);
+        app.set_masked([&masks[..], &[(56.0, 57.0)]].concat());
+        app.save_marks();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let line = timegrapher_core::recorder::OF_SOUND_LEFT;
+        assert_eq!(text.matches(line).count(), 1, "{text}");
+        assert!(gone == 2 || !text.contains("[[recorded]]"), "{text}");
+        assert!(!app.names_no_position() && !app.marks_unsaved(), "{text}");
+        let (now, _) = read_manifest(&dir).unwrap().unwrap();
+        assert_eq!(now.placed_to_s, None);
+        let said: Vec<_> = now.recordings.iter().map(|e| e.notes.as_deref()).collect();
+        assert_eq!(said, notes, "{text}");
+        let wound = now.recordings.iter().map(|e| e.wind_h.is_some());
+        assert!(wound.eq(notes.map(|n| n.is_some())), "{text}");
+        assert!(now.recordings.iter().all(|e| e.clock.is_some()), "{text}");
+        let settings = app.shown_entry_settings(&now);
+        let table = super::compare_take::table_of_take(&dir, &now, settings).unwrap();
+        let read: Vec<_> = (super::compare_take::kept_rows(&table).iter())
+            .filter_map(|r| Some((r.position.clone(), r.rate_s_per_day?.round())))
+            .collect();
+        let first = [60.0, 5.0][gone - 1];
+        let want = [(codes[0], first), (codes[1], -90.0), (codes[2], 150.0)];
+        let mut want = want.map(|(p, r)| (p.code().to_string(), r)).to_vec();
+        want.sort_by_key(|w| read.iter().position(|r| r.0 == w.0));
+        assert_eq!(read, want, "{text}");
+        std::fs::rename(&away, &hour).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take in one position with no time in its session file, its first hour's
 /// file gone, then masked: the mask is of the sound left, and is there when
 /// the take is opened again (#4496).

@@ -781,7 +781,7 @@ fn a_cycled_runs_readings_are_of_no_state_of_wind() {
     assert_eq!(json["run"]["text"], "over an 18 min run from full wind");
 }
 
-/// A cycled run with an hour of its sound gone from the middle says so, as
+/// A cycled run with its first hour's sound or a middle one's gone says so, as
 /// its visits count from the whole take's start (#4254); one with all of it,
 /// or in one position, is read.
 #[test]
@@ -805,9 +805,12 @@ fn a_cycled_run_with_an_hour_gone_is_not_read() {
         power_reserve::read_in(&dir)
     };
     assert!(read(&several).unwrap().is_some());
-    fs::remove_file(dir.join("b.wav")).unwrap();
-    let why = read(&several).unwrap_err();
-    assert!(why.contains(crate::recorder::SOUND_GONE), "{why}");
-    assert!(read(&one).unwrap().is_some());
+    for gone in ["a.wav", "b.wav"] {
+        fs::remove_file(dir.join(gone)).unwrap();
+        let why = read(&several).unwrap_err();
+        assert!(why.contains(crate::recorder::SOUND_GONE), "{gone}: {why}");
+        assert!(read(&one).unwrap().is_some(), "{gone}");
+        fs::write(dir.join(gone), "").unwrap();
+    }
     let _ = fs::remove_dir_all(&dir);
 }

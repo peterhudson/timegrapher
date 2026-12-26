@@ -569,7 +569,8 @@ fn one_stretch_is_read_only_to_where_its_times_hold() {
 
 /// The last part of a take that was never saved, moved into a watch with no
 /// session file or with a guided test's brought to it, says its times count
-/// over the sound left, so its positions are read there (#4167, #4495).
+/// over the sound left, so its positions are read there (#4167, #4495); one
+/// saved whole, its first file gone since, is told no such thing.
 #[test]
 fn a_crashed_takes_last_part_keeps_its_positions_in_a_watch() {
     let parent = parent("part-moved");
@@ -602,5 +603,14 @@ fn a_crashed_takes_last_part_keeps_its_positions_in_a_watch() {
     mend_positions(&dir).unwrap();
     crate::library::file_take_under(&dir, None, &watch, &Default::default()).unwrap();
     assert_eq!(read(), ["DD", "CU"], "from its session file");
+
+    // One saved whole, its first file gone since, isn't told so by a move.
+    fs::write(&file, text).unwrap();
+    let other = crate::library::Watch::new("B");
+    crate::library::file_take_under(&dir, None, &other, &Default::default()).unwrap();
+    let moved = fs::read_to_string(&file).unwrap();
+    assert!(moved != text && !moved.contains(OF_SOUND_LEFT), "{moved}");
+    let m = crate::library::manifest_of(&dir).unwrap();
+    assert_eq!(m.placed_to_s, Some(0.0));
     let _ = fs::remove_dir_all(&parent);
 }

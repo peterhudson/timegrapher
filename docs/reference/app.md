@@ -4142,9 +4142,13 @@ so it opens in no position, all of it masked, and the status bar says why (#4167
 A saved take of several positions with an hour's file gone from the start or the
 middle opens with its positions up to there, none with its first gone (#4495), and
 the status bar says "Some of its sound is gone, so its positions after that aren't
-known." So does one of one position with a mask or a time past there (#4496). Its masks and
-positions can't be saved, nor its analysis alone kept, until the file is put
-back; a Power Reserve Test turned through several positions shows no results
+known." So does one of one position with a mask or a time past there (#4496). Its masks
+alone can't be saved, nor its analysis alone kept, until the file is put back.
+Where it can't be, unmask the sound that is left, paint its positions and save:
+the take opens with them from then on. So must a take painted after its first
+file was gone by a version before v1.3, as nothing in it says which came first
+(#4495). Put the file back only before that, or the positions lie on other
+sound. A Power Reserve Test turned through several positions shows no results
 (#4254). A 24 Hours After test, or a test of positions picked, still shows the
 figures it kept, with **Each Position** as long as they were measured over
 (#4336), unless they are read again, as for another lift angle or changes saved
