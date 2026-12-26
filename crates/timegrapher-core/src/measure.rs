@@ -1179,14 +1179,18 @@ pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {
 
 /// Why a watch's reading gives no rate in s/d, where it gives none: off
 /// every standard rate ([`off_standard`]), or read from too few of its
-/// windows ([`confidence::Coverage::too_few`], #4525).
+/// windows ([`confidence::Coverage::too_few_for_rate`], #4525).
 pub fn no_rate(caveats: &[Caveat]) -> Option<Caveat> {
     let too_few = |c: &&Caveat| match **c {
         Caveat::ReadingWindows {
             reading: confidence::Figure::Rate,
             windows_used,
             windows_in_span,
-        } => confidence::too_few_windows(windows_used, windows_in_span),
+        } => confidence::Coverage {
+            windows_used,
+            windows_in_span,
+        }
+        .too_few_for_rate(),
         _ => false,
     };
     (off_standard(caveats).map(Caveat::OffStandardRate))

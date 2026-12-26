@@ -320,7 +320,7 @@ impl Summary {
     /// (`rate`) gives none, and the caveat says why, as a take's reading
     /// does (#4525). `overall` stays, as off every standard rate.
     fn withhold_rate_if_too_few(&mut self, rate: crate::confidence::Coverage) {
-        if self.heard_as_watch() && rate.too_few() {
+        if self.heard_as_watch() && rate.too_few_for_rate() {
             self.withhold_rate();
             let figure = crate::confidence::Figure::Rate;
             let caveat = crate::measure::Caveat::reading_windows(figure, rate);

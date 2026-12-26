@@ -148,7 +148,9 @@ their amplitude-window grid. Beat-error counts follow the selected source.
 Below 60% a measurement carries a `reading_windows` caveat naming the figure
 and both counts. Below 10% the figure is null, the caveat kept: the rate
 (`rate_s_per_day`, its spread, median and ±), the amplitude and the unlock
-beat error alike. `analyze` and `long` leave them out by the same counts, and
+beat error alike. A rate is left out so only where the span holds 10 windows
+or more, about 55 s: in a shorter one, one jump can leave no window clear of a
+rate fitted on a good stretch. `analyze` and `long` leave them out by the same counts, and
 carry the caveat for a rate left out so. The existing three-value minimum for a standard error is
 unchanged. `unlock_coverage` remains for compatibility; the regression
 harness uses core's amplitude coverage instead of its own 60% threshold.

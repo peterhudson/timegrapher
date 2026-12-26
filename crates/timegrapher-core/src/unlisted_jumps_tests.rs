@@ -51,7 +51,7 @@ fn a_rate_read_from_under_a_tenth_of_its_windows_is_left_out() {
     // A jump every 8 s leaves no 10 s window clear, but the hour's last.
     let m = read(&hour(8.0, 0.95), vec![]);
     let c = m.coverage.rate;
-    assert!(c.windows_used > 0 && c.too_few(), "{c:?}");
+    assert!(c.windows_used > 0 && c.too_few_for_rate(), "{c:?}");
     assert!(c.windows_in_span > 700, "{c:?}");
     assert_eq!(m.rate_s_per_day, None);
     assert_eq!(m.rate_window_median_s_per_day, None);
@@ -66,13 +66,29 @@ fn a_rate_read_from_under_a_tenth_of_its_windows_is_left_out() {
 #[test]
 fn a_rate_read_from_under_60_percent_of_its_windows_is_grey() {
     let m = read(&hour(8.0, 0.8), vec![]);
-    assert!(!m.coverage.rate.too_few(), "{:?}", m.coverage.rate);
+    assert!(!m.coverage.rate.too_few_for_rate(), "{:?}", m.coverage.rate);
     assert!((m.rate_s_per_day.expect("a rate") - 5.0).abs() < 1.0);
     assert_eq!(thin(&m), [Figure::Rate]);
     // Cut for a fifth of it, it is as good as whole.
     let m = read(&hour(8.0, 0.2), vec![]);
     assert!(m.rate_s_per_day.is_some());
     assert_eq!(thin(&m), []);
+}
+
+/// A short reading has a window or two, and one jump can leave none of
+/// them clear of a rate fitted on a good stretch: it stays, grey (Norm 262
+/// on #4581).
+#[test]
+fn a_short_reading_with_one_jump_keeps_its_rate() {
+    let mut log = hour(8.0, 0.0);
+    log.jumps = vec![608.0];
+    let breaks = with_jumps(vec![], &log.jumps);
+    let m = measure_with_breaks(&log, None, &breaks, 600.0, 619.0);
+    assert_eq!(m.coverage.rate.windows_used, 0, "{:?}", m.coverage.rate);
+    let rate = m.rate_s_per_day.expect("a rate");
+    assert!((rate - 5.0).abs() < 3.0, "{rate}");
+    assert_eq!(thin(&m), [Figure::Rate]);
+    assert_eq!(crate::measure::no_rate(&m.caveats), None);
 }
 
 /// The amplitude and the beat error count their own 2 s windows so too.
@@ -88,7 +104,11 @@ fn a_2_s_window_cut_by_a_jump_nothing_lists_counts() {
     );
     assert!(m.amplitude_deg.is_some() && m.beat_error_unlock_ms.is_some());
     let m = read(&hour(2.0, 0.95), vec![]);
-    assert!(m.coverage.amplitude.too_few(), "{:?}", m.coverage.amplitude);
+    assert!(
+        m.coverage.amplitude.windows_used < 180,
+        "{:?}",
+        m.coverage.amplitude
+    );
     assert_eq!((m.amplitude_deg, m.beat_error_unlock_ms), (None, None));
 }
 
