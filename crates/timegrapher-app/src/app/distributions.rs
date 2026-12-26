@@ -1814,13 +1814,20 @@ mod plot_cache_tests {
         assert_eq!(readings(&mut app), 0);
     }
 
-    /// The window reads the whole take in the background: until it has the
-    /// first answer nothing counts as heard, and while one is read again
-    /// the last stands, as after a move in a long take (Vernon on #4319).
+    /// The window reads the whole take in the background: until it has a
+    /// take's first answer nothing counts as heard, also where nothing was
+    /// heard before, and while one is read again the last stands (Vernon on
+    /// #4319).
     #[test]
     fn the_window_waits_for_no_whole_reading() {
         let mut app = heard_once();
         let ctx = super::super::tests::themed();
+        let once = app.bench.results.trend.clone();
+        for p in &mut app.bench.results.trend {
+            p.heard = false;
+        }
+        app.settle_chance(Some(&ctx));
+        app.bench.results.trend = once;
         app.settle_chance(Some(&ctx));
         assert_eq!(app.heard_in_position(), 0.0);
         let started = std::time::Instant::now();
@@ -1838,6 +1845,21 @@ mod plot_cache_tests {
         app.put_trend(app.bench.results.trend.clone());
         app.settle_chance(Some(&ctx));
         assert_eq!(app.heard_in_position(), 0.0, "but not for another take");
+    }
+
+    /// A watch heard for long keeps its figures where few readings then
+    /// count, as after a move, while the whole take is read for the first
+    /// time (Vernon on #4319).
+    #[test]
+    fn a_watch_heard_for_long_waits_for_no_answer() {
+        let ctx = super::super::tests::themed();
+        let once = heard_once().bench.results.trend;
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.settle_chance(Some(&ctx));
+        app.bench.results.trend = once;
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.watch_job.borrow().is_some(), "not asked");
+        assert!(app.heard_in_position() > 0.0);
     }
 
     /// The Amplitude plot is worked out again when listening brings a

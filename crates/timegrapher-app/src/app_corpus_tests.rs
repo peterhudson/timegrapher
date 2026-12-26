@@ -417,24 +417,44 @@ fn the_empty_stands_distributions_give_no_figure() {
         eprintln!("SKIP: set TIMEGRAPHER_CORPUS to open the empty stand");
         return;
     };
-    let mut app = opened(&root.join("takes").join("ym42_DU_65h_excerpt_emptystand"));
-    let by_chance = app.bench.results.trend.iter().filter(|p| p.heard).count();
-    assert!(by_chance > 0, "no reading passes by chance");
-    app.update_dist_readings(None);
-    app.refresh_rate_2s();
-    for kind in [
-        SeriesKind::Rate,
-        SeriesKind::Amplitude,
-        SeriesKind::BeatError,
-    ] {
-        for short in [true, false] {
-            let values = app.hist_values(kind, short, &theme::DARK).0;
-            assert_eq!(values, Vec::<f64>::new(), "{kind:?}, 2 s: {short}");
+    let stand = root.join("takes").join("ym42_DU_65h_excerpt_emptystand");
+    let ctx = super::tests::themed();
+    // Each pane as the window draws it, on a take no other pane has read.
+    let drawn = |draw: &dyn Fn(&mut TimegrapherApp, &egui::Context)| {
+        let mut app = opened(&stand);
+        let by_chance = app.bench.results.trend.iter().filter(|p| p.heard).count();
+        assert!(by_chance > 0, "no reading passes by chance");
+        draw(&mut app, &ctx);
+        assert_eq!(app.heard_in_position(), 0.0, "before the whole is read");
+        let started = Instant::now();
+        while app.bench.results.watch_in_whole.borrow().is_none() {
+            assert!(started.elapsed().as_secs() < OPEN_LIMIT_S, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            draw(&mut app, &ctx);
         }
+        draw(&mut app, &ctx);
+        assert_eq!(app.heard_in_position(), 0.0);
+        app
+    };
+    drawn(&|app, ctx| app.update_steady(ctx));
+    for readings in [true, false] {
+        let app = drawn(&|app, ctx| {
+            app.bench.panes_view.hist_readings = readings;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
+            });
+        });
+        for kind in [
+            SeriesKind::Rate,
+            SeriesKind::Amplitude,
+            SeriesKind::BeatError,
+        ] {
+            let values = app.hist_values(kind, !readings, &theme::DARK).0;
+            assert_eq!(values, Vec::<f64>::new(), "{kind:?}, readings: {readings}");
+        }
+        let none = timegrapher_core::measure::NO_WATCH_TITLE;
+        assert_eq!(app.too_few_words(!readings), none);
     }
-    let none = timegrapher_core::measure::NO_WATCH_TITLE;
-    assert_eq!(app.too_few_words(true), none);
-    assert_eq!(app.heard_in_position(), 0.0);
 }
 
 /// A watch that stops, heard live (#3375): the guide clip's first 30 s,

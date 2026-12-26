@@ -391,13 +391,27 @@ impl TimegrapherApp {
     /// ([`timegrapher_core::heard_read::Heard::by_chance`], #4294): once by
     /// each pane that reads [`Self::heard`], before it does. What was read
     /// on the other answer is let go, to be read again. The whole reading
-    /// it may need is read in the background with `ctx`, and until the
-    /// first one is there nothing counts as heard; or here without.
+    /// it may need is read in the background with `ctx`, or here without.
+    /// Until a take's first is in, the last answer stands, and with none
+    /// yet nothing counts as heard: an empty stand shows no figure
+    /// meanwhile, and a watch heard before keeps what was read of it.
     pub(super) fn settle_chance(&mut self, ctx: Option<&egui::Context>) {
         let runs = self.current_runs().read;
         let heard = self.heard_by_readings();
-        let chance = heard.by_chance(&runs, || self.watch_in_whole(ctx));
+        let (opens, was) = (self.bench.take.rev.opens, self.bench.results.by_chance);
+        let known = self.bench.results.chance_of == Some(opens);
+        let mut waits = false;
+        let chance = heard.by_chance(&runs, || {
+            let watch = self.watch_in_whole(ctx);
+            waits = watch.is_none();
+            watch.unwrap_or(known && !was)
+        });
+        // With nothing heard there is nothing to answer yet.
+        let answered = !waits && (known || chance || !heard.within(&runs).is_empty());
         let results = &mut self.bench.results;
+        if answered {
+            results.chance_of = Some(opens);
+        }
         if results.by_chance != chance {
             results.by_chance = chance;
             (results.dist_readings, results.dist_job) = (None, None);
@@ -407,11 +421,12 @@ impl TimegrapherApp {
     }
 
     /// Whether the whole take reads as a watch
-    /// ([`timegrapher_core::longrun::whole_reading`]), as last read. Read
-    /// again on a new run of readings, or once a reading comes that could
-    /// change it: a take that reads as a watch still does with more of one
-    /// heard, and one that doesn't, with more of none.
-    fn watch_in_whole(&self, ctx: Option<&egui::Context>) -> bool {
+    /// ([`timegrapher_core::longrun::whole_reading`]), as last read; none
+    /// before the first is in. Read again on a new run of readings, or once
+    /// a reading comes that could change it: a take that reads as a watch
+    /// still does with more of one heard, and one that doesn't, with more of
+    /// none.
+    fn watch_in_whole(&self, ctx: Option<&egui::Context>) -> Option<bool> {
         let results = &self.bench.results;
         let heard = results.trend.iter().filter(|p| p.heard).count();
         let now = results::WholeAsked {
@@ -446,7 +461,8 @@ impl TimegrapherApp {
             }
         }
         // The last answer of this take stands while it is read again.
-        (kept.as_ref()).is_some_and(|(k, watch)| k.opens == now.opens && *watch)
+        let last = kept.as_ref().filter(|(k, _)| k.opens == now.opens);
+        last.map(|(_, watch)| *watch)
     }
 
     /// The readings at the Average Over, whatever they hear.

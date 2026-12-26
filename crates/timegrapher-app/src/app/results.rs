@@ -55,6 +55,8 @@ pub(super) struct Results {
     /// Whether what [`Self::trend`] hears in the position now is no more
     /// than chance (`TimegrapherApp::settle_chance`).
     pub(super) by_chance: bool,
+    /// The take ([`Revision`]'s `opens`) that was last answered for.
+    pub(super) chance_of: Option<u64>,
     /// Whether the whole take reads as a watch, as last read and what it
     /// was asked on (`TimegrapherApp::watch_in_whole`); and the same under
     /// way.
@@ -115,6 +117,7 @@ impl Default for Results {
             trend_run: 0,
             trend_key: TrendKey::default(),
             by_chance: false,
+            chance_of: None,
             watch_in_whole: Default::default(),
             watch_job: Default::default(),
             trend_read_to: None,
