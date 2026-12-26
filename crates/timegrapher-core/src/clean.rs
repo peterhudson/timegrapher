@@ -767,6 +767,28 @@ mod tests {
         }
     }
 
+    /// A stretch's mean time counts a step inside it for the sound after
+    /// it, listed as a break or known to the clock log alone (#4391).
+    #[test]
+    fn a_mean_time_counts_a_step_only_the_clock_log_knows() {
+        let pairs: Vec<(f64, f64)> = (0..300)
+            .map(f64::from)
+            .map(|t| (t, if t < 40.0 { t } else { t + 240.0 }))
+            .collect();
+        let clock = ClockFit::new(&pairs).unwrap();
+        let listed = [brk(40.0, 240.0)];
+        for cuts in [
+            Cuts::new(Some(&clock), &[], &[]),
+            Cuts::new(None, &listed, &[]),
+        ] {
+            // 30 s, and 240 s for the last 20 of its 60 s.
+            let mean = cuts.mean_time(0.0, 60.0);
+            assert!((mean - 110.0).abs() < 1.0, "{mean}");
+            let before = cuts.mean_time(0.0, 30.0);
+            assert!((before - 15.0).abs() < 0.1, "{before}");
+        }
+    }
+
     /// Ten times the breaks take about ten times as long to cut at, not a
     /// hundred: every reading of a long take builds its cuts again.
     #[test]
