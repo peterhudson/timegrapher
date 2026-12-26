@@ -548,6 +548,9 @@ the take's own, whatever `--lift` or `--calibre` gives. Where the file's were
 read at another, as after a move to another watch or a mask saved since, they
 are read again from the take, never written into it; where they can't be,
 `hours` is empty and `read_at` left out.
+Hours the file keeps with the `clock_unknown` caveat are read again too, where
+the take has a clock its rates are corrected by, so they are on the clock its
+readings are on.
 With a sound file gone from the take's start or middle, its hours can't be read
 again: `hours` is empty, `read_at` still says what the file's were read at, and
 the text says so.

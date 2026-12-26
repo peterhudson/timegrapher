@@ -2330,7 +2330,12 @@ changed either: the pane shows none and says why, and those the file keeps
 show again once the change is undone (#4254). For a file kept before it said,
 it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
-can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
+can still be at the first one. The hours are on the clock the Rate card is on: once
+the test has stopped and its take's own clock is read, they are read again on
+it and written into the take. Hours a file keeps from before that, with an
+hour's `clock_unknown` caveat, are read again on the take's clock when it is
+opened, where it has one, and nothing written into it; with a sound file gone
+as above they stay as they are (#4534). An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
 file (#4115), and one where only every second beat was heard as
 `"every_second_beat": true` (#4355). For the same reason the file keeps three other values as the
