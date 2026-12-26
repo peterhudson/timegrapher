@@ -157,6 +157,19 @@ Watches `reading`, Power Reserve `hours[]`, and live `reading`. It describes the
 beat error; the separate raw unlock and drop fields retain their meanings.
 The choice and all measured figures are unchanged.
 
+A reading heard on one side of the watch alone gives its rate, but no beat
+error and no amplitude, as those need both sides (#4407). Both are heard
+where the side with fewer good beats has at least two thirds of the
+other's. Where the beats a rate is fitted on fail that, the beat error from
+the drop is null beside the rate: `overall.beat_error_ms` in `analyze` and
+`long`, and `beat_error_ms` in a `session` measurement and a live reading.
+A 2 s window is judged over the 10 s about it, as much as was heard, and
+gives no beat error and no amplitude where they fail it: a take with a side
+silent for part of it keeps the unlock's beat error and the amplitude of
+the rest. All this is asked at the beat rate the reading is read at: on
+Auto, a watch with one side silent all through can be read at half its beat
+rate, where its one side counts as both, and a beat error is then given.
+
 A drop-derived reading carries `{"code":"beat_error_from_drop"}` in
 `caveats[]`, with `"why":"unlock_inconsistent"` added when the unlock was
 found but its 2 s windows disagree on its sign, so it is not used (#1439),

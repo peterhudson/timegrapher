@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::analysis::{analyze, AnalysisConfig, Clipping, Summary};
 use timegrapher_core::audio::{load, write_wav, Audio};
+use timegrapher_core::beats::Beat;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig, LiveReading, READ_LAG_CAP_S};
 use timegrapher_core::longrun;
@@ -101,7 +102,7 @@ fn analyze_vs_session(s: &Summary, m: &Measurement) -> Vec<String> {
         ),
         close(
             "beat error (drop)",
-            s.overall.map(|f| f.beat_error_ms),
+            s.overall.and_then(|f| f.beat_error_ms),
             m.beat_error_ms,
             BEAT_ERROR,
         ),
@@ -135,7 +136,7 @@ fn live_vs_analyze(r: &LiveReading, s: &Summary) -> Vec<String> {
         close(
             "beat error (drop)",
             size(r.beat_error_ms),
-            size(s.overall.map(|f| f.beat_error_ms)),
+            size(s.overall.and_then(|f| f.beat_error_ms)),
             BEAT_ERROR,
         ),
     ]
@@ -207,7 +208,7 @@ fn analyze_and_session_agree_on_real_takes() {
             ("session unlock beat error", m.beat_error_unlock_ms),
             (
                 "analyze drop beat error",
-                s.overall.map(|f| f.beat_error_ms),
+                s.overall.and_then(|f| f.beat_error_ms),
             ),
             ("session drop beat error", m.beat_error_ms),
         ] {
@@ -3026,4 +3027,138 @@ fn a_live_read_withholds_the_lines_a_saved_take_withholds() {
     }
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(seen, [30.0, 60.0]);
+}
+
+/// `a` with the sound of the `side` beats (0 Tick, 1 Tock) of `beats`, a
+/// watch at 28,800 bph, taken out from `from_s` on: in the place of each,
+/// from 18 ms before it to 62 ms after, the 80 ms before that, the quiet
+/// since the other side's beat, joined over 2 ms.
+fn one_side_out(a: &Audio, beats: &[Beat], side: i64, from_s: f64) -> Audio {
+    let at = |t: f64| (t * f64::from(a.sample_rate)) as usize;
+    let (long, fade) = (at(0.08), at(0.002) as f32);
+    let mut out = a.clone();
+    let taken = |b: &&Beat| b.index.rem_euclid(2) == side && b.time >= from_s.max(0.1);
+    for b in beats.iter().filter(taken) {
+        let lo = at(b.time - 0.018);
+        if lo + long <= a.samples.len() {
+            for i in 0..long {
+                let share = (i.min(long - i) as f32 / fade).min(1.0);
+                let quiet = a.samples[lo - long + i];
+                out.samples[lo + i] += share * (quiet - a.samples[lo + i]);
+            }
+        }
+    }
+    out
+}
+
+/// An ETA 2824 clone in its holder.
+const HELD: &str = "eta2824clone2_holder_DU_20min_greycradle";
+
+/// The first 2 min of a real take, its beats, and its settings.
+fn two_minutes(id: &str, escapement: Escapement) -> Option<(Audio, StreamConfig, BeatLog)> {
+    let path = corpus_takes(&[id]).into_iter().next()?;
+    let mut a = load(&path).unwrap();
+    a.samples.truncate(120 * a.sample_rate as usize);
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(match escapement {
+        Escapement::SwissLever => 28_800,
+        Escapement::CoAxial => 21_600,
+    });
+    cfg.analysis.amplitude.escapement = escapement;
+    if escapement == Escapement::CoAxial {
+        cfg.analysis.amplitude.lift_deg = 38.0;
+    }
+    let log = analyze_samples(&a.samples, a.sample_rate, &cfg);
+    Some((a, cfg, log))
+}
+
+/// A real watch with one side's sound taken out keeps its rate, but gives
+/// no beat error and no amplitude: with only one side heard, the other's
+/// were read from noise, 1 ms and more off (#4407). Saved, `analyze` and
+/// live. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_real_watch_with_one_side_silent_gives_its_rate_alone() {
+    let take = two_minutes(HELD, Escapement::SwissLever);
+    let Some((a, cfg, log)) = take else { return };
+    let rate = whole(&log).rate_s_per_day.expect("the watch's rate");
+    let alone = |what: &str, r: Option<f64>, others: [Option<f64>; 5]| {
+        let r = r.unwrap_or_else(|| panic!("{what}: no rate"));
+        assert!((r - rate).abs() < 5.0, "{what}: {r} against {rate}");
+        assert_eq!(others, [None; 5], "{what}");
+    };
+    for side in [0, 1] {
+        let one = one_side_out(&a, &log.beats, side, 0.0);
+        let s = analyze(&one, &cfg.analysis).summary;
+        let others = [
+            s.overall.and_then(|f| f.beat_error_ms),
+            s.beat_error_unlock_ms,
+            s.amplitude_deg,
+            s.amplitude_even_deg,
+            s.amplitude_odd_deg,
+        ];
+        alone("analyze", s.rate_s_per_day, others);
+        let m = whole(&analyze_samples(&one.samples, one.sample_rate, &cfg));
+        let others = [
+            m.beat_error_ms,
+            m.beat_error_unlock_ms,
+            m.amplitude_deg,
+            m.amplitude_even_deg,
+            m.amplitude_odd_deg,
+        ];
+        alone("saved", m.rate_s_per_day, others);
+        let listen = LiveConfig {
+            analysis: cfg.analysis.clone(),
+            ..Default::default()
+        };
+        let mut live = LiveAnalyzer::new(one.sample_rate, listen);
+        let mut read = 0;
+        for (k, c) in one.samples.chunks(one.sample_rate as usize).enumerate() {
+            live.push(c);
+            let r = live.reading(10.0);
+            // Often no regular beat is heard, and then nothing is given.
+            if r.rate_s_per_day.is_none() {
+                continue;
+            }
+            read += 1;
+            let others = [
+                r.beat_error_ms,
+                r.beat_error_unlock_ms,
+                r.amplitude_deg,
+                r.amplitude_even_deg,
+                r.amplitude_odd_deg,
+            ];
+            alone(&format!("live at {} s", k + 1), r.rate_s_per_day, others);
+        }
+        assert!(read > 0, "live gave no rate");
+    }
+}
+
+/// The same watch with its Tick silent for its second minute alone keeps
+/// the beat error of the first: from the unlock, the median of the windows
+/// that hear both sides (#4407). Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_side_silent_for_part_of_a_take_leaves_its_beat_error() {
+    let take = two_minutes(HELD, Escapement::SwissLever);
+    let Some((a, cfg, log)) = take else { return };
+    let want = whole(&log).beat_error_unlock_ms.expect("a beat error");
+    let one = one_side_out(&a, &log.beats, 0, 60.0);
+    let m = whole(&analyze_samples(&one.samples, one.sample_rate, &cfg));
+    let got = m.beat_error_unlock_ms.expect("the first minute's");
+    assert!((got - want).abs() < 0.1, "{got} against {want}");
+    assert_eq!(m.beat_error_ms, None, "one line through both minutes");
+}
+
+/// A co-axial take's figures stand: its sides' beats sound unlike, but
+/// both are heard (#4407). Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_co_axial_heard_on_both_sides_keeps_its_figures() {
+    let take = two_minutes("omega3861_coaxial_DU_10min", Escapement::CoAxial);
+    let Some((_, _, log)) = take else { return };
+    let m = whole(&log);
+    let near = |a: Option<f64>, b: f64, margin: f64| a.is_some_and(|a| (a - b).abs() < margin);
+    assert!(near(m.rate_s_per_day, -1.23, RATE), "{m:?}");
+    assert!(near(m.amplitude_deg, 320.3, AMPLITUDE), "{m:?}");
+    assert!(near(m.beat_error_unlock_ms, 0.08, BEAT_ERROR), "{m:?}");
+    let used = [m.coverage.amplitude, m.coverage.beat_error].map(|c| c.windows_used);
+    assert_eq!(used, [58; 2], "windows of 60");
 }

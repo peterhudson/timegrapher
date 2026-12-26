@@ -444,47 +444,63 @@ fn a_clock_ticking_beside_the_watch_skips_no_place() {
 /// 0cabaa2): the tick falls once every 2 swings, at one place of one
 /// side's cycle of 2, half that side's places, and so at 2 of its cycle
 /// of 4. One side alone is not judged there, so read at a set 14,400 the
-/// watch keeps main's figures, its own by construction: +5.006 s/d,
-/// 0.400 ms and 280°.
+/// watch keeps its own figures by construction: +5.006 s/d, 0.4 ms from the
+/// unlock and 280°. The drop's beat error is withheld while the clock takes
+/// half of one side, as noise in a silent side's place can be as many and as
+/// steady (Norm 268 on #4407); over 2 minutes the clock drifts off the
+/// beats, and it is given: 0.400 ms.
 #[test]
 fn a_clock_ticking_beside_a_14400_watch_keeps_its_figures() {
-    let c = SynthConfig {
-        duration_s: 40.0,
-        bph: 14_400,
-        snr_db: 26.0,
-        seed: 3,
-        rate_s_per_day: 5.0,
-        ..Default::default()
-    };
-    let mut a = generate(&c, |_| 280.0, |_| 0.0);
-    let clean = generate(&SynthConfig { snr_db: 200.0, ..c }, |_| 280.0, |_| 0.0);
-    let loud = 5.0 * f64::from(clean.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs())));
-    let fs = f64::from(a.sample_rate);
-    for tick in 0..40 {
-        let i0 = ((0.08 + f64::from(tick)) * fs) as usize;
-        for (k, s) in a
-            .samples
-            .iter_mut()
-            .skip(i0)
-            .take((0.008 * fs) as usize)
-            .enumerate()
-        {
-            let t = k as f64 / fs;
-            *s += (loud * (-t / 0.001).exp() * (std::f64::consts::TAU * 3000.0 * t).sin()) as f32;
+    for (duration_s, drop_ms) in [(40.0, None), (120.0, Some(0.400))] {
+        let c = SynthConfig {
+            duration_s,
+            bph: 14_400,
+            snr_db: 26.0,
+            seed: 3,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        let mut a = generate(&c, |_| 280.0, |_| 0.0);
+        let clean = generate(&SynthConfig { snr_db: 200.0, ..c }, |_| 280.0, |_| 0.0);
+        let loud = 5.0 * f64::from(clean.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs())));
+        let fs = f64::from(a.sample_rate);
+        for tick in 0..duration_s as usize {
+            let i0 = ((0.08 + tick as f64) * fs) as usize;
+            for (k, s) in a
+                .samples
+                .iter_mut()
+                .skip(i0)
+                .take((0.008 * fs) as usize)
+                .enumerate()
+            {
+                let t = k as f64 / fs;
+                *s +=
+                    (loud * (-t / 0.001).exp() * (std::f64::consts::TAU * 3000.0 * t).sin()) as f32;
+            }
         }
+        let cfg = AnalysisConfig {
+            bph: Some(14_400),
+            ..Default::default()
+        };
+        let s = timegrapher_core::analysis::analyze(&a, &cfg).summary;
+        assert!(s.watch_heard, "{:?}", s.caveats);
+        let rate = s.rate_s_per_day.expect("a rate");
+        let drop = s.overall.and_then(|o| o.beat_error_ms);
+        let unlock = s.beat_error_unlock_ms.expect("the unlock's beat error");
+        let amp = s.amplitude_deg.expect("an amplitude");
+        assert!((rate - 5.006).abs() < 0.01, "{rate}");
+        assert!((unlock.abs() - 0.400).abs() < 0.02, "{unlock}");
+        assert_eq!(
+            drop.is_some(),
+            drop_ms.is_some(),
+            "{duration_s} s: {drop:?}"
+        );
+        if let (Some(d), Some(true_ms)) = (drop, drop_ms) {
+            let true_ms: f64 = true_ms;
+            assert!((d.abs() - true_ms).abs() < 0.005, "{d}");
+        }
+        assert!((amp - 280.0).abs() < 0.5, "{amp}");
     }
-    let cfg = AnalysisConfig {
-        bph: Some(14_400),
-        ..Default::default()
-    };
-    let s = timegrapher_core::analysis::analyze(&a, &cfg).summary;
-    assert!(s.watch_heard, "{:?}", s.caveats);
-    let rate = s.rate_s_per_day.expect("a rate");
-    let be = s.overall.map(|o| o.beat_error_ms).expect("a beat error");
-    let amp = s.amplitude_deg.expect("an amplitude");
-    assert!((rate - 5.006).abs() < 0.01, "{rate}");
-    assert!((be.abs() - 0.400).abs() < 0.005, "{be}");
-    assert!((amp - 280.0).abs() < 0.5, "{amp}");
 }
 
 /// A watch beating at 17,571 bph (18,000 at −2,059 s/d) at a set 18,000 is

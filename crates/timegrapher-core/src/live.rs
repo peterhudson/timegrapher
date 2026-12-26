@@ -2302,9 +2302,14 @@ impl LiveAnalyzer {
                 win
             }));
             self.judge_reach(new, env, numbered, (off, 2.0 * beat[0]));
+            // On every beat heard so far, as the sound held is a few seconds
+            // long, and again until the beats after a window are in.
+            let recent = start - crate::timing::MIN_PIECE_S;
+            let about = self.amp.partition_point(|x| x.start_s < recent).min(new);
+            amplitude::withhold_one_sided(&mut self.amp[about..], &self.beats);
             // The newest window's chunk waits for the rest of its windows.
             let open = crate::stream::amplitude_chunk_of(stop - w, w);
-            self.judge_amplitude(new, open);
+            self.judge_amplitude(about, open);
             self.next_amp_s = Some(stop);
         } else if self.next_amp_s.is_none() {
             self.next_amp_s = Some(start);

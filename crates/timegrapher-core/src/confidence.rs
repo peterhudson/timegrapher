@@ -1294,7 +1294,7 @@ mod tests {
                     end_s: t + 10.0,
                     fit: crate::timing::TimingFit {
                         rate_s_per_day: r,
-                        beat_error_ms: 0.0,
+                        beat_error_ms: Some(0.0),
                         period_s: 0.2,
                         jitter_us: 0.0,
                         beats_used: 50,

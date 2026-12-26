@@ -323,7 +323,7 @@ impl Summary {
         let source = self.beat_error_source?;
         let value = match source {
             BeatErrorSource::Unlock => self.beat_error_unlock_ms,
-            BeatErrorSource::Drop => self.overall.map(|f| f.beat_error_ms),
+            BeatErrorSource::Drop => self.overall.and_then(|f| f.beat_error_ms),
         }?;
         Some((value, source))
     }
@@ -1189,7 +1189,7 @@ fn settle_beat_error(summary: &mut Summary, why: crate::measure::DropWhy) {
     let escapement = summary.escapement;
     summary.beat_error_source = crate::session::chosen_beat_error(
         summary.beat_error_unlock_ms,
-        escapement.drop_beat_error(summary.overall.map(|f| f.beat_error_ms)),
+        escapement.drop_beat_error(summary.overall.and_then(|f| f.beat_error_ms)),
     )
     .map(|(_, source)| source);
     if let Some(caveat) =
@@ -1467,7 +1467,7 @@ mod tests {
         let s = analyze(&audio, &cfg).summary;
         assert_eq!(s.beat_error_unlock_ms, None, "{s:?}");
         assert_eq!(s.beat_error_source, Some(BeatErrorSource::Drop));
-        assert!((s.overall.unwrap().beat_error_ms - 0.6).abs() < 0.05);
+        assert!((s.overall.unwrap().beat_error_ms.unwrap() - 0.6).abs() < 0.05);
         assert!(s.caveats.contains(&Caveat::BeatErrorFromDrop {
             why: DropWhy::UnlockInconsistent
         }));
@@ -1604,7 +1604,7 @@ mod tests {
             |_| 0.0,
         );
         let mut s = analyze(&a, &AnalysisConfig::default()).summary;
-        let drop = s.overall.unwrap().beat_error_ms;
+        let drop = s.overall.unwrap().beat_error_ms.unwrap();
         let unlock = s.beat_error_unlock_ms.unwrap();
         assert_eq!(
             s.headline_beat_error(),
