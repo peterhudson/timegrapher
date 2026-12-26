@@ -1790,6 +1790,27 @@ fn two_rate_changes_keep_the_positions() {
     assert!(!app.marks_unsaved());
 }
 
+/// The beat rate changed while a dragged change cuts a settling short: it is
+/// whole again once the change is dragged back, with nothing to save (#4378).
+#[test]
+fn a_rate_change_keeps_a_settling_cut_by_a_drag() {
+    let take = two_position_take("cut-settling");
+    let file = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
+    let settled = file.replace("end_s = 15.0", "start_s = 6.0\nend_s = 15.0");
+    std::fs::write(take.join(MANIFEST), settled).unwrap();
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    assert_eq!(app.bench.session.settles()[0], (0.0, 6.0));
+    app.move_position_change(15.0, 4.0);
+    assert_eq!(app.bench.session.settles()[0], (0.0, 4.0));
+    app.change_bph(Some(21600));
+    read_whole(&mut app);
+    let _ = std::fs::remove_dir_all(&take);
+    app.move_position_change(4.0, 15.0);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+}
+
 /// The lift angle changed: nothing is reset, nothing counts as changed.
 #[test]
 fn a_lift_change_keeps_the_positions() {
