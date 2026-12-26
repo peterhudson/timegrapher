@@ -361,12 +361,20 @@ fn the_popup_says_the_limits_the_lines_and_the_time_heard() {
     let mut app = synthetic(12.0, 5.0);
     app.bench.panes_view.readings_pinned = true;
     let clock = lines(151.1);
-    let not_used = clock.not_used_text().expect("not used");
+    let timing = timegrapher_core::clock::Timing {
+        ppm: 9.3,
+        ppm_sd: 0.5,
+        points: 300,
+        span_s: 300.0,
+    };
+    let not_used = clock.not_used_text(Some(&timing)).expect("not used");
     let usb = LiveClock::Implausible {
         clock,
         over_s: MAX_DURATION_S,
     };
     listens(&mut app, ("A Mic", &base), Some(usb), (360.0, None));
+    let heard = app.bench.recording.live_usb.as_mut().unwrap();
+    heard.timed(timing);
     let note = app.clock_note().expect("a note");
     let limits = [("9 s of beats".to_string(), "Few beats.".to_string())];
     let shown = |pointer: &[egui::Event]| {

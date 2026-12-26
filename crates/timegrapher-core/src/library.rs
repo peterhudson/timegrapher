@@ -46,6 +46,7 @@ use crate::position_names::PositionNames;
 use crate::session::{Manifest, Position};
 use crate::stand::note::{self, StandNote};
 use crate::take;
+use crate::usbclock::UsbClock;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -74,8 +75,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
 /// are facts, `session.json`'s too (#3191). 13: a take gained
 /// `complication_test` (#3652). 14: a take's last part is as long as its
-/// own sound (#4227).
-const CACHE_FORMAT: u32 = 14;
+/// own sound (#4227). 15: USB lines past 100 ppm correct a take
+/// whose clock log agrees with them (#3920).
+const CACHE_FORMAT: u32 = 15;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -2521,27 +2523,23 @@ fn modified_ns(m: &fs::Metadata) -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
-/// The sound card's error from the USB lines of `files`, ppm fast
+/// The sound card's error from the USB lines of `files`
 /// ([`crate::clock::usb_lines`]), kept per take's files and their
 /// modified times, so a library read again doesn't decode its takes
 /// again.
-fn usb_ppm(files: &[PathBuf]) -> Option<f64> {
-    if let Some(ppm) = usb_ppm_seen(files) {
-        return ppm;
+fn usb_read(files: &[PathBuf]) -> Option<UsbClock> {
+    if let Some(usb) = usb_seen(files) {
+        return usb;
     }
     let key = usb_key(files)?;
-    let ppm = crate::clock::usb_lines(files)
-        .ok()
-        .flatten()
-        .and_then(crate::usbclock::UsbClock::applied)
-        .map(|u| u.ppm);
+    let usb = crate::clock::usb_lines(files).ok().flatten();
     if let Ok(mut seen) = SEEN.lock() {
-        seen.get_or_insert_with(Default::default).insert(key, ppm);
+        seen.get_or_insert_with(Default::default).insert(key, usb);
     }
-    ppm
+    usb
 }
 
-/// What [`usb_ppm`] keys a read on: every file it reads, and the
+/// What [`usb_read`] keys a read on: every file it reads, and the
 /// `session.json` beside the first whose breaks cut the sound
 /// ([`crate::clock::usb_lines`], #2991), each with its modified time.
 type UsbKey = Vec<(PathBuf, Option<std::time::SystemTime>)>;
@@ -2559,14 +2557,14 @@ fn usb_key(files: &[PathBuf]) -> Option<UsbKey> {
     )
 }
 
-type Seen = std::collections::HashMap<UsbKey, Option<f64>>;
-/// What [`usb_ppm`] found, per [`UsbKey`].
+type Seen = std::collections::HashMap<UsbKey, Option<UsbClock>>;
+/// What [`usb_read`] found, per [`UsbKey`].
 static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
 
-/// What [`usb_ppm`] already found for `files`, unless any of them, or
+/// What [`usb_read`] already found for `files`, unless any of them, or
 /// their `session.json`, changed since: `None` where it hasn't read them.
 /// Quick: it reads no sound.
-fn usb_ppm_seen(files: &[PathBuf]) -> Option<Option<f64>> {
+fn usb_seen(files: &[PathBuf]) -> Option<Option<UsbClock>> {
     let key = usb_key(files)?;
     let seen = SEEN.lock().ok()?;
     seen.as_ref()?.get(&key).copied()
@@ -2591,7 +2589,7 @@ pub fn read_clock(take_dir: &Path) {
         .ok()
         .and_then(|t| toml::from_str::<Manifest>(&t).ok());
     if let Some((_, files)) = m.and_then(|m| clock_files(take_dir, &m)) {
-        usb_ppm(&files);
+        usb_read(&files);
     }
 }
 
@@ -2789,9 +2787,9 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
     let ppm = || {
         let m = manifest.as_ref().filter(|_| audio && !incomplete)?;
         let (clock, files) = clock_files(dir, m)?;
-        let usb = match (clocks, usb_ppm_seen(&files)) {
+        let usb = match (clocks, usb_seen(&files)) {
             (_, Some(seen)) => seen,
-            (Clocks::Now, None) => usb_ppm(&files),
+            (Clocks::Now, None) => usb_read(&files),
             (Clocks::Later, None) => {
                 unread.set(true);
                 return None;

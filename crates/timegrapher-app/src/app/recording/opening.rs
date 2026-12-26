@@ -300,7 +300,7 @@ impl TimegrapherApp {
             port: input.port.clone(),
             shown: label.clone(),
             tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
-            next_s: CLOCK_MEASURE_S,
+            next_s: timegrapher_core::usbclock::TIMED_FROM_S,
             fit: None,
         });
         if let Some(why) = self.watch_only_read() {

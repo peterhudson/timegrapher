@@ -222,17 +222,29 @@ impl ClockTrack {
     /// Start timing afresh, after a gap the clock can't be timed across.
     fn restart(&mut self, sample_rate: u32) {
         self.tracker = timegrapher_core::clock::ClockTracker::new(sample_rate);
-        self.next_s = CLOCK_MEASURE_S;
+        self.next_s = timegrapher_core::usbclock::TIMED_FROM_S;
         self.fit = None;
     }
 
-    /// Count a block of audio that arrived at `at`, fitting once a minute.
-    fn push(&mut self, samples: usize, at: std::time::SystemTime) {
+    /// Count a block of audio that arrived at `at`, fitting once a minute:
+    /// what that measured, when it did.
+    fn push(
+        &mut self,
+        samples: usize,
+        at: std::time::SystemTime,
+    ) -> Option<timegrapher_core::clock::Timing> {
         self.tracker.push(samples, at);
-        if self.tracker.audio_s() >= self.next_s {
-            self.next_s = self.tracker.audio_s() + 60.0;
-            self.fit = self.tracker.fit();
+        let heard_s = self.tracker.audio_s();
+        if heard_s < self.next_s {
+            return None;
         }
+        while self.next_s <= heard_s {
+            self.next_s += 60.0;
+        }
+        let fit = self.tracker.fit();
+        let timing = fit.as_ref().and_then(|f| f.timing());
+        self.fit = fit.filter(|_| heard_s >= CLOCK_MEASURE_S);
+        timing
     }
 }
 
