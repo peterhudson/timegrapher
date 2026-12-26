@@ -1790,7 +1790,7 @@ impl TimegrapherApp {
             escapement: self.escapement(),
             masked: self.bench.take.masked.clone(),
         };
-        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let off_sound = timegrapher_core::recorder::sound_gone_at_s(dir).is_some();
         let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
@@ -2337,9 +2337,17 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
-                if m.placed_to_s.is_some() {
-                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
-                    // Not one of its positions known, it is in none.
+                if let Some(to) = m.placed_to_s {
+                    self.add_open_note(timegrapher_core::recorder::SOUND_GONE);
+                    // Nor are the masks after that of what is on the strip.
+                    let masked = self.bench.take.masked.iter().filter(|m| m.0 < to);
+                    self.put_masked(masked.map(|m| (m.0, m.1.min(to))).collect());
+                    self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+                    // Not one of its positions known, it is in none but
+                    // where it is painted.
+                    if out.0.is_empty() {
+                        self.bench.take.pending_ends = (Some(f64::NEG_INFINITY), Vec::new());
+                    }
                     let end = timegrapher_core::take_length::of_files(&files);
                     if let Some(end) = end.filter(|_| out.0.is_empty()) {
                         self.put_masked(vec![(0.0, end)]);

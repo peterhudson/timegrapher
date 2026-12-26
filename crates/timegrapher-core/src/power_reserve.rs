@@ -1022,7 +1022,7 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 /// error in words, as opening the take says it (Felix 66 on #3295). The
 /// one reader of a take's file: a run kept before #3735 is moved onto the
 /// take's sound here ([`Results::times`]). A run turned through several
-/// positions, an hour of its sound gone from the middle, is an error too:
+/// positions, an hour of its sound gone from its start or middle, is an error too:
 /// its visits count from the whole take's start (#4254).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
@@ -1031,8 +1031,8 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
         Ok(text) => Results::from_json(&text)
             .and_then(|r| r.on_its_sound(dir))
             .and_then(|r| {
-                match r.mean_over().is_some() && crate::recorder::middle_gone_at_s(dir).is_some() {
-                    true => Err(crate::recorder::MIDDLE_GONE.into()),
+                match r.mean_over().is_some() && crate::recorder::sound_gone_at_s(dir).is_some() {
+                    true => Err(crate::recorder::SOUND_GONE.into()),
                     false => Ok(Some(r.with_read_at(dir))),
                 }
             })
@@ -1064,7 +1064,7 @@ pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
         let mut takes = inside
             .filter(|e| e.date.as_deref() == Some(&r.started_utc))
             .map(|e| dir.join(&e.file));
-        let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
+        let off = |d: &std::path::Path| crate::recorder::sound_gone_at_s(d).is_some();
         let off = off(dir) || takes.any(|d| off(&d));
         let due = r.to_read_again(own.as_ref(), off);
         if due || (r.on_card_clock() && !off) {
@@ -1332,7 +1332,7 @@ impl Results {
     /// they were read at; they are left out until then. Where nothing says
     /// what they were read at they stand, but with a mask in the run now
     /// they are read again, as none may have been then. Never where the
-    /// take's times are `off` its sound ([`crate::recorder::off_its_sound`]):
+    /// take's times are `off` its sound ([`crate::recorder::sound_gone_at_s`]):
     /// each hour would be read on another's sound (#4254). They stay left
     /// out, and `read_at` still says what they were read at, which is how
     /// [`Self::left_out_words`] knows.

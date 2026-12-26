@@ -142,7 +142,7 @@ impl TestMarks {
     /// now, starts or ends elsewhere than what the test measured: a change
     /// of position was dragged since (#4273). An end left out runs to the
     /// sound's, which isn't known here, so it is not compared. Never where
-    /// an hour is gone from the middle of the sound: that ends an entry too
+    /// an hour is gone from before some of the sound: that ends an entry too
     /// ([`Manifest::placed_to_s`]), and what the test measured while the
     /// sound was whole stands.
     pub fn moved_since(&self, m: &Manifest) -> bool {
