@@ -2729,8 +2729,10 @@ impl TimegrapherApp {
             &b,
             live.bph(),
         )?;
-        if let Some(t) = self.bench.recording.clock_track.as_mut() {
-            t.push(b.samples.len(), b.at);
+        let clock = self.bench.recording.clock_track.as_mut();
+        let timing = clock.and_then(|t| t.push(b.samples.len(), b.at));
+        if let (Some(u), Some(timing)) = (self.bench.recording.live_usb.as_mut(), timing) {
+            u.timed(timing);
         }
         self.bench.recording.meter.hear(&b.samples);
         self.scopes.hear(card, cap.sample_rate, &b.samples);
@@ -2740,7 +2742,7 @@ impl TimegrapherApp {
         // replay's catch up when the template is built again, or on Stop.
         #[cfg(test)]
         super::crash::crash_if_asked();
-        if live.push_without_waiting(&b.samples) {
+        if live.push(&b.samples) {
             // A jump the beats' timing shows is found a second
             // or two after it: the points read since reached
             // across it, so they go.

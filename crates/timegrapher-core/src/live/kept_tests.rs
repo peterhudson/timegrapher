@@ -100,6 +100,7 @@ fn a_beat_dropped_takes_its_clipped_mark() {
 fn a_read_as_a_file_says_the_sound_clipped() {
     let mut l = LiveAnalyzer::new(FS, LiveConfig::default()).with_figures_as_file();
     l.push(&too_loud());
+    l.read_as_file_now();
     let r = l.reading(10.0);
     assert!(r.rate_s_per_day.is_some(), "{r:?}");
     let clipped = |c: &Caveat| matches!(c, Caveat::Clipped { .. });

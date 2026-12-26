@@ -777,6 +777,7 @@ fn after_a_dropout_a_reading_as_a_file_has_a_rate_or_finds_the_beat() {
                 continue;
             }
             assert!(live.reads_as_file(), "{gap_s} s gap at {t} s");
+            live.read_as_file_now();
             let r = live.reading(10.0);
             let rated = r.rate_s_per_day.is_some();
             assert_eq!(
@@ -1029,6 +1030,7 @@ fn a_watch_that_stops_reads_no_regular_beat_never_a_bare_unit() {
         while next < ends.len() && live.settled_s() + 1e-9 >= ends[next] {
             let t = ends[next];
             came.push((t, "live", live.reading_at(t, 10.0)));
+            as_file.read_as_file_now();
             came.push((t, "as a file", as_file.reading_at(t, 10.0)));
             next += 1;
         }
@@ -1182,6 +1184,7 @@ fn a_watch_back_after_a_pause_is_found_never_a_bare_unit() {
             live.push(c);
             as_file.push(c);
             while t <= back + 20.0 && live.settled_s() + 1e-9 >= t {
+                as_file.read_as_file_now();
                 for (who, l) in [("live", &live), ("as a file", &as_file)] {
                     let r = l.reading_at(t, 10.0);
                     let at = format!("{gap} s pause, {who} at {t} s: {r:?}");

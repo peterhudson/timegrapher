@@ -1,7 +1,7 @@
 //! Hidden panes and replay: panes hidden and brought back, launching
 //! and replaying without an input, and replay keeping a take's history.
 
-use super::tests::{frames, painted_text, queued_capture, screen, synthetic, themed};
+use super::tests::{frames, hear_all, painted_text, queued_capture, screen, synthetic, themed};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -548,10 +548,7 @@ fn the_cards_read_at_the_strips_newest_edge() {
     };
     // Low amplitude for the first half, high for the second.
     let audio = generate(&cfg, |t| if t < 45.0 { 220.0 } else { 300.0 }, |_| 0.0);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     // The sound panes still say the moment too (#1068): out of the way.
     for p in [Pane::Sound, Pane::Scope] {

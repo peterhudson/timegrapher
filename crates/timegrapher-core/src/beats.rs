@@ -1749,22 +1749,17 @@ pub(crate) const ON_COUNT_BEATS: f64 = 0.25;
 /// `local[anchor]` on, where both are within [`COUNT_LOOK`]. A peak of
 /// noise kept in the place of a side not heard can sit near the middle
 /// between two beats, and a count made on it is one off, so the side still
-/// heard changed its name (#4228). A good beat from before `jump`, the last
-/// jump found, seconds, is not counted from: the count across it is a
-/// guess, already made. With no good beat near, or off the count
+/// heard changed its name (#4228). With no good beat near, or off the count
 /// ([`ON_COUNT_BEATS`]), it is made between the last beat kept and the
-/// anchor. The one numbering for a whole file and for
-/// live listening.
+/// anchor. The one numbering for a whole file and for live listening.
 pub fn number_after(
     local: &[Beat],
     off: f64,
     anchor: usize,
     kept: &[Beat],
-    jump: Option<f64>,
     beat: f64,
 ) -> (Vec<Beat>, f64) {
-    let near = kept.iter().rev().take(COUNT_LOOK);
-    let last = (near.take_while(|b| jump.is_none_or(|j| b.time >= j))).find(|b| b.is_good());
+    let last = kept.iter().rev().take(COUNT_LOOK).find(|b| b.is_good());
     let mut good = local[anchor..].iter().take(COUNT_LOOK);
     if let (Some(last), Some(p)) = (last, good.position(Beat::is_good)) {
         let at = anchor + p;
@@ -3429,17 +3424,18 @@ mod tests {
             quality: 0.1,
         });
         let next = numbered(&[(0.0, 0.1), (1.4, 1.0), (3.4, 1.0), (5.4, 1.0)]);
-        let (on, count_off) = number_after(&next, 8.6, 0, &kept, None, 1.0);
+        let (on, count_off) = number_after(&next, 8.6, 0, &kept, 1.0);
         let at: Vec<i64> = good(&on).iter().map(|g| g.0).collect();
         assert_eq!(at, [10, 12, 14]);
         assert!(count_off.abs() < 1e-9, "{count_off}");
         // With no good beat near, the count is from the last one kept.
         let noise = numbered(&[(0.0, 0.1), (1.0, 0.1)]);
         let weak: Vec<Beat> = noise.iter().map(|b| Beat { quality: 0.1, ..*b }).collect();
-        assert_eq!(number_after(&weak, 8.6, 0, &kept, None, 1.0).0[0].index, 8);
-        // Nor is it from a good beat before a jump.
-        let after = number_after(&next, 8.6, 0, &kept, Some(7.0), 1.0).0;
-        assert_eq!(good(&after)[0].0, 9);
+        assert_eq!(number_after(&weak, 8.6, 0, &kept, 1.0).0[0].index, 8);
+        // Nor is it from a good beat the next one is off the count of: 4.6
+        // beats on, that would make it the eleventh.
+        let off = number_after(&next, 9.2, 0, &kept, 1.0).0;
+        assert_eq!(good(&off)[0].0, 10);
     }
 
     /// A side's beats for [`onto_the_drop`]: each beat a drop with a

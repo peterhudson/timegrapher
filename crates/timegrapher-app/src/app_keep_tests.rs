@@ -1,7 +1,7 @@
 //! Keeping takes: the Watches pane, keeping a recording or a Quick Listen
 //! in a watch, moving and deleting takes, and a quit that can't ask.
 
-use super::tests::synthetic;
+use super::tests::{hear_all, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -2199,9 +2199,7 @@ fn a_short_session_saved_either_way_opens_on_the_kept_correction() {
         recorder.write(&block).unwrap();
     }
     app.bench.session.recorder = Some(recorder);
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     // File > Save Analysis Only, then the same session with its sound.
     app.start_analysis_save(&base.join("kept"));
     wait_for_jobs(&mut app);
@@ -2265,9 +2263,7 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
             .write(&block)
             .unwrap();
     }
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.bench.take.masked = vec![(30.0, 32.0)];
     // A calibre with its own escape teeth: the kept analysis is read with
     // them, as the take is opened (#1324).
@@ -3284,9 +3280,7 @@ fn an_unfinished_test_is_not_read_from_its_kept_analysis() {
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
     }
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.bench.test.guided = Some(guided::Test::poise());
     assert!(app.can_save_analysis());
     app.start_analysis_save(&base.join("unfinished"));
@@ -3338,9 +3332,7 @@ fn a_test_kept_as_its_analysis_keeps_its_starts_wind() {
             .write(&block)
             .unwrap();
     }
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.pick_wind(WindPick::HoursAgo(5.0));
     app.started_from_full_wind(false);
     assert!(app.can_save_analysis());

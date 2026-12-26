@@ -301,14 +301,16 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
-    /// after a mask (Norm 260 on #3363). One read as no watch at a rate
+    /// after a mask (Norm 260 on #3363), and so does one side heard alone,
+    /// which no fit reads (#4355). One read as no watch at a rate
     /// only guessed gives no beat rate, but its beats were found, and its
     /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
-        let judged = measure::no_watch_reason_in(&self.caveats).is_some();
+        let reason = measure::no_watch_reason_in(&self.caveats);
+        let unfitted = self.finding_beat || reason == Some(measure::NoWatchReason::EverySecondBeat);
         no_beat(
-            self.bph.or(judged.then_some(0)),
-            usize::from(self.finding_beat).max(self.beats_used),
+            self.bph.or(reason.map(|_| 0)),
+            usize::from(unfitted).max(self.beats_used),
         )
     }
 
@@ -444,6 +446,7 @@ impl LiveReading {
                 span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
+                no_run: whole.no_run(),
                 ..self
             };
         }
@@ -1569,37 +1572,27 @@ impl LiveAnalyzer {
     /// microphone's 100 ms blocks and a file's 20 ms ones find the same
     /// first template and read the same beats (#1720).
     ///
-    /// While the figures are read as a file, a feed faster than real time
-    /// starts no read in the background: once more than
-    /// [`READ_LAG_CAP_S`] behind, the figures are read of everything heard
-    /// when they are asked for (#1987).
-    pub fn push(&mut self, samples: &[f32]) -> bool {
-        self.push_fed(samples, true)
-    }
-
-    /// [`Self::push`] whose figures never wait for a read as a file: for a
-    /// feed that must not stall, such as the app's, whose figures then
-    /// trail a sped-up replay until the template is built again or it
-    /// stops.
-    pub fn push_without_waiting(&mut self, samples: &[f32]) -> bool {
-        self.push_fed(samples, false)
-    }
-
-    fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+    /// While the figures are read as a file, they never hold a push up:
+    /// each read of everything heard runs in the background, so the strip
+    /// never trails the watch, and the figures trail it by two reads at
+    /// most, about 1.2 s for the most heard before the template is built
+    /// again. A feed faster than real time leaves them further behind,
+    /// until then or a stop ([`Self::read_as_file_now`], #1987).
+    pub fn push(&mut self, raw: &[f32]) -> bool {
         self.newest = Default::default();
         let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
         if let Some(f) = &mut self.whine_finder {
             f.push(raw);
         }
         let samples = filtered.as_deref().unwrap_or(raw);
-        self.push_heard(samples, raw, wait)
+        self.push_heard(samples, raw)
     }
 
     /// [`Self::push`] for `samples` as the beats are read from them,
     /// already through the filter where it is on, and `raw`, the same
     /// samples as they came (`samples` itself when it is off): a copy of
     /// an analyzer that filters is fed this way.
-    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32], wait: bool) -> bool {
+    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32]) -> bool {
         self.push_held(samples, raw);
         let mut ran = false;
         let (mut rest, mut rest_raw) = (samples, raw);
@@ -1612,7 +1605,7 @@ impl LiveAnalyzer {
         }
         // Read as a file, the sound as it came: the read filters it as
         // a saved take's does, and judges its clipping on it.
-        ran | self.as_file_after_push(raw, wait)
+        ran | self.as_file_after_push(raw)
     }
 
     /// [`Self::push`] for a part of a block that reaches no further than
@@ -1823,14 +1816,8 @@ impl LiveAnalyzer {
             return true;
         };
         let mut anchor_t = local[anchor].time + off;
-        let (mut numbered, mut count_off) = beats::number_after(
-            local,
-            off,
-            anchor,
-            &self.beats,
-            self.breaks.last().copied(),
-            beat,
-        );
+        let (mut numbered, mut count_off) =
+            beats::number_after(local, off, anchor, &self.beats, beat);
         if by_timing {
             // Only the beats the rate's fit keeps: a peak or a run of them
             // off the watch's beat (the window's template slid on to the
@@ -3024,7 +3011,7 @@ fn judged_s(fitted: bool, end_s: f64, judged_from: f64, heard_since: f64, holes:
 }
 
 mod as_file;
-pub use as_file::{AS_FILE_MAX_S, READ_LAG_CAP_S};
+pub use as_file::AS_FILE_MAX_S;
 mod held;
 mod kept_trend;
 mod locks;
@@ -3056,6 +3043,8 @@ mod kept_tests;
 mod lost_rate_tests;
 #[cfg(test)]
 mod newest_tests;
+#[cfg(test)]
+mod one_side_tests;
 #[cfg(test)]
 mod pause_sides_tests;
 #[cfg(test)]

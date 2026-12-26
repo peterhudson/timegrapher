@@ -227,9 +227,8 @@ impl TimegrapherApp {
     /// with no other station: the bench listens to the System Default.
     pub(super) fn mic_label(&self, station: usize) -> String {
         let bench = Some(station) == self.shown_station();
-        let rec = &self.bench.recording;
-        let listed = rec.devices_listed;
         let Some(id) = self.station_mic(station) else {
+            let listed = self.bench.recording.devices_listed;
             return match bench && !listed && self.stations.len() == 1 {
                 true => "System Default".to_string(),
                 false => CHOOSE_MIC.to_string(),
@@ -238,7 +237,7 @@ impl TimegrapherApp {
         if let Some(c) = self.input_choices().into_iter().find(|c| c.id == id) {
             return c.label;
         }
-        if let Some(d) = rec.devices.iter().find(|d| d.id == id) {
+        if let Some(d) = self.devices.iter().find(|d| d.id == id) {
             return format!("{} ({})", d.name, d.id);
         }
         // One kept by its USB port, by the card in that port now (#4066).
@@ -249,7 +248,7 @@ impl TimegrapherApp {
             (None, true) => "The Microphone Used Last",
             (None, false) => "The Microphone Kept",
         };
-        match listed {
+        match self.benches().any(|b| b.recording.devices_listed) {
             false => name.to_string(),
             true => format!("{name} (not connected)"),
         }
@@ -260,7 +259,7 @@ impl TimegrapherApp {
     /// may be the microphone one of them has, so it is taken only where no
     /// microphone is listed by name (#4370, #4376).
     pub(super) fn first_free_mic(&self, station: usize) -> Option<String> {
-        let mut ids: Vec<String> = capture::choices(&self.bench.recording.devices)
+        let mut ids: Vec<String> = capture::choices(&self.devices)
             .into_iter()
             .map(|c| c.id)
             .collect();
@@ -951,7 +950,7 @@ mod tests {
     /// server's entry `server`, then the microphones `named`, and one
     /// station on microphone `on`.
     fn opened_on(server: &str, named: &[&str], on: Option<&str>) -> TimegrapherApp {
-        let like = three().bench.recording.devices.remove(0);
+        let like = three().devices.remove(0);
         let ids = std::iter::once(&server).chain(named);
         let listed = ids.map(|id| InputDevice {
             id: id.to_string(),
@@ -990,7 +989,7 @@ mod tests {
             }
             // Station 1's is listed only under Show Every Input.
             let mut app = opened_on(server, &[], Some(a));
-            app.bench.recording.devices = inputs::list().unwrap();
+            app.devices = inputs::list().unwrap();
             app.bench.recording.devices_listed = true;
             assert_eq!(added(app), [some(a), some(server), None]);
         }
@@ -1068,7 +1067,7 @@ mod tests {
             mic: Some("coreaudio:a".into()),
             ..Station::named(2)
         });
-        let devices = app.bench.recording.devices.clone();
+        let devices = app.devices.clone();
         app.inputs_listed(devices);
         assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:b"));
     }
@@ -1085,7 +1084,7 @@ mod tests {
                 ..Station::named(n)
             });
         }
-        let devices = app.bench.recording.devices.clone();
+        let devices = app.devices.clone();
         assert_eq!(devices.len(), 3);
         app.inputs_listed(devices);
         let kept = app.bench.recording.device.as_deref();
@@ -1099,7 +1098,7 @@ mod tests {
     #[test]
     fn a_station_keeps_its_unplugged_microphone_while_another_stands_in() {
         let own = Some("coreaudio:own".to_string());
-        let listed = three().bench.recording.devices;
+        let listed = three().devices;
         let mut with_own = listed.clone();
         with_own.push(InputDevice {
             id: "coreaudio:own".into(),
@@ -1135,9 +1134,7 @@ mod tests {
             app.inputs_listed(with_own.clone());
             assert_eq!(app.bench.recording.device, listening_on);
             // Nor is it a new station's, every other one taken.
-            app.bench
-                .recording
-                .devices
+            app.devices
                 .retain(|d| Some(&d.id) == own.as_ref() || Some(&d.id) == listening_on.as_ref());
             app.add_station();
             assert_eq!(app.stations_kept()[1].mic, None);

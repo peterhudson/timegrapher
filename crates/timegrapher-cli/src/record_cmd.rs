@@ -209,7 +209,7 @@ impl Options {
 /// library.
 struct Placed {
     /// Held until the command ends.
-    _library: Option<Library>,
+    library: Option<Library>,
     /// The watch it was made under, without a FOLDER.
     watch: Option<String>,
     /// That watch's own calibre as its file names it, where it is not a
@@ -255,7 +255,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     if let Some(f) = &o.folder {
         let held = library_of(f).map(|root| hold(&root)).transpose()?;
         return Ok(Placed {
-            _library: held,
+            library: held,
             watch: None,
             calibre_label: None,
             bph_set_aside: None,
@@ -317,7 +317,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         watch: Some(w.name.clone()),
         calibre_label,
         bph_set_aside: aside,
-        _library: Some(lib),
+        library: Some(lib),
         reserve_take,
     })
 }
@@ -393,7 +393,15 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     // made with its first take, once the input has opened (#2840).
     let made = o.folder.is_none() && !o.power_reserve;
     let placed = place(&mut o)?;
+    // Its session.toml is written last: till then the library's lists are
+    // not to say the file is missing (#4432).
+    let session = (placed.library.is_some() && placed.reserve_take.is_none())
+        .then(|| library::resolved(o.dir()));
+    let held = session.as_deref().and_then(recorder::hold);
     let recorded = record_in(&o, &placed);
+    if let Some(dir) = &session {
+        recorder::let_go(dir, held);
+    }
     if recorded.is_err() && made {
         // Only an empty folder goes: one holding a take is kept.
         let _ = fs::remove_dir(o.dir());
@@ -987,7 +995,7 @@ impl Feed {
 
     fn push(&mut self, samples: &[f32]) {
         // As the app's feed: never held up by a read as a file (#1987).
-        self.live.push_without_waiting(samples);
+        self.live.push(samples);
         if self.live.duration_s() >= self.next_s {
             self.next_s = self.live.duration_s().floor() + 1.0;
             self.write(false);

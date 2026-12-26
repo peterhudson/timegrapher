@@ -3,7 +3,7 @@
 
 use super::benches_tests::{closes, quit_answer};
 use super::listen_tests::press_in;
-use super::tests::{painted_text, queued_capture, screen, synthetic};
+use super::tests::{hear_all, painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -817,9 +817,7 @@ fn a_power_reserve_run_keeps_its_first_beat_past_the_benchs_limit() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     let beats = live.beats().to_vec();
     let now = live.duration_s();
     assert!(beats.len() > 200, "{}", beats.len());
@@ -1647,6 +1645,63 @@ fn a_long_takes_run_counts_a_settlings_silence_and_not_a_masks() {
     assert_eq!(pauses, [(10_000.0, 10_040.0)]);
     assert_eq!(r.ending, power_reserve::Ending::TakeEnded);
     assert_eq!(r.last_beat_s, run - 661.0);
+}
+
+/// An opened run says that its beats stopped and came back, in its title and
+/// in the Info panel: a Power Reserve Test's take, and a long take read as a
+/// run (#4429).
+#[test]
+fn an_opened_run_says_its_beats_stopped_and_came_back() {
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let says = |app: &TimegrapherApp, pauses: usize| {
+        let t = app.bench.test.reserve.as_ref().expect("a run opened");
+        assert_eq!(t.results.as_ref().unwrap().pauses.len(), pauses);
+        let title = reserve::run_title(t);
+        let lines = reserve::info_lines_in(t, "", &[], names);
+        let line = lines.iter().find(|l| l.starts_with("Beats stopped"));
+        (title, line.cloned())
+    };
+    // The test's take opened from its folder, without a pause and with two.
+    let dir = std::env::temp_dir().join(format!("tg-app-restarts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut r = reserve::finished_run(3).results.unwrap();
+    for n in [0, 2] {
+        r.pauses = [(5.0, 40.0), (50.0, 90.0)][..n]
+            .iter()
+            .map(|&(from_s, to_s)| power_reserve::Pause { from_s, to_s })
+            .collect();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        open_with_results(&mut app, &dir, Some(&r.to_json()));
+        assert!(app.reserve_is_test());
+        let (title, line) = says(&app, n);
+        assert_eq!(
+            title.ends_with(" \u{b7} Restarted 2 times"),
+            n == 2,
+            "{title}"
+        );
+        assert_eq!(title.contains("Restarted"), n == 2, "{title}");
+        let said = line.map(|l| l.starts_with("Beats stopped and came back 2 times on the way."));
+        assert_eq!(said, (n == 2).then_some(true));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A long take whose beats stop for 40 s.
+    let mut log = long_log(power_reserve::LONG_TAKE_S + 1800.0);
+    log.beats
+        .retain(|b| !(10_000.5..10_040.0).contains(&b.time));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.show_log(log, "long".into(), vec![], vec![]);
+    assert!(!app.reserve_is_test());
+    let (title, line) = says(&app, 1);
+    assert!(
+        title.ends_with("Take ended \u{b7} Restarted once"),
+        "{title}"
+    );
+    let line = line.expect("said in the Info panel");
+    assert!(
+        line.starts_with("Beats stopped and came back 1 time on the way."),
+        "{line}"
+    );
 }
 
 /// While listening, a long take that isn't a test fills the Power Reserve

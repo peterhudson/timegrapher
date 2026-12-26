@@ -1,7 +1,7 @@
 //! The Positions Test: marking positions, the positions table, the full
 //! wind search, and the power reserve test waiting on the bench.
 
-use super::tests::{frames, queued_capture, synthetic, themed, SETTLE_S};
+use super::tests::{frames, hear_all, queued_capture, synthetic, themed, SETTLE_S};
 use super::*;
 use std::time::Instant;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -61,9 +61,7 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
             .unwrap();
         // Like poll(), send the same sound to the recorder and the
         // live analyser so their clocks agree before each transition.
-        for samples in block.samples.chunks(960) {
-            app.bench.recording.live.as_mut().unwrap().push(samples);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &block.samples);
     };
     let info = app.info("test", 48000, 16);
     app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
@@ -208,9 +206,7 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
             .unwrap()
             .write(&block)
             .unwrap();
-        for samples in block.samples.chunks(960) {
-            app.bench.recording.live.as_mut().unwrap().push(samples);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &block.samples);
         if let Some(p) = to {
             app.change_position(p);
         }
@@ -306,9 +302,7 @@ fn two_positions_measured(base: &Path, test: guided::Test) -> (TimegrapherApp, P
         };
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
-        for b in s.chunks(960) {
-            app.bench.recording.live.as_mut().unwrap().push(b);
-        }
+        app.bench.recording.live.as_mut().unwrap().push(s);
         let now = (i + 1) as f64;
         let test = app.bench.test.guided.as_mut().unwrap();
         test.tick(now);
@@ -328,6 +322,12 @@ fn two_positions_measured(base: &Path, test: guided::Test) -> (TimegrapherApp, P
             app.change_position(next);
         }
     }
+    app.bench
+        .recording
+        .live
+        .as_mut()
+        .unwrap()
+        .read_as_file_now();
     (app, kept)
 }
 
@@ -886,10 +886,7 @@ fn a_handled_opening_is_not_a_position_the_whole_reading_names() {
             ..Default::default()
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
         assert_eq!(app.bench.session.stretches().len(), 2, "opening {opening}");
         assert_eq!(app.whole_named(), want, "opening {opening}");
         // Named as Position Names has it (#3858).
@@ -921,10 +918,7 @@ fn the_distributions_take_the_windows_of_the_position_now() {
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 220.0, |_| 0.0);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     let wins = app.position_windows();
     assert!(wins.len() > 5, "{} windows", wins.len());
     let settled = moved + app.bench.session.settle_len();
@@ -974,10 +968,7 @@ fn the_positions_table_reads_a_free_take() {
         });
     };
     moved(&mut app, Position::DialDown);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     let t = app.free_table(&egui::Context::default()).expect("a table");
     let row = |label: &str| t.rows.iter().find(|r| r.0 == label).unwrap().clone();
     let du = row("Dial Up (DU)");
@@ -1078,10 +1069,7 @@ fn the_positions_table_reads_a_free_take() {
         |_| 280.0,
         |_| 0.0,
     );
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     let t = app.free_table(&egui::Context::default()).unwrap();
     let cu = t.rows.iter().find(|r| r.0 == "Crown Up (CU, 3H)").unwrap();
     assert_eq!(cu.2, guided::FreeCell::Short, "{t:?}");
@@ -1097,10 +1085,7 @@ fn the_positions_table_reads_a_free_take() {
         |_| 280.0,
         |_| 0.0,
     );
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     let t = app.free_table(&egui::Context::default()).unwrap();
     let cu = t.rows.iter().find(|r| r.0 == "Crown Up (CU, 3H)").unwrap();
     assert!(
@@ -1137,10 +1122,7 @@ fn the_positions_table_reads_again_every_second_in_the_background_while_listenin
             ..Default::default()
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     };
     feed(&mut app, 30.0);
     let _tx = queued_capture(&mut app, &base);
@@ -1195,10 +1177,7 @@ fn new_test_over_a_listen_leaves_no_table_being_read() {
             ..Default::default()
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     };
     feed(&mut app, 30.0);
     let _tx = queued_capture(&mut app, &base);
@@ -1247,10 +1226,7 @@ fn the_guided_test_reads_the_position_under_way_as_it_is_measured() {
     );
     let (first, rest) = audio.samples.split_at(12 * 48_000);
     let feed = |app: &mut TimegrapherApp, samples: &[f32]| {
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), samples);
     };
     // Settled, but under 10 s measured: nothing to show yet.
     feed(&mut app, first);
@@ -1492,7 +1468,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
 }
 
 /// A full-wind test for Compare With, from the watch named `watch`.
-fn full_wind_named(watch: &str) -> guided::FullWind {
+pub(super) fn full_wind_named(watch: &str) -> guided::FullWind {
     guided::FullWind {
         wind_h: None,
         against: None,
@@ -1993,6 +1969,7 @@ fn a_new_position_marks_a_stretch_and_keeps_the_strip() {
         let live = app.bench.recording.live.as_mut().unwrap();
         for b in audio.samples.chunks(960) {
             if live.push(b) {
+                live.read_as_file_now();
                 let r = live.reading(app.bench.take.average_s);
                 app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
             }
@@ -2816,12 +2793,15 @@ fn a_measured_position_keeps_the_beat_rate_it_was_measured_at() {
             |_| 0.0,
         );
         for b in audio.samples.chunks(48_000) {
-            let live = app.bench.recording.live.as_mut().unwrap();
-            for s in b.chunks(960) {
-                live.push(s);
-            }
+            app.bench.recording.live.as_mut().unwrap().push(b);
             app.guided_tick(&ctx);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     };
     // Dial Up at +30 s/d, 28800 bph, measured and read.
     feed(&mut app, 28_800, 30.0, 25.0);
@@ -3005,12 +2985,15 @@ fn a_position_heard_at_another_rate_reads_as_stop_reads_it() {
             |_| 0.0,
         );
         for b in audio.samples.chunks(48_000) {
-            let live = app.bench.recording.live.as_mut().unwrap();
-            for s in b.chunks(960) {
-                live.push(s);
-            }
+            app.bench.recording.live.as_mut().unwrap().push(b);
             app.guided_tick(&ctx);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     };
     feed(&mut app, 28_800, 25.0);
     let now = app.bench.recording.live.as_ref().unwrap().duration_s();
@@ -3286,9 +3269,7 @@ fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
         };
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
-        for samples in block.samples.chunks(960) {
-            app.bench.recording.live.as_mut().unwrap().push(samples);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &block.samples);
         if i == 0 {
             app.change_position(Position::DialDown);
         }
@@ -3377,9 +3358,7 @@ fn a_take_stopped_in_its_settle_ended_there_and_one_listening_has_not() {
         |_| 280.0,
         |_| 0.0,
     );
-    for samples in more.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &more.samples);
     let ended = app.ended_in_settle();
     assert_eq!(ended.len(), 1, "listening: {ended:?}");
     assert_eq!(ended[0].2, Position::DialUp);

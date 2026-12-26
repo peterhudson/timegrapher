@@ -361,11 +361,14 @@ fn listened_each(
             second += 1;
             let r = app.bench.session.recorder.as_mut().unwrap();
             r.write(&block).unwrap();
-            let live = app.bench.recording.live.as_mut().unwrap();
-            for b in s.chunks(960) {
-                live.push(b);
-            }
+            app.bench.recording.live.as_mut().unwrap().push(s);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     }
     (app, base)
 }
@@ -2596,4 +2599,62 @@ fn a_mask_made_during_a_save_is_in_the_tests_table_after_the_next() {
     let take = app.bench.session.saved_to().unwrap();
     assert!(!results_again::outdated(take), "read with them (#4223)");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A finished Dynamic Poise Test's Duration follows the masks at once and
+/// once its saved take is read with them: each stop's time measured less
+/// what is masked in it, and none for one masked whole (#4419).
+#[test]
+fn a_finished_tests_duration_leaves_out_its_masks() {
+    let base = std::env::temp_dir().join(format!("tg-app-4419-{}", std::process::id()));
+    let mut app = poise_test_saved(&base, 960, (5.0, 20.0, 0.0), false);
+    let durations = |app: &TimegrapherApp| {
+        let test = app.bench.test.guided.as_ref().unwrap();
+        let t = guided::table(test.readings.as_ref().unwrap(), guided::Kind::Poise);
+        let said = t.durations.iter().map(|&d| guided::table_duration(d));
+        said.collect::<Vec<_>>()
+    };
+    let whole = durations(&app);
+    assert_eq!(whole, vec![guided::table_duration(20.0); 8]);
+    let stops = app.bench.test.guided.as_ref().unwrap().stretches().to_vec();
+    // The first mask takes in the end of a settle, which was never counted.
+    app.set_masked(vec![
+        (stops[0].1 - 3.0, stops[0].1 + 6.0),
+        (stops[2].1, stops[2].2),
+    ]);
+    let mut masked = whole;
+    masked[0] = guided::table_duration(14.0);
+    masked[2] = guided::table_duration(0.0);
+    assert_eq!(durations(&app), masked, "at once");
+    let t = Instant::now();
+    while app.bench.test.guided.as_ref().unwrap().reads_saved() {
+        assert!(t.elapsed().as_secs() < 300, "never read");
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let read = &app.bench.test.guided.as_ref().unwrap().saved_read;
+    assert_eq!(*read, guided::SavedRead::Read);
+    assert_eq!(durations(&app), masked, "from its saved take");
+    a_mask_near_its_end_never_says_no_beats(&mut app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The last stop of a test just stopped, masked but for 0.1 s to 9 s of its
+/// sound: the cards never say No Beats Heard over the beats left, whether
+/// Average Over is shorter than the stop or longer (#4420).
+fn a_mask_near_its_end_never_says_no_beats(app: &mut TimegrapherApp) {
+    let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+    let heard = timegrapher_core::measure::Wait::NoBeatsHeard.title();
+    for average in [10.0, 30.0] {
+        app.bench.take.average_s = average;
+        for left in [0.1, 0.5, 0.7, 0.8, 0.9, 1.0, 1.6, 2.5, 3.5, 5.0, 9.0] {
+            app.set_masked(vec![(end - 15.0, end - left)]);
+            app.poll_stop_read();
+            assert!(app.whole_take().is_some());
+            let says = app.cards_unheard().map(|w| w.0);
+            assert_ne!(says.as_ref(), Some(&heard), "{left} s over {average} s");
+            let chip = app.status_limits();
+            assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
+        }
+    }
 }

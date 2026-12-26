@@ -216,6 +216,7 @@ fn listening_to_an_omega_8500(quick_listen: bool) -> TimegrapherApp {
     let live = app.bench.recording.live.as_mut().unwrap();
     for b in audio.samples.chunks(960) {
         if live.push(b) {
+            live.read_as_file_now();
             let r = live.reading(app.bench.take.average_s);
             app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
         }

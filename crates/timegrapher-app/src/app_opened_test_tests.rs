@@ -554,10 +554,7 @@ fn stopped_in(
             at,
         })
         .unwrap();
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in samples.chunks(960) {
-            live.push(b);
-        }
+        app.bench.recording.live.as_mut().unwrap().push(samples);
         if i + 1 == 15 {
             marked(&mut test);
         }
