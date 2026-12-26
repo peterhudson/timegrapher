@@ -846,6 +846,49 @@ fn an_opened_take_never_gives_the_next_tests_settle() {
     }
 }
 
+/// On an opened test turned by hand, whose session's settlings hold the
+/// wait before each Start too, the cards' words, the Current Position
+/// card's hover and a stop that ended in its Settle give the test's own
+/// 10 s, as its toolbar does, not the 14 s with the wait (#4369).
+#[test]
+fn an_opened_tests_settle_leaves_out_the_wait_before_start() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = ["DU", "DD", "CD"].map(|p| (p, 28_800));
+    let dir = take("waited", &stops, true);
+    settle(&dir, &[10.0, 14.0, 14.0]);
+    let mark = |start_s, end_s, mark| Marked {
+        start_s,
+        end_s,
+        mark,
+    };
+    let marks = vec![
+        mark(0.0, 10.0, Mark::Settling),
+        mark(25.0, 29.0, Mark::NotUsed),
+        mark(29.0, 39.0, Mark::Settling),
+        mark(50.0, 54.0, Mark::NotUsed),
+        mark(54.0, 64.0, Mark::Settling),
+    ];
+    let measured = vec![(10.0, 25.0), (39.0, 50.0), (64.0, 75.0)];
+    let m = TestMarks::new(Test::Positions, marks, measured);
+    std::fs::write(dir.join(FILE), m.to_json()).unwrap();
+    let mut app = reopened(&dir);
+    app.bench.session.set_settle_s(15.0);
+    assert_eq!(app.bench.session.settle_read(), 14.0, "with the wait");
+    assert_eq!(app.recorded_settle().as_deref(), Some("10 s"));
+    let card = app.settle_note();
+    assert!(card.contains("settles for 10 s (Settle"), "{card}");
+    app.bench.panes_view.strip_end = Some(33.0);
+    let (_, text) = app.waiting(app.card_reading().as_ref()).expect("settling");
+    assert!(text.contains("For the first 10 seconds"), "{text}");
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    assert_eq!(app.free_marks(&t).settle_s, 10.0);
+    // On the Bench, a test's Settle is the one set.
+    app.bench.test.guided = Some(guided::Test::of_positions(&[P::CH]));
+    app.bench.session.resettle(15.0);
+    assert_eq!(app.settle_shown(), 15.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// On a plain take whose stand turned the watch, Settle is the time after
 /// each arrival, the turn not counted in, and one set anew runs from the
 /// arrival too, saved and opened again (#3750).

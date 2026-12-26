@@ -330,7 +330,7 @@ impl TimegrapherApp {
     /// [`settle_hint`] with the Settle field's own length: an opened
     /// take's, not the next one's (#4369).
     pub(super) fn settle_note(&self) -> String {
-        settle_hint(self.bench.session.settle_read())
+        settle_hint(self.settle_shown())
     }
 
     /// The watch as it lies, in `pic`, saying on hover where it is and
