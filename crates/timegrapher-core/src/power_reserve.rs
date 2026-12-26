@@ -1532,7 +1532,7 @@ fn run_of(
         unstopped
     };
     Results::of(&heard, ending, started_utc, position, sound_kept, |s| {
-        sound.clock.map_or(s, |c| c.map(s))
+        crate::clean::true_time(sound.clock, sound.breaks, s)
     })
 }
 
@@ -2848,6 +2848,79 @@ mod tests {
             from_parts(&log, None, &[], &settling, &["DU"], ""),
         ];
         assert_eq!(read.map(|r| r.unwrap().pauses.len()), [1; 3]);
+    }
+
+    /// A run's length is the time its hours add up to, however its clock
+    /// log knows of a break the take lists; one outside the run adds
+    /// nothing (#4380).
+    #[test]
+    fn a_runs_length_is_its_hours_whatever_the_log_says_of_a_break() {
+        let sound_s = LONG_TAKE_S + 1800.0;
+        let log = take_of(sound_s, 60.0);
+        let gap = |audio_s| {
+            [crate::breaks::Break {
+                audio_s,
+                gap_s: 3600.0,
+            }]
+        };
+        // A log with a line each 10 s to `to_s`, `step_s` on from 10,000 s.
+        let clock = |to_s: f64, step_s: f64| {
+            let lines = (0..).map(|i| f64::from(i) * 10.0);
+            let pairs: Vec<(f64, f64)> = (lines.take_while(|t| *t <= to_s))
+                .map(|t| (t, 1.79e9 + t + if t >= 10_000.0 { step_s } else { 0.0 }))
+                .collect();
+            crate::clock::ClockFit::new(&pairs).unwrap()
+        };
+        let (all, mid) = (log.duration_s, gap(10_000.0));
+        for (what, clock, breaks, gap_s) in [
+            ("no log", None, mid, 3600.0),
+            ("a log that shows it", Some(clock(all, 3600.0)), mid, 3600.0),
+            ("a log with no step there", Some(clock(all, 0.0)), mid, 0.0),
+            (
+                "a log that ended first",
+                Some(clock(9_000.0, 0.0)),
+                mid,
+                3600.0,
+            ),
+            ("before the first beat", None, gap(2.0), 0.0),
+            ("after the last beat", None, gap(all - 30.0), 0.0),
+        ] {
+            let clock = clock.as_ref();
+            for r in [
+                from_long_take(&log, clock, &breaks, &[], &["DU"], "", true),
+                from_long_take_so_far(&log, clock, &breaks, &[], &[], &["DU"], None),
+                from_parts(&log, clock, &breaks, &[], &["DU"], ""),
+            ] {
+                let r = r.unwrap();
+                let hours: f64 = r.hours.iter().map(|h| h.span_s).sum();
+                assert!(
+                    (r.run_s - hours).abs() < 1e-3,
+                    "{what}: {} {hours}",
+                    r.run_s
+                );
+                let run_s = sound_s - 0.2 + gap_s;
+                assert!(
+                    (r.run_s - run_s).abs() < 1e-3,
+                    "{what}: {} {run_s}",
+                    r.run_s
+                );
+            }
+        }
+    }
+
+    /// The six hours that make a long take's run are of time passed: a
+    /// listed break counts, a cut with no time in it doesn't (#4380).
+    #[test]
+    fn a_long_takes_six_hours_count_a_listed_break() {
+        let log = take_of(LONG_TAKE_S - 1800.0, 60.0);
+        let read = |gap_s| {
+            let breaks = [crate::breaks::Break {
+                audio_s: 10_000.0,
+                gap_s,
+            }];
+            from_long_take(&log, None, &breaks, &[], &["DU"], "", true)
+        };
+        assert!(read(3600.0).is_some() && read(0.0).is_none());
     }
 
     /// A test kept in parts whose save never finished is read as a test
