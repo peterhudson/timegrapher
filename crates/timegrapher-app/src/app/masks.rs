@@ -363,6 +363,7 @@ impl TimegrapherApp {
     /// out afresh.
     pub(super) fn positions_moved(&mut self, now: Position) {
         self.bench.take.position = now;
+        self.place_test_marks();
         let cycled = self.cycle_settles(f64::MAX);
         if let Some(live) = self.bench.recording.live.as_mut() {
             let heard = live.duration_s();

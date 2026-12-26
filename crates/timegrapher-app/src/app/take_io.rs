@@ -711,7 +711,7 @@ impl TimegrapherApp {
     /// file lists them: one entry per stretch in one position, from the
     /// end of its settling to the next change, in seconds into the
     /// recording; one with no times while the watch stayed put.
-    fn opened_entries(&self) -> Entries {
+    pub(super) fn opened_entries(&self) -> Entries {
         entries_of(
             &self.bench.session.position_spans(self.bench.take.position),
             &self.bench.session.settles(),
@@ -3222,6 +3222,7 @@ impl TimegrapherApp {
         (self.bench.session).load_turns(&self.bench.take.masked, kept, length_s);
         let joins = std::mem::take(&mut self.bench.take.pending_joins);
         self.bench.session.set_joins(joins);
+        self.place_test_marks();
         self.reserve_cycle_card();
         self.bench.take.opened_positions = Some(self.positions_now());
         // An opened take is never listened to again (only a paused

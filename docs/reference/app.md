@@ -1714,7 +1714,9 @@ seconds of the saved sound, and `mark`: `before_test`, `settling` or
 measured). Opened again, the strip shows Before Test, Settling and the
 test's own Not Used words where the test put them, and the gaps
 `session.toml` leaves between its entries read as settling only where the
-test settled. A take without the file opens as before.
+test settled. A change of position dragged since takes the turn and settling
+after it with it, so nothing `session.toml` reads is left out; the file
+stays as the test wrote it (#4326). A take without the file opens as before.
 
 A take opened is read to where `session.toml` ends its last position, as
 `timegrapher session` reads it: the sound after that is in no position, so
