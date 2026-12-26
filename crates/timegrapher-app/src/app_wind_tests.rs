@@ -1710,10 +1710,18 @@ fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
 /// and back, or on to Unsorted Takes, is read and saved again as it was
 /// recorded, the mask with it (#4360): also saved again while in the wrong
 /// watch, or where that watch's settings couldn't be written in it. A lift
-/// angle picked and not saved stays, where no watch sets one.
+/// angle picked and not saved stays, where no watch sets one. One given the
+/// wrong watch and not filed under it yet has the next one's wind too.
 #[test]
 fn a_stopped_take_not_saved_since_moves_back_as_recorded() {
-    for way in ["back", "unsorted", "saved there", "unwritten", "picked"] {
+    for way in [
+        "back",
+        "unsorted",
+        "saved there",
+        "unwritten",
+        "picked",
+        "waiting",
+    ] {
         let (mut app, base) = with_watch(&format!("4360-{way}"), "Tank");
         let tank = app.open_watch().unwrap().watch.id.clone();
         let mut wrong = library::Watch::new("Wrong");
@@ -1726,7 +1734,13 @@ fn a_stopped_take_not_saved_since_moves_back_as_recorded() {
         };
         lib.add(&wrong).unwrap();
         let wrong = lib.find("Wrong").unwrap().watch.id.clone();
+        if way == "waiting" {
+            wind_watch(&mut app, &tank, guided::unix_now() - 3.0 * 3600.0);
+            wind_watch(&mut app, &wrong, guided::unix_now() - 5.0 * 3600.0);
+            app.pick_unsorted();
+        }
         begin_take(&mut app, &base.join("live"));
+        app.bench.recording.quick_listen = way == "waiting";
         let _tx = queued_capture(&mut app, &base);
         app.stop_listening();
         let at = |app: &TimegrapherApp| {
@@ -1766,7 +1780,21 @@ fn a_stopped_take_not_saved_since_moves_back_as_recorded() {
         if way == "unwritten" {
             std::fs::write(&file, "not a session file").unwrap();
         }
-        move_to(&mut app, &wrong);
+        if way == "waiting" {
+            // Its filing waits for what reads it (#4300).
+            let w = app.library.as_ref().unwrap().as_ref().unwrap();
+            let w = w.find("Wrong").unwrap().watch.clone();
+            app.pick_with_wind(&wrong);
+            app.bench.take.watch = w.name.clone();
+            app.take_watch_details(&w);
+            app.note_settings();
+            app.save_again();
+            app.wait_for_save();
+            settle(&mut app);
+            app.set_masked(vec![(0.2, 0.5)]);
+        } else {
+            move_to(&mut app, &wrong);
+        }
         let wrongs = match way {
             "picked" => (String::new(), 47.0, true, Some(28_800)),
             _ => ("Rolex 3235".to_string(), 55.0, true, Some(28_800)),
@@ -1788,9 +1816,11 @@ fn a_stopped_take_not_saved_since_moves_back_as_recorded() {
         app.wait_for_save();
         let (m, entries) = read_manifest(&at(&app)).unwrap().unwrap();
         let (_, lift, known, _) = recorded;
-        assert_eq!((m.calibre, m.lift), (None, Some(lift)), "{way}");
+        assert_eq!((&m.calibre, m.lift), (&None, Some(lift)), "{way}");
         assert_eq!((m.lift_known, m.bph), (Some(known), None), "{way}");
         assert_eq!(entries[0].masked.len(), 1, "{way}");
+        let wind = (way == "waiting").then_some(3.0);
+        assert_eq!(full_wind::take_wind_h(&m), wind, "{way}");
         let auto = timegrapher_core::set_rate::recorded_on_auto(&at(&app));
         assert!(auto, "{way}");
         app.bench.session.discard_recording();
