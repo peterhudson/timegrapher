@@ -26,6 +26,7 @@
 
 pub mod fit_span;
 mod side_caveats;
+pub(crate) mod one_side;
 pub mod skipped_places;
 mod waiting;
 pub use waiting::{beats_not_counted_text, waiting_text};
@@ -271,6 +272,12 @@ pub fn rate_given(set: bool, guessed: bool, watch_heard: bool, awaiting: bool) -
 /// [`confidence::MIN_BEAT_FRACTION`] of them, as `found` gives the share.
 pub fn beats_missing(found: f64) -> bool {
     found < confidence::MIN_BEAT_FRACTION
+}
+
+/// Puts `reason` in `caveats` as the one reason no watch is heard.
+pub(crate) fn say_no_watch(caveats: &mut Vec<Caveat>, reason: NoWatchReason) {
+    caveats.retain(|c| !matches!(c, Caveat::NoWatch { .. }));
+    add(caveats, Caveat::NoWatch { reason });
 }
 
 /// The reason on the `no_watch` caveat among `caveats`, if there is one.
@@ -595,6 +602,11 @@ pub fn no_watch_text(
              too uneven to tell from noise)"
                 .into()
         }
+        NoWatchReason::OneSide => {
+            "Only one side heard (every second beat comes regularly, and the beats between \
+             aren't heard)"
+                .into()
+        }
     }
 }
 
@@ -664,12 +676,24 @@ pub enum NoWatchReason {
     /// guessed scatter too much to tell a watch from noise
     /// ([`crate::beats::GUESSED_RATE_JITTER_FRACTION`], #3894).
     RateGuessed,
+    /// Every second beat came regularly, and the beats between weren't
+    /// heard: one side of the watch alone ([`one_side::heard`], #4355),
+    /// which no reading can be fitted to.
+    OneSide,
 }
 
 /// What helps where no watch is heard at a beat rate only guessed: a very
 /// quiet watch reads so too (#4143).
 pub const GUESSED_RATE_HELP: &str =
     "If a watch is running, set its beat rate, or bring the microphone closer.";
+
+/// The heading of [`NoWatchReason::OneSide`] in a figure's place.
+pub const ONE_SIDE_TITLE: &str = "One Side Heard";
+
+/// Why one side alone gives no figures, under [`ONE_SIDE_TITLE`].
+const ONE_SIDE_TEXT: &str =
+    "The figures need the Tick and the Tock. Only every second beat is heard here: one side is \
+     too quiet to hear, or the watch beats at another rate than the one read at.";
 
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
@@ -711,6 +735,7 @@ impl NoWatchReason {
                         .into(),
                 )
             }
+            NoWatchReason::OneSide => return Some(ONE_SIDE_TEXT.into()),
             NoWatchReason::RateGuessed => {
                 return Some(format!(
                     "Listening never settled on a beat rate in this sound, so Auto guessed one, \
@@ -785,7 +810,9 @@ pub fn too_short(
 /// beats that came in short regular runs, said as
 /// [`NoWatchReason::TooShort`] ([`too_short`] of `beats` since the take's
 /// start or latest cut, counting runs begun from `from_s`): the one
-/// reason every reader gives (Norm on #2257). Where that hears a watch,
+/// reason every reader gives (Norm on #2257). Where the beats of one side
+/// alone come regularly, it is [`NoWatchReason::OneSide`]
+/// ([`one_side::heard`], #4355). Where that hears a watch,
 /// beats from `from_s` on that fall on only some places of the beat
 /// rate's grid, or a third of a beat early and late in turn, are
 /// [`NoWatchReason::SkipsPlaces`] ([`skipped_places::another_rates`],
@@ -797,6 +824,9 @@ pub fn no_watch_reason_of(
     (beats, from_s): (&[crate::beats::Beat], f64),
 ) -> Option<NoWatchReason> {
     match no_watch_reason(jitter_us, (bph, guessed), assessed, beat_sound) {
+        Some(NoWatchReason::Scatter) if one_side::heard(beats, from_s, bph) => {
+            Some(NoWatchReason::OneSide)
+        }
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }

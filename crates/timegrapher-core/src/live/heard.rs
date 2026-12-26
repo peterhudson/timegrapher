@@ -102,7 +102,10 @@ impl LiveAnalyzer {
     pub(super) fn reading_to(&self, end_s: f64, read_end_s: f64, average_s: f64) -> LiveReading {
         let mut r = (self.reading_as_file(end_s, read_end_s, average_s)).unwrap_or_else(|| {
             let own = self.own_reading_at(end_s, average_s);
-            if self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s) {
+            let held_back = self.timing_kept_across_break(end_s - average_s, end_s)
+                || self.taken_after(end_s);
+            // One side alone has no figures to hold back, nor any to come.
+            if held_back && !as_file::no_figures_come(&own) {
                 as_file::without_figures(own)
             } else {
                 own
@@ -370,8 +373,14 @@ impl LiveAnalyzer {
         let take_amp = self.take_amplitude_windows(&st, end_s);
         let (amplitude_se, unlock_se) = read_from.pms(&take_amp);
         let verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
-        let (watch_heard, finding_beat, fit_waiting) =
+        let (mut watch_heard, mut finding_beat, mut fit_waiting) =
             self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
+        // One side alone brings no figures however long the wait (#4355).
+        let one_side = verdict.no_watch == Some(NoWatchReason::OneSide)
+            || ((finding_beat || fit.is_none()) && self.one_side_heard(bph, end_s));
+        if one_side {
+            (watch_heard, finding_beat, fit_waiting) = (false, false, false);
+        }
         let listening = self.listening_at(watch_heard && verdict.awaiting, end_s);
         let read = watch_heard && listening.is_none();
         let heard = |v: Option<f64>| v.filter(|_| read);
@@ -404,6 +413,9 @@ impl LiveAnalyzer {
             read,
         );
         say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
+        if one_side {
+            measure::say_no_watch(&mut caveats, NoWatchReason::OneSide);
+        }
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
@@ -599,6 +611,16 @@ impl LiveAnalyzer {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });
         }
         self.add_rebuild_caveat(end_s, caveats);
+    }
+
+    /// Whether one side of the watch alone is heard over the look back of a
+    /// reading ending at `end_s`, since the latest break
+    /// ([`measure::one_side::heard`]).
+    fn one_side_heard(&self, bph: Option<u32>, end_s: f64) -> bool {
+        let heard_since = self.heard_cuts(end_s).look_back_from(end_s);
+        let from_s = heard_since.max(end_s - SCATTER_LOOKBACK_S);
+        let beats = &self.beats[..self.beats.partition_point(|b| b.time <= end_s)];
+        bph.is_some_and(|b| measure::one_side::heard(beats, from_s, b))
     }
 
     /// [`Self::heard_or_found`], where `fit_span`, with a long reading on a
@@ -1024,13 +1046,7 @@ fn too_short(r: LiveReading) -> LiveReading {
         listening: None,
         ..as_file::without_figures(r)
     };
-    r.caveats.retain(|c| !matches!(c, Caveat::NoWatch { .. }));
-    measure::add(
-        &mut r.caveats,
-        Caveat::NoWatch {
-            reason: NoWatchReason::TooShort,
-        },
-    );
+    measure::say_no_watch(&mut r.caveats, NoWatchReason::TooShort);
     r
 }
 
