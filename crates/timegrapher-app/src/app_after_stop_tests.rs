@@ -976,6 +976,27 @@ fn a_take_kept_with_no_sound_is_on_the_cards_clock_at_stop() {
     assert!(rate_and_clock(&app).1.is_none(), "live's again");
 }
 
+/// Hold back the end of the ended test's save until what this gives is let
+/// go: with sound, its results land then, as the save took them.
+fn held_save(app: &mut TimegrapherApp) -> std::sync::mpsc::Sender<()> {
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let Some(s) = app.bench.keeping.saving.as_mut() else {
+        app.hold_kept_write(held);
+        return go;
+    };
+    let file = s.dest.join(timegrapher_core::power_reserve::FILE);
+    let none = std::thread::spawn(|| Err(std::io::ErrorKind::Other.into()));
+    let write = std::mem::replace(&mut s.thread, none);
+    s.thread = std::thread::spawn(move || {
+        let done = write.join().unwrap();
+        let took = std::fs::read(&file).unwrap();
+        let _ = held.recv();
+        std::fs::write(&file, took).unwrap();
+        done
+    });
+    go
+}
+
 /// A Power Reserve Test stopped, too short to time its card while listening
 /// or timed otherwise then: its hours go on the clock its take's cards are
 /// on, and into its take, read whole or, kept as its analysis, from its clock
@@ -1052,23 +1073,7 @@ fn a_short_runs_hours_are_on_the_cards_clock_after_stop() {
             app.pump();
         }
         assert_eq!(table(&app), heard, "before the save");
-        let (go, held) = std::sync::mpsc::channel::<()>();
-        if let Some(s) = app.bench.keeping.saving.as_mut() {
-            let file = s.dest.join(FILE);
-            let write = std::mem::replace(
-                &mut s.thread,
-                std::thread::spawn(|| Err(std::io::ErrorKind::Other.into())),
-            );
-            s.thread = std::thread::spawn(move || {
-                let done = write.join().unwrap();
-                let took = std::fs::read(&file).unwrap();
-                let _ = held.recv();
-                std::fs::write(&file, took).unwrap();
-                done
-            });
-        } else {
-            app.hold_kept_write(held);
-        }
+        let go = held_save(&mut app);
         on_true_time(&mut app, "stopped");
         drop(go);
         let t = std::time::Instant::now();
