@@ -164,6 +164,26 @@ fn takes_are_added_moved_kept_as_analysis_and_deleted() {
         &["watches", "add-take", "Pepsi", added.to_str().unwrap()],
     );
     assert!(e.contains("already in your watches"), "{e}");
+    // One never saved, as a crash leaves it, takes the watch's settings and
+    // its place in the list (#4398); the one saved kept its own.
+    ok(&base, &["watches", "new", "Tank", "--lift", "48"]);
+    let unsaved = base.join("2026-11-12_08-00-00_DU");
+    take(&unsaved);
+    std::fs::remove_file(unsaved.join("session.toml")).unwrap();
+    let record = r#"{"watch": "", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+    std::fs::write(unsaved.join("session.json"), record).unwrap();
+    for from in [&unsaved, &outside] {
+        let doc = ok(
+            &base,
+            &["watches", "add-take", "Tank", from.to_str().unwrap()],
+        );
+        assert!(doc["left"].is_null(), "{doc}");
+        let to = PathBuf::from(doc["take"].as_str().unwrap());
+        let toml = std::fs::read_to_string(to.join("session.toml")).unwrap();
+        assert_eq!(toml.contains("lift = 48.0"), from == &unsaved, "{toml}");
+        assert!(toml.contains("position = \"DU\""), "{toml}");
+    }
+    assert!(!unsaved.join("session.toml").exists(), "the original");
     // A session file that doesn't read is no take to add.
     let broken = base.join("2026-11-12 09.00 Dial Up");
     take(&broken);

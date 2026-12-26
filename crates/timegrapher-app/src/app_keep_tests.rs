@@ -3902,3 +3902,85 @@ fn an_unsaved_take_opened_from_watches_shows_its_tab() {
     app.open_kept(&k, &k.dir);
     assert_eq!(app.watches_view.view, View::Bench);
 }
+
+/// A Quick Listen left by a crash, opened from its notice and added to a
+/// watch from the Save menu, copied or moved, is that watch's take: its row
+/// has its positions and its figures, and it is read with the watch's lift
+/// angle and beat rate, on the Bench too (#4398).
+#[test]
+fn an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row() {
+    let base = std::env::temp_dir().join(format!("otg-app-add-unsaved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    (tank.lift, tank.bph) = (Some(48.0), Some(21_600));
+    lib.add(&tank).unwrap();
+    drop(lib);
+    let cfg = SynthConfig {
+        bph: 21_600,
+        lift_deg: 48.0,
+        duration_s: 90.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 284.0, |_| 0.0);
+    for keep_original in [true, false] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let own = base.join(format!("scratch-{keep_original}"));
+        let mut r = Recorder::start(&own, app.info("", audio.sample_rate, 16)).unwrap();
+        let start = std::time::SystemTime::now();
+        for (i, samples) in (0..).zip(audio.samples.chunks(audio.sample_rate as usize)) {
+            if i == 45 {
+                r.note("position CU").unwrap();
+            }
+            r.write(&timegrapher_core::capture::Block {
+                samples: samples.to_vec(),
+                at: start + Duration::from_secs(i + 1),
+            })
+            .unwrap();
+        }
+        r.flush().unwrap();
+        drop(r);
+        app.last_run.kept = kept_sounds(&own);
+        press_kept(&mut app, "Open");
+        super::take_tab_tests::read_whole(&mut app);
+        assert_eq!((app.bench.take.lift_deg, app.bench.take.bph), (52.0, None));
+
+        app.keep_into(&tank.id);
+        let Some(watches::Ask::Add { from, watch, .. }) = app.watches_view.take_ask.take() else {
+            panic!("not asked");
+        };
+        app.answer_take_ask(watches::Ask::Add {
+            from,
+            watch,
+            keep_original,
+        });
+        let t = Instant::now();
+        while app.bench.keeping.take_add.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let said = app.message.clone().unwrap().0;
+        super::take_tab_tests::read_whole(&mut app);
+        assert!(said.starts_with("Added \""), "{said}");
+        let take = PathBuf::from(&app.bench.keeping.opened_path);
+        let Ok(Some(lib)) = &app.library else {
+            panic!("a library");
+        };
+        let e = lib.watch_of(&take).expect("the watch's take is on show");
+        let row = e.takes.iter().find(|t| e.take_dir(t) == take).unwrap();
+        assert_eq!(row.positions, ["DU", "CU"]);
+        assert_eq!(
+            (app.bench.take.lift_deg, app.bench.take.bph),
+            (48.0, Some(21_600))
+        );
+        let shown = app.whole_take().and_then(|w| w.m.amplitude_deg).unwrap();
+        let row = library::reading(&take).expect("figures in its row");
+        for amp in [shown, row.amplitude_deg.unwrap()] {
+            assert!((amp - 284.0).abs() < 3.0, "{amp}");
+        }
+        assert_eq!(row.position.as_deref(), Some("CU"));
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
