@@ -782,17 +782,23 @@ impl TimegrapherApp {
     /// what is left, or the test kept no marks.
     fn kept_lengths(&self, kind: guided::Kind) -> Option<Vec<f64>> {
         let full = self.positions_saved()?;
-        let measured = &self.bench.test.guided_measured;
+        // As the file has them: those on show move with a change dragged,
+        // which the kept figures don't until it is saved (#4326).
+        let (marks, _) = self.bench.results.bg.opened_marks.as_ref()?;
         if kind != guided::Kind::Positions
             || !self.bench.results.bg.results_as_kept
-            || measured.is_empty()
+            || self.bench.test.guided_measured.is_empty()
         {
             return None;
         }
-        let lengths = measured.iter().zip(&full.positions).map(|(&(a, b), row)| {
-            let masked = timegrapher_core::session::masked_spans(&row.masked);
-            timegrapher_core::session::settled_s(&masked, a, b)
-        });
+        let lengths = marks
+            .measured
+            .iter()
+            .zip(&full.positions)
+            .map(|(&(a, b), row)| {
+                let masked = timegrapher_core::session::masked_spans(&row.masked);
+                timegrapher_core::session::settled_s(&masked, a, b)
+            });
         Some(lengths.collect())
     }
 
