@@ -3150,6 +3150,10 @@ while the window is drawn, and at once when the Watches folder or the
 stations change or Settings closes (#4036). While `settings.json` can't be
 written, the status bar says **Settings Not Saved…**, and why once clicked,
 until a save works (#4057).
+Average Over, Settle, Each Position, the Current Position card's 6 | 10,
+and the Positions Test's and the Power Reserve's positions are each tab's
+own while the app runs. The settings keep one of each, the last set on any
+tab, and a new tab and the next start begin with them (#4492).
 With the app open twice, each copy saves only what was changed in it,
 over what the other has saved since: of two changes to one setting, the
 last saved wins, and nothing else goes. Each switch is a setting of its
