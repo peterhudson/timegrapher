@@ -61,6 +61,7 @@ pub fn order_warning(files: &[PathBuf]) -> Option<String> {
 /// read and the WAV left out, and an entry naming the WAV ranks the FLAC.
 /// A FLAC only takes its name once it is checked against the WAV
 /// ([`crate::flac::encode_wav`]), so the WAV is left over until deleted.
+/// A take's last file is left out while it is still empty ([`only_begun`]).
 pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
         return in_folder(path, listed, Vec::new());
@@ -156,7 +157,21 @@ fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<P
             .position(|name| name == &file_name(file))
             .unwrap_or(usize::MAX)
     });
+    if matches!(&files[..], [.., before, last] if only_begun(before, last)) {
+        files.pop();
+    }
     Ok(files)
+}
+
+/// Whether `last`, a take's last file, had only just begun, after the file
+/// `before`, when its program stopped: it is empty, as its header is
+/// written with its first sound, so there is nothing in it to read
+/// (#4373). One the take's `session.json` lists had sound, now lost, and
+/// is still refused by its readers; so is an empty file anywhere else.
+fn only_begun(before: &Path, last: &Path) -> bool {
+    let empty = |p: &Path| p.metadata().is_ok_and(|m| m.len() == 0);
+    let listed = || crate::breaks::whole_take(last).len() > 1;
+    crate::audio::recorded(last) && empty(last) && !empty(before) && !listed()
 }
 
 /// Numbers in names count as numbers, without integer overflow. Otherwise
