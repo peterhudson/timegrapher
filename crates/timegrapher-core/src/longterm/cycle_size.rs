@@ -12,11 +12,16 @@ use super::{detrend_pieces, harmonic_shows, sines_at, sines_fit, Grid, Slow};
 
 /// The most times the slow change is read again with the cycles out, and
 /// how little of them (as a share of their power's root) a pass must move
-/// for it to be the last. What the timing's sloped median takes of a cycle
-/// swaps sign from pass to pass (a 240 s one on 26 min reads 8% high after
-/// two and 5% low after three); most settle in two.
+/// for it to be the last. Most settle in three, all tried within six.
 const MAX_PASSES: usize = 8;
 const SETTLED: f64 = 0.01;
+
+/// The share of its change each pass moves the sines by. The timing's
+/// sloped median keeps up to 1.76 of a cycle near 0.7 of its window
+/// ([`super::SLOPED_REACH`]), so what is still wrong swaps sign from pass
+/// to pass: with whole steps a 240 s cycle on 26 min read 8% high after two
+/// and 5% low after three, and some had not settled after eight (Norm).
+const STEP: f64 = 0.8;
 
 /// Points a turn a cycle's shape is read at for its size alone.
 const SIZE_POINTS: usize = 240;
@@ -106,7 +111,9 @@ impl<'a> Sized<'a> {
             let now = sines_of(&readings, &rest);
             let moved = power(&mut now.iter().zip(&sines).map(|(a, b)| a - b));
             let settled = moved <= SETTLED * SETTLED * power(&mut now.iter().copied());
-            sines = now;
+            for (s, n) in sines.iter_mut().zip(&now) {
+                *s += STEP * (n - *s);
+            }
             if settled {
                 break;
             }
