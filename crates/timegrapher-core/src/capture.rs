@@ -1096,6 +1096,7 @@ mod device {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
     use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::OnceLock;
 
     /// What `dev` is called. On Linux nothing is opened for it.
     fn named(dev: &cpal::Device, default_id: Option<&str>) -> InputDevice {
@@ -1320,6 +1321,26 @@ mod device {
         open(&dev, &info, rate).map(|(c, _)| c)
     }
 
+    /// Refuse the system default once it is another input than the one
+    /// opened first, `id`, or on Linux the one the sound server's then
+    /// `stood_for`: with several microphones it may be another watch's. A
+    /// server that doesn't say which can't be checked.
+    fn still_same(
+        dev: &cpal::Device,
+        id: &str,
+        stood_for: &OnceLock<Option<String>>,
+    ) -> Result<(), String> {
+        let server = super::is_sound_server(id);
+        let first = server.then(|| stood_for.get_or_init(crate::mixer::default_source));
+        let same = match first {
+            Some(Some(first)) => crate::mixer::default_source().as_ref() == Some(first),
+            Some(None) => true,
+            None => dev.id().is_ok_and(|i| i.to_string() == id),
+        };
+        same.then_some(())
+            .ok_or_else(|| "the system default is another input now".to_string())
+    }
+
     /// The input kept as `kept`, no other opened to find it.
     fn kept_device(kept: &str) -> Result<cpal::Device, String> {
         (cpal::default_host()
@@ -1371,16 +1392,29 @@ mod device {
         // Opened again, a USB microphone is the one in that port, whatever
         // it is called by then (#4116).
         let kept = Some(super::kept_id(&info.id)).filter(|k| super::kept_by_port(k));
-        let mut first = Some(dev.clone());
-        let same = dev.clone();
+        let (dev, id) = (dev.clone(), info.id.clone());
+        let stood_for = Arc::new(OnceLock::new());
+        if super::is_sound_server(&id) {
+            let stood_for = stood_for.clone();
+            // On a thread of its own, so no take waits for the answer.
+            let _ = std::thread::Builder::new()
+                .name("default input".into())
+                .spawn(move || {
+                    stood_for.get_or_init(crate::mixer::default_source);
+                });
+        }
+        let mut again = false;
         let stream = Stream::start(move || {
             let (tx, tap) = (tx.clone(), ear_tap.clone());
-            let (dev, kept) = match first.take() {
-                Some(dev) => (dev, None),
-                None => (same.clone(), kept.clone()),
-            };
+            let (dev, kept, id) = (dev.clone(), kept.clone(), id.clone());
+            let stood_for = stood_for.clone();
+            let again = std::mem::replace(&mut again, true);
             let held = Held::start(move || {
-                let dev = kept.map_or(Ok(dev), |k| kept_device(&k))?;
+                let dev = match kept {
+                    Some(kept) if again => kept_device(&kept)?,
+                    None if again => still_same(&dev, &id, &stood_for).map(|()| dev)?,
+                    _ => dev,
+                };
                 start_input(&dev, config, format, read, tx, tap)
             })?;
             Ok(Box::new(held) as OpenStream)

@@ -328,6 +328,17 @@ pub fn sound_server() -> Option<&'static str> {
     }
 }
 
+/// The input the desktop's sound server makes its default now, by the
+/// server's own name for it. None if it doesn't say.
+pub fn default_source() -> Option<String> {
+    if let Some(name) = output(&["pactl", "get-default-source"]) {
+        return Some(name.trim().to_string());
+    }
+    let text = output(&["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"])?;
+    let (_, name) = text.split_once("node.name = \"")?;
+    Some(name.split_once('"')?.0.to_string())
+}
+
 /// Notes on macOS and Windows, where no command is offered: what the check
 /// found and where the setting it concerns is, in words.
 pub fn other_fixes(check: &SignalCheck, os: &str) -> Vec<Fix> {

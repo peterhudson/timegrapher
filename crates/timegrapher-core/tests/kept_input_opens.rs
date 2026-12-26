@@ -5,6 +5,7 @@
 //! inputs opens none (#4530), in a process of its own.
 #![cfg(target_os = "linux")]
 
+use std::os::unix::fs::PermissionsExt;
 use timegrapher_core::capture;
 
 #[test]
@@ -57,6 +58,37 @@ fn an_unplugged_input_does_not_open_another_whose_name_starts_with_its() {
     c.stream.as_ref().unwrap().open_again().unwrap();
     while c.rx.try_recv().is_ok() {}
     assert!(heard());
+    // ALSA reads its inputs afresh once none is open.
+    drop(c);
+
+    // The sound server's input isn't opened again once it is another one,
+    // which may be another watch's; it is once it is the first again. A
+    // `pactl` of this test's says which it is, and notes that it was asked.
+    let bin = std::env::temp_dir().join(format!("tg-kept-input-bin-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let (now, asked, pactl) = (bin.join("now"), bin.join("asked"), bin.join("pactl"));
+    let script = format!("#!/bin/sh\ncat {now:?}\ntouch {asked:?}\n");
+    std::fs::write(&pactl, script).unwrap();
+    std::fs::set_permissions(&pactl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+    std::fs::write(&conf, input("default")).unwrap();
+    std::fs::write(&now, "bench1\n").unwrap();
+    let c = capture::open_input(None, None).unwrap();
+    assert_eq!(c.device_id.as_deref(), Some("alsa:default"));
+    let began = std::time::Instant::now();
+    while !asked.exists() {
+        assert!(began.elapsed().as_secs() < 30, "never asked");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let stream = c.stream.as_ref().unwrap();
+    assert_eq!(stream.open_again(), Ok(()));
+    std::fs::write(&now, "bench2\n").unwrap();
+    let refused = stream.open_again().unwrap_err();
+    assert_eq!(refused, "the system default is another input now");
+    std::fs::write(&now, "bench1\n").unwrap();
+    assert_eq!(stream.open_again(), Ok(()));
+    let _ = std::fs::remove_dir_all(&bin);
     let _ = std::fs::remove_file(&conf);
 }
 

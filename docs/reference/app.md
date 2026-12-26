@@ -3688,7 +3688,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   sound and falls silent for 3 s is opened again, then every 10 s while
   it stays silent, and the take goes on with the time lost as a break. The
   status bar says "No sound is arriving from this input. The take carries
-  on, and ends if none comes for 10 min.", which it then does (#4530). The status bar shows the
+  on, and ends if none comes for 10 min.", which it then does (#4530).
+  System default is opened again only while it is the same input, so no
+  other watch comes into the take. The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes
   dropped files on (X11, Windows, macOS; not yet Wayland), dropping a file
   or a folder on the window analyses it. The app asks the device for 48 kHz in as few
