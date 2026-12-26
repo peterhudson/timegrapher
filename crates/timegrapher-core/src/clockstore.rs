@@ -606,8 +606,12 @@ impl ClockStore {
             (false, true) => "id or the USB port",
             (false, false) => "id",
         };
+        let of_port = |d: &DeviceClock| {
+            let port = d.port.as_deref();
+            port.is_some_and(|p| p == which || p.strip_prefix("alsa:") == Some(which))
+        };
         let of = match shared {
-            true if one_port => format!("for the USB port '{which}'"),
+            true if found.iter().all(|d| of_port(d)) => format!("for the USB port '{which}'"),
             true => format!("with the id '{which}'"),
             false => format!("for inputs named '{which}'"),
         };
@@ -778,10 +782,15 @@ impl ClockStore {
 
     /// Remove the entry a person names as `which`: the one kept for that
     /// USB port or endpoint id, else the one kept by that name alone, else the one
-    /// kept for an input of that name. Whether there was one; an error
+    /// kept for an input of that name, else the one whose id it is without its
+    /// `host:`. Whether there was one; an error
     /// when `which` names several, and none is removed (#4503).
     pub fn remove(&mut self, which: &str) -> Result<bool, String> {
-        if !self.by_id(which).is_empty() {
+        let whole = |d: &DeviceClock| [&d.port, &d.id].contains(&&Some(which.to_string()));
+        // A name goes before an id without its `alsa:`, as "default" may be
+        // one entry's name and another's id.
+        let by_name = self.devices.iter().any(|d| d.device == which);
+        if !self.by_id(which).is_empty() && (!by_name || self.devices.iter().any(whole)) {
             let d = self.named(which)?.clone();
             return Ok(self.remove_input(&d));
         }
@@ -1660,6 +1669,20 @@ mod tests {
         assert_eq!(s.devices.len(), 1);
     }
 
+    /// "default" is one entry's name and, without its `alsa:`, another's id:
+    /// it forgets the one of that name (Felix 93 on #4548).
+    #[test]
+    fn a_name_is_forgotten_before_an_id_without_its_host() {
+        let mut s = ClockStore::default();
+        s.set(entry("Default Audio Device", 7.0).with_id(Some("alsa:default".into())));
+        s.set(entry("default", 3.0));
+        let other = s.devices[0].clone();
+        assert_eq!(s.remove("default"), Ok(true));
+        assert_eq!(s.devices, [other]);
+        assert_eq!(s.remove("default"), Ok(true));
+        assert!(s.devices.is_empty());
+    }
+
     /// Two makes timed in one USB port, under one card name: the port names
     /// neither to forget or set, and says the names that do. The name as a
     /// list gives it does too where a twin has the plain name (#4503).
@@ -1683,6 +1706,12 @@ mod tests {
                 assert_eq!(e, want);
                 assert_eq!(s.devices.len(), 2, "{which}");
             }
+            // The id they share is said as one.
+            let e = s.remove(&card(0).unwrap()).unwrap_err();
+            assert!(
+                e.contains("with the id 'alsa:hw:CARD=Device_0,DEV=0'"),
+                "{e}"
+            );
             assert_eq!(s.remove("USB Audio Device"), Ok(true));
             assert_eq!(s.devices, [kept[0].clone()]);
         }
