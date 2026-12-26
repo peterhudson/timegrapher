@@ -1169,6 +1169,7 @@ impl TimegrapherApp {
         if open {
             self.open_kept(k, to);
         } else if delete {
+            self.look_at_its_take(&k.dir);
             self.last_run.kept_delete_ask = Some(k.dir.clone());
         } else if later {
             self.last_run.kept.remove(0);
@@ -1221,6 +1222,10 @@ impl TimegrapherApp {
             }
         });
         if let Some(go) = yes_no(choice, &modal) {
+            // Said yes to words no longer true: asked again in the true ones.
+            if go && self.look_at_its_take(&dir) {
+                return;
+            }
             self.last_run.kept_delete_ask = None;
             if go {
                 timegrapher_core::recorder::remove_stale_lock(&dir);

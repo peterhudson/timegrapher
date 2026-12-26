@@ -30,7 +30,8 @@ pub enum NotIn {
     Seconds,
     /// This much, seconds.
     Lacks(f64),
-    /// Not known: a sound file in the recording folder can't be read.
+    /// Not known: a sound file in the recording folder can't be read, or
+    /// nothing says that the take there is of this recording.
     Unknown,
 }
 
@@ -38,8 +39,13 @@ pub enum NotIn {
 /// the take it was recording into: over each sound file in `dir`, what it
 /// has past the file of the same hour there. A take that couldn't be
 /// written for a while (a full drive) can lack far more than its last few
-/// seconds (#4032).
+/// seconds (#4032). Lengths tell nothing of a take that doesn't name the
+/// same start (#4493).
 pub fn sound_not_in(dir: &Path, take: &Path) -> NotIn {
+    let started = crate::library::started_utc_in(dir);
+    if !started.is_some_and(|s| claim::names_this_take(take, &s)) {
+        return NotIn::Unknown;
+    }
     let listed = read_record(dir).map_or_else(Vec::new, |a| listed_segments(&a));
     let Ok(files) = crate::recording_order::recordings_in(dir, &listed) else {
         return NotIn::Unknown;
@@ -61,6 +67,13 @@ pub fn sound_not_in(dir: &Path, take: &Path) -> NotIn {
         true => NotIn::Lacks(lacks_s),
         false => NotIn::Seconds,
     }
+}
+
+/// Whether the take in `take` is another recording than the one in the
+/// folder `dir`: each names its start, and they differ (#4493).
+pub fn is_another_take(dir: &Path, take: &Path) -> bool {
+    let started = crate::library::started_utc_in;
+    (started(dir).zip(started(take))).is_some_and(|(here, there)| here != there)
 }
 
 /// Bring the `session.json` of the recording folder `dir`, left by a

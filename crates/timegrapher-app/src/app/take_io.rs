@@ -3388,12 +3388,12 @@ fn note_streamed(dir: &Path, take: &Path) {
 
 /// The take kept sound in `dir` was recording into as it went, which
 /// holds all of it but its last few seconds. A take moved or deleted
-/// since leaves this the only copy, kept as sound never saved, and the
-/// note goes so a move takes none with it.
+/// since, another put in its place or not, leaves this the only copy, kept
+/// as sound never saved, and the note goes so a move takes none with it.
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
     let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
     let take = PathBuf::from(std::fs::read_to_string(&note).ok()?.trim());
-    if take.is_dir() {
+    if take.is_dir() && !timegrapher_core::recorder::is_another_take(dir, &take) {
         return Some(take);
     }
     let _ = std::fs::remove_file(&note);
