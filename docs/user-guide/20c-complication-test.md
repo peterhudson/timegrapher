@@ -56,7 +56,7 @@ the take is opened again. There is no On less Off without the second Off.
 | --- | --- |
 | The table | A row for each stretch, **Off**, **On** and **Off**, with **Amplitude** (°) first, then **Rate** (s/d) and **Beat Error** (ms). Then **On less Off**, each with its ±. |
 | The plots | Three plots on one time axis (min:s): Amplitude, Rate, Beat Error. Each stretch is a point at its middle, with a bar for its ± where it has one. Each plot's scale gives bare numbers, with its unit on its own line above them. A dashed line joins the two Offs; a ring on it marks where On would sit with the complication off; a bracket runs from the ring to On: the change. A track over the plots names each stretch, lighter while it settles. Hovering a stretch, on the plots or in the table, draws one line down every plot at its middle, gives its figure with its ± in each plot's title, and outlines its row in the table. |
-| Each plot's title | Its finding in words, such as "Amplitude · 5 ± 1° lower with the complication on". When the change is within twice its ± of zero: "no clear change", with the figure and ±. |
+| Each plot's title | Its finding in words, such as "Amplitude · 5 ± 1° lower with the complication on". When the change is within twice its ± of zero, or rounds to 0: "no clear change", with the figure and ±. |
 
 **No ± yet.** A ± needs enough readings near the stretch, and the rate's
 needs about five minutes of take. Until then its title gives the figure
@@ -100,9 +100,9 @@ the one the plots draw, so the gap they show is the table's figure, even
 when you waited before pressing a Start button.
 
 **Named only when clear:** a change is called lower, slower or larger
-only when it is more than twice its ± from zero. Otherwise the title
-says "no clear change": a change too small to tell from the noise, not
-proof of none.
+only when it is more than twice its ± from zero and doesn't round to 0.
+Otherwise the title says "no clear change": a change too small to tell from
+the noise, or to show at all, not proof of none.
 
 ## Why This Way
 
