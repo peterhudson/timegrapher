@@ -332,8 +332,9 @@ other microphones ›** (with their number) to list them.
 it again after changing the microphone or sound card behind an input's
 name.
 
-**What it needs:** the computer's clock kept by internet time (NTP, the Network Time Protocol). A
-busy computer delivers sound less evenly, so the offer can come later.
+**What it needs:** the computer's clock kept by internet time (NTP, the Network Time Protocol).
+[M3](m3-the-sound-cards-clock.md#what-it-cant-tell-you) says where that isn't enough. A busy computer
+delivers sound less evenly, so the offer can come later.
 
 ## Placing the Watch
 
