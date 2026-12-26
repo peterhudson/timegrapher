@@ -98,6 +98,8 @@ pub struct Test {
     pub new_run: bool,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
+    /// What those hours were read at, one for them all (#4344).
+    pub so_far_at: Option<power_reserve::ReadAt>,
     /// How many of those hours no later round can change, for a run
     /// turned through several positions
     /// ([`power_reserve::rounds::Rounds::settled`]).
@@ -157,6 +159,7 @@ impl Test {
             owed: false,
             new_run: false,
             so_far: Vec::new(),
+            so_far_at: None,
             settled: None,
             saved: None,
             saving: false,
@@ -257,6 +260,7 @@ impl Test {
         }
         let mut r = self.results_as(Ending::RecordingFailed, cycle.as_ref(), to_true)?;
         r.keep_hours(self.so_far.clone());
+        r.read_at = self.so_far_at.filter(|_| !r.hours.is_empty());
         r.wind_s = self.wind_s;
         Some(r)
     }
@@ -288,6 +292,15 @@ impl Test {
     pub fn settled_hours(&self) -> u32 {
         let whole = || self.so_far.iter().take_while(|h| h.whole()).count() as u32;
         self.settled.unwrap_or_else(whole)
+    }
+
+    /// [`Test::settled_hours`], none where they were read at another lift
+    /// angle or escapement than `now`.
+    pub fn settled_at(&self, now: power_reserve::ReadAt) -> u32 {
+        match self.so_far_at == Some(now) {
+            true => self.settled_hours(),
+            false => 0,
+        }
     }
 
     /// How many positions each of its hours is the mean of; none for a

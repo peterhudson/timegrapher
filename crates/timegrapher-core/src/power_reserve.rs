@@ -935,6 +935,14 @@ pub struct ReadAt {
 }
 
 impl ReadAt {
+    /// What the hours of `log` are read at.
+    pub fn of(log: &crate::stream::BeatLog) -> ReadAt {
+        ReadAt {
+            lift_deg: log.lift_deg,
+            escapement: log.escapement,
+        }
+    }
+
     /// What the take of session file `m` is read at for its own figures
     /// ([`crate::library::own_settings`]).
     fn own(m: &crate::session::Manifest) -> Result<ReadAt, String> {
@@ -1137,10 +1145,7 @@ impl Results {
         let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
         let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
         self.keep_hours(hours);
-        self.read_at = (!self.hours.is_empty()).then_some(ReadAt {
-            lift_deg: sound.log.lift_deg,
-            escapement: sound.log.escapement,
-        });
+        self.read_at = (!self.hours.is_empty()).then(|| ReadAt::of(sound.log));
     }
 
     /// Its hours, `hours` as [`hours_of_run`] read them, marked with how
