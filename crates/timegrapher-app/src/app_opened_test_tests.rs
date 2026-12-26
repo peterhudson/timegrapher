@@ -721,7 +721,7 @@ fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
             app.bench.panes_view.strip_end = edge;
             let drawn = super::readouts_tests::cards_text(&app, &ctx).replace('\n', " ");
             assert_eq!(
-                drawn.contains("Before the Move"),
+                drawn.contains("Before the Settle"),
                 says_so,
                 "{edge:?}: {drawn}"
             );

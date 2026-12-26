@@ -1183,11 +1183,10 @@ impl TimegrapherApp {
             let at_end = self.bench.panes_view.strip_end.is_none();
             self.stopped_in_settle().filter(|_| at_end).map(|at| {
                 (
-                    "Before the Move".to_string(),
+                    "Before the Settle".to_string(),
                     format!(
-                        "Stopped while the watch settled in its new position, so \
-                         these are the last readings of the position before it, \
-                         before the move at {}.",
+                        "Stopped before the watch had settled again, so these \
+                         are its last readings before {}.",
                         length_text(at)
                     ),
                 )
