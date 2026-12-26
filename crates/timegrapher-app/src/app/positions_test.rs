@@ -829,6 +829,21 @@ impl TimegrapherApp {
         test.guided_measured.iter().filter_map(settled).collect()
     }
 
+    /// The Settle of what is on show, for words that give one: an opened
+    /// test's by its marks, to the second as [`Self::recorded_settle`]
+    /// has it, the middle one where they differ. Its session's settlings
+    /// hold the wait before each Start too, so [`Session::settle_read`]
+    /// is for a take whose marks give none (#4369).
+    pub(super) fn settle_shown(&self) -> f64 {
+        let opened = self.bench.test.guided.is_none() && self.take_on_show().is_some();
+        let mut kept = match opened {
+            true => self.settled_lengths(),
+            false => Vec::new(),
+        };
+        kept.sort_by(f64::total_cmp);
+        (kept.get(kept.len() / 2)).map_or_else(|| self.bench.session.settle_read(), |s| s.round())
+    }
+
     /// When an opened take's test began, seconds into the take, by the
     /// marks it kept: the first after the time before it.
     pub(super) fn opened_test_began_s(&self) -> Option<f64> {
@@ -1119,7 +1134,7 @@ impl TimegrapherApp {
             self.bench.test.guided_saved.as_ref(),
             free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
-            self.bench.session.settle_len(),
+            self.settle_shown(),
             self.open_watch().is_some(),
             note.as_deref(),
             (

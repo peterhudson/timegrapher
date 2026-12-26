@@ -638,7 +638,30 @@ fn draw_along(
     size: Vec2,
     path: &[egui::Pos2],
 ) -> Vec<(String, egui::Rect)> {
-    let ctx = themed();
+    texts_of(&shapes_along(&themed(), app, size, path))
+}
+
+/// Each text in `shapes` and where it is.
+fn texts_of(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+    shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`draw_along`] in `ctx`: all the last frame drew.
+fn shapes_along(
+    ctx: &egui::Context,
+    app: &mut TimegrapherApp,
+    size: Vec2,
+    path: &[egui::Pos2],
+) -> Vec<egui::epaint::ClippedShape> {
     let mut drawn = Vec::new();
     for &at in path {
         let input = egui::RawInput {
@@ -652,23 +675,13 @@ fn draw_along(
                 app.complication_pane(ui);
             });
         });
-        drawn = out
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some((
-                    t.galley.text().to_string(),
-                    t.galley.rect.translate(t.pos.to_vec2()),
-                )),
-                _ => None,
-            })
-            .collect();
         if let Ok(d) = std::env::var("SHOT_DIR") {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
             let back = ctx.style().visuals.window_fill;
             let svg = crate::export::svg(&out.shapes, screen, back);
             std::fs::write(format!("{d}/complication-hover-{}.svg", at.y as i32), svg).unwrap();
         }
+        drawn = out.shapes;
     }
     drawn
 }
@@ -1212,5 +1225,116 @@ fn new_test_shows_the_start_test_it_names() {
         app.new_take(kind, false);
         assert_eq!(app.ready_test(), Some(kind));
         assert!(app.bench.panes_view.show_readings, "{kind:?}");
+    }
+}
+
+/// An opened take with no clock log, of a watch losing amplitude steadily
+/// and 20° lower with the complication on, paused 4 minutes before On: its
+/// On less Off counts the pause, as `session`'s does (#4391). Where On's
+/// unlock isn't heard, every row and On less Off are the drop's (#4392).
+#[test]
+fn an_opened_test_counts_a_pause_and_keeps_to_one_beat_error() {
+    use timegrapher_core::complication;
+    use timegrapher_core::session::BeatErrorSource::Drop;
+    use timegrapher_core::steadiness::SeriesKind;
+    let base =
+        std::env::temp_dir().join(format!("tg-app-complication-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let real = |t: f64| if t < 62.0 { t } else { t + 240.0 };
+    let on = |t: f64| (62.0..127.0).contains(&t);
+    let cfg = SynthConfig {
+        duration_s: 190.0,
+        ..Default::default()
+    };
+    let amp = |t: f64| 290.0 - real(t) / 10.0 - if on(t) { 20.0 } else { 0.0 };
+    let sound = generate(&cfg, amp, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &sound).unwrap();
+    let about = serde_json::json!({"sample_rate": 48_000, "segments": ["audio-001.wav"],
+        "breaks": [{"frame": 62 * 48_000, "audio_s": 62.0, "gap_s": 240.0}]});
+    std::fs::write(base.join("session.json"), about.to_string()).unwrap();
+    let mut text = "bph = 28800\nlift = 52\n".to_string();
+    for (of, from, to) in [("off", 0, 60), ("on", 65, 125), ("off", 130, 190)] {
+        text += &format!(
+            "[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n\
+             start_s = {from}.0\nend_s = {to}.0\ncomplication = \"{of}\"\n"
+        );
+    }
+    std::fs::write(base.join(MANIFEST), text).unwrap();
+
+    let mut app = super::tests::reopened(&base);
+    let _ = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+    let read = measurements(app.complication_shown().expect("its rows"));
+    let d = complication::change(SeriesKind::Amplitude, &read).unwrap();
+    assert!((d.on_less_off.value + 20.0).abs() < 1.0, "{d:?}");
+    session_finds_the_same(&app, &base, &read);
+    the_offs_line_ends_at_the_ring(&mut app);
+
+    let test = app.bench.test.complication_saved.as_mut().unwrap();
+    let rows = test.readings.as_mut().unwrap();
+    for r in rows.iter_mut() {
+        r.measurement.beat_error_ms = Some(1.43);
+    }
+    let on = &mut rows[1].measurement;
+    (on.beat_error_unlock_ms, on.beat_error_source) = (None, Some(Drop));
+    let copied = app
+        .complication_export(&egui::Context::default(), '\t')
+        .expect("a table");
+    for row in ["Off", "On"] {
+        let of = |l: &&str| l.starts_with(&format!("{row}\t"));
+        assert!(copied.lines().any(|l| of(&l)), "{copied}");
+        for l in copied.lines().filter(of) {
+            assert!(l.ends_with("\t1.43"), "{copied}");
+        }
+    }
+    let drawn = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+    let texts: Vec<&str> = drawn.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(
+        texts.iter().filter(|t| **t == "1.43").count(),
+        3,
+        "{texts:?}"
+    );
+    // The first Off hovered at its beat error: the plot's title and the
+    // cell's own words give the drop's, though its unlock was heard.
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let cell = drawn.iter().find(|(t, _)| t == "1.43").unwrap().1.center();
+    let hovered = shapes_along(&ctx, &mut app, Vec2::new(1280.0, 900.0), &[cell; 4]);
+    let texts: Vec<String> = texts_of(&hovered).into_iter().map(|(t, _)| t).collect();
+    for said in ["  1.43 ms", "Beat Error from the Drop"] {
+        assert!(texts.iter().any(|t| t == said), "{said}: {texts:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// In each plot the dashes from the first Off lead to the ring, where On
+/// would sit, a pause before On and all.
+fn the_offs_line_ends_at_the_ring(app: &mut TimegrapherApp) {
+    let ctx = themed();
+    let quiet = theme::palette(ctx.style().visuals.dark_mode).text_secondary;
+    let corner = egui::pos2(5.0, 895.0);
+    let drawn = shapes_along(&ctx, app, Vec2::new(1280.0, 900.0), &[corner; 2]);
+    let of = |s: &egui::Stroke| s.color == quiet;
+    let rings: Vec<egui::Pos2> = (drawn.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(c) if of(&c.stroke) => Some(c.center),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rings.len(), 4, "a ring in each plot, then the key's");
+    for &ring in &rings[..3] {
+        // No more than a gap between the last dash and the ring.
+        let nearest = (drawn.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, stroke } if of(stroke) => Some(points[1]),
+                _ => None,
+            })
+            .filter(|end| end.x <= ring.x)
+            .map(|end| end.distance(ring))
+            .fold(f32::INFINITY, f32::min);
+        assert!(nearest < 5.0, "{nearest} from the ring at {ring:?}");
     }
 }

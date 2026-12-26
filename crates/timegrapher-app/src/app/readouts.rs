@@ -869,7 +869,7 @@ impl TimegrapherApp {
         let (title, text) = wait_words(measure::Wait::Settling { left_s });
         (
             title,
-            format!("{text}\n\n{}", settle_hint(self.bench.session.settle_len())),
+            format!("{text}\n\n{}", settle_hint(self.settle_shown())),
         )
     }
 
@@ -2107,7 +2107,7 @@ impl TimegrapherApp {
             });
         }
         let error = self.bench.session.recording_fault().is_some()
-            || matches!(self.message, Some((_, true)));
+            || matches!(self.message_here(), Some((_, true)));
         if error && !self.setup_sheet {
             let short = match (self.bench.session.recording_fault(), self.message_here()) {
                 (Some(_), _) => "Recording Stopped…".to_string(),

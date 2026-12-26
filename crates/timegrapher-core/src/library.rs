@@ -1740,6 +1740,20 @@ impl Library {
         self.watches.iter().find(|w| w.dir.join(TAKES) == parent)
     }
 
+    /// The watch the take folder `take` leaves when it is moved: the one it
+    /// is in, or for one in Unsorted the one its session file names, as a
+    /// take given a watch and not filed under it yet does (#4344). None
+    /// where two watches have that name.
+    pub fn watch_left(&self, take: &Path) -> Option<&WatchEntry> {
+        let named = || {
+            let name = self.is_unsorted(take).then(|| manifest_of(take).ok())??;
+            let name = name.watch.filter(|n| !n.is_empty())?;
+            let mut of = self.watches.iter().filter(|w| w.watch.name == name);
+            of.next().filter(|_| of.next().is_none())
+        };
+        self.watch_of(take).or_else(named)
+    }
+
     /// Whether `take` is a take folder in Unsorted.
     pub fn is_unsorted(&self, take: &Path) -> bool {
         plain(take)
@@ -1810,7 +1824,11 @@ impl Library {
         stays_readable(take, "move it again")?;
         make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
-        let left = self.watch_of(take).map(|e| e.watch.full_wind.clone());
+        // One filed under the watch its file names already leaves none.
+        let left = self
+            .watch_left(take)
+            .filter(|w| w.dir.join(TAKES) != takes)
+            .map(|e| e.watch.full_wind.clone());
         crate::recorder::rename_settled(take, &to)
             .map_err(|e| format!("Moving {}: {e}", take.display()))?;
         if let Some(full_wind) = left {
@@ -2949,7 +2967,11 @@ fn refile(
             let heard = Some(dir).filter(|d| recorded(d));
             let heard = heard.or_else(|| dirs[1..].iter().find(|d| dir == take && recorded(d)));
             if let (Some(from), Some(heard)) = (from, heard) {
-                unmark = put_back(&mut doc, heard, heard == dir, from, user);
+                let marked = crate::recorder::rate_marked(heard);
+                if let Some(r) = crate::recorder::recorded_setup(heard) {
+                    let set = marked || (r.on_auto && heard != dir);
+                    unmark = put_back(&mut doc, &r, set, from, user) && marked;
+                }
             }
             if let Some(w) = to {
                 settings_of(&mut doc, w, user);
@@ -2989,20 +3011,17 @@ fn read_with(doc: &toml_edit::DocumentMut) -> impl PartialEq {
 /// Put back into the session file `doc` what its take was recorded with,
 /// for each setting it has as the watch it leaves, `from`, sets it (#4268):
 /// any other value stays, one picked for the take, or one that watch set
-/// before it was edited, as the two can't be told apart. `heard` is the
-/// folder whose `session.json` says what that was, which a move leaves as
-/// it is, and `own` whether that is the take's. Whether its beat rate is
-/// back on Auto, so no watch's any more.
+/// before it was edited, as the two can't be told apart. `r` says what it
+/// was recorded with, and `set` whether a beat rate `doc` gives a take
+/// recorded on Auto was set since, so goes, and isn't Auto's guess. Whether
+/// it went.
 fn put_back(
     doc: &mut toml_edit::DocumentMut,
-    heard: &Path,
-    own: bool,
+    r: &crate::recorder::RecordedSetup,
+    set: bool,
     from: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> bool {
-    let Some(r) = crate::recorder::recorded_setup(heard) else {
-        return false;
-    };
     let named = doc.get("calibre").and_then(|i| i.as_str());
     let given = from.calibre.as_deref().filter(|c| !c.is_empty());
     // An older session.json (#2396) doesn't say whether there was one.
@@ -3034,15 +3053,38 @@ fn put_back(
     if bph.is_none() || bph != from.take_bph(user).map(f64::from) {
         return false;
     }
-    let marked = crate::recorder::rate_marked(heard);
-    match r.bph {
-        Some(b) => doc["bph"] = toml_edit::value(i64::from(b)),
-        None if marked || (r.on_auto && !own) => {
-            take_out(doc, "bph");
-        }
-        None => {}
+    if let Some(b) = r.bph {
+        doc["bph"] = toml_edit::value(i64::from(b));
+        return false;
     }
-    marked
+    set && take_out(doc, "bph")
+}
+
+/// The settings `now`, held for the take in `take` and not in its file yet,
+/// once it is moved out of the watch `from`: as [`file_take_under`] and
+/// [`unname_take`] leave its file, by the same [`put_back`] (#4360).
+/// `recorded` is what its next save says it was recorded with
+/// ([`crate::recorder::Recorder::copy_setup`]), so what is picked and not
+/// saved yet stays as it does once saved. A beat rate in `now` is one set,
+/// never Auto's guess. None where nothing changes, as in a take kept as its
+/// analysis alone.
+pub fn let_go_of_watch(
+    take: &Path,
+    recorded: &crate::recorder::RecordedSetup,
+    from: &Watch,
+    now: &Manifest,
+    user: &crate::calibre_store::UserCalibres,
+) -> Option<Manifest> {
+    if crate::checkpoint::is_kept(take) {
+        return None;
+    }
+    let mut doc: toml_edit::DocumentMut = toml::to_string(now).ok()?.parse().ok()?;
+    let was = read_with(&doc);
+    put_back(&mut doc, recorded, true, from, user);
+    if read_with(&doc) == was {
+        return None;
+    }
+    toml::from_str(&doc.to_string()).ok()
 }
 
 /// The number the session file `doc` gives for `key`.

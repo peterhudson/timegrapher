@@ -722,6 +722,7 @@ fn failed_metadata_only_save_retains_dirty_state_and_the_saved_bytes() {
         .unwrap()
         .unwrap();
     app.bench.take.watch = "Updated watch".into();
+    app.bench.take.position = Position::DialDown;
     let previous = std::fs::read(dest.join(MANIFEST)).unwrap();
     std::fs::remove_file(dest.join(MANIFEST)).unwrap();
     std::fs::create_dir(dest.join(MANIFEST)).unwrap();
@@ -747,7 +748,9 @@ fn failed_metadata_only_save_retains_dirty_state_and_the_saved_bytes() {
     assert_eq!(manifest.watch.as_deref(), Some("Updated watch"));
     let info: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dest.join("session.json")).unwrap()).unwrap();
-    assert_eq!(info["watch"], "Updated watch");
+    // Written again, still with the watch it was recorded with (#4344).
+    assert_eq!(info["position"], "DD");
+    assert_eq!(info["watch"], "");
     app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }

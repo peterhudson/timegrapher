@@ -244,7 +244,12 @@ is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power
 Reserve", holding its own `session.toml` and `power-reserve.json`. The `--json` document
 adds `power_reserve` with the same contents, and `session FOLDER --json`
-gives it too whenever the folder holds `power-reserve.json`. Where the
+gives it too whenever the folder holds `power-reserve.json`. Take the values
+from there: for v1.2.1's sake the file itself keeps `plan_ended`,
+`turn_back_failed` and `unlock_too_faint` as `true` beside the nearest value
+v1.2.1 knows (`"plan_ended": true, "ending": "take_ended"`), and
+`rate_guessed` as `true` with no `reason`.
+Where the
 run's `cycle` says the stand turned the watch through positions, `session`
 gives one reading for each position over all its visits: `wind_h` is null
 and `run` says the run it is over (`text`, `visits`, `middle_h`), so don't

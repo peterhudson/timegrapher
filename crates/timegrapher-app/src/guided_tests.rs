@@ -1246,6 +1246,11 @@ fn a_poise_test_names_its_stops_as_chosen() {
 
 /// The pane with nothing yet, its Info open or shut: each piece of text.
 fn drawn_empty(info: bool) -> Vec<String> {
+    drawn_info(None, info)
+}
+
+/// [`drawn_empty`], over the results `saved` with an opened test's take.
+fn drawn_info(saved: Option<&FullWind>, info: bool) -> Vec<String> {
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let mut found = Vec::new();
@@ -1267,7 +1272,7 @@ fn drawn_empty(info: bool) -> Vec<String> {
                     (List::Six, "Dial Up"),
                 );
                 pane(
-                    ui, None, None, None, None, None, None, 20.0, false, None, card,
+                    ui, None, None, None, saved, None, None, 20.0, false, None, card,
                 );
             });
         });
@@ -1305,6 +1310,18 @@ fn the_method_notes_are_in_info_and_the_empty_table_keeps_one_line() {
         !shut.iter().any(|t| t.contains("It lets the watch settle")),
         "{shut:?}"
     );
+}
+
+/// The table of a test's saved results has no Duration, so Info has no
+/// line on it, the take's sound read or not (#4369).
+#[test]
+fn info_has_no_duration_line_over_saved_results() {
+    let (saved, _) = wound(0.0).unwrap();
+    let drawn = drawn_info(Some(&saved), true);
+    let lines = info_lines(20.0);
+    assert!(drawn.iter().any(|t| t == "This Test"), "{drawn:?}");
+    assert!(!drawn.contains(&lines[0]), "{drawn:?}");
+    assert!(drawn.contains(&lines[1]), "{drawn:?}");
 }
 
 /// An opened 24 hour half's take shows the run again from its saved

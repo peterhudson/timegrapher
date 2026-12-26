@@ -348,16 +348,32 @@ fn print_text(
     }
 }
 
-/// The last line when nothing was found; it leaves "no cycle" out when a
-/// period-search line is too fast for the readings.
-fn closing_line(r: &Report) -> Option<&'static str> {
-    if !r.findings.is_empty() {
-        None
-    } else if r.series.iter().any(|s| s.faster_than_readings().is_some()) {
-        Some("No two levels, level change, trend or correlation between readings detected in any series, and no cycle the readings can show.")
-    } else {
-        Some("No cycle, two levels, level change, trend or correlation between readings detected in any series.")
+/// The last line when nothing was found. It says nothing of cycles where a
+/// series names one, a short one's period search too (#4383), and no cycle
+/// "the readings can show" where the only ones named are too fast for them.
+/// It speaks only for the series with readings enough to test; the others
+/// say so in their own headline, so with no other there is no line.
+fn closing_line(r: &Report) -> Option<String> {
+    if !r.findings.is_empty() || r.series.iter().all(SeriesCheck::too_short) {
+        return None;
     }
+    let named = |s: &SeriesCheck| s.cycle.is_some() || s.period.is_some();
+    let too_fast = |s: &SeriesCheck| s.cycle.is_none() && s.faster_than_readings().is_some();
+    let (no_cycle, and_none_shown) = if !r.series.iter().any(named) {
+        ("cycle, ", "")
+    } else if r.series.iter().filter(|s| named(s)).all(too_fast) {
+        ("", ", and no cycle the readings can show")
+    } else {
+        ("", "")
+    };
+    let any = if r.series.iter().any(SeriesCheck::too_short) {
+        "any series with enough readings to test"
+    } else {
+        "any series"
+    };
+    Some(format!(
+        "No {no_cycle}two levels, level change, trend or correlation between readings detected in {any}{and_none_shown}."
+    ))
 }
 
 fn opt(v: Option<f64>, d: usize) -> String {
@@ -382,21 +398,27 @@ fn rate_amplitude_line(x: &timegrapher_core::amplitude_slope::CrossCorrelation) 
 }
 
 /// Series' text line for a series' readings' independence, its r as
-/// core gives a signed figure (#734).
-fn independence_line(a: &timegrapher_core::steadiness::Autocorrelation) -> String {
-    format!(
-        "  {:<14} lag-1 r {}, largest of {} lags {} (band ±{}); Ljung–Box p {}{}",
-        "independence",
-        a.r.get(1).map_or("NaN".into(), |&r| signed_text(r, 2)),
-        a.ljung_box_lags,
-        signed_text(a.max_short_lag_r, 2),
-        fixed_text(a.band, 2),
-        p_text(a.p_value),
-        a.memory_s.map_or(String::new(), |m| format!(
-            "; memory {} s",
-            fixed_text(m, 0)
-        ))
-    )
+/// core gives a signed figure (#734). None where no lag could be tested,
+/// as when every reading is the same (#4382).
+fn independence_line(a: &timegrapher_core::steadiness::Autocorrelation) -> Option<String> {
+    (a.ljung_box_lags > 0).then(|| {
+        format!(
+            "  {:<14} {}largest of {} lags {} (band ±{}); Ljung–Box p {}{}",
+            "independence",
+            a.lag_one_r.map_or(String::new(), |r| format!(
+                "lag-1 r {}, ",
+                signed_text(r, 2)
+            )),
+            a.ljung_box_lags,
+            signed_text(a.max_short_lag_r, 2),
+            fixed_text(a.band, 2),
+            p_text(a.p_value),
+            a.memory_s.map_or(String::new(), |m| format!(
+                "; memory {} s",
+                fixed_text(m, 0)
+            ))
+        )
+    })
 }
 
 fn print_series(s: &SeriesCheck, cfg: &Config) {
@@ -417,7 +439,9 @@ fn print_series(s: &SeriesCheck, cfg: &Config) {
         s.unit
     );
     if let Some(a) = &s.autocorrelation {
-        println!("{}", independence_line(a));
+        if let Some(line) = independence_line(a) {
+            println!("{line}");
+        }
     }
     print_steadiness(s, cfg);
     if let Some(t) = &s.trend {
@@ -669,6 +693,7 @@ mod tests {
         let a = timegrapher_core::steadiness::Autocorrelation {
             lag_s: vec![0.0, 10.0],
             r: vec![1.0, -0.001],
+            lag_one_r: Some(-0.001),
             band: 0.07,
             band_by_lag: vec![0.07, 0.07],
             ljung_box_q: 3.0,
@@ -679,7 +704,7 @@ mod tests {
             repeat_r: None,
             memory_s: None,
         };
-        let line = independence_line(&a);
+        let line = independence_line(&a).unwrap();
         assert!(
             line.contains("lag-1 r 0.00, largest of 10 lags +0.04"),
             "{line}"
@@ -802,7 +827,7 @@ mod tests {
         let mut r = report();
         r.series = vec![steady(None)];
         assert_eq!(
-            closing_line(&r),
+            closing_line(&r).as_deref(),
             Some("No cycle, two levels, level change, trend or correlation between readings detected in any series.")
         );
         r.series = vec![steady(Some(line))];
@@ -812,9 +837,109 @@ mod tests {
             r.series[0].headline
         );
         assert_eq!(
-            closing_line(&r),
+            closing_line(&r).as_deref(),
             Some("No two levels, level change, trend or correlation between readings detected in any series, and no cycle the readings can show.")
         );
+    }
+
+    /// A series of `n` steady 10 s readings, with the period search's line
+    /// of `period_s` where it found one.
+    fn steady_series(n: usize, period_s: Option<f64>) -> SeriesCheck {
+        use timegrapher_core::longterm::Grid;
+        use timegrapher_core::steadiness::{check_series, Period, SeriesKind};
+        let mut seed = 7u64;
+        let y = (0..n)
+            .map(|_| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                250.0 + (seed >> 11) as f64 / (1u64 << 53) as f64
+            })
+            .collect();
+        let line = |period_s| Period {
+            period_s,
+            significance: 10.0,
+            beyond_simulated: false,
+            explained: 0.5,
+            peak_to_peak: 7.1,
+            timing_peak_to_peak_ms: None,
+            size: 7.1,
+            size_unit: "deg",
+            wheel: None,
+            other_periods_s: vec![],
+            harmonic_of: None,
+            other_harmonic_of: vec![],
+        };
+        check_series(
+            SeriesKind::Amplitude,
+            Grid {
+                t0: 0.0,
+                step: 10.0,
+                y,
+            },
+            None,
+            period_s.map(line),
+            None,
+            &[],
+            &Config::default(),
+        )
+    }
+
+    /// The closing line never denies a cycle a series names, and says
+    /// nothing of a series with too few readings to test (#4383).
+    #[test]
+    fn the_closing_line_denies_no_cycle_named_and_speaks_for_no_short_series() {
+        let mut r = report();
+        let mut says = |series: Vec<SeriesCheck>| {
+            r.series = series;
+            closing_line(&r)
+        };
+        let short = |p| steady_series(9, p);
+        let long = |p| steady_series(60, p);
+        assert!(short(Some(23.2)).too_short() && !long(None).too_short());
+        assert_eq!(says(vec![short(None), short(Some(23.2))]), None);
+        let tests = "two levels, level change, trend or correlation between readings detected";
+        let some = "any series with enough readings to test";
+        assert_eq!(
+            says(vec![long(None), short(None)]),
+            Some(format!("No cycle, {tests} in {some}."))
+        );
+        assert_eq!(
+            says(vec![long(None), short(Some(40.0))]),
+            Some(format!("No {tests} in {some}."))
+        );
+        // A slow cycle beside a line too fast for the readings.
+        assert_eq!(
+            says(vec![long(Some(5.0)), long(Some(120.0))]),
+            Some(format!("No {tests} in any series."))
+        );
+    }
+
+    /// With every reading the same there is no correlation to give: no
+    /// line, where it read "lag-1 r NaN" (#4382).
+    #[test]
+    fn readings_all_the_same_give_no_independence_line() {
+        use timegrapher_core::longterm::Grid;
+        use timegrapher_core::steadiness::{check_series, SeriesKind};
+        let s = check_series(
+            SeriesKind::Amplitude,
+            Grid {
+                t0: 0.0,
+                step: 10.0,
+                y: vec![249.0; 60],
+            },
+            None,
+            None,
+            None,
+            &[],
+            &Config::default(),
+        );
+        let mut a = s.autocorrelation.unwrap();
+        assert_eq!(independence_line(&a), None);
+        // Lags to test, but no two neighbours read: lag 1 alone is left out.
+        a.ljung_box_lags = 5;
+        let line = independence_line(&a).unwrap();
+        assert!(line.contains("independence   largest of 5 lags"), "{line}");
     }
 
     struct Log(PathBuf);

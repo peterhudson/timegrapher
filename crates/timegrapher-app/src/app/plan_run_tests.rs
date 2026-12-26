@@ -94,6 +94,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
+    app.bench.recording.device = Some("coreaudio:a".into());
     let log = Log::default();
     open_fakes(&log);
     crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
@@ -4660,14 +4661,14 @@ fn waiting_a_day_at(tag: &str, bph: Option<u32>) -> Bench {
     b.app.start_plan_at(T0);
     b.end_test(0, T0 + 600.0);
     let take = b.run().steps[0].take.clone().unwrap();
-    std::fs::write(
-        b.watch_dir
-            .join(library::TAKES)
-            .join(take)
-            .join(guided::RESULTS_FILE),
-        full_wind(T0).to_json(),
-    )
-    .unwrap();
+    let take = b.watch_dir.join(library::TAKES).join(take);
+    // On the take's masks, as a save writes them: else the next step reads
+    // the results again from this second of silence, which fails, and says
+    // so over what a test is to see.
+    let mut full = full_wind(T0);
+    let kept = read_manifest(&take).unwrap().expect("its session file").0;
+    results_again::note_masks(&mut full, &kept);
+    std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
     assert!(b.app.plan_running() && !b.app.running(), "waiting");
     b
 }
@@ -4856,8 +4857,8 @@ fn a_waiting_plans_watch_is_kept_from_other_stations() {
     let own = lib.find("W").unwrap().watch.id.clone();
     lib.add(&library::Watch::new("Seiko")).unwrap();
     let seiko = lib.find("Seiko").unwrap().watch.id.clone();
-    b.app.stations.push(Default::default());
-    let i = b.app.add_bench(1).expect("a second station's tab");
+    let i = b.app.add_station_on(Some("coreaudio:b".into()));
+    let i = b.app.add_bench(i).expect("a second station's tab");
     let why = "Station 1 is running a test plan on this watch.";
     assert_eq!(b.app.listen_refused(), None, "its own plan goes on");
     // A take of Seiko opened on the plan's station picks Seiko there.

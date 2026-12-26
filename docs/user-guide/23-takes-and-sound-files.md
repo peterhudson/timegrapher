@@ -133,7 +133,7 @@ renamed. A recording added as a take has its one position in its name
 | --- | --- |
 | `audio-001.flac`, … | The sound as captured: mono, 16-bit, in files of at most an hour. The hour being recorded is a WAV, kept as FLAC once it closes, checked sample for sample. |
 | `clock.csv` | The computer's time against the sound card's samples, every 10 s, for the true clock (M3). |
-| `session.json` | The watch, position, lift angle, beat rate, input, start and end, position changes, and any break, such as the computer sleeping. |
+| `session.json` | The watch the take was begun on, position, lift angle, beat rate, input, start and end, position changes, and any break, such as the computer sleeping. |
 | `session.toml` | What `timegrapher session` reads: the watch, calibre, lift angle, beat rate, and each stretch in one position with its start and end. |
 | `poise-test.json` | Only after a Dynamic Poise Test: marks the take as one, so the Watches list names the test. |
 | `positions-test.json` | Only after a Positions Test: its results, for the test 24 hours later, or, for that test, its results with the full-wind ones it was set against (chapter 20). |

@@ -604,3 +604,61 @@ fn a_clean_start_before_a_listed_break_is_read() {
     let lead = session::lead_s(&log, None, &glitch, &[], 0.0, log.duration_s);
     assert_eq!(lead, None);
 }
+
+/// A clean start of 15 s before a listed break is read however long the loss
+/// of sound, with a clock log and without one (#4377): at +28 s/d, then 25 s
+/// at -32 s/d, every beat found. True time at the break already holds its gap,
+/// so past 3 s the windows lost in it counted as missing, and the start was
+/// left out as noise. A start as rough as noise is still left out.
+#[test]
+fn a_clean_start_before_a_long_loss_of_sound_is_read() {
+    use timegrapher_core::{breaks::Break, clock::ClockFit, session, stream};
+    let watch = |duration_s: f64, rate_s_per_day: f64| {
+        let cfg = SynthConfig {
+            duration_s,
+            rate_s_per_day,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 270.0, |_| 0.0)
+    };
+    let (start, rest) = (watch(15.0, 28.0), watch(25.0, -32.0));
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    let samples = [&start.samples[..], &rest.samples[..]].concat();
+    let clean = stream::analyze_samples(&samples, rest.sample_rate, &cfg);
+    // Beats found in a stand's noise scatter 1.5 to 4% of a beat.
+    let mut noisy = clean.clone();
+    let mut rng = Rng::new(4377);
+    for b in noisy.beats.iter_mut().filter(|b| b.time < 15.0) {
+        b.time += 0.025 * 0.125 * rng.normal();
+    }
+    for gap_s in [1.2, 8.0, 60.0] {
+        let breaks = [Break {
+            audio_s: 15.0,
+            gap_s,
+        }];
+        let lines = (0..80).map(|i| f64::from(i) * 0.5);
+        let lines: Vec<(f64, f64)> = lines
+            .map(|t| (t, 1.79e9 + t + if t > 15.0 { gap_s } else { 0.0 }))
+            .collect();
+        let mut log = ClockFit::new(&lines).unwrap();
+        log.place_breaks(&breaks);
+        for clock in [None, Some(&log)] {
+            let at = format!("{gap_s} s lost, clock log {}", clock.is_some());
+            let read = |log: &stream::BeatLog| {
+                let whole = (0.0, log.duration_s);
+                session::measure_from_lead(log, clock, &breaks, &[], whole, &[], 0.0)
+            };
+            let m = read(&clean);
+            assert_eq!(lead_left_out(&m.caveats), None, "{at}");
+            assert_eq!(m.beats, clean.beats.len(), "{at}");
+            let rate = m.rate_s_per_day.unwrap();
+            assert!((rate + 9.5).abs() < 0.3, "{at}: {rate}");
+            let m = read(&noisy);
+            let lead = lead_left_out(&m.caveats).expect(&at);
+            assert!((15.0..20.0).contains(&lead), "{at}: {lead}");
+            let rate = m.rate_s_per_day.unwrap();
+            assert!((rate + 32.0).abs() < 0.3, "{at}: {rate}");
+        }
+    }
+}
