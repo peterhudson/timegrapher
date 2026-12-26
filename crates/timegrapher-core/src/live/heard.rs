@@ -424,9 +424,8 @@ impl LiveAnalyzer {
             time_s: end_s,
             // Never a guess: only a rate heard or set, or the rate of a
             // watch this reading's verdict hears (Norm on #2548).
-            bph: (self.lock_bph_at(end_s).or(self.bph).or(self.logged_bph)).or(self
-                .guessed_bph
-                .filter(|_| watch_heard && listening.is_none())),
+            bph: (self.lock_bph_at(end_s).or(self.bph).or(self.logged_bph))
+                .or(self.guessed_bph.filter(|_| read)),
             rate_s_per_day: heard(rate),
             beat_error_ms,
             beat_error_unlock_ms,
@@ -466,9 +465,7 @@ impl LiveAnalyzer {
             listening,
             whole_take: false,
             no_run: false,
-            unfitted: listening.is_some()
-                && fit.is_none()
-                && self.beats[st.lo..st.hi].iter().any(Beat::is_good),
+            unfitted: listening.is_some() && fit.is_none() && st.holds_good(&self.beats),
         }
     }
 

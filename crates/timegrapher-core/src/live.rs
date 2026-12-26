@@ -2641,6 +2641,11 @@ impl Stretch {
     fn clipped_fraction(&self) -> Option<f64> {
         (self.hi > self.lo).then(|| self.clipped_beats as f64 / (self.hi - self.lo) as f64)
     }
+
+    /// Whether the run holds a good beat, of the take's `beats`.
+    fn holds_good(&self, beats: &[Beat]) -> bool {
+        beats[self.lo..self.hi].iter().any(Beat::is_good)
+    }
 }
 
 /// Whether a watch is heard, and the beats' scatter it is judged from.
