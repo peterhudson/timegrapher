@@ -1,7 +1,7 @@
 //! The strip, headless: a steady watch's trace runs on through a gap,
 //! as core reads its beats on true time; Fit, and dragging to look back.
 
-use super::tests::{synthetic, themed};
+use super::tests::{hear_all, synthetic, themed};
 use super::*;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::breaks::{renumber, Break};
@@ -904,10 +904,7 @@ fn dots_drawn(app: &mut TimegrapherApp) -> Vec<egui::Pos2> {
 /// `samples` pushed straight to the engine, which then waits for its
 /// template built again: the beats never move by chance.
 fn push(app: &mut TimegrapherApp, samples: &[f32]) {
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), samples);
 }
 
 /// Half a minute of a 21,600 watch heard on Auto.

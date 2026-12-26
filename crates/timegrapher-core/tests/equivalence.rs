@@ -2861,6 +2861,13 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         }
         let t = n as f64 / f64::from(fs);
         assert!(l.reads_as_file(), "{t} s");
+        // Fed faster than real time, the first read may still be running.
+        let waited = Instant::now();
+        while l.read_as_file_to().is_none() {
+            assert!(waited.elapsed().as_secs() < 120, "{t} s: never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            l.push(&[]);
+        }
         if let Some(to) = l.read_as_file_to() {
             assert_eq!(l.reading(10.0).time_s, to, "{t} s: states its sound");
             let m = (to * f64::from(fs)).round() as usize;

@@ -2436,8 +2436,8 @@ fn the_settled_time_moves_on_with_the_sound() {
 }
 
 /// Reads as a file held, as for a pause's backlog (#2813): pushes take no
-/// finished read and start none, so the figures stay the newest read's; a stop still reads everything heard, and let go,
-/// the reads go on.
+/// finished read and start none, so the figures stay the newest read's; a
+/// stop still reads everything heard, and let go, the reads go on.
 #[test]
 fn held_reads_as_a_file_wait_for_the_stop() {
     let sound = generate(
