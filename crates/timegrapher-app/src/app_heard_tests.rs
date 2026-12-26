@@ -949,6 +949,48 @@ fn one_side_alone_is_said_on_the_cards_and_the_strip() {
     assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."));
 }
 
+/// A watch at half the rate set gives every second beat of it: the cards
+/// and the strip's note name its own rate, listening and stopped (Norm 263
+/// and Walter 305 on #4355).
+#[test]
+fn a_watch_at_half_the_rate_set_is_named_on_the_cards_and_the_strip() {
+    use timegrapher_core::capture::{Block, Event};
+    let base = std::env::temp_dir().join(format!("tg-half-rate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let watch = SynthConfig {
+        bph: 21_600,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&watch, |_| 280.0, |_| 0.0);
+    let mut listening = TimegrapherApp::with_devices(Vec::new(), None);
+    listening.put_bph(Some(43_200));
+    listening.reset_session(48000, "listening".into());
+    listening.bench.session.listen();
+    let capture = base.join("capture");
+    std::fs::create_dir_all(&capture).unwrap();
+    let tx = super::tests::queued_capture(&mut listening, &capture);
+    for (k, samples) in audio.samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while listening.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    }
+    // Read here, not when a busy machine's background read ends.
+    (listening.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(43_200)));
+    // As the window reads it.
+    assert!(stopped.whole_take().is_some());
+    for (what, app) in [("listening", listening), ("stopped", stopped)] {
+        let title = app.cards_unheard().map(|w| w.0);
+        assert_eq!(title.as_deref(), Some("21600 bph Heard"), "{what}");
+        let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
+        assert_eq!(note.as_deref(), Some("21600 bph Heard."), "{what}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Listening at another beat rate than the watch's, once that rate is named
 /// the strip and the cards say so with what to do, never that no beats are
 /// heard yet; a masked moment still says Masked (#4059).

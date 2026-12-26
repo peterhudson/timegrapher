@@ -270,7 +270,8 @@ impl LiveAnalyzer {
     /// ([`Self::lock_and_rate_at`]) and the rate guessed when it locked
     /// on, so a watch running down keeps one verdict; only where the
     /// set rate is judged ([`crate::set_rate::judged`] on the reading's
-    /// `no_watch` reason, none where a watch is heard) and the take's verdict no
+    /// `no_watch` reason, none where a watch is heard) or only every second
+    /// beat is heard ([`measure::one_side`]), and the take's verdict no
     /// longer waits at `t` ([`measure::awaiting_verdict`] on the sound
     /// heard, as [`Self::verdict_at`] reads it). Under (b) the beat rate
     /// heard of the reading, its rate `reading_rate` on the reading's clock
@@ -291,8 +292,11 @@ impl LiveAnalyzer {
         // #2941, as `off_standard_rate` keeps it, Hugh 24 on #2316).
         let measured = crate::timing::MeasuredRate::of(set, reading_rate, None).map(|m| m.bph);
         let awaiting = measure::awaiting_verdict(self.heard_cuts(t).heard_s(t));
+        // A watch at half the set rate gives every second beat of it: its
+        // rate goes first (Norm 263 on #4355).
+        let every_second = no_watch == Some(measure::NoWatchReason::EverySecondBeat);
         let verdict = (
-            crate::set_rate::judged(no_watch.is_none(), no_watch),
+            every_second || crate::set_rate::judged(no_watch.is_none(), no_watch),
             awaiting,
         );
         let heard = |every_place| {
@@ -309,7 +313,8 @@ impl LiveAnalyzer {
         // answer turns on it, as each of a redraw's readings comes here
         // (#3494).
         let skips = heard(false);
-        if no_watch == Some(measure::NoWatchReason::SkipsPlaces) || heard(true) == skips {
+        let empty_places = every_second || no_watch == Some(measure::NoWatchReason::SkipsPlaces);
+        if empty_places || heard(true) == skips {
             return skips;
         }
         // The lock's beats so far, where the reading's own stretch can be

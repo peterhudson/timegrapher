@@ -819,7 +819,8 @@ impl TimegrapherApp {
     /// drawn: on pure silence only the peak as the microphone opens
     /// (#2053). Beats regular but no run long enough to read: the strip
     /// shows them, and says what a reading needs (Walter 46 on #2311). One
-    /// side's beats alone: the cards' words over them (#4355).
+    /// side's beats alone: the cards' words over them, another beat rate
+    /// heard included (#4355).
     pub(super) fn strip_note_shown(
         &self,
         guessing: bool,
@@ -835,8 +836,8 @@ impl TimegrapherApp {
             use timegrapher_core::measure::{too_short_need_text, NoWatchReason};
             match reading.as_ref().and_then(super::readouts::no_watch_reason) {
                 Some(NoWatchReason::TooShort) => return Some(too_short_need_text()),
-                Some(one @ NoWatchReason::EverySecondBeat) => {
-                    return Some(format!("{}.", one.title()))
+                Some(NoWatchReason::EverySecondBeat) => {
+                    return self.cards_unheard().map(|(title, _)| format!("{title}."))
                 }
                 _ => {}
             }

@@ -90,3 +90,41 @@ fn a_file_with_one_side_alone_says_so() {
         a.summary
     );
 }
+
+/// A watch at half the rate set gives every second beat too. Its own rate
+/// is named while listening, at every Average Over: what to set helps more
+/// than which beats were heard (Norm 263 on #4355).
+#[test]
+fn a_watch_at_half_the_rate_set_is_named() {
+    for (bph, set) in [(21_600, 43_200), (14_400, 28_800)] {
+        let watch = SynthConfig {
+            duration_s: 40.0,
+            bph,
+            seed: 7,
+            ..Default::default()
+        };
+        let audio = generate(&watch, |_| 280.0, |_| 0.0);
+        let said = |caveats: &[Caveat], at: &str| {
+            let named = Caveat::SetRateDisagrees { heard: bph };
+            assert!(
+                caveats.contains(&named),
+                "{bph} at {set}, {at}: {caveats:?}"
+            );
+            let reason = measure::no_watch_reason_in(caveats);
+            assert_eq!(reason, Some(NoWatchReason::EverySecondBeat), "{at}");
+        };
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(set);
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for chunk in audio.samples.chunks(4 * 48_000) {
+            live.push(chunk);
+            let t = live.duration_s();
+            for average_s in [2.0, 20.0, 60.0] {
+                if t >= 16.0 {
+                    let r = live.reading_at(t, average_s);
+                    said(&r.caveats, &format!("{t} s over {average_s} s"));
+                }
+            }
+        }
+    }
+}
