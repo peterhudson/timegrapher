@@ -656,15 +656,19 @@ fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
 /// to Crown Down 3 s after that was measured. Stopped while Crown Down
 /// settles, it opens as it was after Stop: Crown Down, its figures from
 /// before the move, not "Settling, 1 s"; a position painted there since is
-/// shown instead (#4406). Stopped part way through measuring Crown Down, of
+/// shown instead (#4406); so too where the file holds a last moment the
+/// test hadn't heard at Stop. Stopped part way through measuring Crown Down, of
 /// which nothing is kept, it opens on Dial Down, whose figures it shows.
 #[test]
 fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
-    for (length_s, here, moved) in [
-        (56, Position::CrownDown, Some(53.0)),
-        (62, Position::DialDown, None),
+    for (length_s, unheard, here, moved) in [
+        (56_u32, 0, Position::CrownDown, Some(53.0)),
+        (56, 19200, Position::CrownDown, Some(53.0)),
+        (62, 0, Position::DialDown, None),
+        (62, 19200, Position::DialDown, None),
     ] {
-        let name = format!("otg-in-settle-{length_s}-{}", std::process::id());
+        let id = std::process::id();
+        let name = format!("otg-in-settle-{length_s}-{unheard}-{id}");
         let base = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&base);
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -691,7 +695,10 @@ fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
             };
             let recorder = app.bench.session.recorder.as_mut().unwrap();
             recorder.write(&block).unwrap();
-            app.bench.recording.live.as_mut().unwrap().push(samples);
+            // The last moment is in the file before the window hears it.
+            let heard = samples.len() - if s == u64::from(length_s) { unheard } else { 0 };
+            let live = app.bench.recording.live.as_mut().unwrap();
+            live.push(&samples[..heard]);
             app.bench.test.guided.as_mut().unwrap().tick(s as f64);
             if s == 25 || s == 53 {
                 app.apply_guided_action(guided::Action::Next, s as f64);

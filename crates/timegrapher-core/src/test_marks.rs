@@ -182,6 +182,22 @@ impl TestMarks {
         out
     }
 
+    /// What the test marked last, run to the end of the take's sound,
+    /// `end_s`: the test ends with its sound, but the file can hold a last
+    /// moment of it the test hadn't heard yet at Stop (#4406). A test that
+    /// ended measuring marks nothing after it, so nothing is run on.
+    pub fn run_to(&mut self, end_s: f64) {
+        let ends = self.marks.iter().map(|m| m.end_s);
+        let last = ends.fold(f64::NEG_INFINITY, f64::max);
+        if last >= end_s || self.measured.iter().any(|m| m.1 >= last) {
+            return;
+        }
+        // A pause in a settling ends with it: both run on.
+        for m in self.marks.iter_mut().filter(|m| m.end_s == last) {
+            m.end_s = end_s;
+        }
+    }
+
     /// The file's text.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
@@ -332,6 +348,29 @@ mod tests {
             &[(20.0, 66.0), (74.0, 120.0)],
         );
         assert_eq!(ran.placed(&[(20.0, Some(66.0)), (74.0, None)]), placed);
+    }
+
+    /// Only what the test marked last runs on to the sound's end, a pause
+    /// in it too; not past a position measured last, nor back to a shorter
+    /// sound (#4406).
+    #[test]
+    fn the_last_mark_runs_to_the_sounds_end() {
+        use Mark::{NotUsed, Settling};
+        let ran = |marks: &[(f64, f64, Mark)], end| {
+            let marks = marks.iter().map(|&(start_s, end_s, mark)| Marked {
+                start_s,
+                end_s,
+                mark,
+            });
+            let mut m = TestMarks::new(Test::Positions, marks.collect(), vec![(5.0, 25.0)]);
+            m.run_to(end);
+            m.marks.iter().map(|m| m.end_s).collect::<Vec<_>>()
+        };
+        let first = (0.0, 5.0, Settling);
+        let stopped = [first, (30.0, 33.0, Settling), (32.0, 33.0, NotUsed)];
+        assert_eq!(ran(&stopped, 33.067), [5.0, 33.067, 33.067]);
+        assert_eq!(ran(&stopped, 32.5), [5.0, 33.0, 33.0]);
+        assert_eq!(ran(&[first], 25.067), [5.0]);
     }
 
     /// A stretch dragged to start or end elsewhere is told from what the

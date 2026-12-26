@@ -405,6 +405,19 @@ impl TimegrapherApp {
         }
     }
 
+    /// An opened test's marks run to its sound's end, `end_s`
+    /// ([`TestMarks::run_to`]), as after Stop.
+    pub(super) fn end_test_marks(&mut self, end_s: f64) {
+        if !self.marks_opened() {
+            return;
+        }
+        if let Some((kept, shown, _)) = self.bench.results.bg.opened_marks.as_mut() {
+            kept.run_to(end_s);
+            *shown = unused_of(kept);
+            self.bench.test.guided_unused.clone_from(shown);
+        }
+    }
+
     /// An opened test's marks put where the take's positions lie now, a
     /// change dragged since, saved or not, taking them with it
     /// ([`TestMarks::placed`], #4326).

@@ -3136,6 +3136,7 @@ impl TimegrapherApp {
                         }
                         None => (stretches, settles),
                     };
+                    self.end_test_marks(live.duration_s());
                     // The readings readied with the engine, unless what
                     // they rest on changed while the take opened.
                     let now = self.open_inputs(&stretches, &settles);
