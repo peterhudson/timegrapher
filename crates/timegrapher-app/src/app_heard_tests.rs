@@ -993,6 +993,36 @@ fn a_watch_at_half_the_rate_set_is_said_alike_on_the_cards_and_the_strip() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// Stopped under 10 s in, a watch at half the rate set, whose beats no fit
+/// reads, was heard: the cards say how long, and the strip never says no
+/// beats over its dots (#4439). A silence still has none.
+#[test]
+fn a_short_stop_over_every_second_beat_says_under_10_s() {
+    use timegrapher_core::measure::{HeardSince, Wait};
+    let base = folder("short-half-rate");
+    let short = Wait::ShortHeard {
+        since: HeardSince::Start,
+    };
+    for (bph, set) in [(21_600, 43_200), (14_400, 28_800)] {
+        let watch = SynthConfig {
+            bph,
+            duration_s: 7.0,
+            ..Default::default()
+        };
+        let mut audio = generate(&watch, |_| 280.0, |_| 0.0);
+        for (what, wait) in [("beats", short), ("silence", Wait::NoBeatsHeard)] {
+            let app = stopped_listened(&base, &audio, |a| a.put_bph(Some(set)));
+            let said = app.cards_unheard();
+            assert_eq!(said, Some((wait.title(), wait.text())), "{bph}: {what}");
+            let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
+            let none = (what == "silence").then(|| "No Beats Heard.".to_string());
+            assert_eq!(note, none, "{bph}: {what}");
+            audio.samples.fill(0.0);
+        }
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Listening at another beat rate than the watch's, once that rate is named
 /// the strip and the cards say so with what to do, never that no beats are
 /// heard yet; a masked moment still says Masked (#4059).

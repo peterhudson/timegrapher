@@ -466,6 +466,9 @@ impl LiveAnalyzer {
             listening,
             whole_take: false,
             no_run: false,
+            unfitted: listening.is_some()
+                && fit.is_none()
+                && self.beats[st.lo..st.hi].iter().any(Beat::is_good),
         }
     }
 
