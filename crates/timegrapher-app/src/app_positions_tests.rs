@@ -787,6 +787,30 @@ fn a_test_saved_part_way_keeps_its_finished_positions() {
     }
 }
 
+/// A beat rate picked while a Positions Test runs, its take saved part way,
+/// then quit without saving the rest: the positions finished by then, read
+/// at the rate before, are read again at the one saved (#4490).
+#[test]
+fn a_test_saved_part_way_at_another_beat_rate_is_read_again() {
+    let base = std::env::temp_dir().join(format!("tg-app-part-rate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (mut app, _) = two_positions_measured(&base, guided::Test::new());
+    app.poll();
+    app.guided_tick(&egui::Context::default());
+    app.change_bph(Some(21_600));
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    app.bench_exit(true);
+    drop(app);
+    let kept = results_again::kept(&take).unwrap();
+    let outdated = results_again::outdated(&take);
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!(kept.bph, Some(21_600));
+    assert!(kept.positions.iter().all(|r| r.rate_s_per_day.is_some()));
+    assert!(outdated, "read at 28800");
+}
+
 /// A Positions Test begun with the watch already dial up: the strip
 /// marks Dial Up from the start, with the time before the test named,
 /// though the watch never moved.

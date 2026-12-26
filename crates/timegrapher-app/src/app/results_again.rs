@@ -30,9 +30,11 @@ pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
 /// Whether the results kept with the take in `dir` were read at another
 /// lift angle, beat rate or escapement than its session file gives now, or
 /// with other masks, or over other stretches than its test marks say it
-/// measured. Not where a file can't be read, or doesn't say, nor for times
-/// moved with other positions listed ([`lists_same`]): they can't be read
-/// as the test's.
+/// measured; or were never read from the take as it was last saved
+/// ([`guided::FullWind::listened`]), when nothing says what they were read
+/// at (#4490). Not where a file can't be read, or doesn't say, nor for the
+/// last two with other positions listed ([`lists_same`]): they can't be
+/// read as the test's.
 pub(super) fn outdated(dir: &Path) -> bool {
     let (Ok(full), Ok(Some((m, _)))) = (kept(dir), read_manifest(dir)) else {
         return false;
@@ -50,9 +52,9 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
     let auto = full.bph.is_some() && recorder::auto_picked(dir);
     let escapement = then.amplitude.escapement != now.amplitude.escapement;
-    let moved =
-        lists_same(&full, &m) && matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m));
-    lift || bph || auto || masked || escapement || moved
+    let moved = || matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m));
+    let another_read = lists_same(&full, &m) && (full.listened || moved());
+    lift || bph || auto || masked || escapement || another_read
 }
 
 /// Whether session file `m` lists the positions the test measured, in order.
@@ -98,6 +100,7 @@ pub(super) fn read_again(
         }
     }
     note_masks(&mut full, m);
+    full.listened = false;
     let now = &settings.stream.analysis;
     full.lift_angle_deg = Some(now.amplitude.lift_deg);
     full.bph = match recorder::auto_picked(dir) {

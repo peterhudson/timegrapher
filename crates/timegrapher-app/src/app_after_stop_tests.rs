@@ -475,6 +475,60 @@ fn a_beat_rate_put_right_after_a_test_fills_its_rows() {
     }
 }
 
+/// A setting changed after a test's take is saved, Save Again, then Quit
+/// before the test is read again: opened again, the take's table is of the
+/// settings saved, whichever was changed (#4490).
+#[test]
+fn a_save_and_quit_before_a_test_is_read_again_leaves_no_old_figures() {
+    use timegrapher_core::session::Position as P;
+    type Change = fn(&mut TimegrapherApp);
+    let changes: [(&str, Change); 4] = [
+        ("save-quit-rate", |a| a.pick_bph(Some(21_600))),
+        ("save-quit-lift", |a| a.pick_lift(44.0)),
+        ("save-quit-mask", |a| a.set_masked(vec![(20.0, 40.0)])),
+        ("save-quit-calibre", |a| {
+            a.pick_calibre("Omega 9900".into());
+            a.keep_escapement();
+        }),
+    ];
+    let shows_old = |what: &str, change: Change| {
+        let base = base(what);
+        let test = guided::Test::of_positions(&[P::CH, P::CB, P::H6]);
+        let mut app = guided_stopped_at(&base, test, Some(28_800));
+        app.save_into(&base.join("full"));
+        app.wait_for_save();
+        landed(&mut app);
+        assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let was = results_again::kept(&dir).unwrap();
+        change(&mut app);
+        app.save_again();
+        app.wait_for_save();
+        assert!(!app.needs_save_confirmation(), "{what}: Quit asks nothing");
+        app.bench_exit(false);
+        drop(app);
+        let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+        opened.open_recording(&dir, false);
+        let t = std::time::Instant::now();
+        while opened.results_reading() || opened.bench.recording.batch.is_some() {
+            assert!(t.elapsed().as_secs() < 120, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            opened.poll();
+        }
+        let shown = opened.positions_saved().expect("its table").clone();
+        let fresh = results_again::read_own(&dir, None).unwrap();
+        assert_ne!(fresh.positions, was.positions, "{what}");
+        let _ = std::fs::remove_dir_all(&base);
+        shown != fresh || shown.listened
+    };
+    let old = std::thread::scope(|s| {
+        let reads = changes.map(|(what, change)| (what, s.spawn(move || shows_old(what, change))));
+        let reads = reads.map(|(what, read)| read.join().unwrap().then_some(what));
+        reads.into_iter().flatten().collect::<Vec<_>>()
+    });
+    assert_eq!(old, [""; 0], "old figures under the settings saved");
+}
+
 /// A lift changed after a test kept by Save Analysis Only reads its rows
 /// again from that analysis, as its folder would be read on the new lift,
 /// and writes nothing into it (#4166).
