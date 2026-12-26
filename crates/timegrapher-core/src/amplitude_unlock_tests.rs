@@ -476,6 +476,17 @@ fn a_faint_sound_before_an_unlock_with_its_impulse_is_read_past() {
     }
 }
 
+/// Whether a side is read past a faint sound on the long templates of
+/// [`watch`]'s beats.
+fn read_past(sounds: impl Fn(usize, usize) -> Vec<Sound>) -> bool {
+    let (env, beats) = watch(4528, sounds);
+    let (cfg, w) = (AmplitudeConfig::default(), UnlockWindow::long(OSC_S));
+    let side = |even| trimmed_template_from(&env, FS, &good_side_times(&beats, even), w.pre_s);
+    let sides = [side(true), side(false)];
+    let t = sides.each_ref().map(Option::as_deref);
+    onset_shares(t, FS, w.origin(FS), &cfg) != [cfg.onset_fraction; 2]
+}
+
 /// Where the evidence for that is short, neither side is given, as before:
 /// one side, either one, has no louder impulse after its unlock; what is read
 /// next on the longer side is not where the other side unlocks.
@@ -508,17 +519,7 @@ fn a_faint_sound_is_not_read_past_without_the_evidence() {
     ] {
         let sounds = |side: usize, _| [&long, &short][side].clone();
         windows(4528, sounds).iter().for_each(both_withheld);
-        let (env, beats) = watch(4528, sounds);
-        let (cfg, w) = (AmplitudeConfig::default(), UnlockWindow::long(OSC_S));
-        let side = |even| trimmed_template_from(&env, FS, &good_side_times(&beats, even), w.pre_s);
-        let sides = [side(true), side(false)];
-        let shares = onset_shares(
-            sides.each_ref().map(Option::as_deref),
-            FS,
-            w.origin(FS),
-            &cfg,
-        );
-        assert_eq!(shares, [cfg.onset_fraction; 2]);
+        assert!(!read_past(sounds));
     }
 }
 
@@ -539,6 +540,55 @@ fn a_window_without_an_unlock_gives_neither_side_in_a_chunk_read_past_one() {
             5 => both_withheld(w),
             _ => both_read(w, [10.0; 2]),
         }
+    }
+}
+
+/// The unlock read past the faint sound is that side's guide too: from a
+/// guide on the faint sound a window's search starts 15.6 ms before the
+/// drop, and a knock there, before the unlock's own search, was read as it.
+#[test]
+fn a_knock_before_a_faint_sound_read_past_is_not_searched() {
+    let w = windows(4532, |side, window| {
+        let mut s = faint_first(side, 0, 0.045);
+        if side == 0 && window == 5 {
+            s.insert(0, (0.0148, 0.0142, 0.1));
+        }
+        s
+    });
+    w.iter().for_each(|w| both_read(w, [10.0; 2]));
+}
+
+/// Only the side with the faint sound is read for a louder one: the other's
+/// unlock may be fainter than that, and is still found.
+#[test]
+fn the_other_sides_faint_unlock_is_read_beside_one_read_past() {
+    let w = windows(4531, |side, _| match side {
+        0 => faint_first(0, 0, 0.045),
+        _ => vec![sound(10.0, 0.065), (0.0097, 0.007, 0.035), sound(7.0, 0.5)],
+    });
+    w.iter().for_each(|w| both_read(w, [10.0; 2]));
+}
+
+/// A template judges no faint sound where its own times can't be trusted:
+/// its first sound is already up where the search starts, or its drop is not
+/// apart from a louder sound just before it.
+#[test]
+fn a_template_without_a_sure_unlock_and_drop_reads_nothing_past() {
+    let start = template_pre_s(OSC_S) - FLOOR_S;
+    let up = (start + 0.0005, start - 0.002, 0.045);
+    let not_apart = [(0.0012, 0.0009, 1.3), (0.0009, 0.0, 0.7)];
+    let beat = |side: usize| faint_first(side, 0, 0.045);
+    assert!(read_past(|side, _| beat(side)));
+    assert!(!read_past(|side, _| match side {
+        0 => [vec![up], faint_first(0, 1, 0.045)].concat(),
+        _ => beat(1),
+    }));
+    for on in [0, 1] {
+        assert!(!read_past(|side, _| {
+            let mut s = beat(side);
+            s.extend(not_apart.iter().filter(|_| side == on));
+            s
+        }));
     }
 }
 
