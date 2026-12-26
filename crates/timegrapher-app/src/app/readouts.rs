@@ -867,7 +867,13 @@ impl TimegrapherApp {
     /// The settle's wait, with the Settle note after its sentence.
     fn settle_words(&self, left_s: f64) -> (String, String) {
         let (title, text) = wait_words(measure::Wait::Settling { left_s });
-        (title, format!("{text}\n\n{}", self.settle_note()))
+        (
+            title,
+            format!(
+                "{text}\n\n{}",
+                settle_hint(self.bench.session.settle_read())
+            ),
+        )
     }
 
     /// Seconds of settling still to come at `at`: after a move, as the

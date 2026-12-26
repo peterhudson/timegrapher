@@ -800,10 +800,10 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
 }
 
 /// With the app's Settle at 15 s for the next test, a plain take settled
-/// for 10 s says 10 s in the Positions Test's Info panel and in the cards'
-/// words while it settles. A test's table has no Duration, whether opened
-/// and read again, as saved or running, so its Info panel has no line on
-/// it (#4369).
+/// for 10 s says 10 s in the Positions Test's Info panel, in the cards'
+/// words while it settles and in the Current Position card's hover. A
+/// test's table has no Duration, whether opened and read again, as saved
+/// or running, so its Info panel has no line on it (#4369).
 #[test]
 fn an_opened_take_never_gives_the_next_tests_settle() {
     let stops = [("DU", 28_800), ("DD", 28_800)];
@@ -836,7 +836,9 @@ fn an_opened_take_never_gives_the_next_tests_settle() {
         app.bench.panes_view.strip_end = Some(30.0);
         let (title, text) = app.waiting(app.card_reading().as_ref()).expect("settling");
         assert_eq!(title, "Settling, 5 s", "{name}");
-        assert!(text.contains("settles for 10 s (Settle"), "{name}: {text}");
+        assert!(text.contains("For the first 10 seconds"), "{name}: {text}");
+        let card = app.settle_note();
+        assert!(card.contains("settles for 10 s (Settle"), "{name}: {card}");
         app.bench.test.guided = Some(guided::Test::of_positions(&[P::CH]));
         let drawn = draw(&mut app, Pane::PositionsTest);
         assert!(!drawn.contains("Duration leaves"), "{name}: {drawn}");
