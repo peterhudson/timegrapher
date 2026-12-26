@@ -601,6 +601,39 @@ fn a_take_partly_told_as_anothers_is_listened_to_whole() {
     assert_eq!(of(&to(240.0)), []);
 }
 
+/// A take left out whole as another watch's: `analyze` hears no watch at
+/// the rate set, counts no beats and names the other rate, as the take's
+/// reading does (Felix 93 on #4411).
+#[test]
+fn a_take_all_anothers_is_no_watch_to_analyze_too() {
+    let audio = crate::audio::Audio {
+        sample_rate: FS,
+        samples: watch(21_600, 150.0, B, 2),
+    };
+    let cfg = crate::analysis::AnalysisConfig {
+        bph: Some(14_400),
+        ..Default::default()
+    };
+    let mut a = crate::analysis::analyze(&audio, &cfg).summary;
+    a.count_no_watch();
+    let (_, r) = read("all-anothers", audio.samples, Some(14_400), &[]);
+    let rates = |caveats: &[Caveat]| -> Vec<u32> {
+        let heard = |c: &Caveat| match c {
+            Caveat::OtherRateHeard { heard, .. } => Some(*heard),
+            _ => None,
+        };
+        caveats.iter().filter_map(heard).collect()
+    };
+    assert_eq!((a.watch_heard, r.watch_heard), (false, false));
+    assert_eq!(
+        (rates(&a.caveats), rates(&r.caveats)),
+        (vec![21_600], vec![21_600])
+    );
+    assert_eq!((a.beats_found, a.beats_found_fraction), (0, 0.0));
+    assert_eq!((a.rate_s_per_day, r.rate_s_per_day), (None, None));
+    assert_eq!(a.amplitude_deg, None);
+}
+
 /// `seconds` of a watch at `bph` and 250 degrees, at `snr_db`.
 fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
     let cfg = SynthConfig {
