@@ -856,7 +856,7 @@ fn a_scan_can_leave_a_takes_clock_for_later() {
     Library::create(&root).unwrap();
     let dir = root.join(UNSORTED).join(TAKES).join("t");
     usb_take(&dir);
-    let mut lib = Library::open_with(&root, Clocks::Later).unwrap();
+    let mut lib = Library::open(&root).unwrap();
     let a = lib.unsorted.takes[0].at_end.clone().unwrap();
     assert_eq!(a.rate_s_per_day, Some(3.5));
     assert_eq!(a.rate_corrected_s_per_day, None);
@@ -880,22 +880,22 @@ fn a_scan_can_leave_a_takes_clock_for_later() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A take whose clock the app left for later is read in full by the
-/// command line, which lists its corrected end rate, though the cache
-/// holds the take as the app read it.
+/// Opened to read only, as the command line lists it, the library leaves
+/// the takes' clocks for later too: reading them all took minutes before
+/// `watches list` said a word (#4431).
 #[test]
-fn a_clock_left_for_later_is_read_by_the_command_line() {
+fn a_library_only_read_leaves_the_clocks_for_later() {
     let root = scratch("clocks-later-cli");
     Library::create(&root).unwrap();
     let dir = root.join(UNSORTED).join(TAKES).join("t");
     usb_take(&dir);
-    let app = Library::open_with(&root, Clocks::Later).unwrap();
-    assert_eq!(app.clocks_unread(), std::slice::from_ref(&dir));
-    let cli = Library::read(&root).unwrap();
-    let a = cli.unsorted.takes[0].at_end.clone().unwrap();
+    let mut lib = Library::read(&root).unwrap();
+    assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
+    read_clock(&dir);
+    lib.scan();
+    let a = lib.unsorted.takes[0].at_end.clone().unwrap();
     assert_eq!(a.rate_corrected_s_per_day, Some(usb_take_rate(&dir)));
-    assert!(cli.clocks_unread().is_empty());
-    drop(app);
+    assert!(lib.clocks_unread().is_empty());
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1061,6 +1061,8 @@ fn the_cache_is_used_until_a_take_changes() {
         1,
         "2026-10-20T17:00:00Z",
     );
+    // A take whose clock isn't read is read again at every scan.
+    read_clock(&t);
     lib.scan();
     assert!(root.join(CACHE_FILE).is_file());
     // A cache entry is trusted while the take's files are unchanged...

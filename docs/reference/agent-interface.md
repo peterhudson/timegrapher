@@ -685,7 +685,8 @@ library is `Timegrapher Data` in the home folder, or the folder
 to be named this way); `library` is its absolute folder, and every
 folder in the document is absolute too. It only reads: it takes no lock
 and writes nothing, not even the library's cache, so it can run while the
-app has the library open. `list` gives every watch; `show` finds a
+app has the library open. `list` reads no sound, so a large library doesn't
+hold it up. `list` gives every watch; `show` finds a
 watch by its name, ignoring case and spaces at either end, and `show
 Unsorted` gives the
 takes Quick Listen made (`unsorted` true, `name` `"Unsorted"`,
