@@ -15,6 +15,7 @@ pub(super) fn complication_grid(
     let pal = theme::pal(ui);
     let readings = t.readings_so_far();
     let measurements: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
+    let figures = complication::figures_of(&measurements);
     let mut tops = Vec::new();
     let grid = egui::Grid::new("complication")
         .num_columns(4)
@@ -45,15 +46,15 @@ pub(super) fn complication_grid(
             for i in 0..t.order().len() {
                 tops.push(ui.cursor().top());
                 let label = t.step_code(i);
-                if let Some(r) = readings.get(i) {
-                    let f = complication::figures(&r.measurement);
+                if let Some(f) = figures.get(i) {
                     ui.label(RichText::new(label).color(pal.text));
                     for q in complication::SHOWN {
-                        let cell = right(ui, figure_cell(q, &f), false, pal.text);
+                        let cell = right(ui, figure_cell(q, f), false, pal.text);
                         if q == SeriesKind::BeatError {
                             // Its source, as the Positions table hovers it.
-                            let src = r.measurement.beat_error_source;
-                            cell.on_hover_text(session::beat_error_source_label(src));
+                            cell.on_hover_text(session::beat_error_source_label(
+                                f.beat_error_source,
+                            ));
                         }
                     }
                 } else {
@@ -146,15 +147,14 @@ pub(super) fn complication_text(test: &Test, sep: char) -> String {
         ));
     }
     out.push('\n');
-    for (i, r) in readings.iter().enumerate() {
-        let f = complication::figures(&r.measurement);
+    let m: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
+    for (i, f) in complication::figures_of(&m).iter().enumerate() {
         out.push_str(test.step_code(i));
         for q in complication::SHOWN {
-            out.push_str(&format!("{sep}{}", figure_cell(q, &f)));
+            out.push_str(&format!("{sep}{}", figure_cell(q, f)));
         }
         out.push('\n');
     }
-    let m: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
     if m.len() == complication::ORDER.len() {
         out.push_str(complication::DIFFERENCE_NAME);
         for q in complication::SHOWN {

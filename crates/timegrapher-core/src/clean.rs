@@ -282,6 +282,24 @@ impl<'a> Cuts<'a> {
         self.clock.map_or(t, |c| c.map(t)) + gaps
     }
 
+    /// The mean true time of the sound from `from` to `to` (audio seconds):
+    /// each gap inside it counts for the share of the sound after it (Norm
+    /// 262 on #4391).
+    pub fn mean_time(&self, from: f64, to: f64) -> f64 {
+        let clock_breaks = self.clock.map_or(&[][..], |c| &c.breaks[..]);
+        let mut ends: Vec<f64> = (self.breaks.iter().chain(clock_breaks))
+            .map(|b| b.audio_s)
+            .filter(|&t| from < t && t < to)
+            .collect();
+        if ends.is_empty() {
+            return self.true_time((from + to) / 2.0);
+        }
+        ends.extend([from, to]);
+        ends.sort_by(f64::total_cmp);
+        let parts = ends.windows(2).map(|w| (w[1] - w[0], (w[0] + w[1]) / 2.0));
+        parts.map(|(s, mid)| s * self.true_time(mid)).sum::<f64>() / (to - from)
+    }
+
     /// The first audio second in `from..=to` at which [`Self::true_time`]
     /// reaches `true_s` (`to` when it never does): the inverse of true
     /// time, found by halving, to a microsecond. True time never runs
@@ -746,6 +764,28 @@ mod tests {
                     assert_eq!(cuts.true_time(t).to_bits(), afresh.to_bits(), "{t}");
                 }
             }
+        }
+    }
+
+    /// A stretch's mean time counts a step inside it for the sound after
+    /// it, listed as a break or known to the clock log alone (#4391).
+    #[test]
+    fn a_mean_time_counts_a_step_only_the_clock_log_knows() {
+        let pairs: Vec<(f64, f64)> = (0..300)
+            .map(f64::from)
+            .map(|t| (t, if t < 40.0 { t } else { t + 240.0 }))
+            .collect();
+        let clock = ClockFit::new(&pairs).unwrap();
+        let listed = [brk(40.0, 240.0)];
+        for cuts in [
+            Cuts::new(Some(&clock), &[], &[]),
+            Cuts::new(None, &listed, &[]),
+        ] {
+            // 30 s, and 240 s for the last 20 of its 60 s.
+            let mean = cuts.mean_time(0.0, 60.0);
+            assert!((mean - 110.0).abs() < 1.0, "{mean}");
+            let before = cuts.mean_time(0.0, 30.0);
+            assert!((before - 15.0).abs() < 0.1, "{before}");
         }
     }
 

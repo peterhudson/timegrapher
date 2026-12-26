@@ -231,3 +231,54 @@ fn a_test_with_no_results_says_why_and_averages_nothing() {
     assert!(beside["readings"][3].get("complication").is_none());
     averages_nothing(&root, &beside);
 }
+
+/// A watch whose amplitude, rate and beat error drift steadily, with nothing
+/// changed by the complication, and a pause of 4 minutes between the first
+/// Off and On, in the first Off or in On: no effect (#4391). So too where
+/// the unlock isn't heard and the beat error is the drop's.
+#[test]
+fn a_steady_drift_is_no_effect_whatever_the_pause() {
+    for (at, unlock) in [(75.0, true), (40.0, true), (130.0, true), (130.0, false)] {
+        let root = take("pause", 60.0);
+        // The sound from second `from` of the watch's own time.
+        let part = |from: f64, duration_s: f64| {
+            let mut cfg = SynthConfig {
+                duration_s,
+                rate_s_per_day: 0.0,
+                beat_error_ms: 0.4 + from / 1000.0,
+                beat_error_drift_ms_per_s: 0.001,
+                ..Default::default()
+            };
+            if !unlock {
+                cfg.sounds[0].gain = 0.0;
+            }
+            generate(
+                &cfg,
+                move |t| 290.0 - (from + t) / 10.0,
+                move |t| 10.0 - (from + t) / 20.0,
+            )
+        };
+        let mut audio = part(0.0, at);
+        audio.samples.extend(part(at + 240.0, 280.0 - at).samples);
+        write_wav(&root.0.join("take/a.wav"), &audio).unwrap();
+        let about = json!({"sample_rate": 48_000, "segments": ["a.wav"],
+            "breaks": [{"frame": at * 48_000.0, "audio_s": at, "gap_s": 240.0}]});
+        std::fs::write(root.0.join("take/session.json"), about.to_string()).unwrap();
+        entries(&root, &STRETCHES, "");
+        let doc = doc(&root);
+        let found = &doc["report"]["complication"]["on_less_off"];
+        let source = if unlock { "unlock" } else { "drop" };
+        assert_eq!(found["beat_error_source"], source);
+        assert_eq!(note(&doc).contains("beat error from the drop"), !unlock);
+        for (key, most) in [
+            ("amplitude_deg", 0.5),
+            ("rate_s_per_day", 0.05),
+            ("beat_error_ms", 0.01),
+        ] {
+            if unlock || key != "amplitude_deg" {
+                let value = found[key]["value"].as_f64().unwrap();
+                assert!(value.abs() < most, "{key}, a pause at {at} s: {value}");
+            }
+        }
+    }
+}
