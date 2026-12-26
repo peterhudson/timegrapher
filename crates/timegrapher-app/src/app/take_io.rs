@@ -643,19 +643,7 @@ impl TimegrapherApp {
     /// whether it asks.
     pub(super) fn quit_asks_next(&mut self) -> bool {
         let shown = self.shown_at;
-        let loses = |a: &mut Self| {
-            if a.bench.keeping.quit_answered.is_some() {
-                return false;
-            }
-            if a.streams() && !a.take_lags() {
-                if a.rest_left().is_none() {
-                    return false;
-                }
-                // Gone since anyone looked: none of its sound is saved.
-                a.look_at_saved_copy();
-            }
-            a.needs_save_confirmation()
-        };
+        let loses = |a: &mut Self| a.bench.keeping.quit_answered.is_none() && a.quit_loses();
         if !loses(self) {
             let other = (0..self.bench_count())
                 .find(|&i| i != shown && self.with_bench(i, loses) == Some(true));
@@ -667,6 +655,19 @@ impl TimegrapherApp {
         self.watches_view.view = View::Bench;
         self.confirm = Some(Confirm::Quit);
         true
+    }
+
+    /// Whether quitting now would lose something of the tab on show, by the
+    /// rule of [`Self::quit_asks_next`].
+    pub(super) fn quit_loses(&mut self) -> bool {
+        if self.streams() && !self.take_lags() {
+            if self.rest_left().is_none() {
+                return false;
+            }
+            // Gone since anyone looked: none of its sound is saved.
+            self.look_at_saved_copy();
+        }
+        self.needs_save_confirmation()
     }
 
     /// Whether more is unsaved than the last seconds let go unasked.
