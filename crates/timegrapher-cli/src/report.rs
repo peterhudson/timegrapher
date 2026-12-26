@@ -660,7 +660,7 @@ fn facts(
         ),
         (Some(c), None) => format!(
             "calibrated: {} ({} entries, {} ms rms)",
-            clock::card_error_words(c.ppm, Some(c.ppm_sd), "NTP time"),
+            clock::card_error_words(c.ppm, Some(c.ppm_sd), "the computer's clock"),
             c.points,
             fixed_text(c.residual_ms, 1)
         ),
@@ -1009,7 +1009,7 @@ mod tests {
             (None, None, None),
         );
         assert!(
-            page.contains("ppm fast against NTP time, so uncorrected rates read"),
+            page.contains("ppm fast against the computer's clock, so uncorrected rates read"),
             "clock row"
         );
         assert!(

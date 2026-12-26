@@ -1347,7 +1347,7 @@ fn print_summary(
         ),
         (Some(c), None) => println!(
             "Clock        {}; corrected from {} entries, {} ms rms{}",
-            clock::card_error_words(c.ppm, Some(c.ppm_sd), "NTP time"),
+            clock::card_error_words(c.ppm, Some(c.ppm_sd), "the computer's clock"),
             c.points,
             fixed_text(c.residual_ms, 1),
             if c.tracks_drift { ", drift followed" } else { "" }

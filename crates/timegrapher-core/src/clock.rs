@@ -173,9 +173,9 @@ pub fn ppm_words(ppm: f64, sd: Option<f64>) -> String {
 
 /// A sound card's error and what it does to rates, as the long run's
 /// text and HTML both say it (#1881): "sound card 12.3 ppm fast against
-/// NTP time, so uncorrected rates read 1.1 s/d slow". `against` names the
-/// reference ("NTP time", "true time"). The way comes from
-/// [`ppm_words`] and [`rate_error_s_per_day`], so a fast card is never
+/// the computer's clock, so uncorrected rates read 1.1 s/d slow". `against`
+/// names the reference ("the computer's clock", "true time"). The way comes
+/// from [`ppm_words`] and [`rate_error_s_per_day`], so a fast card is never
 /// written as slower.
 pub fn card_error_words(ppm: f64, sd: Option<f64>, against: &str) -> String {
     use crate::figure_text::{base_digits, figure};
@@ -1707,16 +1707,16 @@ mod tests {
     #[test]
     fn card_error_words_name_the_way() {
         assert_eq!(
-            card_error_words(12.3, None, "NTP time"),
-            "sound card 12.3 ppm fast against NTP time, so uncorrected rates read 1.1 s/d slow"
+            card_error_words(12.3, None, "the computer's clock"),
+            "sound card 12.3 ppm fast against the computer's clock, so uncorrected rates read 1.1 s/d slow"
         );
         assert_eq!(
             card_error_words(-20.24, Some(0.3), "true time"),
             "sound card 20.2 ppm slow against true time, so uncorrected rates read 1.7 s/d fast"
         );
         assert_eq!(
-            card_error_words(0.04, None, "NTP time"),
-            "sound card 0.0 ppm against NTP time, which leaves rates as they read"
+            card_error_words(0.04, None, "the computer's clock"),
+            "sound card 0.0 ppm against the computer's clock, which leaves rates as they read"
         );
     }
 

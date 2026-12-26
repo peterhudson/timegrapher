@@ -1079,9 +1079,10 @@ enum ClockAction {
         save: bool,
     },
     /// Read the error from a recording's clock log (audio position
-    /// against NTP time; see `long --clock`).
+    /// against the computer's clock; see `long --clock`).
     FromLog {
-        /// The clock log: the recording's audio position against NTP time.
+        /// The clock log: the recording's audio position against the
+        /// computer's clock.
         log: PathBuf,
         /// The recording the log belongs to (for its sample rate, and
         /// the breaks the session.json beside it lists).
