@@ -2098,7 +2098,20 @@ fn a_rate_change_while_a_take_opens_keeps_its_positions() {
 /// stays, and the recording is saved beside it.
 #[test]
 fn a_mask_saved_in_an_earlier_copy_stays_when_saved_there_again() {
-    let (mut app, base) = super::tests::save_failure_fixture("back-to-a");
+    mask_in_an_earlier_copy("back-to-a", false);
+}
+
+/// The same with that tab closed before the save, so only the copy's
+/// changed session file tells of the mask (#4567).
+#[test]
+fn a_mask_saved_in_an_earlier_copy_since_closed_stays() {
+    mask_in_an_earlier_copy("back-to-closed-a", true);
+}
+
+/// A recording saved into A, B and A again, with a mask saved in the first
+/// from a tab of its own, `closed` before that last save or not.
+fn mask_in_an_earlier_copy(tag: &str, closed: bool) {
+    let (mut app, base) = super::tests::save_failure_fixture(tag);
     for i in 2..=25 {
         super::tests::append_save_test_second(&mut app, i);
     }
@@ -2119,6 +2132,11 @@ fn a_mask_saved_in_an_earlier_copy_stays_when_saved_there_again() {
     app.mask(10.0, 16.0);
     app.save_marks();
     assert_eq!(masks_on_disk(&first), [[10.0, 16.0]], "{:?}", app.message);
+    if closed {
+        let its = app.shown_at;
+        app.tab_pressed(tabs::TabPress::Close(its));
+        assert_eq!(app.bench_count(), 1, "its tab is closed");
+    }
     app.tab_pressed(tabs::TabPress::Bench(0));
     let beside = save(&mut app, &a);
     assert_eq!(masks_on_disk(&first), [[10.0, 16.0]]);
