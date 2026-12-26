@@ -57,9 +57,9 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{
-    gone_before_s, hours_gone, keep_placed, mend_positions, mend_stopped, middle_gone_at_s,
-    of_sound_left, off_its_sound, placed_to_s, sound_not_in, sound_on_disk_s, NotIn, MIDDLE_GONE,
-    OF_SOUND_LEFT, SO_FAR,
+    gone_before_s, hours_gone, is_another_take, keep_placed, mend_positions, mend_stopped,
+    middle_gone_at_s, of_sound_left, off_its_sound, placed_to_s, sound_not_in, sound_on_disk_s,
+    NotIn, MIDDLE_GONE, OF_SOUND_LEFT, SO_FAR,
 };
 pub use recorded::{
     auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
@@ -344,10 +344,10 @@ pub struct Recorder {
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
-    /// Each copy saved, by the folder it is in (resolved) and its name: a
-    /// save into one of those folders updates that copy, and into any
-    /// other is a new copy there, never into a take of the same name (#2401).
-    copies: Vec<(PathBuf, std::ffi::OsString)>,
+    /// Each copy saved, the last one last: a save into the folder of one
+    /// updates that copy, and into any other is a new copy there, never into
+    /// a take of the same name (#2401).
+    copies: Vec<claim::CopyAt>,
     /// A folder made for a copy not yet saved ([`Recorder::claim_first_copy`]).
     claimed: Option<PathBuf>,
     /// The hour still being written as the last save left it in the copy,

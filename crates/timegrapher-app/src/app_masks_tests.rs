@@ -2008,3 +2008,76 @@ fn a_rate_change_while_a_take_opens_keeps_its_positions() {
     assert!(app.marks_unsaved());
     let _ = std::fs::remove_dir_all(&take);
 }
+
+/// A recording saved into A, then into B, goes back into A only while A is
+/// as it left it (#4494): a mask saved there since from the take's own tab
+/// stays, and the recording is saved beside it.
+#[test]
+fn a_mask_saved_in_an_earlier_copy_stays_when_saved_there_again() {
+    let (mut app, base) = super::tests::save_failure_fixture("back-to-a");
+    for i in 2..=25 {
+        super::tests::append_save_test_second(&mut app, i);
+    }
+    app.bench.session.pause(25.0).unwrap().unwrap();
+    let (a, b) = (base.join("A"), base.join("B"));
+    let save = |app: &mut TimegrapherApp, into: &Path| {
+        app.save_into(into);
+        app.wait_for_save();
+        app.bench.session.saved_to().unwrap().to_path_buf()
+    };
+    let first = save(&mut app, &a);
+    let second = save(&mut app, &b);
+    // Nothing changed there since: the same take again.
+    assert_eq!(save(&mut app, &a), first);
+    assert_eq!(save(&mut app, &b), second);
+    app.open_take_tab(first.clone());
+    read_whole(&mut app);
+    app.mask(10.0, 16.0);
+    app.save_marks();
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]], "{:?}", app.message);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let beside = save(&mut app, &a);
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]]);
+    assert_eq!(beside.parent(), first.parent());
+    assert_ne!(beside, first);
+    assert!(beside.join("audio-001.wav").is_file() || beside.join("audio-001.flac").is_file());
+    // It goes on into that one.
+    assert_eq!(save(&mut app, &a), beside);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An earlier copy open in a tab of its own is not saved into, though
+/// nothing is marked there yet (Vernon 424 on #4531): a mask made there
+/// after would go with the next Save Again.
+#[test]
+fn an_earlier_copy_open_in_its_own_tab_is_not_saved_into() {
+    let (mut app, base) = super::tests::save_failure_fixture("open-a");
+    for i in 2..=25 {
+        super::tests::append_save_test_second(&mut app, i);
+    }
+    app.bench.session.pause(25.0).unwrap().unwrap();
+    let (a, b) = (base.join("A"), base.join("B"));
+    let save = |app: &mut TimegrapherApp, into: &Path| {
+        app.save_into(into);
+        app.wait_for_save();
+        app.bench.session.saved_to().unwrap().to_path_buf()
+    };
+    let first = save(&mut app, &a);
+    save(&mut app, &b);
+    app.open_take_tab(first.clone());
+    read_whole(&mut app);
+    let its_tab = app.shown_at;
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let beside = save(&mut app, &a);
+    app.tab_pressed(tabs::TabPress::Bench(its_tab));
+    app.mask(10.0, 16.0);
+    app.save_marks();
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]], "{:?}", app.message);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(save(&mut app, &a), beside);
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]]);
+    assert_ne!(beside, first);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -32,7 +32,7 @@ use crate::strip::showing;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use timegrapher_core::recorder::{sound_not_in, NotIn, Recorder};
+use timegrapher_core::recorder::{is_another_take, sound_not_in, NotIn, Recorder};
 use timegrapher_core::take_context::{stretches_of, Stretches};
 
 /// Where an opened take's last position stops being read, as its session
@@ -1459,7 +1459,7 @@ impl Session {
         let Some(r) = &self.recorder else { return };
         let recovery_dir = r.dir().to_path_buf();
         let saved = (self.saved_copy())
-            .filter(|(_, take)| take.is_dir())
+            .filter(|(_, take)| take.is_dir() && !is_another_take(&recovery_dir, take))
             .map(|(through_s, take)| (through_s, take.to_path_buf()));
         // What is on the disk, as the next start offers it: what was still
         // to be written is in neither (#4118).

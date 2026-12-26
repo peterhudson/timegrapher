@@ -14,6 +14,24 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Where a recording saved a copy.
+pub(super) struct CopyAt {
+    /// The folder it is in, resolved, and its own name there.
+    parent: PathBuf,
+    name: OsString,
+    /// Once another copy is saved: its session file as it was then. From
+    /// then on it can be opened as a take of its own, and marked (#4494).
+    left: Option<Option<Vec<u8>>>,
+}
+
+impl CopyAt {
+    /// Its session file now, none where it has none.
+    fn manifest(&self) -> Option<Vec<u8>> {
+        let take = self.parent.join(&self.name);
+        fs::read(take.join(crate::take::MANIFEST)).ok()
+    }
+}
+
 impl Recorder {
     /// Give the first saved copy a take folder of its own in `parent` (a
     /// watch's takes), named `base`, or `base 2` and on where that is
@@ -72,9 +90,13 @@ impl Recorder {
             let dest = separate(&name)?;
             // Save Again writes there only while it is still this take's
             // copy: a take put in its place gets a new copy beside it
-            // (#2437). A copy that is gone is made again as a new one, so
-            // a folder put there meanwhile is never written into (#2401).
-            if dest.exists() && still_this_take(&dest, &self.started_utc) {
+            // (#2437), as does an earlier copy changed since (#4494). A copy
+            // that is gone is made again as a new one, so a folder put there
+            // meanwhile is never written into (#2401).
+            if dest.exists()
+                && still_this_take(&dest, &self.started_utc)
+                && !self.marked_since(&canonical)
+            {
                 return Ok((dest, SaveInto::Again(self.started_utc.clone())));
             }
         }
@@ -101,8 +123,16 @@ impl Recorder {
         self.saved_name = Some(name.clone());
         self.claimed = None;
         if let Some(parent) = dir.parent().and_then(|p| fs::canonicalize(p).ok()) {
-            self.copies.retain(|(p, _)| *p != parent);
-            self.copies.push((parent, name));
+            if let Some(last) = self.copies.last_mut() {
+                let now = last.manifest();
+                last.left.get_or_insert(now);
+            }
+            self.copies.retain(|c| c.parent != parent);
+            self.copies.push(CopyAt {
+                parent,
+                name,
+                left: None,
+            });
         }
     }
 
@@ -111,15 +141,32 @@ impl Recorder {
         let parent = from.parent().and_then(|p| fs::canonicalize(p).ok());
         let name = from.file_name();
         self.copies
-            .retain(|(p, n)| Some(p) != parent.as_ref() || Some(n.as_os_str()) != name);
+            .retain(|c| Some(&c.parent) != parent.as_ref() || Some(&*c.name) != name);
         self.note_copy(to);
+    }
+
+    /// Save no more into an earlier copy, another saved since, that is
+    /// `open_elsewhere`: marks may yet be made in it there (#4494). The next
+    /// save into its folder makes a new copy beside it.
+    pub fn leave_earlier_copies(&mut self, open_elsewhere: impl Fn(&Path) -> bool) {
+        self.copies
+            .retain(|c| c.left.is_none() || !open_elsewhere(&c.parent.join(&c.name)));
+    }
+
+    /// Whether the copy in the folder resolved as `canonical` is an earlier
+    /// one, another saved since, and its session file has changed since: a
+    /// save there would write over marks made in it as a take of its own
+    /// (#4494).
+    fn marked_since(&self, canonical: &Path) -> bool {
+        let copy = self.copies.iter().find(|c| c.parent == canonical);
+        copy.is_some_and(|c| c.left.as_ref().is_some_and(|left| *left != c.manifest()))
     }
 
     /// The name of this copy's folder in the folder resolved as
     /// `canonical`: the copy saved there, or one made there for it.
     fn kept_in(&self, canonical: &Path) -> Option<OsString> {
-        if let Some((_, name)) = self.copies.iter().find(|(p, _)| p == canonical) {
-            return Some(name.clone());
+        if let Some(c) = self.copies.iter().find(|c| c.parent == canonical) {
+            return Some(c.name.clone());
         }
         self.claimed
             .as_ref()
