@@ -1076,3 +1076,93 @@ fn a_take_not_read_is_left_to_the_tab_that_has_it_since() {
         assert!(app.bench.recording.batch.is_some(), "read where it shows");
     });
 }
+
+/// Average Over, Settle, Each Position, the card's 6 | 10, and the Power
+/// Reserve's and the Positions Test's positions.
+type Choices = (f64, (f64, f64), bool, RunDownPositions, RunDownPositions);
+
+fn choose(app: &mut TimegrapherApp, (average_s, (settle_s, each_s), ten, reserve, test): Choices) {
+    app.set_average(average_s);
+    app.set_positions_times(settle_s, each_s);
+    app.set_own_ten(ten);
+    app.bench.test.reserve_positions = reserve;
+    app.bench.test.test_positions = test;
+}
+
+fn chosen(app: &TimegrapherApp) -> Choices {
+    (
+        app.bench.take.average_s,
+        app.plan_timings(),
+        app.own_ten(),
+        app.bench.test.reserve_positions.clone(),
+        app.bench.test.test_positions.clone(),
+    )
+}
+
+/// The choices the app starts with once `app` has saved its settings.
+fn at_the_next_start(app: &mut TimegrapherApp) -> Choices {
+    let mut disk = bench_layout_tests::Kept(None);
+    eframe::App::save(app, &mut disk);
+    let mut next = TimegrapherApp::with_devices(Vec::new(), None);
+    next.apply_settings(crate::settings::load(&disk).unwrap());
+    chosen(&next)
+}
+
+/// #4492: what is chosen for the tests and the readings on one tab is
+/// there at the next start, whichever tab is on show as the settings are
+/// saved: a take's, or a second station's, open before or since. The last
+/// set of each is the one kept, and a new tab starts with them.
+#[test]
+fn choices_are_kept_whichever_tab_is_on_show() {
+    let stops = |ps: &[&str]| RunDownPositions::Chosen(ps.iter().map(|&p| p.into()).collect());
+    let mine = (
+        AVERAGES[0],
+        (30.0, 90.0),
+        true,
+        stops(&["CL", "DU"]),
+        stops(&["CB", "10H30"]),
+    );
+    let mut app = two();
+    app.station_tabs_settled();
+    choose(&mut app, mine.clone());
+    app.open_take_tab(a_take("choices", "Choices"));
+    read_whole(&mut app);
+    assert_eq!(chosen(&app), mine, "a new tab");
+    assert_eq!(at_the_next_start(&mut app), mine, "a take's tab");
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(at_the_next_start(&mut app), mine, "a second station");
+
+    // Two set there, and the first station's others stay.
+    app.set_positions_times(45.0, chosen(&app).1 .1);
+    app.bench.test.test_positions = stops(&["DU", "DD"]);
+    let (average_s, _, ten, reserve, _) = mine;
+    let both = (average_s, (45.0, 90.0), ten, reserve, stops(&["DU", "DD"]));
+    assert_eq!(at_the_next_start(&mut app), both);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(at_the_next_start(&mut app), both, "back on the first");
+    // One more set here, the take's tab shown and closed.
+    app.set_average(AVERAGES[1]);
+    let last = (AVERAGES[1], both.1, both.2, both.3, both.4);
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    app.close_bench_now(true);
+    assert_eq!(app.bench_count(), 2);
+    assert_eq!(at_the_next_start(&mut app), last, "a take's tab closed");
+}
+
+/// #4492: a list picked on one station and then put back to what it was
+/// there is the last set, over another station's.
+#[test]
+fn a_choice_put_back_is_the_one_kept() {
+    let mut app = two();
+    app.station_tabs_settled();
+    let two_dials = RunDownPositions::Chosen(vec!["DU".into(), "DD".into()]);
+    app.bench.test.test_positions = two_dials.clone();
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(at_the_next_start(&mut app).4, two_dials);
+    for p in [two_dials, RunDownPositions::CycleSix] {
+        app.bench.test.test_positions = p;
+        super::keep_tests::one_window_frame(&mut app);
+    }
+    assert_eq!(at_the_next_start(&mut app).4, RunDownPositions::CycleSix);
+}

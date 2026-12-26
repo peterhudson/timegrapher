@@ -67,6 +67,19 @@ pub(super) struct Bench {
     pub(super) stopped_why: Option<(String, bool)>,
 }
 
+/// What each bench has its own of and the settings keep one of, as the user
+/// last set it, on whichever tab that was (#4492,
+/// [`TimegrapherApp::choices`]).
+#[derive(Clone)]
+pub(super) struct Choices {
+    pub(super) average_s: f64,
+    pub(super) settle_s: f64,
+    pub(super) measure_s: f64,
+    pub(super) ten_positions: bool,
+    pub(super) reserve_positions: RunDownPositions,
+    pub(super) test_positions: RunDownPositions,
+}
+
 impl Bench {
     /// Whether this bench is listening to an input or playing a recording.
     pub(super) fn running(&self) -> bool {
@@ -267,13 +280,12 @@ impl TimegrapherApp {
     }
 
     /// A new bench, last in tab order and not shown, listening for
-    /// `station` on its microphone, read with the Settle, Measure, Ten
-    /// Positions and Average Over set now. Its panes are laid out and
-    /// shown as the station's bench last had them, kept in the settings;
-    /// for a station that never had a bench, as a copy of the bench on
-    /// show's (#1862, M7). Returns where it sits. None when there is no
-    /// such station or a bench already listens for it: one station, one
-    /// bench.
+    /// `station` on its microphone, with the choices set now
+    /// ([`Self::choices`]). Its panes are laid out and shown as the
+    /// station's bench last had them, kept in the settings; for a station
+    /// that never had a bench, as a copy of the bench on show's (#1862,
+    /// M7). Returns where it sits. None when there is no such station or a
+    /// bench already listens for it: one station, one bench.
     pub(super) fn add_bench(&mut self, station: usize) -> Option<usize> {
         if station >= self.stations.len() || self.station_has_bench(station) {
             return None;
@@ -293,20 +305,66 @@ impl TimegrapherApp {
         Some(i)
     }
 
-    /// Put `b` last in tab order, not shown, read with the Settle,
-    /// Measure, Ten Positions and Average Over set now. Returns where it
-    /// sits.
+    /// Put `b` last in tab order, not shown, with the choices set now
+    /// ([`Self::choices`]). Returns where it sits.
     fn push_bench(&mut self, mut b: Bench) -> usize {
-        let (settle_s, each_s) = self.plan_timings();
-        b.session.set_settle_s(settle_s);
-        b.test.guided_measure_s = each_s;
-        b.test.ten_positions = self.own_ten();
-        b.test.reserve_positions = self.bench.test.reserve_positions.clone();
-        let average_s = self.bench.take.average_s;
+        let set = self.choices();
+        b.session.set_settle_s(set.settle_s);
+        b.test.guided_measure_s = set.measure_s;
+        b.test.ten_positions = set.ten_positions;
+        b.test.reserve_positions = set.reserve_positions;
+        b.test.test_positions = set.test_positions;
         self.hidden.push(b);
         let i = self.bench_count() - 1;
-        self.with_bench(i, |a| a.set_average(average_s));
+        self.with_bench(i, |a| a.set_average(set.average_s));
         i
+    }
+
+    /// The choices as the bench on show has them, a plan's step's own
+    /// never among them.
+    pub(super) fn choices_here(&self) -> Choices {
+        let (settle_s, measure_s) = self.plan_timings();
+        Choices {
+            average_s: self.bench.take.average_s,
+            settle_s,
+            measure_s,
+            ten_positions: self.own_ten(),
+            reserve_positions: self.bench.test.reserve_positions.clone(),
+            test_positions: self.bench.test.test_positions.clone(),
+        }
+    }
+
+    /// The choices the settings keep and a new bench starts with: each as
+    /// the bench on show has it where it was changed there since last looked
+    /// at, else as last set, on any bench ([`Self::choices_before`]).
+    pub(super) fn choices(&self) -> Choices {
+        fn set<T: PartialEq>(here: T, came: T, before: T) -> T {
+            if here == came {
+                before
+            } else {
+                here
+            }
+        }
+        let here = self.choices_here();
+        let Some((before, came)) = self.choices_before.clone() else {
+            return here;
+        };
+        Choices {
+            average_s: set(here.average_s, came.average_s, before.average_s),
+            settle_s: set(here.settle_s, came.settle_s, before.settle_s),
+            measure_s: set(here.measure_s, came.measure_s, before.measure_s),
+            ten_positions: set(here.ten_positions, came.ten_positions, before.ten_positions),
+            reserve_positions: set(
+                here.reserve_positions,
+                came.reserve_positions,
+                before.reserve_positions,
+            ),
+            test_positions: set(
+                here.test_positions,
+                came.test_positions,
+                before.test_positions,
+            ),
+        }
     }
 
     /// A new bench for a take's own tab ([`Bench::take_only`]), to open
@@ -368,10 +426,12 @@ impl TimegrapherApp {
         }
         let refused = self.listen_refused();
         let taken = self.says_taken();
+        let choices = self.choices();
         // The page looked at over that bench's listening goes with it.
         self.watches_view.looking_at = None;
         let h = self.hidden_index(i);
         self.swap_bench(h);
+        self.choices_before = Some((choices, self.choices_here()));
         let mut was = self.hidden.remove(h);
         // The headphones are one choice for the app, and only the station
         // on show is heard: they move to it, the one left falls silent,

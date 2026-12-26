@@ -1815,6 +1815,10 @@ pub struct TimegrapherApp {
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
     shown_at: usize,
+    /// The settings' choices as last set, and as the bench on show had them
+    /// then: looked at each frame and as another bench shows
+    /// ([`Self::choices`]).
+    choices_before: Option<(bench::Choices, bench::Choices)>,
 }
 
 impl TimegrapherApp {
@@ -1874,20 +1878,20 @@ impl TimegrapherApp {
     /// The views and choices kept from the last time the app ran.
     pub fn settings(&self) -> Settings {
         let (first, stations) = self.stations_written();
+        let set = self.choices();
         Settings {
             device: first.mic,
-            average_s: self.bench.take.average_s,
+            average_s: set.average_s,
             view: self.first_panes(),
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
-            positions_settle_s: self.plan_timings().0,
-            ten_positions: self.own_ten(),
-            reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
-            test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
-                .then(|| self.bench.test.test_positions.clone()),
+            positions_settle_s: set.settle_s,
+            ten_positions: set.ten_positions,
+            reserve_positions: reserve_cycle::kept(&set.reserve_positions),
+            test_positions: Some(set.test_positions).filter(|p| *p != RunDownPositions::CycleSix),
             positions_list: serde_json::Value::Null,
             my_list: serde_json::Value::Null,
-            positions_measure_s: self.plan_timings().1,
+            positions_measure_s: set.measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
             recent_calibres: self.cal.recent.clone(),
@@ -2038,6 +2042,7 @@ impl TimegrapherApp {
             library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
+            choices_before: None,
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
@@ -3414,6 +3419,8 @@ impl eframe::App for TimegrapherApp {
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        // Each frame, so that one set back to what it was counts as set.
+        self.choices_before = Some((self.choices(), self.choices_here()));
         self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
