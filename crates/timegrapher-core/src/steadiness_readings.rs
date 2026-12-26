@@ -87,6 +87,7 @@ impl SeriesReadings {
                 beat_error_sources: Default::default(),
                 values: Vec::new(),
                 counted: self.selected_be.counted,
+                turned: false,
             };
         }
         self
