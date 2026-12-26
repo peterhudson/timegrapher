@@ -11,7 +11,7 @@
 use crate::analysis::AnalysisConfig;
 use crate::audio::AudioError;
 use crate::beats::{Beat, RETURN_MIN_BEATS};
-use crate::measure::SHORT_SPAN_S;
+use crate::measure::{skipped_places, SHORT_SPAN_S};
 use crate::stream::{self, BeatLog, StreamConfig};
 use serde::{Deserialize, Serialize};
 
@@ -95,15 +95,22 @@ pub(crate) struct Read<'a> {
 
 /// The stretches of `read`, long enough to judge, where no watch beats at
 /// its rate ([`beating`]), one at 3/2 of it among them
-/// ([`crate::measure::skipped_places::two_thirds`], #3703); none where one
-/// beats nowhere in it, whose set rate is said to disagree instead.
+/// ([`skipped_places::two_thirds`], #3703). None where one beats nowhere in
+/// it, or the whole of it is another watch's by the rule every reading
+/// takes ([`skipped_places::another_rates`]): the set rate is said to
+/// disagree instead. Where only parts of it are plainly another's, as a
+/// 21,600 watch's whose one side alone is held in the rest at 14,400, all
+/// of it is listened to (Walter 305 on #4411).
 fn silent(read: &Read) -> Vec<(f64, f64)> {
     let mut beating = beating(read.beats);
+    if beating.is_empty() {
+        return Vec::new();
+    }
     beating.retain(|&(from_s, to_s)| {
         let run = &read.beats[..read.beats.partition_point(|b| b.time <= to_s)];
-        !crate::measure::skipped_places::two_thirds(run, from_s, read.bph)
+        !skipped_places::two_thirds(run, from_s, read.bph)
     });
-    if beating.is_empty() {
+    if beating.is_empty() && skipped_places::another_rates(read.beats, 0.0, read.bph) {
         return Vec::new();
     }
     let starts = std::iter::once(0.0).chain(beating.iter().map(|b| b.1));

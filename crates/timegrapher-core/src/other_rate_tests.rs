@@ -571,6 +571,36 @@ fn a_watch_at_three_halves_of_the_takes_rate_is_named() {
     }
 }
 
+/// A 21,600 watch at a set 14,400, both of its sides held for the first
+/// 47 s and one for the rest: over the whole take that is a 14,400 watch
+/// with a side lost, so its rate is named only if all of the take is
+/// listened to (Walter 305 on #4411). With both sides held throughout the
+/// set rate is said to disagree instead.
+#[test]
+fn a_take_partly_told_as_anothers_is_listened_to_whole() {
+    let own_s = 3600.0 / 21_600.0;
+    let to = |both_s: f64| -> Vec<Beat> {
+        let kept = |i: i64| i % 3 == 0 || (i % 3 == 1 && i as f64 * own_s < both_s);
+        let beat = |i: i64| Beat {
+            index: i / 3 * 2 + i % 3,
+            time: i as f64 * own_s,
+            quality: 5.0,
+        };
+        (0..1440).filter(|&i| kept(i)).map(beat).collect()
+    };
+    let of = |beats: &[Beat]| {
+        silent(&Read {
+            beats,
+            bph: 14_400,
+            lock_rate: None,
+            duration_s: 240.0,
+            sample_rate: FS,
+        })
+    };
+    assert_eq!(of(&to(47.0)), [(0.0, 240.0)]);
+    assert_eq!(of(&to(240.0)), []);
+}
+
 /// `seconds` of a watch at `bph` and 250 degrees, at `snr_db`.
 fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
     let cfg = SynthConfig {
