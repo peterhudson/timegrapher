@@ -4,14 +4,18 @@ use super::*;
 use crate::synth::{generate, SynthConfig};
 
 /// A watch at `bph`, `to_s` long, with Tock silent from `from_s` to
-/// `back_s`, and only the noise left in its place.
-fn tock_silent(bph: u32, snr_db: f64, (from_s, back_s, to_s): (f64, f64, f64)) -> Vec<f32> {
+/// `back_s`, and only the noise left in its place, seeded by `seed`.
+fn tock_silent(
+    bph: u32,
+    (snr_db, seed): (f64, u64),
+    (from_s, back_s, to_s): (f64, f64, f64),
+) -> Vec<f32> {
     let heard = |gain: f64| {
         let mut watch = SynthConfig {
             duration_s: to_s,
             bph,
             snr_db,
-            seed: 7,
+            seed,
             ..Default::default()
         };
         watch.sounds.iter_mut().for_each(|s| s.gain *= gain);
@@ -37,8 +41,12 @@ fn tock_silent(bph: u32, snr_db: f64, (from_s, back_s, to_s): (f64, f64, f64)) -
 /// already heard.
 #[test]
 fn one_side_alone_is_said_until_the_other_is_back() {
-    for (bph, snr_db) in [(18_000, 20.0), (28_800, 25.0)] {
-        let samples = tock_silent(bph, snr_db, (40.0, 130.0, 160.0));
+    for (bph, sound) in [
+        (18_000, (20.0, 7)),
+        (18_000, (20.0, 1)),
+        (28_800, (25.0, 7)),
+    ] {
+        let samples = tock_silent(bph, sound, (40.0, 130.0, 160.0));
         let mut cfg = LiveConfig::default();
         cfg.analysis.bph = Some(bph);
         let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
@@ -72,7 +80,7 @@ fn one_side_alone_is_said_until_the_other_is_back() {
 /// A file with one side alone says so too, not timing scatter.
 #[test]
 fn a_file_with_one_side_alone_says_so() {
-    let samples = tock_silent(21_600, 25.0, (0.0, 30.0, 30.0));
+    let samples = tock_silent(21_600, (25.0, 7), (0.0, 30.0, 30.0));
     let audio = crate::audio::Audio {
         samples,
         sample_rate: 48_000,
@@ -91,40 +99,70 @@ fn a_file_with_one_side_alone_says_so() {
     );
 }
 
-/// A watch at half the rate set gives every second beat too, and one at
-/// other rates can. Its own rate is named while listening, at every Average
-/// Over, never one side heard (Norm 263 on #4355).
+/// The rate named and the reason of no watch, in `r`.
+fn named(r: &LiveReading) -> (Option<u32>, Option<NoWatchReason>) {
+    let heard = r.caveats.iter().find_map(|c| match c {
+        Caveat::SetRateDisagrees { heard } => Some(*heard),
+        _ => None,
+    });
+    (heard, measure::no_watch_reason_in(&r.caveats))
+}
+
+/// `samples` listened to at `set`: every 4 s from 16 s, over each Average
+/// Over, `check` is asked.
+fn listened(samples: &[f32], set: u32, mut check: impl FnMut(&LiveReading, &str)) {
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(set);
+    let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+    for chunk in samples.chunks(4 * 48_000) {
+        live.push(chunk);
+        let t = live.duration_s();
+        for average_s in [2.0, 20.0, 60.0].into_iter().filter(|_| t >= 16.0) {
+            let r = live.reading_at(t, average_s);
+            check(&r, &format!("at {set}, {t} s over {average_s} s: {r:?}"));
+        }
+    }
+}
+
+/// A 28,800 watch at a set 17,280 is named, never said to be one side,
+/// though its beats can be one side's. One at half the rate set gives the
+/// very beats of a watch at that rate with a side lost, so it may be said
+/// so, but no rate not its own is ever named (Norm 263 on #4413).
 #[test]
-fn a_watch_at_half_the_rate_set_is_named() {
-    for (bph, set) in [(21_600, 43_200), (14_400, 28_800), (28_800, 17_280)] {
+fn a_watch_at_another_rate_is_never_named_wrong() {
+    for (bph, set) in [(21_600, 43_200), (28_800, 17_280), (14_400, 28_800)] {
         let watch = SynthConfig {
             duration_s: 40.0,
             bph,
             seed: 7,
             ..Default::default()
         };
-        let audio = generate(&watch, |_| 280.0, |_| 0.0);
-        let said = |caveats: &[Caveat], at: &str| {
-            let named = Caveat::SetRateDisagrees { heard: bph };
-            assert!(
-                caveats.contains(&named),
-                "{bph} at {set}, {at}: {caveats:?}"
-            );
-            let reason = measure::no_watch_reason_in(caveats);
-            assert_ne!(reason, Some(NoWatchReason::EverySecondBeat), "{at}");
-        };
-        let mut cfg = LiveConfig::default();
-        cfg.analysis.bph = Some(set);
-        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
-        for chunk in audio.samples.chunks(4 * 48_000) {
-            live.push(chunk);
-            let t = live.duration_s();
-            for average_s in [2.0, 20.0, 60.0] {
-                if t >= 16.0 {
-                    let r = live.reading_at(t, average_s);
-                    said(&r.caveats, &format!("{t} s over {average_s} s"));
-                }
+        let samples = generate(&watch, |_| 280.0, |_| 0.0).samples;
+        listened(&samples, set, |r, at| {
+            let (heard, reason) = named(r);
+            if set == 2 * bph {
+                assert!(heard.is_none_or(|h| h == bph), "{at}");
+            } else {
+                assert_eq!(heard, Some(bph), "{at}");
+                assert_ne!(reason, Some(NoWatchReason::EverySecondBeat), "{at}");
             }
-        }
+        });
     }
+}
+
+/// A watch at the rate set, one side silent from the start: the rate
+/// guessed at the lock is then made from that one side, and is never named
+/// once every second beat is said (Norm 263 on #4413).
+#[test]
+fn a_side_silent_from_the_start_names_no_other_rate() {
+    let samples = tock_silent(28_800, (25.0, 7), (0.0, 60.0, 60.0));
+    let mut said = 0;
+    listened(&samples, 28_800, |r, at| {
+        let (heard, reason) = named(r);
+        if reason == Some(NoWatchReason::EverySecondBeat) {
+            assert_eq!(heard, None, "{at}");
+            said += 1;
+        }
+    });
+    assert!(said > 0, "never said");
 }

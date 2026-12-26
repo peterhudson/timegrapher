@@ -543,7 +543,7 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
 /// Whether `r`'s no-watch reason says waiting brings no figures: a watch
 /// lost early in its window ([`measure::NoWatchReason::StopsEarly`]), or
 /// one side heard alone ([`measure::NoWatchReason::EverySecondBeat`]).
-pub(super) fn no_figures_come(r: &LiveReading) -> bool {
+fn no_figures_come(r: &LiveReading) -> bool {
     use measure::NoWatchReason::{EverySecondBeat, StopsEarly};
     matches!(
         measure::no_watch_reason_in(&r.caveats),

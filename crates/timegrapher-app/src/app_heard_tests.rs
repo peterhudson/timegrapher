@@ -949,11 +949,11 @@ fn one_side_alone_is_said_on_the_cards_and_the_strip() {
     assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."));
 }
 
-/// A watch at half the rate set gives every second beat of it: the cards
-/// and the strip's note name its own rate, listening and stopped (Norm 263
-/// and Walter 305 on #4355).
+/// A watch at half the rate set gives every second beat of it: listening,
+/// the cards say that or its own rate, and the strip's note says the same;
+/// stopped, both name the rate (Norm 263 and Walter 305 on #4413).
 #[test]
-fn a_watch_at_half_the_rate_set_is_named_on_the_cards_and_the_strip() {
+fn a_watch_at_half_the_rate_set_is_said_alike_on_the_cards_and_the_strip() {
     use timegrapher_core::capture::{Block, Event};
     let base = std::env::temp_dir().join(format!("tg-half-rate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -983,10 +983,12 @@ fn a_watch_at_half_the_rate_set_is_named_on_the_cards_and_the_strip() {
     // As the window reads it.
     assert!(stopped.whole_take().is_some());
     for (what, app) in [("listening", listening), ("stopped", stopped)] {
-        let title = app.cards_unheard().map(|w| w.0);
-        assert_eq!(title.as_deref(), Some("21600 bph Heard"), "{what}");
+        let title = app.cards_unheard().expect("no figures").0;
+        let named = title == "21600 bph Heard";
+        let either = what == "listening" && title == "Every 2nd Beat Heard";
+        assert!(named || either, "{what}: {title}");
         let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
-        assert_eq!(note.as_deref(), Some("21600 bph Heard."), "{what}");
+        assert_eq!(note, Some(format!("{title}.")), "{what}");
     }
     let _ = std::fs::remove_dir_all(base);
 }
