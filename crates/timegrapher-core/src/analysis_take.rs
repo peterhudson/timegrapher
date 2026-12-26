@@ -12,6 +12,7 @@ use crate::amplitude::{AmplitudeWindow, Extra};
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
+use crate::escapement::Escapement;
 use crate::profile::{Side, TickProfile};
 use crate::session::{self, Manifest, ShapeSummary};
 use crate::shape;
@@ -538,6 +539,7 @@ pub fn measure_shape(
     beats: &[Beat],
     bph: u32,
     from_s: f64,
+    escapement: Escapement,
 ) -> Option<ShapeSummary> {
     if x.is_empty() {
         return None;
@@ -554,7 +556,7 @@ pub fn measure_shape(
     // `session` measures the shape on the default envelope, whatever the
     // beats were found with.
     let env = envelope(x, fs, &crate::dsp::EnvelopeConfig::default());
-    let r = shape::of_beats(&env, fs, &local, bph);
+    let r = shape::of_beats(&env, fs, &local, bph, escapement);
     Some(session::shape_summary(&r, from_s, x.len() as f64 / fs))
 }
 
@@ -1866,10 +1868,31 @@ mod tests {
                     let env = envelope(x, fs, &crate::dsp::EnvelopeConfig::default());
                     beats::detect(&env, fs, 28_800).0
                 };
-                let quiet = measure_shape(&silence, fs, &found(&silence), 28_800, 0.0);
+                let quiet = measure_shape(
+                    &silence,
+                    fs,
+                    &found(&silence),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
                 assert!(quiet.as_ref().is_some_and(no_figure), "{fs} Hz, {s} s");
-                let _ = measure_shape(&hiss, fs, &found(&hiss), 28_800, 0.0);
-                let one = measure_shape(&click, fs, &found(&click), 28_800, 0.0);
+                let _ = measure_shape(
+                    &hiss,
+                    fs,
+                    &found(&hiss),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
+                let one = measure_shape(
+                    &click,
+                    fs,
+                    &found(&click),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
                 if n == 1 {
                     assert!(one.as_ref().is_some_and(no_figure), "{fs} Hz, one sample");
                 }
@@ -1906,7 +1929,7 @@ mod tests {
         let whole = crate::analysis::shape_report(&audio, &cfg, &a);
         let shape_from = |from_s: f64| {
             let x = &audio.samples[(from_s * fs) as usize..((from_s + 30.0) * fs) as usize];
-            measure_shape(x, fs, &a.beats, 28_800, from_s).expect("a shape")
+            measure_shape(x, fs, &a.beats, 28_800, from_s, Escapement::SwissLever).expect("a shape")
         };
         let first = |even: bool| {
             a.beats

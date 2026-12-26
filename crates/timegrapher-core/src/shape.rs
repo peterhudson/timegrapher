@@ -21,7 +21,7 @@
 //! after its rise. A sound that cannot be separated is `None`.
 
 use crate::amplitude::{
-    edges, sides_agree, Edges, UnlockWindow, FLOOR_S, SIDES_UNLOCK_AGREE_SHARE,
+    edges_guided, sides_agree, Edges, UnlockWindow, FLOOR_S, SIDES_UNLOCK_AGREE_SHARE,
 };
 use crate::beats::{median_window, Beat};
 use crate::dsp::{median, median_f32, moving_average, parabolic, robust_sd};
@@ -37,6 +37,8 @@ pub struct ShapeConfig {
     pub post_s: f64,
     /// Unlock threshold as a fraction of the drop's height (as for amplitude).
     pub onset_fraction: f32,
+    /// The movement's escapement (as for amplitude): how the drop's edge is read.
+    pub escapement: crate::escapement::Escapement,
     /// Smallest rise that counts as a sound, as a fraction of the drop's
     /// height above the floor, and as a ratio to the level it rises from.
     pub min_prominence: f32,
@@ -61,6 +63,7 @@ impl Default for ShapeConfig {
             pre_s: 0.025,
             post_s: 0.025,
             onset_fraction: 0.02,
+            escapement: Default::default(),
             min_prominence: 0.04,
             min_rise: 1.5,
             tail_s: (0.003, 0.015),
@@ -424,7 +427,7 @@ fn side_shape(
     }
     let tmpl = median_window(env, fs, times, cfg.pre_s, cfg.post_s)?;
     let origin = (cfg.pre_s * fs).round() as usize;
-    let e = edges(&tmpl, fs, origin, cfg.onset_fraction)?;
+    let e = edges_guided(&tmpl, fs, origin, cfg.onset_fraction, None, cfg.escapement)?;
     let (mut s, marks) = measure_at(&tmpl, fs, origin, cfg, e)?;
     // Silence just before the unlock against the middle of the gap after the drop.
     let u = marks.unlock / fs - cfg.pre_s;
@@ -524,9 +527,19 @@ fn beat_offset(
 /// The shape of `beats` on `env` at `fs`, on their fitted period (or
 /// 3600/`bph` with no fit): beats found elsewhere, whose sides are already
 /// named, keep their names (#2369).
-pub fn of_beats(env: &[f32], fs: f64, beats: &[Beat], bph: u32) -> ShapeReport {
+pub fn of_beats(
+    env: &[f32],
+    fs: f64,
+    beats: &[Beat],
+    bph: u32,
+    escapement: crate::escapement::Escapement,
+) -> ShapeReport {
     let beat_s = crate::timing::beat_period_s(crate::timing::fit(beats, bph).as_ref(), bph);
-    analyze(env, fs, beats, beat_s, &ShapeConfig::default())
+    let cfg = ShapeConfig {
+        escapement,
+        ..Default::default()
+    };
+    analyze(env, fs, beats, beat_s, &cfg)
 }
 
 /// Seconds before the beat the templates of sides at `times` (even, odd)
@@ -539,7 +552,14 @@ fn reaching(env: &[f32], fs: f64, times: [&[f64]; 2], osc_s: f64, cfg: &ShapeCon
     let long = UnlockWindow::long(osc_s);
     let unlock = |times: &[f64]| -> Option<f64> {
         let tmpl = median_window(env, fs, times, long.pre_s, cfg.post_s)?;
-        let e = edges(&tmpl, fs, long.origin(fs), cfg.onset_fraction)?;
+        let e = edges_guided(
+            &tmpl,
+            fs,
+            long.origin(fs),
+            cfg.onset_fraction,
+            None,
+            cfg.escapement,
+        )?;
         Some(e.unlock / fs - long.pre_s)
     };
     match (unlock(times[0]), unlock(times[1])) {
@@ -814,6 +834,7 @@ impl Measures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::amplitude::edges;
 
     /// A template drawn through (ms from the drop peak, level) points.
     fn template(fs: f64, points: &[(f64, f32)]) -> (Vec<f32>, usize) {
