@@ -653,8 +653,7 @@ fn analyze_read(
     // Under 10 s the beats' averaged sound says whether a watch is heard.
     let beat_sound = log.beat_sound((from_s, audio.duration()), &[], &[], &cfg.amplitude);
     let at = (bph, log.rate_guessed);
-    let beats = log.beats;
-    let amplitude_windows = log.amplitude_windows;
+    let (beats, amplitude_windows) = (log.beats, log.amplitude_windows);
     let fits = fit_take(
         &beats,
         &amplitude_windows,
