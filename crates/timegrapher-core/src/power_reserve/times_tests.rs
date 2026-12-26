@@ -263,3 +263,25 @@ fn the_masks_its_hours_were_read_with_move_with_its_times() {
     let at = moved.read_at.unwrap();
     assert_eq!(at.masked, [(20.0, 30.0), (60.0, 80.0)]);
 }
+
+/// #4513: a run kept before its silence was is given it from its take where
+/// nothing was lost; else its sentence says only how the test ended.
+#[test]
+fn a_run_kept_before_says_its_silence_only_where_its_take_gives_it() {
+    let take = Take::new("silence");
+    let kept = old(None, 70.0, Ending::ByHand, &[]);
+    let says = || take.read(&kept).unwrap().ending_text();
+    assert_eq!(says(), "Stopped by hand", "no record of its length");
+    take.lists(75.0, &[]);
+    assert_eq!(says(), "Stopped by hand while the watch still ran");
+    take.lists(620.0, &[]);
+    assert_eq!(
+        says(),
+        "Stopped by hand, with no beat heard for the last 9 min 10 s"
+    );
+    take.lists(620.0, &[(15.0, 40.0)]);
+    assert_eq!(says(), "Stopped by hand", "sound lost");
+    take.lists(620.0, &[]);
+    let early = old(None, 70.0, Ending::StopNotConfirmed, &[]);
+    assert_eq!(take.read(&early).unwrap().ending_text(), "Ended early");
+}

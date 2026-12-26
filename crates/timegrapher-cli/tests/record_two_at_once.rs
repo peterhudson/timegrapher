@@ -196,7 +196,7 @@ fn a_refused_power_reserve_take_keeps_its_run() {
         &fs::read(take_of(&session, "DU").join("power-reserve.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(run["ending"], "by_hand", "{run}");
+    assert_eq!(run["ending"], "take_ended", "{run}");
     let _ = fs::remove_dir_all(session.parent().unwrap());
 }
 

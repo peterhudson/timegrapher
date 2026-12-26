@@ -85,6 +85,11 @@ impl Results {
             Some(_) => self.moved(&breaks).map_err(said)?,
             None => self,
         };
+        // Its silence at the end, where nothing was lost, so its times are
+        // its sound's: a stop not confirmed heard later beats than its last.
+        if breaks.is_empty() && r.ending != Ending::StopNotConfirmed {
+            r.silent_s = length_s.map(|l| (l - r.last_beat_s).max(0.0));
+        }
         if false_stop {
             r.ending = Ending::StopNotConfirmed;
             r.cycle.iter_mut().for_each(|c| c.stopped_in = None);

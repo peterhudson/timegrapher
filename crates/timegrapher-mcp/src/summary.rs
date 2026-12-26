@@ -1062,11 +1062,18 @@ mod tests {
         )));
         let mut by_hand = doc.clone();
         by_hand["power_reserve"]["ending"] = json!("by_hand");
+        by_hand["power_reserve"]["silent_s"] = json!(0.1);
         by_hand["power_reserve"]["pauses"] = json!([]);
         by_hand["power_reserve"]["hours"] = json!([]);
         assert!(lead(&by_hand).unwrap().starts_with(
             "Power reserve 42 h 03 min in Dial Up (DU). Stopped by hand while the watch \
              still ran.\nReadings"
+        ));
+        // Silent at its end, it says so and not that the watch ran (#4513).
+        let mut silent = by_hand.clone();
+        silent["power_reserve"]["silent_s"] = json!(550.0);
+        assert!(lead(&silent).unwrap().contains(
+            "in Dial Up (DU). Stopped by hand, with no beat heard for the last 9 min 10 s.\n"
         ));
         // A long take's run, read as one, says so.
         let mut long = by_hand.clone();
