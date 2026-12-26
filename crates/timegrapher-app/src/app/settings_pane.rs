@@ -193,8 +193,6 @@ impl TimegrapherApp {
             // The input by its id, the system default's when none is picked:
             // another's name can hold this one's (#4169).
             let id = self
-                .bench
-                .recording
                 .devices
                 .iter()
                 .find(|d| match &self.bench.recording.device {
@@ -228,7 +226,7 @@ impl TimegrapherApp {
             let rec = &self.bench.recording;
             let found = usb_agc_of(
                 mixer::usb_agc(None, None).ok()?,
-                &rec.devices,
+                &self.devices,
                 rec.device.as_deref(),
             )?;
             let (Some(now), Some(at)) = (found.before, found.location) else {
@@ -379,7 +377,7 @@ impl TimegrapherApp {
     /// the choice follows the device itself ([`Self::switch_key`]).
     pub(super) fn whine_key(&self) -> String {
         let rec = &self.bench.recording;
-        let default = || rec.devices.iter().find(|d| d.is_default);
+        let default = || self.devices.iter().find(|d| d.is_default);
         let open = rec.capture.as_ref().and_then(|c| c.device_id.as_deref());
         let id = open
             .or(rec.device.as_deref())
@@ -687,7 +685,7 @@ impl TimegrapherApp {
         let Ok(store) = &self.kept_clocks else {
             return Vec::new();
         };
-        let menu = capture::choices(&self.bench.recording.devices);
+        let menu = capture::choices(&self.devices);
         let named = |label: &str| menu.iter().filter(|m| m.label == label).count() == 1;
         let row = |c: &clockstore::DeviceClock| {
             let label = store.label(c);
