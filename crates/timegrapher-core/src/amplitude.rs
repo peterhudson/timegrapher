@@ -1220,6 +1220,93 @@ fn median_of_others(sorted: &[f64], a: f64) -> Option<f64> {
     })
 }
 
+/// How each side (Tick, Tock) is read in the windows of a chunk, from the
+/// chunk's templates ([`side_guides`]).
+struct SideGuides {
+    /// Its configuration, with its share of the drop from [`onset_shares`].
+    cfgs: [AmplitudeConfig; 2],
+    /// Its guide.
+    from: [Option<Guide>; 2],
+    /// One side is read past a faint sound before its unlock.
+    past_faint: bool,
+}
+
+/// [`SideGuides`] from templates of every beat given
+/// ([`windows_between_at`]). A faint sound is read past only where
+/// `may_pass`: not where the unlocks lie before the search ([`look_back`]).
+fn side_guides(
+    env: &[f32],
+    fs: f64,
+    beats: &[Beat],
+    osc_period_s: f64,
+    cfg: &AmplitudeConfig,
+    may_pass: bool,
+) -> SideGuides {
+    let long_window = UnlockWindow::long(osc_period_s);
+    let long_pre_s = long_window.pre_s;
+    let long_origin = long_window.origin(fs);
+    // Where each side's unlock sits on a template of every beat given, as a
+    // guide for the short windows: on a few beats a bump of noise well
+    // before the unlock can pass for sound 1 (the Daytona read 130–170° in
+    // about one window in 40 that way), so a window's sound 1 is looked for
+    // from UNLOCK_SEARCH_S before this one, unless a sound as loud as
+    // EARLIER_SOUND_MIN comes before it. Each side's guide is first read
+    // on a template that reaches the unlock at SEARCH_REACH_DEG
+    // ([`template_pre_s`]); where that unlock lies beyond a PRE_S
+    // template's search ([`Guide::Long`]), the side is read on long
+    // templates throughout, as one of PRE_S finds the impulse there
+    // instead (#1623). The balance swings the same arc each way, so a
+    // stretch whose unlock lies that far out does so on both sides alike:
+    // the sides go long together ([`UnlockWindow::of_unlocks`]), when both
+    // long unlocks lie beyond the
+    // reach and within [`SIDES_UNLOCK_AGREE_SHARE`] of their mean distance
+    // from the drop of each other, or not at all. A faint sound before one side's unlock reads as a long unlock on
+    // that side alone (#1703).
+    let every = [true, false].map(|even| good_side_times(beats, even));
+    let template = |k: usize, pre_s: f64| {
+        let times = Some(&every[k]).filter(|t| t.len() >= 3)?;
+        trimmed_template_from(env, fs, times, pre_s)
+    };
+    let long_tmpl = [0, 1].map(|k| template(k, long_pre_s));
+    // A side with a faint sound before its unlock is read past it, in the
+    // guides and in every window ([`onset_shares`], #4527).
+    let templates = long_tmpl.each_ref().map(Option::as_deref);
+    let shares = match may_pass {
+        true => onset_shares(templates, fs, long_origin, cfg),
+        false => [cfg.onset_fraction; 2],
+    };
+    let cfgs = shares.map(|onset_fraction| AmplitudeConfig {
+        onset_fraction,
+        ..cfg.clone()
+    });
+    let unlock = |k: usize, t: Option<&[f32]>, origin: usize| {
+        let (onset, escapement) = (cfgs[k].onset_fraction, cfg.escapement);
+        Some(edges_guided(t?, fs, origin, onset, None, escapement)?.unlock)
+    };
+    let at = |l: Option<f64>| l.map(|l| (l - long_origin as f64) / fs);
+    let long = match [0, 1].map(|k| unlock(k, templates[k], long_origin)) {
+        [Some(e), Some(o)]
+            if UnlockWindow::of_unlocks(osc_period_s, [at(Some(e)), at(Some(o))]).long =>
+        {
+            Some([e, o])
+        }
+        _ => None,
+    };
+    let short = UnlockWindow::SHORT;
+    let from = [0, 1].map(|k| match long {
+        Some(l) => Some(Guide::Long(l[k])),
+        None => {
+            let t = template(k, short.pre_s);
+            unlock(k, t.as_deref(), short.origin(fs)).map(Guide::Short)
+        }
+    });
+    SideGuides {
+        past_faint: shares != [cfg.onset_fraction; 2],
+        cfgs,
+        from,
+    }
+}
+
 /// Amplitude in consecutive windows of `window_s` seconds from `from_s`,
 /// up to the last window that ends by `to_s`. Beat times and the window
 /// bounds are in the envelope's time base. The templates are cut for the
@@ -1238,46 +1325,8 @@ pub fn windows_between_at(
 ) -> Vec<AmplitudeWindow> {
     let [osc_period_s, own_osc_s] = osc;
     let mut out = Vec::new();
-    let long_window = UnlockWindow::long(osc_period_s);
-    let long_pre_s = long_window.pre_s;
-    let long_origin = long_window.origin(fs);
+    let long_pre_s = UnlockWindow::long(osc_period_s).pre_s;
     let side_times = good_side_times;
-    // Where each side's unlock sits on a template of every beat given, as a
-    // guide for the short windows: on a few beats a bump of noise well
-    // before the unlock can pass for sound 1 (the Daytona read 130–170° in
-    // about one window in 40 that way), so a window's sound 1 is looked for
-    // from UNLOCK_SEARCH_S before this one, unless a sound as loud as
-    // EARLIER_SOUND_MIN comes before it. Each side's guide is first read
-    // on a template that reaches the unlock at SEARCH_REACH_DEG
-    // ([`template_pre_s`]); where that unlock lies beyond a PRE_S
-    // template's search ([`Guide::Long`]), the side is read on long
-    // templates throughout, as one of PRE_S finds the impulse there
-    // instead (#1623). The balance swings the same arc each way, so a
-    // stretch whose unlock lies that far out does so on both sides alike:
-    // the sides go long together ([`UnlockWindow::of_unlocks`]), when both
-    // long unlocks lie beyond the
-    // reach and within [`SIDES_UNLOCK_AGREE_SHARE`] of their mean distance
-    // from the drop of each other, or not at all. A faint sound before one side's unlock reads as a long unlock on
-    // that side alone (#1703).
-    let guide = |even: bool| -> Option<(Option<f64>, Option<f64>)> {
-        let times = side_times(beats, even);
-        if times.len() < 3 {
-            return None;
-        }
-        let unlock = |pre_s: f64| template_unlock(env, fs, &times, pre_s, cfg);
-        Some((unlock(long_pre_s), unlock(UnlockWindow::SHORT.pre_s)))
-    };
-    let (even_g, odd_g) = (guide(true), guide(false));
-    let long_l = |g: Option<(Option<f64>, Option<f64>)>| g.and_then(|g| g.0);
-    let at = |l: Option<f64>| l.map(|l| (l - long_origin as f64) / fs);
-    let long = match (long_l(even_g), long_l(odd_g)) {
-        (Some(e), Some(o))
-            if UnlockWindow::of_unlocks(osc_period_s, [at(Some(e)), at(Some(o))]).long =>
-        {
-            Some([e, o])
-        }
-        _ => None,
-    };
     // Where the templates of every beat given put both sides' unlocks
     // before the search's reach (#2874), those unlocks: only then is a window
     // looked back, from them.
@@ -1292,13 +1341,7 @@ pub fn windows_between_at(
             _ => None,
         }
     };
-    let pick = |g: Option<(Option<f64>, Option<f64>)>, k: usize| -> Option<Guide> {
-        match long {
-            Some(l) => Some(Guide::Long(l[k])),
-            None => g?.1.map(Guide::Short),
-        }
-    };
-    let from = [pick(even_g, 0), pick(odd_g, 1)];
+    let guides = side_guides(env, fs, beats, osc_period_s, cfg, look.is_none());
     // Each window's beats, and each side's read in it.
     let mut reads = Vec::new();
     let mut start = from_s;
@@ -1317,7 +1360,14 @@ pub fn windows_between_at(
             if times[k].len() < 3 {
                 return None;
             }
-            side_edges(env, fs, &times[k], from[k], long_pre_s, cfg)
+            side_edges(
+                env,
+                fs,
+                &times[k],
+                guides.from[k],
+                long_pre_s,
+                &guides.cfgs[k],
+            )
         };
         let mut sides = [side(0), side(1)];
         let mut misread = false;
@@ -1326,7 +1376,8 @@ pub fn windows_between_at(
             let osc = (osc_period_s, long_pre_s);
             sides = look_back(sides, env, fs, (t, guides), osc, cfg);
         } else if cfg.escapement.is_swiss_lever()
-            && one_side_misread(&sides, env, fs, &times, long_pre_s)
+            && (one_side_misread(&sides, env, fs, &times, long_pre_s)
+                || guides.past_faint && sides_apart(&sides))
         {
             sides = [None, None];
             misread = true;
@@ -1533,20 +1584,98 @@ fn good_side_times(beats: &[Beat], even: bool) -> Vec<f64> {
         .collect()
 }
 
-/// The unlock, samples into the template, on a trimmed template of the
-/// beats at `times` starting `pre_s` before them, unguided: how a side's
-/// guide is first read ([`windows_between_at`]).
-fn template_unlock(
-    env: &[f32],
+/// How deep the dip after the unlock must be, as a share of its height, for
+/// the louder sound past it to be another sound, the impulse
+/// ([`onset_shares`]). Frozen by Norm 262's ruling on #4527: on templates of
+/// 26 lever recordings with one side's unlock erased, 0.75 took the impulse
+/// for an unlock in none of 2,030, and 0.9 in 6, on an impulse in parts.
+const IMPULSE_DIP: f32 = 0.75;
+
+/// The least height of sound 1 on each side (Tick, Tock), as a share of its
+/// drop's: [`AmplitudeConfig::onset_fraction`], and more on a side with a
+/// faint sound before its unlock, so the unlock is read and not that sound
+/// (#4527). `sides` are the two sides' templates of the same many beats,
+/// their beat at `origin`.
+///
+/// The balance swings the same arc each way, so both sides unlock at one
+/// time before the drop. Where their times lie further apart than
+/// [`SIDES_UNLOCK_AGREE_SHARE`], the longer side was read on a faint sound
+/// before its unlock when all of this holds:
+/// - what it read stands under [`FAINT_SOUND_MAX_SHARE`] of the loudest
+///   sound where the other side unlocked, within that share either way;
+/// - on both sides a louder sound, the impulse, follows that one before the
+///   drop, past a dip ([`IMPULSE_DIP`]): it isn't the impulse itself, as it
+///   is where the shorter side lost a faint unlock;
+/// - read again for a sound 1 at least [`FAINT_SOUND_MAX_SHARE`] as high as
+///   it, the longer side comes within the share of the other.
+///
+/// Its limit: where one side loses a faint unlock through a whole chunk and
+/// both sides' impulses come in two parts, the second louder past such a
+/// dip, the impulse is taken for the unlock (Norm 262's ruling).
+///
+/// Otherwise either side may be the one misread, and [`one_side_misread`]
+/// withholds both. Only on a Swiss lever, as there. A faint sound that
+/// doesn't show on the templates changes nothing.
+pub(crate) fn onset_shares(
+    sides: [Option<&[f32]>; 2],
     fs: f64,
-    times: &[f64],
-    pre_s: f64,
+    origin: usize,
     cfg: &AmplitudeConfig,
-) -> Option<f64> {
-    let origin = (pre_s * fs).round() as usize;
-    trimmed_template_from(env, fs, times, pre_s)
-        .and_then(|t| edges_guided(&t, fs, origin, cfg.onset_fraction, None, cfg.escapement))
-        .map(|e| e.unlock)
+) -> [f32; 2] {
+    let mut shares = [cfg.onset_fraction; 2];
+    if let Some((k, share)) = past_faint_sound(sides, fs, origin, cfg) {
+        shares[k] = share.max(shares[k]);
+    }
+    shares
+}
+
+/// The side with a faint sound before its unlock, and the least share of its
+/// drop's height its sound 1 is looked for at ([`onset_shares`]).
+fn past_faint_sound(
+    sides: [Option<&[f32]>; 2],
+    fs: f64,
+    origin: usize,
+    cfg: &AmplitudeConfig,
+) -> Option<(usize, f32)> {
+    let [Some(tick), Some(tock)] = sides else {
+        return None;
+    };
+    if !cfg.escapement.is_swiss_lever() {
+        return None;
+    }
+    let t = [tick, tock];
+    let read = |k: usize, onset: f32| {
+        edges(t[k], fs, origin, onset).filter(|e| e.unlock_seen && !e.not_apart)
+    };
+    let to_drop = |e: &Edges| e.drop - e.unlock;
+    let agree =
+        |a: &Edges, b: &Edges| sides_agree(to_drop(a), to_drop(b), 1.0, SIDES_UNLOCK_AGREE_SHARE);
+    let e = [read(0, cfg.onset_fraction)?, read(1, cfg.onset_fraction)?];
+    if agree(&e[0], &e[1]) {
+        return None;
+    }
+    let k = usize::from(to_drop(&e[1]) > to_drop(&e[0]));
+    let (long, short) = (&e[k], &e[1 - k]);
+    let smooth = t.map(|t| moving_average(t, ((0.0002 * fs) as usize).max(1)));
+    let at = |share: f64| (long.drop - to_drop(short) * (1.0 + share)).max(0.0) as usize;
+    let (from, to) = (at(SIDES_UNLOCK_AGREE_SHARE), at(-SIDES_UNLOCK_AGREE_SHARE));
+    let (unlock, top) = crate::dsp::argmax(&smooth[k], from, to)?;
+    let least = FAINT_SOUND_MAX_SHARE * (top - long.floor);
+    let impulse_after = |s: &[f32], unlock: usize, e: &Edges| {
+        let end = (e.drop - 0.0015 * fs).max(0.0) as usize;
+        let height = s[unlock] - e.floor;
+        let after = s.get(unlock..end).unwrap_or_default();
+        after
+            .iter()
+            .position(|&v| v - e.floor < IMPULSE_DIP * height)
+            .is_some_and(|dip| after[dip..].iter().any(|&v| v - e.floor > height))
+    };
+    let share = least / (long.peak_level - long.floor);
+    (long.unlock_level - long.floor < least
+        && impulse_after(&smooth[k], unlock, long)
+        && impulse_after(&smooth[1 - k], short.unlock_top, short)
+        && agree(&read(k, share)?, short))
+    .then_some((k, share))
 }
 
 /// One side's unlock and drop in a window, seconds from its beat times, on
@@ -1620,6 +1749,20 @@ fn side_edges(
     })
 }
 
+/// Whether a window's two sides' unlock-to-drop times lie further apart than
+/// [`SIDES_UNLOCK_AGREE_SHARE`]. In a chunk whose templates showed both
+/// sides' unlocks at alike times, one side read past a faint sound
+/// ([`onset_shares`]), such a window missed an unlock and gives neither side
+/// (Norm 262's ruling on #4527).
+fn sides_apart(sides: &[Option<SideEdges>; 2]) -> bool {
+    let to_drop = |k: usize| {
+        let (unlock, drop, _) = sides[k].as_ref()?.edges?;
+        Some(drop - unlock)
+    };
+    let both = to_drop(0).zip(to_drop(1));
+    both.is_some_and(|(e, o)| !sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE))
+}
+
 /// Whether a window's two sides disagree because one of them was read on
 /// the wrong sound (#1707, #1788): their unlock-to-drop times lie further
 /// apart than [`SIDES_UNLOCK_AGREE_SHARE`], and on the side with the longer
@@ -1630,9 +1773,11 @@ fn side_edges(
 /// sound before its unlock: a mains buzz (8.3 ms apart) drifted through the
 /// Tock's search so for 24 s on a Submariner, 0.06 to 0.24 as loud as the
 /// unlock after it. Or the shorter side lost a faint unlock and read its
-/// impulse. This can't tell which, so both are withheld, edges and sound 1
-/// and all, and neither is timed again: cull, never fill (Norm's ruling on
-/// #3517), as [`SIDES_DISAGREE_RATIO`] does where the times alone say so.
+/// impulse. One window can't tell which, so both are withheld, edges and
+/// sound 1 and all, and neither is timed again: cull, never fill (Norm's
+/// ruling on #3517), as [`SIDES_DISAGREE_RATIO`] does where the times alone
+/// say so. The templates of a whole chunk can tell, before any window is
+/// read ([`onset_shares`], #4527).
 ///
 /// The faint rule's own reference, the chunk's median, can't see the buzz
 /// where it is most of the chunk. Not [`EARLIER_SOUND_MIN`]'s half: a
