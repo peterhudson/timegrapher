@@ -781,7 +781,7 @@ fn a_take_carried_on_after_its_test_reads_what_came_since() {
         duration_s: 74.0,
         ..Default::default()
     };
-    let audio = generate(&cfg, |_| 280.0, |_| 5.0);
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let began = std::time::SystemTime::now();
     for (s, samples) in (1..).zip(audio.samples.chunks(48000)) {
         let block = timegrapher_core::capture::Block {
