@@ -930,6 +930,10 @@ fn a_few_beats_after_another_watch_make_no_lead() {
     let from_s = log.beats[0].time;
     let lead = |log: &BeatLog| crate::session::lead_s(log, None, &[], &[], 0.0, log.duration_s);
     assert_eq!(lead(&log), Some(from_s));
+    // What a mask leaves of them is all that counts (Vernon 412).
+    let masked = [(from_s + 3.0, from_s + 55.0)];
+    let left = crate::session::lead_s(&log, None, &[], &masked, 0.0, log.duration_s);
+    assert_eq!(left, None);
     log.beats.retain(|b| b.time < from_s + 3.0);
     assert_eq!(lead(&log), None);
 }
