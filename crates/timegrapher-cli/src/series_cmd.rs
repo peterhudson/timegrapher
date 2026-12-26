@@ -403,9 +403,12 @@ fn rate_amplitude_line(x: &timegrapher_core::amplitude_slope::CrossCorrelation) 
 fn independence_line(a: &timegrapher_core::steadiness::Autocorrelation) -> Option<String> {
     (a.ljung_box_lags > 0).then(|| {
         format!(
-            "  {:<14} lag-1 r {}, largest of {} lags {} (band ±{}); Ljung–Box p {}{}",
+            "  {:<14} {}largest of {} lags {} (band ±{}); Ljung–Box p {}{}",
             "independence",
-            a.lag_one_r.map_or("-".into(), |r| signed_text(r, 2)),
+            a.lag_one_r.map_or(String::new(), |r| format!(
+                "lag-1 r {}, ",
+                signed_text(r, 2)
+            )),
             a.ljung_box_lags,
             signed_text(a.max_short_lag_r, 2),
             fixed_text(a.band, 2),
@@ -931,7 +934,12 @@ mod tests {
             &[],
             &Config::default(),
         );
-        assert_eq!(independence_line(s.autocorrelation.as_ref().unwrap()), None);
+        let mut a = s.autocorrelation.unwrap();
+        assert_eq!(independence_line(&a), None);
+        // Lags to test, but no two neighbours read: lag 1 alone is left out.
+        a.ljung_box_lags = 5;
+        let line = independence_line(&a).unwrap();
+        assert!(line.contains("independence   largest of 5 lags"), "{line}");
     }
 
     struct Log(PathBuf);
