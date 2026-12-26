@@ -432,3 +432,45 @@ fn each_change_to_an_opened_take_shows_on_its_cards_at_once() {
         was = now;
     }
 }
+
+/// With an opened take's drive unplugged, a beat rate or a calibre picked
+/// waits, saying that the sound can't be read: the figures on show stay,
+/// not "No Beats Heard", and the same pick reads the take once its drive is
+/// back (#4331).
+#[test]
+fn a_pick_waits_while_an_opened_takes_sound_cant_be_read() {
+    let dir = take("unplugged", &entry("DU", "end_s = 60.0"));
+    let away = dir.with_extension("away");
+    let _ = std::fs::remove_dir_all(&away);
+    let mut app = reopened(&dir);
+    let read = row(&app, P::CH);
+    assert!(read.1.is_some(), "{read:?}");
+    std::fs::rename(&dir, &away).unwrap();
+    type Pick = fn(&mut TimegrapherApp);
+    let picks: [(&str, Pick); 3] = [
+        ("beat rate", |a| a.pick_bph(Some(21_600))),
+        ("beat rate", |a| a.pick_bph(None)),
+        ("calibre", |a| a.pick_calibre("Unitas 6497-2".into())),
+    ];
+    for (what, pick) in picks {
+        app.message = None;
+        pick(&mut app);
+        let (said, error) = app.message.clone().expect("said");
+        let words = format!("The {what} can't change yet: the take's sound can't be read.");
+        assert!(error && said.starts_with(&words), "{said}");
+        assert!(said.contains(&capture_label(&dir)), "names it: {said}");
+        let t = &app.bench.take;
+        assert_eq!((t.bph, t.calibre.as_str()), (Some(28_800), ""), "{what}");
+        assert!(!t.auto_picked, "{what}");
+        assert_eq!(row(&app, P::CH), read, "{what}");
+        let r = app.card_reading();
+        assert!(r.as_ref().is_some_and(|r| r.rate_s_per_day.is_some()));
+        assert_eq!(app.waiting(r.as_ref()), None, "{what}");
+    }
+    std::fs::rename(&away, &dir).unwrap();
+    app.pick_bph(Some(21_600));
+    assert!(app.bench.recording.batch.is_some(), "read again");
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}

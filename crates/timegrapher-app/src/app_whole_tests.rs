@@ -1548,6 +1548,32 @@ fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// With the drive of the take just stopped unplugged, a beat rate picked
+/// waits and its figures stay; back, the same pick reads it (#4331).
+#[test]
+fn a_rate_waits_while_a_stopped_takes_saved_sound_is_away() {
+    let base = std::env::temp_dir().join(format!("otg-stop-away-{}", std::process::id()));
+    let (mut app, take) = kept_in_its_take(&base);
+    let away = base.join("away");
+    timegrapher_core::recorder::rename_settled(&take, &away).unwrap();
+    app.message = None;
+    app.pick_bph(Some(21_600));
+    let (said, error) = app.message.clone().expect("said");
+    assert!(
+        error && said.starts_with("The beat rate can't change yet"),
+        "{said}"
+    );
+    app.message = None;
+    app.pick_bph(Some(28_800));
+    assert_eq!(app.message, None, "the rate it is read at");
+    stopped_at(&mut app, 28_800, 40.0);
+    timegrapher_core::recorder::rename_settled(&away, &take).unwrap();
+    app.pick_bph(Some(21_600));
+    stopped_at(&mut app, 21_600, 4.0);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Another take put in the saved take's place is not read as this one: a
 /// beat rate set then says the take couldn't be read (#2650, Vernon on
 /// #3840).

@@ -1526,15 +1526,29 @@ impl TimegrapherApp {
     /// were worked out at the old one; one opening is read at it anyway. One
     /// whose last read failed is read again too (#4061).
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
+        self.bph_changed(bph);
+    }
+
+    /// [`Self::change_bph`]: false, saying so and changing nothing, where
+    /// the take's sound can't be read now (#4331).
+    pub(super) fn bph_changed(&mut self, bph: Option<u32>) -> bool {
         if let Some(why) = self.rate_refused(bph) {
-            return self.info_msg(why.into());
+            self.info_msg(why.into());
+            return true;
         }
-        self.bench.take.auto_picked = bph.is_none();
         let rereads =
             !self.running() && !self.bench.recording.opening && self.rate_kept().is_none();
         let shown = rereads
             .then(|| self.take_on_show().or_else(|| self.take_to_read_again()))
             .flatten();
+        let unread = match &shown {
+            Some(take) => self.sound_unread("beat rate", take),
+            None => !self.bench.recording.opening && self.stopped_unread(bph),
+        };
+        if unread {
+            return false;
+        }
+        self.bench.take.auto_picked = bph.is_none();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
             self.clear_trends();
@@ -1542,6 +1556,7 @@ impl TimegrapherApp {
         if let Some(take) = shown {
             self.read_on_show_again(&take);
         }
+        true
     }
 
     /// The take on show, `take`, read again with the settings on show

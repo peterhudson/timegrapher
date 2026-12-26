@@ -422,7 +422,9 @@ Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
 would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
 changes for every tab where a take or a test of it hasn't started yet
-(#4201). Lines too long for the card end in "…", with
+(#4201). With an opened take's sound out of reach, as with its drive
+unplugged, a beat rate or calibre picked waits and the figures stay
+(#4331). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their

@@ -998,6 +998,11 @@ impl TimegrapherApp {
         if self.pick_waits("calibre") {
             return;
         }
+        // Its beat rate or escapement can need the sound read again.
+        let opened = self.take_on_show().filter(|_| self.rate_kept().is_none());
+        if opened.is_some_and(|t| self.sound_unread("calibre", &t)) {
+            return;
+        }
         let was = self.bench.take.bph;
         let again = self.cal.current_name(&name) == self.bench.take.calibre;
         let rate = self.cal.bph(&self.bench.take.calibre);
@@ -1326,7 +1331,9 @@ impl TimegrapherApp {
         if self.pick_waits("beat rate") {
             return;
         }
-        self.change_bph(bph);
+        if !self.bph_changed(bph) {
+            return;
+        }
         self.save_to_watch(|w| w.bph = bph);
         if self.bench.take.bph == bph {
             let pick = library::TakePick {
