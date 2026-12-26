@@ -991,6 +991,17 @@ fn chart_axis<'a>(hours: impl IntoIterator<Item = &'a Hour>, kind: SeriesKind) -
 /// read at another beat rate than its own, or one heard too short a time.
 pub const NO_RUN: &str = "No power reserve run: the sound couldn't be read as a watch's";
 
+/// [`title`] of a test ended with no run (#4561): "No run · Stopped by hand".
+pub fn no_run_title(ending: Ending) -> String {
+    format!("No run \u{b7} {}", ending.short())
+}
+
+/// [`sentence`] of a test ended with no run (#4561): [`NO_RUN`], then how it
+/// ended. A watch may have been heard, at another beat rate than the test's.
+pub fn no_run_sentence(ending: Ending) -> String {
+    format!("{NO_RUN}. {}.", ending.text_after(None))
+}
+
 /// What a test's run is measured from, as the pane says it under the run.
 pub const RUN_MEASURED: &str = "The run is from the first beat heard to the last, in true time.";
 

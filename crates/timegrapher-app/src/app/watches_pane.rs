@@ -1378,6 +1378,8 @@ impl TimegrapherApp {
             } => self.start_take_add(from, id, keep_original),
             watches::Ask::Add { watch: None, .. } => {}
         }
+        // A take deleted, or some of it.
+        self.look_at_their_takes();
     }
 
     /// Whether the bench's stopped session, saved into `take`, holds what
@@ -1528,6 +1530,7 @@ impl TimegrapherApp {
             }
             (Err(e), _) => Err(e),
         };
+        self.look_at_their_takes();
         match placed {
             Ok(None) => self.info_msg(format!(
                 "Removed the sound from \"{}\" and kept its analysis. It now uses {} \

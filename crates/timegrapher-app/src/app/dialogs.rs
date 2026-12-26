@@ -1184,8 +1184,16 @@ impl TimegrapherApp {
                 .on_hover_text(format!("Open the take in {}", to.display()))
                 .clicked();
         });
+        // A take being moved is at neither place for a moment: looked at
+        // then, it would be called gone, and its note go with it.
+        if (open || delete) && self.moving_refuses(to) {
+            return;
+        }
         if open {
-            self.open_kept(k, to);
+            // Gone since: the notice says so now, and offers the sound (#4563).
+            if !self.look_at_its_take(&k.dir) {
+                self.open_kept(k, to);
+            }
         } else if delete {
             self.look_at_its_take(&k.dir);
             self.last_run.kept_delete_ask = Some(k.dir.clone());

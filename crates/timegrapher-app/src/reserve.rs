@@ -341,11 +341,18 @@ impl Test {
         (self.results.as_ref()).map_or(&self.heard.pauses, |r| &r.pauses)
     }
 
+    /// The run it keeps if it ends now, in audio seconds: from the first
+    /// beat heard to the last. `None` with no beat heard at its
+    /// beat rate, which is no run.
+    pub fn run_kept_s(&self) -> Option<f64> {
+        Some(self.heard.last_s? - self.heard.first_s?)
+    }
+
     /// Seconds from the first beat heard to now, or to the last beat once
     /// ended, in audio seconds.
     pub fn run_so_far_s(&self) -> f64 {
-        match (self.heard.first_s, self.heard.last_s) {
-            (Some(a), Some(b)) if !self.running() => b - a,
+        match (self.heard.first_s, self.run_kept_s()) {
+            (_, Some(run)) if !self.running() => run,
             (Some(a), _) => (self.now_s - a).max(0.0),
             _ => 0.0,
         }
@@ -464,7 +471,12 @@ pub fn run_down_pane(
 pub(crate) fn run_title(t: &Test) -> String {
     let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
     let over = t.mean_over().filter(|_| !hours.is_empty());
-    let wind_s = t.results.as_ref().map_or(t.wind_s, |r| r.wind_s);
+    // Ended with no run, there is no time to count from the wind.
+    let wind_s = match &t.results {
+        Some(r) => r.wind_s,
+        None if t.running() => t.wind_s,
+        None => 0.0,
+    };
     let line = power_reserve::from_wind(run_words(t), wind_s);
     power_reserve::rounds::titled(line, over)
 }
@@ -488,15 +500,9 @@ fn run_words(t: &Test) -> String {
     }
     match t.results.as_ref() {
         Some(r) => power_reserve::title(r.reserve_s(), r.ending, r.source, restarts),
-        None => {
-            let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
-            power_reserve::title(
-                power_reserve::reserve_s(t.wind_s, t.run_so_far_s()),
-                ending,
-                power_reserve::Source::Test,
-                restarts,
-            )
-        }
+        // Ended with no results: no beat was heard at its beat rate
+        // ([`Test::finish`]).
+        None => power_reserve::no_run_title(t.ending.unwrap_or(Ending::ByHand)),
     }
 }
 
@@ -552,22 +558,10 @@ pub(crate) fn info_lines_in(
             lines.push(c.text(names));
         }
     } else {
-        let sentence = t.results.as_ref().map_or_else(
-            || {
-                let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
-                power_reserve::sentence(
-                    t.run_so_far_s(),
-                    ending,
-                    None,
-                    power_reserve::Source::Test,
-                    position,
-                    None,
-                )
-            },
-            |r| r.sentence(position),
-        );
-        let measured = (t.results.as_ref()).map_or(power_reserve::RUN_MEASURED, |r| r.measured());
-        lines.push(format!("{sentence} {measured}"));
+        lines.push(match &t.results {
+            Some(r) => format!("{} {}", r.sentence(position), r.measured()),
+            None => power_reserve::no_run_sentence(t.ending.unwrap_or(Ending::ByHand)),
+        });
         if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             lines.push(c.text(names));
         }
