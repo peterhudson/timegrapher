@@ -4058,7 +4058,9 @@ the test's results stay in view. Quick Listen's sound is never asked
 about when it stops; a test's always is. **Save Again** (Ctrl+S) later brings
 that copy up to date without asking again, and **Save As…** (Ctrl+Shift+S)
 copies the session to a new folder of your choosing, which Save Again then
-keeps up to date. Sound that hasn't been saved is never thrown away
+keeps up to date. Saved into a folder it was saved into before, it goes into
+the same take there, unless that take was changed since (a mask saved in it from a
+tab of its own, say): then that take stays as it is and a new one is made beside it (#4494). Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes

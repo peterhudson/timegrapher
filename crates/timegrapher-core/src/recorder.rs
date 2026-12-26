@@ -344,10 +344,10 @@ pub struct Recorder {
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
-    /// Each copy saved, by the folder it is in (resolved) and its name: a
-    /// save into one of those folders updates that copy, and into any
-    /// other is a new copy there, never into a take of the same name (#2401).
-    copies: Vec<(PathBuf, std::ffi::OsString)>,
+    /// Each copy saved, the last one last: a save into the folder of one
+    /// updates that copy, and into any other is a new copy there, never into
+    /// a take of the same name (#2401).
+    copies: Vec<claim::CopyAt>,
     /// A folder made for a copy not yet saved ([`Recorder::claim_first_copy`]).
     claimed: Option<PathBuf>,
     /// The hour still being written as the last save left it in the copy,
