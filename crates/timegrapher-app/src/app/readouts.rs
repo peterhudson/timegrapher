@@ -740,6 +740,8 @@ impl TimegrapherApp {
                 Wait::NoRun
             } else if at_end && self.stopped_in_settle().is_some() {
                 Wait::EndedInSettle
+            } else if r.is_some_and(|r| self.masked_to_a_sliver(r)) {
+                Wait::Masked
             } else {
                 Wait::NoBeatsHeard
             };
@@ -837,6 +839,35 @@ impl TimegrapherApp {
         timegrapher_core::session::in_mask(&self.masked_drawn(), self.strip_end_s())
     }
 
+    /// Whether the reading `r` of a sound that is over has no beat because a
+    /// mask leaves too little before the moment it is read at for any fit
+    /// ([`timegrapher_core::timing::fit_min_s`]), so "Masked", never that
+    /// no beats were heard over beats drawn there (#4420). Counted back
+    /// from the last beat found there, as the sound of a take just stopped
+    /// runs on a little past it. A pause after that beat is silence, which
+    /// is no beats heard.
+    fn masked_to_a_sliver(&self, r: &LiveReading) -> bool {
+        let Some(live) = self.bench.recording.live.as_ref() else {
+            return false;
+        };
+        if !self.sound_over() || !no_beat(r) || r.no_run {
+            return false;
+        }
+        let end = match self.bench.panes_view.strip_end {
+            Some(_) => self.strip_end_s(),
+            None => (self.read_to_before_end()).unwrap_or_else(|| live.duration_s()),
+        };
+        let beats = live.beats();
+        let last = beats[..beats.partition_point(|b| b.time < end)].last();
+        let last = last.map(|b| b.time);
+        let last = last.filter(|t| end - t <= timegrapher_core::clean::GAP_S);
+        let bph = r.bph.or_else(|| live.bph());
+        last.zip(bph).is_some_and(|(last, bph)| {
+            let from = last - timegrapher_core::timing::fit_min_s(bph);
+            timegrapher_core::session::masked_within(&self.masked_drawn(), from, last) > 0.0
+        })
+    }
+
     /// That the Rate figure `rate` is on the sound card's clock until the
     /// recording's own is read (#1721): only with a figure it is about,
     /// as a wait has none (Walter on #2036, where a cleared take's clock
@@ -855,11 +886,13 @@ impl TimegrapherApp {
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
             if let Some(s) = self.stopped_take() {
-                return s.usb_not_used.as_ref()?.not_used_text();
+                let timing = s.clock.as_ref().and_then(|c| c.timing());
+                return s.usb_not_used.as_ref()?.not_used_text(timing.as_ref());
             }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
-                lines.not_used_text()
+                let clock = self.bench.take.take_clock.as_ref();
+                lines.not_used_text(clock.and_then(|c| c.timing()).as_ref())
             })
         })
     }
@@ -954,20 +987,25 @@ impl TimegrapherApp {
         let none = r.as_ref().is_some_and(no_beat);
         let heard = heard(r.as_ref()) || none;
         let finding = r.as_ref().is_some_and(|r| r.finding_beat);
-        let (unheard_line, unheard_hover) = if finding {
+        // The rate set is wrong first: waiting never brings figures then
+        // (#4354).
+        let wrong = r.as_ref().and_then(|r| self.rate_wrong_words(r));
+        let (unheard_line, unheard_hover) = if let Some(words) = wrong {
+            words
+        } else if finding {
             (
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
-        } else if let Some(words) = r.as_ref().and_then(|r| self.rate_wrong_words(r)) {
-            words
         } else if let Some(w) = self.rate_named() {
             wait_words(w)
         } else {
             // With no reading, `heard` is true, so this hover is never
             // shown.
             (
-                timegrapher_core::measure::NO_WATCH_TITLE.to_string(),
+                (r.as_ref().and_then(no_watch_reason).unwrap_or_default())
+                    .title()
+                    .to_string(),
                 r.as_ref().map_or_else(String::new, no_watch_hover),
             )
         };
@@ -1969,7 +2007,9 @@ impl TimegrapherApp {
     pub(super) fn status_limits(&self) -> Vec<(String, String)> {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
-        let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
+        let shown = self
+            .shown_on_cards()
+            .filter(|r| !self.cards_masked() && !self.masked_to_a_sliver(r));
         // Nor has one with no watch heard, its beat rate known or not
         // ([`heard`] passes one with none): no share of a watch's beats is
         // found in noise (#2968).
@@ -3319,12 +3359,17 @@ pub(super) fn no_watch_below(listening: bool) -> &'static str {
     }
 }
 
+/// Why `r` reads no watch, as core gives it.
+pub(super) fn no_watch_reason(r: &LiveReading) -> Option<measure::NoWatchReason> {
+    measure::no_watch_reason_in(&r.caveats)
+}
+
 /// Whether `r` reads no watch only because no regular run of its beats
-/// lasted long enough (core's `NoWatchReason::beats_were_regular`): its
-/// beats are a watch's, so the strip shows them (Walter 46 on #2311).
+/// lasted long enough, or they are one side's alone (core's
+/// `NoWatchReason::beats_were_regular`): its beats are a watch's, so the
+/// strip shows them (Walter 46 on #2311, #4355).
 pub(super) fn beats_were_regular(r: &LiveReading) -> bool {
-    timegrapher_core::measure::no_watch_reason_in(&r.caveats)
-        .is_some_and(timegrapher_core::measure::NoWatchReason::beats_were_regular)
+    no_watch_reason(r).is_some_and(measure::NoWatchReason::beats_were_regular)
 }
 
 /// The hover under a no-watch reading's title: core's reason, then why

@@ -756,8 +756,8 @@ fn plus_says_system_default_may_be_another_microphone() {
     let text = menu(&mut app);
     assert!(text.contains("B Mic") && !text.contains(note), "{text}");
     let ids = ["alsa:hw:CARD=A,DEV=0", "alsa:default"];
-    app.bench.recording.devices.truncate(ids.len());
-    for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+    app.devices.truncate(ids.len());
+    for (d, id) in app.devices.iter_mut().zip(ids) {
         d.id = id.into();
     }
     app.bench.recording.device = Some(ids[0].into());

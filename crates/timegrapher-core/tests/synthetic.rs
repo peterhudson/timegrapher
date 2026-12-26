@@ -531,7 +531,7 @@ fn usb_lines_a_card_can_give_correct_the_rate() {
     let s = analyze(&audio, &AnalysisConfig::default()).summary;
     let usb: UsbClock = s.usb_clock.expect("the lines read");
     assert!((usb.ppm - 9.3).abs() < 0.05, "{usb:?}");
-    assert!(usb.applies() && usb.withheld().is_none());
+    assert!(usb.applies(None) && usb.withheld().is_none());
     let raw = s.rate_s_per_day.expect("a rate");
     assert_eq!(
         s.rate_corrected_s_per_day,

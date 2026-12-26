@@ -196,7 +196,9 @@ impl TimegrapherApp {
             self.trend_in_span(take),
         );
         let mut values = at.map_or_else(Vec::new, |x| {
-            lane_values(&series, (x, trend), (reading, unit, decimals), pal)
+            let on_dot = f64::from(MAIN_W * DOT_R) / t.dpos_dvalue_x().abs();
+            let lines = (&series[..], &drawn.runs[..], on_dot);
+            lane_values(lines, (x, trend), (reading, unit, decimals), pal)
         });
         if drawn.crowded {
             values.iter_mut().for_each(|(_, c, u, _)| solid_mark(c, u));
@@ -383,11 +385,10 @@ impl TimegrapherApp {
                 let crowded = count as f64 > strip::lines::most_whole(px);
                 let mut reach = Vec::new();
                 let runs = lines.iter().map(|l| {
-                    let point = |p: &TrendPoint| (l.of)(p).map(|v| [p.t, v]);
-                    let points: Vec<[f64; 2]> = trend.iter().filter_map(point).collect();
-                    let v = |p: &&[f64; 2]| p[1];
-                    reach.extend(points.iter().min_by(|a, b| v(a).total_cmp(&v(b))));
-                    reach.extend(points.iter().max_by(|a, b| v(a).total_cmp(&v(b))));
+                    let points = line_points(trend, l.of);
+                    let read = || points.iter().filter(|p| p[1].is_finite());
+                    reach.extend(read().min_by(|a, b| a[1].total_cmp(&b[1])));
+                    reach.extend(read().max_by(|a, b| a[1].total_cmp(&b[1])));
                     // Three points past either end, which a gap there is told
                     // by, so a line leaves the chart as the whole one does.
                     let from = points.partition_point(|p| p[0] < over.0).saturating_sub(3);
@@ -581,6 +582,11 @@ fn chart_plot(reading: SeriesKind, gutter: f32) -> (Plot<'static>, Grid) {
     (plot, grid)
 }
 
+/// How wide a chart's main line is drawn, pt.
+const MAIN_W: f32 = 1.8;
+/// The radius of a reading alone, drawn as a dot, in widths of its line.
+const DOT_R: f32 = 1.5;
+
 /// Draw a chart's lines, broken where there is no reading, and return a
 /// click, the time under the pointer and whether the chart was moved off
 /// the whole session.
@@ -625,7 +631,7 @@ pub(super) fn draw_chart(
             true => (card.blend(l.key), LineStyle::Solid),
             false => (l.color, l.style),
         };
-        let w = if l.main { 1.8_f32 } else { 1.2_f32 };
+        let w = if l.main { MAIN_W } else { 1.2 };
         // Broken where there is no reading (a masked stretch, a
         // pause, beats not found), not drawn straight across.
         for seg in runs.iter().cloned() {
@@ -635,7 +641,7 @@ pub(super) fn draw_chart(
                 p.points(
                     Points::new(l.name.clone(), vec![one])
                         .color(color)
-                        .radius(w * 1.5),
+                        .radius(w * DOT_R),
                 );
                 continue;
             }
@@ -748,25 +754,41 @@ pub(super) fn line_value(
     Some(true_minus(&figure(v, se, base, signed)))
 }
 
-/// The points of `of` in `trend` about `x`, three either side: as many as
+/// The points of `of` in `trend`, one with no reading as one with no value
+/// (NaN) in its place: left out, how far apart those left are had to tell
+/// where the line breaks, which one or two of them can't (#4388).
+pub(super) fn line_points(
+    trend: &[TrendPoint],
+    of: fn(&TrendPoint) -> Option<f64>,
+) -> Vec<[f64; 2]> {
+    (trend.iter().map(|p| [p.t, of(p).unwrap_or(f64::NAN)])).collect()
+}
+
+/// The [`line_points`] about `x`, three either side: as many as
 /// [`nearest_at`] goes by, without going through a long take's.
 pub(super) fn around(
     trend: &[TrendPoint],
     x: f64,
     of: fn(&TrendPoint) -> Option<f64>,
 ) -> Vec<[f64; 2]> {
-    let (before, after) = trend.split_at(trend.partition_point(|p| p.t < x));
-    let point = |p: &TrendPoint| of(p).map(|v| [p.t, v]);
-    let mut pts: Vec<_> = before.iter().rev().filter_map(point).take(3).collect();
-    pts.reverse();
-    pts.extend(after.iter().filter_map(point).take(3));
-    pts
+    let at = trend.partition_point(|p| p.t < x);
+    line_points(&trend[at.saturating_sub(3)..(at + 3).min(trend.len())], of)
+}
+
+/// The time of the reading alone among `runs`, drawn as a dot, nearest `x`
+/// and no further from it than `reach`.
+pub(super) fn dot_at(runs: &[Vec<[f64; 2]>], x: f64, reach: f64) -> Option<f64> {
+    let alone = runs.iter().filter(|r| r.len() == 1).map(|r| r[0][0]);
+    let off = |t: &f64| (t - x).abs();
+    (alone.filter(|t| off(t) <= reach)).min_by(|a, b| off(a).total_cmp(&off(b)))
 }
 
 /// Each of `lines`' values at `x` for a chart's lane, written as its
-/// card writes the reading, in the line's colour.
+/// card writes the reading, in the line's colour. Where a line has none,
+/// that of a reading alone in its runs whose dot, `on_dot` seconds either
+/// side of it, `x` is on (#4453).
 fn lane_values(
-    lines: &[ChartLine],
+    (lines, runs, on_dot): (&[ChartLine], &[Runs], f64),
     (x, trend): (f64, &[TrendPoint]),
     (reading, unit, base): (SeriesKind, &str, usize),
     pal: &theme::Palette,
@@ -774,8 +796,10 @@ fn lane_values(
     let signed = reading == SeriesKind::Rate;
     lines
         .iter()
-        .filter_map(|l| {
-            let v = line_value(&around(trend, x, l.of), l.se, (x, trend), base, signed)?;
+        .zip(runs)
+        .filter_map(|(l, runs)| {
+            let at = |x| line_value(&around(trend, x, l.of), l.se, (x, trend), base, signed);
+            let v = at(x).or_else(|| at(dot_at(runs, x, on_dot)?))?;
             Some((format!("{v}{unit}"), l.color, l.under, pal.axis_ink(l.key)))
         })
         .collect()
