@@ -61,7 +61,7 @@ pub(super) fn read_entries(
 pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     let read = read_entries(dir, m, settings).into_iter();
     read.map(|r| match r {
-        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Ok(r) => Ok(Ok((r.measurement.measured_s(), r.log.bph, r.measurement))),
         Err(EntryError::NoReading(why)) => Ok(Err(why.to_string())),
         Err(EntryError::Failed(why)) => Err(why),
     })
