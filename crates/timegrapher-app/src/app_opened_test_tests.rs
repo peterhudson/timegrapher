@@ -232,10 +232,12 @@ fn written(app: &TimegrapherApp) -> [String; 2] {
 /// amplitude and no rate says why too (#4323).
 #[test]
 fn an_opened_tests_reasons_are_copied_and_saved() {
-    let stops = [("DU", 28_800), ("DD", 0), ("CD", 28_800)];
+    let stops = [("DU", 28_800), ("DD", 0), ("CD", 28_800), ("CU", 28_800)];
     let dir = take("copied", &stops, true);
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
     let toml = toml.replace("start_s = 50.0", "masked = [[54.0, 75.0]]\nstart_s = 50.0");
+    // 8 s, then 8.5 s: read, with no run for a rate.
+    let toml = toml.replace("start_s = 75.0", "masked = [[83.0, 91.5]]\nstart_s = 75.0");
     std::fs::write(dir.join(MANIFEST), toml).unwrap();
     let kept = |position: &str, rate, amplitude, masked: &[_]| guided::KeptRow {
         position: position.into(),
@@ -251,19 +253,30 @@ fn an_opened_tests_reasons_are_copied_and_saved() {
             kept("DU", Some(5.0), Some(280.0), &[]),
             kept("DD", None, None, &[]),
             kept("CD", None, Some(239.0), &[[54.0, 75.0]]),
+            kept("CU", None, Some(280.0), &[[83.0, 91.5]]),
         ],
-        stops: [P::CH, P::CB, P::H9].map(Into::into).to_vec(),
+        stops: [P::CH, P::CB, P::H9, P::H3].map(Into::into).to_vec(),
         ..plan_run::tests::full_wind(0.0)
     };
     std::fs::write(dir.join(guided::RESULTS_FILE), results.to_json()).unwrap();
+    // Its results are on show while its take is analysed, and wait for it.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(&dir);
+    assert!(app.bench.recording.batch.is_some() && app.positions_saved().is_some());
+    let waits = "Analysing the saved take: wait for its figures";
+    assert_eq!(app.no_export(true), Some(waits));
     let mut app = reopened(&dir);
     let ctx = egui::Context::default();
     let t = app.free_table(&ctx).expect("a table");
+    assert_eq!(app.no_export(true), None);
     let _ = std::fs::remove_dir_all(&dir);
     let saved = app.positions_saved().expect("its own table").clone();
     let notes = guided::saved_test_notes(&saved, &t);
     let short = "Crown Down (CD, 9H): 4 s measured after settling, 10 s needed";
     assert!(notes.iter().any(|n| n == short), "{notes:?}");
+    let pieces = "Crown Up (CU, 3H): beats were heard, but no run of them lasted 10 s \
+                  without a mask or a break";
+    assert!(notes.iter().any(|n| n == pieces), "{notes:?}");
     assert!(notes
         .iter()
         .any(|n| n.starts_with("Dial Down (DD): No regular beat")));

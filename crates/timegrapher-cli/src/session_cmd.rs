@@ -1503,7 +1503,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         bph: s.bph,
         lift_angle_deg: s.lift_known.then_some(s.lift_deg),
         names: s.names,
-        unread: unread_lines(s),
+        unread: unread_lines(s, |_| true),
         ..Default::default()
     };
     // The CSV gives the lift read at, as the app's does, known or not.
@@ -1545,6 +1545,13 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         });
     }
     if poise {
+        // Only the positions the test is of.
+        let unread = unread_lines(s, |p| p.top_deg().is_some());
+        let header = text_report::Header {
+            unread: unread.clone(),
+            ..header
+        };
+        let head = csv_report::Head { unread, ..head };
         text.push(TextReport {
             file: text_report::POISE_FILE,
             text: text_report::poise(&header, &readings),
@@ -1567,12 +1574,15 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     (text, csv)
 }
 
-/// The text and CSV reports' line for each position left out with no
-/// reading in its state of wind (core [`text_report::left_out_line`],
+/// The text and CSV reports' line for each position left out, of those the
+/// report is `of`, with no reading in its state of wind (core [`text_report::left_out_line`],
 /// #4514), which it names where the take has more than one.
 ///
 /// [`text_report::left_out_line`]: timegrapher_core::text_report::left_out_line
-fn unread_lines(s: &Session) -> Vec<String> {
+fn unread_lines(
+    s: &Session,
+    of: impl Fn(timegrapher_core::session::Position) -> bool,
+) -> Vec<String> {
     use timegrapher_core::session::in_wind_state;
     let first = s.readings.first().and_then(|r| r.wind_h);
     let winds = (s.readings.iter().map(|r| r.wind_h)).chain(s.left_out.iter().map(|l| l.wind_h));
@@ -1582,16 +1592,18 @@ fn unread_lines(s: &Session) -> Vec<String> {
             |r: &Reading| Some(r.position) == l.position && in_wind_state(r.wind_h, l.wind_h);
         s.readings.iter().any(same)
     };
-    (s.left_out.iter().filter(|l| !read(l)))
-        .map(|l| {
-            let label = (l.position).map_or_else(|| l.file.clone(), |p| p.label_in(s.names));
-            let label = match one_state {
-                true => label,
-                false => format!("{label}, {}", wind_state(l.wind_h, None)),
-            };
-            timegrapher_core::text_report::left_out_line(&label, &l.why)
-        })
-        .collect()
+    (s.left_out
+        .iter()
+        .filter(|l| l.position.is_none_or(&of) && !read(l)))
+    .map(|l| {
+        let label = (l.position).map_or_else(|| l.file.clone(), |p| p.label_in(s.names));
+        let label = match one_state {
+            true => label,
+            false => format!("{label}, {}", wind_state(l.wind_h, None)),
+        };
+        timegrapher_core::text_report::left_out_line(&label, &l.why)
+    })
+    .collect()
 }
 
 /// For a session file whose take was kept as its analysis alone: the fact,

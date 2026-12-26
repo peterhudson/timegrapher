@@ -531,9 +531,9 @@ impl Wait {
             Wait::NoRun => {
                 let run = crate::figure_text::duration_text(crate::timing::MIN_PIECE_S);
                 format!(
-                    "Beats were heard in the stretch these cards read, but no run of them \
-                     lasted {run} without a mask or a break. A run of {run} there gives the \
-                     figures."
+                    "Beats were heard in the stretch these cards read, but {}. A run of {run} \
+                     there gives the figures.",
+                    no_run_text()
                 )
             }
             Wait::EndedInSettle => "The figures need the watch settled in its position: the \
@@ -634,6 +634,15 @@ pub fn no_watch_said(caveats: &[Caveat], jitter_us: Option<f64>, bph_set: Option
             bph_set,
         ),
     }
+}
+
+/// What beats with no run to fit a rate to lack
+/// ([`crate::session::Measurement::no_run`]), after "beats were heard, but".
+pub fn no_run_text() -> String {
+    format!(
+        "no run of them lasted {} without a mask or a break",
+        crate::figure_text::duration_text(crate::timing::MIN_PIECE_S)
+    )
 }
 
 /// What a reading too short to read needs, said over the strip that draws

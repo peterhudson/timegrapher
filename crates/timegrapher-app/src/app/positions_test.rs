@@ -899,6 +899,10 @@ impl TimegrapherApp {
         let kept = self.positions_kept(ui.ctx());
         let saved = self.positions_saved().cloned();
         let measured = self.positions_measured(ui.ctx());
+        if saved.is_some() {
+            // Starts the read of its reasons, which the buttons wait for.
+            let _ = self.free_table_shown(ui.ctx());
+        }
         let nothing = self.no_export(measured);
         theme::bar_gap(ui);
         let about = self.guided_about();
@@ -980,8 +984,10 @@ impl TimegrapherApp {
         if !measured {
             return Some("Nothing measured yet");
         }
-        // An opened test's reasons are read from its take.
-        let notes = self.positions_saved().is_some() && self.free_table_reading();
+        // An opened test's reasons are read from its take, once that is
+        // analysed.
+        let opening = self.bench.session.state() == session::State::Analysing;
+        let notes = self.positions_saved().is_some() && (opening || self.free_table_reading());
         (notes || test.is_some_and(guided::Test::reads_saved))
             .then_some("Analysing the saved take: wait for its figures")
     }

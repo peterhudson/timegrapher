@@ -275,13 +275,28 @@ fn a_position_left_out_is_named_in_the_text_and_csv() {
         }
     }
 
+    // Not Dial Up, which a Dynamic Poise Test is not of.
     let poise = format!(
-        "{head}{}{}",
+        "{head}{}{}{}",
         entry("long.wav", "7H30", 0.0),
         entry("short.wav", "CD", 0.0),
+        entry("short.wav", "DU", 0.0),
     );
     for file in files(&session(&dir, &poise), "poise-report") {
         assert!(file.contains(&format!("(CD, 9H): {why}")), "{file}");
+        assert_eq!(file.matches(why).count(), 1, "{file}");
+    }
+
+    // 8 s, then 9 s: read, with no run for a rate.
+    let pieces = entry("long.wav", "CD", 0.0).replace(
+        "settle_s = 5",
+        "settle_s = 0\nend_s = 25.0\nmasked = [[8.0, 16.0]]",
+    );
+    let doc = session(&dir, &one.replace(&entry("short.wav", "CD", 0.0), &pieces));
+    for file in files(&doc, "positions-report") {
+        let line = "(CD, 9H): beats were heard, but no run of them lasted 10 s without a mask \
+                    or a break";
+        assert_eq!(file.matches(line).count(), 1, "{file}");
     }
 }
 

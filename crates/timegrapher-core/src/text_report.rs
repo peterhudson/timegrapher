@@ -496,14 +496,23 @@ pub fn estimate_note(readings: &[Reading]) -> Option<&'static str> {
 }
 
 /// The conditions found in one position's measurement, as plain facts:
-/// no regular beat, clipping, a short stretch of beats, how its beat
-/// error and sides were read, and what was left out as another watch's.
+/// no regular beat, no run of beats long enough for a rate, clipping, a
+/// short stretch of beats, how its beat error and sides were read, and what
+/// was left out as another watch's.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
     if !m.watch_heard {
         out.push(format!(
             "{label}: {}",
             session::no_regular_beat_in(m, bph_set)
+        ));
+    }
+    // A short stretch says its length below.
+    let short = |c: &Caveat| matches!(c, Caveat::ShortSpan { .. });
+    if m.no_run() && !m.caveats.iter().any(short) {
+        out.push(format!(
+            "{label}: beats were heard, but {}",
+            crate::measure::no_run_text()
         ));
     }
     if m.clipped_beats > 0 {
