@@ -178,8 +178,8 @@ pub(crate) struct Settings {
 impl Settings {
     /// How the take saved with session file `m` is opened, as `session`
     /// opens it: with the calibre's row too ([`take::stream_settings`],
-    /// #2614), and for the take's escapement, which the folder's session
-    /// file can name when the take's own file does not (#2345).
+    /// #2614), and for the escapement it was recorded for (#2345), a
+    /// take with no session file of its own too.
     fn take_stream(
         &self,
         m: &Manifest,
@@ -190,11 +190,16 @@ impl Settings {
         stream
     }
 
-    /// The escapement the take's files keep beside its calibre's name
-    /// ([`Escapement::kept`], #4263), where it is the one it is read for.
+    /// The escapement the take's files keep, each of them read alone too:
+    /// the folder's session file's where its calibre gives another (#4497),
+    /// else its calibre's by [`Escapement::kept`] (#4263).
     fn escapement_kept(&self) -> Option<Escapement> {
-        let row = self.calibre_row.as_ref()?;
-        Escapement::kept(&row.name, row.escapement).filter(|e| *e == self.escapement)
+        let row = self.calibre_row.as_ref();
+        let gives = row.and_then(|r| r.escapement);
+        if self.escapement != Escapement::setting(None, gives) {
+            return Some(self.escapement);
+        }
+        Escapement::kept(&row?.name, gives)
     }
 }
 
@@ -2466,8 +2471,8 @@ mod tests {
 
     /// #2614: joining a folder whose session file names the calibre, the
     /// take is still opened with that calibre's row, and for the
-    /// escapement the folder's file names, which the take's own file
-    /// does not carry (#2345).
+    /// escapement the folder's file names (#2345), which the take's own
+    /// file keeps, to be read alone (#4497).
     #[test]
     fn a_take_joining_a_session_file_keeps_its_row_and_escapement() {
         let dir = std::env::temp_dir().join(format!("tg-record-row-file-{}", std::process::id()));
@@ -2484,15 +2489,15 @@ mod tests {
             header(&set)
         );
         let m: Manifest = toml::from_str(&text).unwrap();
-        assert_eq!(m.escapement, None);
+        assert_eq!(m.escapement, Some(Escapement::CoAxial));
         let stream = set.take_stream(&m, take::Given::default());
         assert_eq!(stream.analysis.escape_teeth, 20);
         assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
     }
 
     /// A take of a co-axial calibre of the user's own keeps its escapement
-    /// (#4263), unless the folder's file names another; one of a table row
-    /// leaves it to the table.
+    /// (#4263), or the other the folder's file names (#4497); one of a table
+    /// row leaves it to the table.
     #[test]
     fn a_take_of_your_own_co_axial_calibre_keeps_its_escapement() {
         let user: UserCalibres = serde_json::from_value(json!({
@@ -2511,7 +2516,7 @@ mod tests {
         o.calibre = Some("Mine".into());
         let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
         let set = settings_with(&o, Some(folder), &user).unwrap();
-        assert_eq!(set.escapement_kept(), None);
+        assert_eq!(set.escapement_kept(), Some(Escapement::SwissLever));
     }
 
     fn options(folder: PathBuf) -> Options {

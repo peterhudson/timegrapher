@@ -3190,15 +3190,16 @@ fn set_calibre(
 ) {
     use crate::calibre_store::{Catalog, Entry};
     doc.remove("wheels");
-    let custom = match Catalog::new(user).find(name) {
-        Some(Entry::Custom(c)) if !name.is_empty() => Some(c),
+    let entry = Catalog::new(user).find(name);
+    let custom = match entry {
+        Some(Entry::Custom(c)) => Some(c),
         _ => None,
     };
     // The calibre it has, picked again: the take's own escapement stays, as
     // on show.
     let had = doc.get("calibre").and_then(|i| i.as_str());
     if had.unwrap_or_default() != name || !doc.contains_key("escapement") {
-        let gives = custom.and_then(|c| Entry::Custom(c).escapement()?.read_for());
+        let gives = entry.and_then(|e| e.escapement()?.read_for());
         match crate::escapement::Escapement::kept(name, gives) {
             Some(x) => doc["escapement"] = toml_edit::value(x.key()),
             None => {

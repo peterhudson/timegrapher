@@ -636,6 +636,27 @@ fn a_calibre_picked_for_a_take_keeps_its_escapement() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A Swiss lever of the user's own under a name the table gives a co-axial
+/// is kept as one (#4497); the table's own is left to the table.
+#[test]
+fn a_lever_named_as_a_co_axial_of_the_table_is_kept_as_one() {
+    use timegrapher_core::escapement::Escapement;
+    let dir = scratch("lever-escapement");
+    let mut user = UserCalibres::default();
+    let mut w = Watch::new("Own");
+    w.calibre = Some("Omega 3861".into());
+    let entry = "\n[[recording]]\nfile = \".\"\n";
+    for kept in [None, Some(Escapement::SwissLever)] {
+        take(&dir, &format!("calibre = \"Rolex 3135\"\n{entry}"), "{}");
+        assert_eq!(file_take_under(&dir, None, &w, &user), Ok(true));
+        assert_eq!(manifest(&dir).escapement, kept);
+        let mut own = mine(false);
+        own.name = "Omega 3861".into();
+        user.put_custom(own);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn manifest(dir: &Path) -> timegrapher_core::session::Manifest {
     toml::from_str(&std::fs::read_to_string(dir.join(MANIFEST)).unwrap()).unwrap()
 }

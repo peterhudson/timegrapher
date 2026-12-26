@@ -294,9 +294,12 @@ stands higher than the drop), those sides give no amplitude
 and the reading carries `drop_not_apart` (`sides`, `windows`, #2641). The app
 reads a take, and listens live, for the escapement this key or the
 calibre gives, and saves the key back with a take that had it. A take of a
-co-axial calibre of the user's own is saved with the key, by the app and by
-`record`, and filed under a watch of one gets it: the calibre can be renamed
-or deleted after (#4263). One saved without it gets it when the app renames
+calibre of the user's own whose escapement the shipped table doesn't give for
+its name is saved with the key, by the app and by `record`, and filed under a
+watch of one gets it: the calibre can be renamed or deleted after (#4263,
+#4497). `record` also saves the key in the take's own folder where the
+session's file sets another escapement than the calibre gives, so the take
+reads the same alone. One saved without it gets it when the app renames
 or deletes that calibre, if it is in the Watches folder. Another calibre
 picked over an opened take takes the key's place.
 

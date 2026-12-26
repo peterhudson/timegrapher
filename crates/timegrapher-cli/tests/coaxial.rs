@@ -434,3 +434,58 @@ fn record_keeps_your_own_calibres_escapement_in_session_json() {
         assert_eq!(saved["escapement"].as_str(), kept, "{calibre}: {text}");
     }
 }
+
+/// A take `record` saves is read for the same escapement alone, from its
+/// own folder, as in its session, with the user's calibres and without
+/// them (#4497): set by the session's file with no calibre, by a calibre of
+/// the user's own under a name the table has, or by the session's file over
+/// that calibre's.
+#[test]
+fn a_recorded_take_read_alone_keeps_its_sessions_escapement() {
+    let (d, wav) = take("record-alone", None);
+    let custom = serde_json::json!({
+        "schema": "timegrapher.user-calibres/1",
+        "custom": [
+            {"name": "Seiko 7S26", "bph": 21600, "wheels": [],
+             "escapement": {"kind": "co-axial", "source": "Added by you"}},
+            {"name": "Omega 3861", "bph": 21600, "wheels": []},
+        ],
+    });
+    let catalogue = d.join("calibres.json");
+    let set = |x| Some(format!("bph = 21600\nescapement = \"{x}\"\n"));
+    let cases = [
+        ("explicit", set("co-axial"), None, true),
+        ("co-axial", None, Some("Seiko 7S26"), true),
+        ("lever", None, Some("Omega 3861"), false),
+        ("over", set("swiss lever"), Some("Seiko 7S26"), false),
+    ];
+    for (case, session, calibre, co_axial) in cases {
+        std::fs::write(&catalogue, custom.to_string()).unwrap();
+        let folder = d.join(case);
+        std::fs::create_dir_all(&folder).unwrap();
+        if let Some(s) = session {
+            std::fs::write(folder.join("session.toml"), s).unwrap();
+        }
+        let file = format!("--file={}", wav.display());
+        let to = folder.to_str().unwrap();
+        let mut args = vec!["record", to, "--position", "DU", "--seconds", "14", &file];
+        args.extend(calibre.iter().flat_map(|c| ["--calibre", c]));
+        run(&d, &args);
+        let made = std::fs::read_dir(&folder).unwrap();
+        let made = made.map(|e| e.unwrap().path()).find(|p| p.is_dir());
+        let own = made.unwrap();
+        for with in ["with the user's calibres", "without them"] {
+            for read in [&folder, &own] {
+                let doc = json(&run(&d, &["session", read.to_str().unwrap(), "--json"]));
+                let m = &doc["readings"][0]["measurement"];
+                let source = &m["beat_error_source"];
+                assert_eq!(source == "unlock", co_axial, "{case} {with} {read:?}: {m}");
+            }
+            let _ = std::fs::remove_file(&catalogue);
+        }
+        let text = std::fs::read_to_string(own.join("session.json")).unwrap();
+        let saved: Value = serde_json::from_str(&text).unwrap();
+        let kept = ["swiss lever", "co-axial"][usize::from(co_axial)];
+        assert_eq!(saved["escapement"], kept, "{case}");
+    }
+}
