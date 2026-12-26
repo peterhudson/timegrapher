@@ -954,13 +954,16 @@ impl TimegrapherApp {
         let none = r.as_ref().is_some_and(no_beat);
         let heard = heard(r.as_ref()) || none;
         let finding = r.as_ref().is_some_and(|r| r.finding_beat);
-        let (unheard_line, unheard_hover) = if finding {
+        // The rate set is wrong first: waiting never brings figures then
+        // (#4354).
+        let wrong = r.as_ref().and_then(|r| self.rate_wrong_words(r));
+        let (unheard_line, unheard_hover) = if let Some(words) = wrong {
+            words
+        } else if finding {
             (
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
-        } else if let Some(words) = r.as_ref().and_then(|r| self.rate_wrong_words(r)) {
-            words
         } else if let Some(w) = self.rate_named() {
             wait_words(w)
         } else {

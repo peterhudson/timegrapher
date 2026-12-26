@@ -62,7 +62,8 @@ const PIECE_S: f64 = 60.0;
 /// number after another, those under [`SHORT_SPAN_S`] apart joined, each
 /// long enough for the fit and half of it such runs. A watch at another
 /// rate that is no whole multiple of this one falls on every second place
-/// at most, so only a stray few of its beats, or of noise's, run on.
+/// at most, so only a stray few of its beats, or of noise's, run on. One at
+/// 3/2 of it falls near every place, and runs on: [`silent`] tells it.
 fn beating(beats: &[Beat]) -> Vec<(f64, f64)> {
     let good: Vec<&Beat> = beats.iter().filter(|b| b.is_good()).collect();
     // Each stretch's start and end, and the seconds of it in such runs.
@@ -93,10 +94,15 @@ pub(crate) struct Read<'a> {
 }
 
 /// The stretches of `read`, long enough to judge, where no watch beats at
-/// its rate ([`beating`]); none where one beats nowhere in it, whose set
-/// rate is said to disagree instead.
+/// its rate ([`beating`]), one at 3/2 of it among them
+/// ([`crate::measure::skipped_places::two_thirds`], #3703); none where one
+/// beats nowhere in it, whose set rate is said to disagree instead.
 fn silent(read: &Read) -> Vec<(f64, f64)> {
-    let beating = beating(read.beats);
+    let mut beating = beating(read.beats);
+    beating.retain(|&(from_s, to_s)| {
+        let run = &read.beats[..read.beats.partition_point(|b| b.time <= to_s)];
+        !crate::measure::skipped_places::two_thirds(run, from_s, read.bph)
+    });
     if beating.is_empty() {
         return Vec::new();
     }

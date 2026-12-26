@@ -551,6 +551,26 @@ fn a_watch_heard_after_the_one_found_is_named_too() {
     finds(&found, &expected);
 }
 
+/// A watch at 3/2 of the take's rate fills every place of it, and is
+/// named and left out all the same, after 20 s of the empty stand or put on
+/// at once: the 14,400 watch before it keeps its figures at a set 14,400
+/// (Norm 263 on #4345).
+#[test]
+fn a_watch_at_three_halves_of_the_takes_rate_is_named() {
+    let at_once = [watch(14_400, 45.0, A, 1), watch(21_600, 60.0, B, 2)].concat();
+    for (name, x, from) in [
+        ("two-thirds", swapped((14_400, 21_600), 60.0), B_FROM),
+        ("two-thirds-at-once", at_once, A_TO),
+    ] {
+        let end = x.len() as f64 / f64::from(FS);
+        let (log, r) = read(name, x, Some(14_400), &[]);
+        finds(&log.other_rates, &[(21_600, from, end)]);
+        assert!(r.watch_heard, "{name}: {:?}", r.caveats);
+        let rate = r.rate_s_per_day.expect("a rate");
+        assert!((rate - A.0).abs() < 2.0, "{name}: {rate}");
+    }
+}
+
 /// `seconds` of a watch at `bph` and 250 degrees, at `snr_db`.
 fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
     let cfg = SynthConfig {

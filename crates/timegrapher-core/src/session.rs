@@ -616,9 +616,10 @@ impl Measurement {
                 self.awaiting,
             ),
             no_watch != Some(crate::measure::NoWatchReason::SkipsPlaces)
-                && crate::measure::skipped_places::holds_every_place(
+                && crate::measure::skipped_places::holds_every_beat(
                     &log.beats[stretch_beats(&log.beats, self.start_s, self.end_s)],
                     self.start_s,
+                    log.bph,
                 ),
             None,
             lock_rate,
