@@ -4,6 +4,7 @@
 
 use timegrapher_core::amplitude::AmplitudeWindow;
 use timegrapher_core::beats::Beat;
+use timegrapher_core::breaks::Break;
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::{self, Grid, LongConfig};
 use timegrapher_core::spectrum::amplitude_spectrum;
@@ -102,6 +103,18 @@ fn sizes_are_true(span: f64, period: f64, phase: f64, loses: f64) {
     let log = watch(span, &[swing], true, loses, 7 + (phase * 100.0) as u64);
     let cfg = LongConfig::default();
     let long = longrun::analyse_with_breaks(&log, None, &[], &cfg);
+    // The search's fold, drawn beside the shape, holds the same swing.
+    // Under 2 minutes its noise is up to a seventh of it.
+    let line = &long.timing.components[0];
+    let of = |pick: fn(f64, f64) -> f64, from: f64| {
+        let profile = line.fold.profile.iter().copied();
+        profile.filter(|v| v.is_finite()).fold(from, pick)
+    };
+    let drawn = (of(f64::max, f64::MIN) - of(f64::min, f64::MAX)) / line.peak_to_peak;
+    assert!(
+        period < 120.0 || (0.95..1.12).contains(&drawn),
+        "{period} s in {span} s from {phase:.1}: the fold swings {drawn:.2} of the size"
+    );
     let read = steadiness::check(&log, None, &long, &cfg, &Config::default());
     for s in &read.series {
         let x = 5.0 * std::f64::consts::PI / period;
@@ -162,11 +175,48 @@ fn a_cycles_size_is_its_swing_on_an_hour() {
 }
 
 #[test]
+fn a_cycles_size_is_its_swing_across_a_pause() {
+    // Each piece has a slow change of its own, both times it is read.
+    for span in [1260.0, 1800.0, 2700.0] {
+        for eighth in 0..8 {
+            let swing = Swing {
+                size: SWING,
+                period: 128.0,
+                phase: std::f64::consts::FRAC_PI_4 * eighth as f64,
+            };
+            let mut log = watch(span, &[swing], true, 0.0, 20 + eighth);
+            let audio_s = 0.4 * span;
+            for b in log.beats.iter_mut().filter(|b| b.time > audio_s) {
+                b.time += 0.03;
+            }
+            let after = |w: &&mut AmplitudeWindow| w.start_s >= audio_s;
+            for w in log.amplitude_windows.iter_mut().filter(after) {
+                w.even_deg = w.even_deg.map(|v| v + 15.0);
+                w.odd_deg = w.odd_deg.map(|v| v + 15.0);
+            }
+            let pause = [Break {
+                audio_s,
+                gap_s: 0.6,
+            }];
+            let long = longrun::analyse_with_breaks(&log, None, &pause, &LongConfig::default());
+            let size = long.rate_components[0].rate_swing_s_per_day;
+            assert!(
+                (size / SWING - 1.0).abs() < 0.03,
+                "{span} s, {eighth}: {size:.2}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_cycles_size_is_its_swing_on_a_watch_far_off_its_rate() {
     // The search counts on the watch's own clock and the headline on the
-    // readings': losing 300 s/d, they part by a whole turn of a 40 s cycle
-    // in 3 h 12 min. Sized at the search's period the headline read 0.1 of 6.
-    sizes_are_true(11_520.0, 40.0, 0.4, 300.0);
+    // readings': 300 s/d off, they part by a whole turn of a 40 s cycle in
+    // 3 h 12 min. Sized at the search's period as it stands the headline
+    // read 0.1 of 6.
+    for loses in [300.0, -300.0] {
+        sizes_are_true(11_520.0, 40.0, 0.4, loses);
+    }
 }
 
 /// The tallest size within a bin or so of `period` in the spectrum of `g`,

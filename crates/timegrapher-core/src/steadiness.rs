@@ -1773,7 +1773,7 @@ fn slow_search_line(period: f64, step: f64, span: f64, search: Option<&Period>) 
 fn alias_of_fast_line(period: f64, step: f64, span: f64, search: Option<&Period>) -> Option<f64> {
     let p = search?;
     let fs = 1.0 / step;
-    p.periods().filter(|&q| q < 3.0 * step).find_map(|q| {
+    p.in_readings().filter(|&q| q < 3.0 * step).find_map(|q| {
         let nu = 1.0 / q;
         let alias = (nu - (nu / fs).round() * fs).abs();
         if alias <= 0.0 {
