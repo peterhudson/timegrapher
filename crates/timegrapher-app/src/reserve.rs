@@ -90,6 +90,11 @@ pub struct Test {
     pub results: Option<Results>,
     /// What they were read on; none yet for an opened take's.
     pub read_on: Option<ReadOn>,
+    /// What the hours an opened take keeps were read on.
+    pub kept_on: Option<ReadOn>,
+    /// Sound is gone from the opened take, so they can't be read again
+    /// (core `recorder::off_its_sound`, #4254).
+    pub off_sound: bool,
     /// Their hours were left out on opening, to be read again (#4289).
     pub hours_due: bool,
     /// Read again and not yet in its take.
@@ -153,6 +158,8 @@ impl Test {
             ending: None,
             results: None,
             read_on: None,
+            kept_on: None,
+            off_sound: false,
             hours_due: false,
             owed: false,
             new_run: false,
@@ -380,8 +387,8 @@ pub fn pane_first(
         |ui| {
             if !hours.is_empty() {
                 hour_area(ui, hours, t.running(), shown, None);
-            } else if t.results.as_ref().is_some_and(Results::hours_left_out) {
-                let words = RichText::new(power_reserve::rounds::OLD_HOURS);
+            } else if let Some(words) = t.results.as_ref().and_then(Results::left_out_words) {
+                let words = RichText::new(words);
                 ui.add(egui::Label::new(words.color(pal.text_secondary)).wrap());
             }
         },

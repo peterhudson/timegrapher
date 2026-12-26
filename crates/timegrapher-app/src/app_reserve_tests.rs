@@ -4540,3 +4540,93 @@ fn an_analysis_of_a_take_never_saved_waits_for_its_run() {
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A Power Reserve Test's take with an hour's sound gone from its start or
+/// its middle: its hours stand as its file keeps them while nothing they
+/// rest on has changed. At another lift angle or with a mask they are left
+/// out and it is said why, never read on another hour's sound; the change
+/// undone, they show again. With its last hour gone they are read again.
+/// Nothing is written into the take (#4254).
+#[test]
+fn hours_with_sound_gone_are_never_read_on_another_hours() {
+    let base = std::env::temp_dir().join(format!("tg-app-hours-gone-{}", std::process::id()));
+    for gone in 0..3 {
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let files = [0, 1, 2].map(|i| format!("audio-00{}.wav", i + 1));
+        for (i, amplitude) in [300.0, 250.0, 200.0].into_iter().enumerate() {
+            let cfg = SynthConfig {
+                duration_s: 20.0,
+                seed: i as u64,
+                ..Default::default()
+            };
+            let sound = generate(&cfg, |_| amplitude, |_| 0.0);
+            timegrapher_core::audio::write_wav(&base.join(&files[i]), &sound).unwrap();
+        }
+        let paused = [1, 2].map(|i| serde_json::json!({"segment": files[i], "frame": 960_000 * i}));
+        let about = serde_json::json!({"sample_rate": 48_000, "segments": files,
+            "breaks": paused, "lift_deg": 52.0});
+        std::fs::write(base.join("session.json"), about.to_string()).unwrap();
+        let listed = |lift: f64| {
+            let text = format!(
+                "bph = 28800\nlift = {lift}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n"
+            );
+            std::fs::write(base.join(MANIFEST), text).unwrap();
+        };
+        let mut kept = reserve::finished_run(2).results.unwrap();
+        (kept.first_beat_s, kept.last_beat_s) = (0.1, 59.0);
+        kept.read_at = Some(power_reserve::ReadAt {
+            lift_deg: 52.0,
+            escapement: Default::default(),
+        });
+        power_reserve::write(&base, &kept).unwrap();
+        let written = std::fs::read_to_string(base.join(power_reserve::FILE)).unwrap();
+        let kept = run_kept(&base);
+        assert_eq!(kept.hours.len(), 2);
+        std::fs::remove_file(base.join(&files[gone])).unwrap();
+        let settled = |app: &mut TimegrapherApp| {
+            frames_until(app, |a| {
+                a.bench.recording.live.is_some() && !a.reserve_outdated()
+            });
+            run_shown(app)
+        };
+        let right = |r: &power_reserve::Results, what: &str| match gone {
+            2 => assert!(
+                r.hours != kept.hours && !r.hours.is_empty(),
+                "{what}: {r:?}"
+            ),
+            _ => {
+                assert_eq!(r.hours, [], "{gone} gone, {what}");
+                let said = r.hours_words();
+                assert_eq!(said.as_deref(), Some(power_reserve::HOURS_OFF_SOUND));
+            }
+        };
+        for lift in [52.0, 44.0] {
+            listed(lift);
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.start_batch(&base);
+            read_through(&mut app);
+            let opened = settled(&mut app);
+            match lift == 52.0 {
+                true => assert_eq!(opened, kept, "{gone} gone, as it was kept"),
+                false => right(&opened, "moved"),
+            }
+            app.set_lift(60.0);
+            right(&settled(&mut app), "another lift angle");
+            app.set_lift(52.0);
+            let back = settled(&mut app);
+            if gone < 2 {
+                assert_eq!(back, kept, "{gone} gone, at its own lift again");
+            }
+            app.set_masked(vec![(2.0, 12.0)]);
+            right(&settled(&mut app), "a mask");
+            app.set_masked(Vec::new());
+            if gone < 2 {
+                assert_eq!(settled(&mut app), kept, "{gone} gone, the mask off");
+            }
+            let now = std::fs::read_to_string(base.join(power_reserve::FILE)).unwrap();
+            assert_eq!(now, written, "its file stays");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

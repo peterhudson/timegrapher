@@ -80,6 +80,7 @@ impl TimegrapherApp {
                 if let Some(at) = t.results.as_ref().and_then(|r| r.read_at) {
                     (on.lift_deg, on.escapement) = (at.lift_deg, at.escapement);
                 }
+                t.kept_on = Some(on.clone());
                 t.read_on = Some(on);
             }
         }

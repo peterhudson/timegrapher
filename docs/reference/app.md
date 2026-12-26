@@ -2291,7 +2291,10 @@ unlock) and `read_s` (seconds of whole 10 s readings), each value null
 when not read. `read_at` is the `lift_deg` and
 `escapement` the hours were read at: a take moved to a watch with another
 opens without them, then has them read again at its own, and nothing written
-into it; moved back, its file's stand (#4289). For a file kept before it said,
+into it; moved back, its file's stand (#4289). With a sound file gone from the
+take's start or middle, they can't be read again, for a lift angle or a mask
+changed either: the pane shows none and says why, and those the file keeps
+show again once the change is undone (#4254). For a file kept before it said,
 it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
 can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept

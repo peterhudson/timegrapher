@@ -492,7 +492,7 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         escapement: log.escapement,
     };
     if let Some(r) = results.as_mut() {
-        if r.leave_out_unless(now) || r.hours_left_out() {
+        if r.to_read_again(Some(now), crate::recorder::off_its_sound(dir)) {
             r.read_hours_in(&ctx, &log);
         }
     }

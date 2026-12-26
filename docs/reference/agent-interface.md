@@ -531,6 +531,9 @@ the take's own, whatever `--lift` or `--calibre` gives. Where the file's were
 read at another, as after a move to another watch, they are read again from
 the take, never written into it; where they can't be, `hours` is empty and
 `read_at` left out.
+With a sound file gone from the take's start or middle, its hours can't be read
+again: `hours` is empty, `read_at` still says what the file's were read at, and
+the text says so.
 A run turned through several positions (its `cycle`) has `hours_read`
 `whole_rounds`: each of its `hours[]` is the mean of its positions over
 whole rounds, null in an hour with none ([app.md](app.md), Power Reserve). One kept before that has its
