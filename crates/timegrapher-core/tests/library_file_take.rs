@@ -927,3 +927,53 @@ fn a_session_folder_moved_on_keeps_no_wind_of_the_watch_it_leaves() {
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+/// A take given the wrong watch and still in Unsorted Takes, its file
+/// naming that watch, lets go of its settings and its wind when it is moved
+/// to the right one (#4344); filed under the watch it names, it keeps them.
+/// Where two watches have the name, nobody knows whose they are.
+#[test]
+fn a_take_waiting_in_unsorted_lets_go_of_the_watch_its_file_names() {
+    let user = UserCalibres::default();
+    for (to, twin) in [("Right", false), ("Wrong", false), ("Right", true)] {
+        let root = scratch(&format!("waits-{to}-{twin}")).join("lib");
+        let mut lib = Library::create(&root).unwrap();
+        let mut given = wrong();
+        given.full_wind = Some("2026-12-24T07:00:00.000Z".into());
+        let mut right = Watch::new("Right");
+        right.full_wind = Some("2026-12-24T09:00:00.000Z".into());
+        lib.add(&given).unwrap();
+        lib.add(&right).unwrap();
+        let to = lib.find(to).unwrap().watch.clone();
+        if twin {
+            // Copied in by hand.
+            let copy = root.join("Wrong copy");
+            std::fs::create_dir_all(&copy).unwrap();
+            let toml = "id = \"0123456789abcdef\"\nname = \"Wrong\"\n";
+            std::fs::write(copy.join("watch.toml"), toml).unwrap();
+        }
+        let kept = lib.unsorted_dir().unwrap().join("a take");
+        std::fs::create_dir_all(&kept).unwrap();
+        let json = r#"{"watch": "", "started_utc": "2026-12-24T12:00:00.000Z",
+            "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+        let toml = "lift = 52.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\n";
+        take(&kept, toml, json);
+        // Saved with the watch given it: its name, settings and wind.
+        file_take_under(&kept, None, &given, &user).unwrap();
+        let set = (read_at(&kept), manifest(&kept).recordings[0].wind_h);
+        assert_eq!(set.1, Some(5.0));
+        lib.scan();
+        assert_eq!(lib.watch_left(&kept).is_none(), twin);
+        let from = lib.watch_left(&kept).map(|e| e.watch.clone());
+        let moved = lib.move_take(&kept, &to.id).unwrap();
+        file_take_under(&moved, from.as_ref(), &to, &user).unwrap();
+        let wind = manifest(&moved).recordings[0].wind_h;
+        if to.name == "Right" && !twin {
+            assert_eq!(read_at(&moved), (None, Some(52.0), false, None));
+            assert_eq!(wind, Some(3.0));
+        } else {
+            assert_eq!((read_at(&moved), wind), set, "{twin}");
+        }
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+}

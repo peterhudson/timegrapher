@@ -139,6 +139,7 @@ impl TimegrapherApp {
             let _ = tx.send(read_own(&base, at));
         });
         let dir = dir.to_path_buf();
+        self.bench.results.bg.results_as_kept = false;
         self.bench.results.bg.results_again = Some(ResultsAgain { dir, rx });
     }
 
@@ -636,8 +637,14 @@ pub(super) mod tests {
             app.positions_saved().cloned()
         };
         assert_eq!(read(&mut app).as_ref(), Some(&mine), "as the test kept it");
+        let ctx = egui::Context::default();
+        let each = |app: &TimegrapherApp| app.recorded_lengths(&ctx, guided::Kind::Positions);
+        let lengths = Some(fields::duration_range(30.0, 40.0));
+        assert_eq!(each(&app), lengths, "as measured");
         // Dial Up 6 s longer, and Dial Down after its settling, 6 s later.
         app.move_position_change(40.0, 46.0);
+        assert_eq!(app.positions_saved(), Some(&mine), "until it is saved");
+        assert_eq!(each(&app), lengths, "beside the kept figures (#4326)");
         app.save_marks();
         assert!(outdated(&dir), "its row reads it again");
         let dragged = read(&mut app).expect("read again");
@@ -676,7 +683,9 @@ pub(super) mod tests {
 
     /// An hour's file gone from the middle of a test's take ends the
     /// position it is in there (#4254). That is no change dragged: the test
-    /// keeps the figures it measured while the sound was whole (#4273).
+    /// keeps the figures it measured while the sound was whole (#4273), and
+    /// Each Position says how long that was; at another lift angle both are
+    /// of what is left (#4336).
     #[test]
     fn a_test_with_an_hour_gone_keeps_its_results() {
         use timegrapher_core::test_marks::{Test, FILE};
@@ -686,6 +695,7 @@ pub(super) mod tests {
         m.recordings.truncate(2);
         // Dial Down into the third hour, which goes.
         m.recordings[1].end_s = Some(58.0);
+        m.recordings[0].masked = vec![[5.0, 8.0]];
         let manifest = dir.join(timegrapher_core::take::MANIFEST);
         std::fs::write(manifest, toml::to_string(&m).unwrap()).unwrap();
         let marks = TestMarks::new(Test::Positions, Vec::new(), vec![(2.0, 20.0), (22.0, 58.0)]);
@@ -712,6 +722,39 @@ pub(super) mod tests {
         app.load_reserve(&dir);
         assert!(!app.results_reading());
         assert_eq!(app.positions_saved(), Some(&mine));
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let ctx = egui::Context::default();
+        let each = |app: &mut TimegrapherApp, kind, lift: Option<f64>| {
+            if let Some(lift) = lift {
+                app.pick_lift(lift);
+            }
+            let began = Instant::now();
+            loop {
+                app.poll();
+                let read = !app.results_reading() && app.bench.recording.batch.is_none();
+                let words = app.recorded_lengths(&ctx, kind);
+                if let Some(words) = words.filter(|_| read) {
+                    break (words, app.positions_saved() == Some(&mine));
+                }
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let words = fields::duration_range;
+        let kept = (words(15.0, 36.0), true);
+        let (positions, poise) = (guided::Kind::Positions, guided::Kind::Poise);
+        assert_eq!(each(&mut app, positions, None), kept, "as measured");
+        // Dynamic Poise's table is of the sound there is.
+        let left = words(15.0, 18.0);
+        assert_eq!(each(&mut app, poise, None).0, left, "its own table's");
+        let lift = m.lift.unwrap() + 3.0;
+        let again = each(&mut app, positions, Some(lift));
+        assert_eq!(again, (left.clone(), false), "what is left");
+        // Results kept with no marks: the table's lengths beside them.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        app.open_recording(&dir, false);
+        assert_eq!(each(&mut app, positions, None), (left, true), "no marks");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

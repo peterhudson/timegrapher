@@ -523,7 +523,10 @@ is one take in the watch's `takes/`, as the app files one (core
 by the date and time and "Power Reserve", holding its own `session.toml`
 (`file = "."`, the `session_file`) and `power-reserve.json`, so the app
 opens it on its run. The `--json` document
-adds `power_reserve` with the same contents. `session FOLDER --json` gives
+adds `power_reserve` with the same contents. Take the values from there: for
+v1.2.1's sake the file itself keeps `plan_ended`, `turn_back_failed` and the
+caveats `unlock_too_faint` and `rate_guessed` in another way
+([app.md](app.md) says how). `session FOLDER --json` gives
 it too, as `power_reserve`, whenever the folder holds `power-reserve.json`
 (the app's Power Reserve takes do), and leaves the key out otherwise.
 Its `read_at` is the `lift_deg`, `escapement` and `masked` stretches
@@ -795,7 +798,8 @@ A take `record --watch` filed is a folder of takes, and each one's
 with no `wind_h`, gets its hours since the watch's full wind, where that
 came before the take, and lets go of them when it is moved out of that
 watch; if that watch was wound again in between, they no longer match
-and stay. `note` writes
+and stay. A take in Unsorted whose `session.toml` names a watch of the
+library leaves that watch (#4344). `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`
 of its `session.toml`, the rest of the file kept, as the app's Note…
 does (core `take_note::set_take_notes`); with no TEXT, or one of only

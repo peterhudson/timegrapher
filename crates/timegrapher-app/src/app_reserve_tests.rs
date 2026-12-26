@@ -3051,6 +3051,22 @@ fn a_pause_is_not_counted_as_silence() {
         said.starts_with("Stopped listening. No beat heard since "),
         "{said}"
     );
+    // Why stays through the stop's own save, till the next take (#4372).
+    let second = timegrapher_core::capture::Block {
+        samples: vec![0.0; chunk],
+        at: std::time::SystemTime::now(),
+    };
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&second).unwrap();
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let (now, error) = app.message_here().unwrap();
+    assert!(now.starts_with(&format!("{said} Saved 0:01 of ")), "{now}");
+    assert!(!error);
+    app.info_msg("Another's.".into());
+    app.bench.stopped_why = Some((said, false));
+    app.reset_session(RATE, "next".into());
+    assert_eq!(app.message_here(), None);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -4497,6 +4513,72 @@ fn a_test_saved_at_the_quit_question_keeps_its_run() {
             let deg = run.hours[0].amplitude_deg.expect("an amplitude");
             assert!((deg - *saved_deg.get_or_insert(deg)).abs() < 0.01, "{deg}");
         }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A test running as its Quick Listen is kept in the wrong watch, its take
+/// saved while it runs and the app then gone: the hours say what they were
+/// read at, before the watch's lift angle and after, so they are read at
+/// the take's own there and at the next watch's once it is moved (#4344).
+#[test]
+fn a_running_tests_hours_follow_a_take_kept_in_the_wrong_watch() {
+    for read_since in [false, true] {
+        let (mut app, base, _tx) = reserve_listening(&format!("wrong-{read_since}"), |a| {
+            a.watches_view.watch_open = None;
+            a.set_lift(52.0);
+        });
+        app.bench.recording.quick_listen = true;
+        let [wrong, right] = [("Pepsi", 44.0), ("Kermit", 52.0)].map(|(name, lift)| {
+            let mut w = library::Watch::new(name);
+            w.lift = Some(lift);
+            let Ok(Some(lib)) = &mut app.library else {
+                panic!("no library")
+            };
+            lib.add(&w).unwrap();
+            lib.find(name).unwrap().watch.clone()
+        });
+        let ctx = egui::Context::default();
+        let read = |app: &mut TimegrapherApp| {
+            app.bench.test.reserve_read_s = f64::NEG_INFINITY;
+            app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+            app.reserve_tick(&ctx);
+            let hours = &app.bench.test.reserve.as_ref().unwrap().so_far;
+            hours[0].amplitude_deg.expect("an amplitude")
+        };
+        assert!((read(&mut app) - 280.0).abs() < 4.0);
+        app.keep_in_watch(&wrong.id);
+        if read_since {
+            // Whole by then, as a longer run's hours are.
+            app.bench.test.reserve.as_mut().unwrap().so_far[0].span_s = 3600.0;
+            assert!((read(&mut app) - 237.0).abs() < 4.0);
+            // A mask set since is out of them too, and they say so (#4342).
+            app.bench.test.reserve.as_mut().unwrap().so_far[0].span_s = 3600.0;
+            app.set_masked(vec![(20.0, 40.0)]);
+            read(&mut app);
+        }
+        app.save_again();
+        app.wait_for_save();
+        assert!(app.reserve_running());
+        let take = app.bench.session.saved_to().expect("saved");
+        let kept = run_kept(take);
+        let masked = kept.read_at.expect("what they were read at").masked;
+        assert_eq!(masked.len(), usize::from(read_since), "{masked:?}");
+        let read_s = kept.hours[0].read_s;
+        assert_eq!(read_s < 45.0, read_since, "{read_s} s read");
+        let moved = base.join("moved");
+        std::fs::create_dir(&moved).unwrap();
+        for f in std::fs::read_dir(take).unwrap().map(Result::unwrap) {
+            std::fs::copy(f.path(), moved.join(f.file_name())).unwrap();
+        }
+        library::file_take_under(&moved, Some(&wrong), &right, &app.cal.user).unwrap();
+        for (dir, want) in [(take, 237.0), (&moved, 280.0)] {
+            let run = power_reserve::read_whole(dir).unwrap().expect("a run");
+            let deg = run.hours[0].amplitude_deg.expect("an amplitude");
+            assert!((deg - want).abs() < 4.0, "{read_since}: {deg} for {want}");
+        }
+        app.bench.session.discard_recording();
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -546,6 +546,7 @@ fn listen_is_greyed_on_a_take_tab() {
     assert!(app.message.is_none() && !app.opening_input());
     // The same press with the take as a station's would ask first.
     app.bench.take_only = false;
+    app.bench.recording.device = Some("coreaudio:a".into());
     frame(&mut app, 3.0, Vec::new());
     frame(&mut app, 4.0, press);
     assert_eq!(app.confirm, Some(Confirm::CloseToListen(false)));

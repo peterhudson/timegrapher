@@ -651,7 +651,7 @@ impl TimegrapherApp {
         let moved = match &mut self.library {
             Ok(Some(l)) => {
                 filed = l.is_unsorted(take);
-                from = l.watch_of(take).map(|w| w.watch.clone());
+                from = l.watch_left(take).map(|w| w.watch.clone());
                 match id.is_empty() {
                     true => l.unfile_take(take),
                     false => l.move_take(take, id),

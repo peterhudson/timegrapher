@@ -282,8 +282,7 @@ impl TimegrapherApp {
         if self.running() {
             self.pause();
         }
-        // Whatever the status line said before is past.
-        self.message = None;
+        self.message_past();
         self.reserve_session();
         self.start_microphone();
         // Once the input has opened, off the frame (#2698).
@@ -436,12 +435,13 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_hours_s = now;
+        let at = self.reserve_reads_on().read_at();
         let Some((run, kept)) = self
             .bench
             .test
             .reserve
             .as_ref()
-            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_hours())))
+            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_at(&at))))
         else {
             return;
         };
@@ -457,6 +457,7 @@ impl TimegrapherApp {
             t.so_far.truncate(kept as usize);
             t.so_far.extend(fresh);
             t.settled = settled;
+            t.so_far_at = Some(at);
             // The first whole hour brings the charts: room for them, once.
             first_chart = !had && whole(t);
         }

@@ -1766,9 +1766,6 @@ pub struct TimegrapherApp {
     /// The tab whose bench said the message; None for the app's own
     /// ([`Self::message_here`]).
     message_from: Option<tabs::TabOf>,
-    /// The last message saying a stand or the input stopped what listened
-    /// ([`Self::stand_error`]).
-    stand_said: Option<String>,
     /// The Watches view's own state.
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
@@ -2067,7 +2064,6 @@ impl TimegrapherApp {
             usb_whine_on: Vec::new(),
             message: None,
             message_from: None,
-            stand_said: None,
         };
         if let Some(f) = file {
             app.start_batch(&f);

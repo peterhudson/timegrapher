@@ -935,6 +935,109 @@ fn an_opened_poise_tests_settle_leaves_out_the_wait_in_this_take() {
     assert!(drawn.contains("leaves out the first 10 s after"), "{drawn}");
 }
 
+/// A change of position dragged on an opened test's take takes the test's own
+/// marks with it, at once and opened again: what the open take leaves out is
+/// what its session file leaves out, and nothing now read is shown as Not
+/// Used. The file the test wrote stays, so dragged back it is all as the
+/// test ran (#4326).
+#[test]
+fn a_dragged_change_takes_the_tests_marks_with_it() {
+    use guided::{NOT_USED, SETTLING};
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 28_800)];
+    let dir = take("dragged-marks", &stops, true);
+    settle(&dir, &[10.0, 10.0, 8.0]);
+    let marks = [
+        (0.0, 10.0, Mark::Settling),
+        (25.0, 28.0, Mark::NotUsed),
+        (28.0, 35.0, Mark::Settling),
+        (50.0, 52.0, Mark::NotUsed),
+        (52.0, 58.0, Mark::Settling),
+    ]
+    .map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let measured = vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)];
+    let ran = TestMarks::new(Test::Positions, marks.to_vec(), measured).to_json();
+    std::fs::write(dir.join(FILE), &ran).unwrap();
+    let shown = |app: &TimegrapherApp| {
+        let test = &app.bench.test;
+        (
+            app.strip_settles(),
+            test.guided_measured.clone(),
+            app.engine_masked(),
+        )
+    };
+    let as_ran = (
+        vec![
+            (0.0, 10.0, SETTLING),
+            (25.0, 28.0, NOT_USED),
+            (28.0, 35.0, SETTLING),
+            (50.0, 52.0, NOT_USED),
+            (52.0, 58.0, SETTLING),
+        ],
+        vec![(10.0, 25.0), (35.0, 50.0), (58.0, 75.0)],
+        vec![(0.0, 10.0), (25.0, 35.0), (50.0, 58.0)],
+    );
+    let dragged = (
+        vec![
+            (0.0, 10.0, SETTLING),
+            (31.0, 34.0, NOT_USED),
+            (34.0, 41.0, SETTLING),
+            (50.0, 52.0, NOT_USED),
+            (52.0, 58.0, SETTLING),
+        ],
+        vec![(10.0, 31.0), (41.0, 50.0), (58.0, 75.0)],
+        vec![(0.0, 10.0), (31.0, 41.0), (50.0, 58.0)],
+    );
+    let mut app = reopened(&dir);
+    assert_eq!(shown(&app), as_ran, "opened");
+    app.move_position_change(25.0, 31.0);
+    assert_eq!(shown(&app), dragged, "at once");
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(shown(&app), dragged, "opened again");
+    assert!(!app.marks_unsaved(), "opened, not changed");
+    app.move_position_change(31.0, 25.0);
+    assert_eq!(shown(&app), as_ran, "dragged back");
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(shown(&app), as_ran, "and opened again");
+    // Into the settling before it, which it cuts, as the session has it.
+    app.move_position_change(50.0, 32.0);
+    let cut = [
+        (0.0, 10.0, SETTLING),
+        (25.0, 28.0, NOT_USED),
+        (28.0, 32.0, SETTLING),
+        (32.0, 34.0, NOT_USED),
+        (34.0, 40.0, SETTLING),
+    ];
+    assert_eq!(app.strip_settles(), cut);
+    assert_eq!(app.engine_masked(), [(0.0, 10.0), (25.0, 40.0)]);
+    // Saved and dragged back, that settling stays 7 s long, and the sound
+    // after it is read.
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(app.strip_settles(), cut, "cut, opened again");
+    app.move_position_change(32.0, 50.0);
+    let read = [(0.0, 10.0), (25.0, 32.0), (50.0, 58.0)];
+    assert_eq!(app.engine_masked(), read, "cut for good");
+    app.save_marks();
+    let mut app = reopened(&dir);
+    assert_eq!(app.engine_masked(), read);
+    assert_eq!(app.bench.test.guided_measured[1], (32.0, 50.0));
+    // A stand's turn, masked, stays left out where it was.
+    app.set_masked(vec![(25.0, 28.0)]);
+    app.move_position_change(25.0, 30.0);
+    let turned = [(0.0, 10.0), (25.0, 28.0), (30.0, 37.0), (50.0, 58.0)];
+    assert_eq!(app.engine_masked(), turned);
+    let kept = std::fs::read_to_string(dir.join(FILE)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(kept, ran, "the test's own file");
+}
+
 /// On a plain take whose stand turned the watch, Settle is the time after
 /// each arrival, the turn not counted in, and one set anew runs from the
 /// arrival too, saved and opened again (#3750).
