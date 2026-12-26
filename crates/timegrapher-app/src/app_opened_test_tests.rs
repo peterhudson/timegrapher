@@ -652,6 +652,95 @@ fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
     assert!(app.poise_kept(&egui::Context::default()).is_none());
 }
 
+/// A Positions Test, 5 s and 20 s in each position, moved from Dial Down
+/// to Crown Down 3 s after that was measured. Stopped while Crown Down
+/// settles, it opens as it was after Stop: Crown Down, its figures from
+/// before the move, not "Settling, 1 s"; a position painted there since is
+/// shown instead (#4406). Stopped part way through measuring Crown Down, of
+/// which nothing is kept, it opens on Dial Down, whose figures it shows.
+#[test]
+fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
+    for (length_s, here, moved) in [
+        (56, Position::CrownDown, Some(53.0)),
+        (62, Position::DialDown, None),
+    ] {
+        let name = format!("otg-in-settle-{length_s}-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.take.bph = Some(28800);
+        app.reset_session(48000, "test".into());
+        app.change_position(Position::DialUp);
+        app.bench.session.set_settle_s(5.0);
+        app.bench.session.listen();
+        let info = app.info("test", 48000, 16);
+        app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+        let mut test = guided::Test::new().timed(5.0, 20.0);
+        test.tick(0.0);
+        app.bench.test.guided = Some(test);
+        let cfg = SynthConfig {
+            duration_s: f64::from(length_s),
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |t| if t < 25.0 { 0.0 } else { 40.0 });
+        let began = std::time::SystemTime::now();
+        for (s, samples) in (1..).zip(audio.samples.chunks(48000)) {
+            let block = timegrapher_core::capture::Block {
+                samples: samples.to_vec(),
+                at: began + std::time::Duration::from_secs(s),
+            };
+            let recorder = app.bench.session.recorder.as_mut().unwrap();
+            recorder.write(&block).unwrap();
+            app.bench.recording.live.as_mut().unwrap().push(samples);
+            app.bench.test.guided.as_mut().unwrap().tick(s as f64);
+            if s == 25 || s == 53 {
+                app.apply_guided_action(guided::Action::Next, s as f64);
+            }
+        }
+        app.stop_test();
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let says = |app: &TimegrapherApp| {
+            let r = app.card_reading();
+            let rate = r.as_ref().and_then(|r| r.rate_s_per_day);
+            let waits = app.waiting(r.as_ref()).map(|w| w.0);
+            let rate = rate.map(|r| r.round());
+            (app.shown_position(), app.stopped_in_settle(), rate, waits)
+        };
+        let want = (here, moved, Some(45.0), None);
+        if moved.is_some() {
+            assert_eq!(says(&app), want, "after Stop");
+        }
+        let mut app = reopened(&saved);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(says(&app), want, "opened, {length_s} s");
+        let now = app.bench.take.position;
+        let end = f64::from(length_s);
+        app.bench
+            .session
+            .paint(53.0, end, Position::CrownLeft, now, end);
+        assert_eq!(app.shown_position(), Position::CrownLeft, "painted");
+    }
+}
+
+/// One stopped in its first position's settle, with nothing read before
+/// it, says so on the cards after Stop and opened alike, not that no
+/// beats were heard or that it settles still (#4406).
+#[test]
+fn a_test_stopped_in_its_first_settle_says_so_on_the_cards() {
+    let base = std::env::temp_dir().join(format!("otg-first-settle-{}", std::process::id()));
+    let test = guided::Test::new().timed(20.0, 60.0);
+    let sound = SynthConfig::default();
+    let (stopped, saved) = stopped_in(&base, (test, 20.0), (14, sound), |_| {});
+    let opened = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    for app in [stopped, opened] {
+        let says = app.waiting(app.card_reading().as_ref()).map(|w| w.0);
+        assert_eq!(says.as_deref(), Some("Ended in Settle"));
+    }
+}
+
 /// An opened test's files are named by its take, whose name starts with
 /// when it began, not by when they are saved (#3908).
 #[test]
@@ -1046,93 +1135,4 @@ fn a_positions_tests_take_says_not_marked_in_dynamic_poise() {
     let other = not_marked();
     let _ = std::fs::remove_dir_all(&base);
     assert_eq!((own, other), (0, 7));
-}
-
-/// A Positions Test, 5 s and 20 s in each position, moved from Dial Down
-/// to Crown Down 3 s after that was measured. Stopped while Crown Down
-/// settles, it opens as it was after Stop: Crown Down, its figures from
-/// before the move, not "Settling, 1 s"; a position painted there since is
-/// shown instead (#4406). Stopped part way through measuring Crown Down, of
-/// which nothing is kept, it opens on Dial Down, whose figures it shows.
-#[test]
-fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
-    for (length_s, here, moved) in [
-        (56, Position::CrownDown, Some(53.0)),
-        (62, Position::DialDown, None),
-    ] {
-        let name = format!("otg-in-settle-{length_s}-{}", std::process::id());
-        let base = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_dir_all(&base);
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        app.bench.take.bph = Some(28800);
-        app.reset_session(48000, "test".into());
-        app.change_position(Position::DialUp);
-        app.bench.session.set_settle_s(5.0);
-        app.bench.session.listen();
-        let info = app.info("test", 48000, 16);
-        app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
-        let mut test = guided::Test::new().timed(5.0, 20.0);
-        test.tick(0.0);
-        app.bench.test.guided = Some(test);
-        let cfg = SynthConfig {
-            duration_s: f64::from(length_s),
-            ..Default::default()
-        };
-        let audio = generate(&cfg, |_| 280.0, |t| if t < 25.0 { 0.0 } else { 40.0 });
-        let began = std::time::SystemTime::now();
-        for (s, samples) in (1..).zip(audio.samples.chunks(48000)) {
-            let block = timegrapher_core::capture::Block {
-                samples: samples.to_vec(),
-                at: began + std::time::Duration::from_secs(s),
-            };
-            let recorder = app.bench.session.recorder.as_mut().unwrap();
-            recorder.write(&block).unwrap();
-            app.bench.recording.live.as_mut().unwrap().push(samples);
-            app.bench.test.guided.as_mut().unwrap().tick(s as f64);
-            if s == 25 || s == 53 {
-                app.apply_guided_action(guided::Action::Next, s as f64);
-            }
-        }
-        app.stop_test();
-        app.save_into(&base.join("saved"));
-        app.wait_for_save();
-        let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
-        let says = |app: &TimegrapherApp| {
-            let r = app.card_reading();
-            let rate = r.as_ref().and_then(|r| r.rate_s_per_day);
-            let waits = app.waiting(r.as_ref()).map(|w| w.0);
-            let rate = rate.map(|r| r.round());
-            (app.shown_position(), app.stopped_in_settle(), rate, waits)
-        };
-        let want = (here, moved, Some(45.0), None);
-        if moved.is_some() {
-            assert_eq!(says(&app), want, "after Stop");
-        }
-        let mut app = reopened(&saved);
-        let _ = std::fs::remove_dir_all(&base);
-        assert_eq!(says(&app), want, "opened, {length_s} s");
-        let now = app.bench.take.position;
-        let end = f64::from(length_s);
-        app.bench
-            .session
-            .paint(53.0, end, Position::CrownLeft, now, end);
-        assert_eq!(app.shown_position(), Position::CrownLeft, "painted");
-    }
-}
-
-/// One stopped in its first position's settle, with nothing read before
-/// it, says so on the cards after Stop and opened alike, not that no
-/// beats were heard or that it settles still (#4406).
-#[test]
-fn a_test_stopped_in_its_first_settle_says_so_on_the_cards() {
-    let base = std::env::temp_dir().join(format!("otg-first-settle-{}", std::process::id()));
-    let test = guided::Test::new().timed(20.0, 60.0);
-    let sound = SynthConfig::default();
-    let (stopped, saved) = stopped_in(&base, (test, 20.0), (14, sound), |_| {});
-    let opened = reopened(&saved);
-    let _ = std::fs::remove_dir_all(&base);
-    for app in [stopped, opened] {
-        let says = app.waiting(app.card_reading().as_ref()).map(|w| w.0);
-        assert_eq!(says.as_deref(), Some("Ended in Settle"));
-    }
 }
