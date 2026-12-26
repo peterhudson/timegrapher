@@ -482,8 +482,10 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
             t.so_far.iter().filter(|h| h.whole()).count()
         };
         if let Some(json) = read {
+            let at = b.app.reserve_reads_on().read_at();
             let t = b.app.bench.test.reserve.as_mut().unwrap();
             t.so_far = vec![serde_json::from_str(json).unwrap()];
+            t.so_far_at = Some(at);
         }
         hear(&mut b, 28);
         let whole = so_far(&mut b);
