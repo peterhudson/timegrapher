@@ -464,6 +464,11 @@ pub fn scroll(area: egui::ScrollArea) -> egui::ScrollArea {
 
 /// Install the fonts and both themes' styles.
 pub fn install(ctx: &egui::Context) {
+    // A click anywhere else ends a field's edit as the mouse goes down, while
+    // the field is still drawn to keep what was typed. By egui's own rule it
+    // ends as the click does: by then a later field has the keyboard, or the
+    // field is gone, and what was typed is lost (#4477).
+    ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses);
     ctx.set_fonts(fonts());
     ctx.style_mut_of(Theme::Dark, |s| style(s, true));
     ctx.style_mut_of(Theme::Light, |s| style(s, false));

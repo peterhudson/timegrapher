@@ -3638,6 +3638,10 @@ mod iso_positions_tests;
 mod lift_tests;
 
 #[cfg(test)]
+#[path = "app_typed_fields_tests.rs"]
+mod typed_fields_tests;
+
+#[cfg(test)]
 #[path = "app_typed_rate_tests.rs"]
 mod typed_rate_tests;
 
