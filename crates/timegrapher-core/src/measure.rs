@@ -586,8 +586,8 @@ pub fn no_watch_text(
         NoWatchReason::StopsEarly => crate::beats::no_regular_beat_text(None, None),
         // Hugh 120's words (#2904).
         NoWatchReason::SkipsPlaces => {
-            "No regular beat found at this beat rate (the beats found come at only some of its \
-             beats, as a watch beating at another rate does)"
+            "No regular beat found at this beat rate (the beats found don't come when its \
+             beats would, as with a watch beating at another rate)"
                 .into()
         }
         NoWatchReason::RateGuessed => {
@@ -650,8 +650,9 @@ pub enum NoWatchReason {
     /// ([`too_short`], Norm on #2257).
     TooShort,
     /// The beats were regular, but on a side they fall on only some
-    /// places of the beat rate's grid, as a watch beating at another rate
-    /// read at this one ([`skipped_places::skips_places`], #2656).
+    /// places of the beat rate's grid, or come a third of a beat early and
+    /// late in turn, as a watch beating at another rate read at this one
+    /// ([`skipped_places::another_rates`], #2656, #4345).
     SkipsPlaces,
     /// A watch was heard, but its fitted beats stop early in the reading's
     /// window, too few for its figures ([`fit_span::enough`]) and not
@@ -702,8 +703,9 @@ impl NoWatchReason {
             NoWatchReason::SkipsPlaces => {
                 return Some(
                     "A watch read at its own beat rate is heard at every beat that rate \
-                     expects. Here the beats found come at only some of them, as a watch \
-                     beating at another rate does when read at this one. No rate, amplitude \
+                     expects, when it expects it. Here the beats found come at only some of \
+                     them, or a third of a beat early and late in turn, as a watch beating \
+                     at another rate does when read at this one. No rate, amplitude \
                      or beat error is shown then, since those figures would not be this \
                      watch's."
                         .into(),
@@ -785,8 +787,9 @@ pub fn too_short(
 /// start or latest cut, counting runs begun from `from_s`): the one
 /// reason every reader gives (Norm on #2257). Where that hears a watch,
 /// beats from `from_s` on that fall on only some places of the beat
-/// rate's grid are [`NoWatchReason::SkipsPlaces`]
-/// ([`skipped_places::skips_places`], #2656).
+/// rate's grid, or a third of a beat early and late in turn, are
+/// [`NoWatchReason::SkipsPlaces`] ([`skipped_places::another_rates`],
+/// #2656, #4345).
 pub fn no_watch_reason_of(
     jitter_us: Option<f64>,
     (bph, guessed): (u32, bool),
@@ -797,7 +800,9 @@ pub fn no_watch_reason_of(
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }
-        None if skipped_places::skips_places(beats, from_s) => Some(NoWatchReason::SkipsPlaces),
+        None if skipped_places::another_rates(beats, from_s, bph) => {
+            Some(NoWatchReason::SkipsPlaces)
+        }
         r => r,
     }
 }
