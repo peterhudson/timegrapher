@@ -3175,3 +3175,71 @@ fn lag_one_is_the_next_reading_on_a_long_take_and_left_out_with_no_spread() {
         "{same}"
     );
 }
+
+/// The rate's headline says that its cycle may be the amplitude's straight
+/// after the cycle's own sentence, before any other, where a period the
+/// amplitude has lies under one resolution from it, 1 over the readings'
+/// span; the amplitude's headline never says it (Norm on #4425).
+#[test]
+fn a_rate_cycle_at_the_amplitudes_period_says_it_may_not_be_the_rate() {
+    let note = "The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.";
+    // A 40 s cycle over 20 minutes, and a slide named after it.
+    let rate = cycle_over(120, |x| 6.4 + 4.0 * x);
+    let own = rate.cycle.clone().unwrap();
+    let p = own.period_s;
+    let said = |mut rate: SeriesCheck, cycle: Option<Cycle>, period: Option<Period>| {
+        let sentence = cycle_sentence(&rate).unwrap();
+        if rate.lead != Lead::Periodic {
+            rate.headline = format!("Rate moves. {sentence} Rate moves.");
+        }
+        let before = rate.headline.clone();
+        let amplitude = SeriesCheck {
+            series: SeriesKind::Amplitude,
+            cycle,
+            period,
+            ..rate.clone()
+        };
+        let mut both = [rate, amplitude];
+        say_amplitude_swings_too(&mut both, 1200.0, 0.0);
+        assert_eq!(both[1].headline, before, "the amplitude's own is as it was");
+        let (head, tail) = before.split_once(&sentence).unwrap();
+        assert!(!tail.is_empty(), "another sentence follows: {before}");
+        let with = format!("{head}{sentence} {note}{tail}");
+        assert!([&before, &with].contains(&&both[0].headline));
+        both[0].headline == with
+    };
+    let named = |period_s| {
+        Some(Cycle {
+            period_s,
+            ..own.clone()
+        })
+    };
+    for (share, says) in [(-1.01, false), (-0.99, true), (0.99, true), (1.01, false)] {
+        let at = 1.0 / (1.0 / p + share / 1200.0);
+        assert_eq!(said(rate.clone(), named(at), None), says, "{share}");
+        // Behind a slower cycle the amplitude names: the cycle inside it, and
+        // a line of its period search.
+        let slow = named(5.0 * p).map(|c| Cycle {
+            inner_period_s: Some(at),
+            ..c
+        });
+        assert_eq!(said(rate.clone(), slow, None), says, "inside, {share}");
+        for (first, other) in [(at, 5.0 * p), (5.0 * p, at)] {
+            let mut line = search_line(first, 5.0, "deg", None);
+            line.other_periods_s = vec![other];
+            let listed = said(rate.clone(), named(5.0 * p), Some(line));
+            assert_eq!(listed, says, "listed, {share}");
+        }
+    }
+    assert!(!said(rate.clone(), None, None), "the amplitude has none");
+    // Over 65 h of a watch 81 s/d slow, the search's line for the cycle is
+    // five resolutions from it on the watch's own clock.
+    let mut slow = [rate.clone(), rate.clone()];
+    slow[1].cycle = None;
+    slow[1].period = Some(search_line(p / (1.0 + 81.0 / 86400.0), 5.0, "deg", None));
+    say_amplitude_swings_too(&mut slow, 65.0 * 3600.0, -81.0);
+    assert!(slow[0].headline.contains(note), "{}", slow[0].headline);
+    let mut second = rate;
+    second.lead = Lead::TwoStates;
+    assert!(said(second, named(p), None), "named after another lead");
+}

@@ -477,7 +477,7 @@ JSON body:
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |
 | `amplitude_deg`, `amplitude_p05`, `amplitude_p95` | Median and spread |
 | `caveats[]` | `sides_by_count` (`count`) and `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides` and `Conditions` lines say the same |
-| `rate_periods`, `amplitude_periods` | Components found: `{ period_s, resolution_s, significance, harmonics, explained, peak_to_peak, wheel, nearest_wheel }` |
+| `rate_periods`, `amplitude_periods` | Components found: `{ period_s, resolution_s, significance, harmonics, explained, peak_to_peak, wheel, nearest_wheel }`; a rate cycle at the period of an amplitude cycle also has `note`, that some or all of it may not be the rate: say so with its size |
 
 Component fields: `significance` is −log10 of the false-alarm chance (2 =
 1%, 65 = 1e-65); `harmonics` 1 for a smooth wave, up to 8 for a short

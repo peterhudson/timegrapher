@@ -1430,20 +1430,9 @@ fn search_also(s: &SeriesCheck) -> Option<String> {
 /// under steps or a slide, or steps or a slide under a cycle.
 fn also(s: &SeriesCheck, cfg: &Config) -> Option<String> {
     let k = s.series;
-    // Named, not "it": after a one-sided lead "it" would read as the side.
     let the = format!("The {}", k.name());
     let mut out = Vec::new();
-    if let Some(c) = s.cycle.as_ref().filter(|_| s.lead != Lead::Periodic) {
-        out.push(format!(
-            "{the} also repeats every {:.0} s{}{}, {} peak to peak.",
-            c.period_s,
-            c.wheel
-                .as_ref()
-                .map_or(String::new(), |w| format!(" (the {w})")),
-            inner_text(c),
-            k.fmt_size(c.peak_to_peak)
-        ));
-    }
+    out.extend(cycle_sentence(s).filter(|_| s.lead != Lead::Periodic));
     let moves = !matches!(
         s.lead,
         Lead::ShiftingMean | Lead::Drifting | Lead::StepOrSlide
@@ -2360,6 +2349,7 @@ pub fn check(
         .rate_components
         .iter()
         .map(|c| c.component.significance);
+    let span_s = rate_grid.span();
     let (mut series, named_lines) = family::check_all(
         vec![
             (
@@ -2390,6 +2380,8 @@ pub fn check(
         &long_cfg.wheels,
         cfg,
     );
+    let rate = long.overall.as_ref().map_or(0.0, |f| f.rate_s_per_day);
+    say_amplitude_swings_too(&mut series, span_s, rate);
     beat_error::set_provenance(&mut series, &selected_be);
     for (s, r) in series.iter_mut().skip(1).zip([&long.amplitude, &be_long]) {
         if let Some(c) = s.period.as_ref().and(longterm::period_may_be_noise(r)) {
@@ -2863,7 +2855,10 @@ mod rule_tests;
 
 #[path = "steadiness_words.rs"]
 mod words;
-use words::{curve_text, every_text, lead_text, runner_up, shifts_text};
+use words::{
+    curve_text, cycle_sentence, every_text, lead_text, runner_up, say_amplitude_swings_too,
+    shifts_text,
+};
 
 #[path = "steadiness_family.rs"]
 mod family;
