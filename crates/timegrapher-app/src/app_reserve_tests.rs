@@ -4692,9 +4692,33 @@ fn a_mask_saved_on_an_opened_test_stays_out_of_its_hours() {
         assert_eq!(read(&mut a).hours[0].read_s, first.hours[0].read_s);
         saved(&mut a, Vec::new());
         assert_eq!(run_shown(&opened()), first, "the file's again");
+        // Put on while it opens, before its beats are in.
+        let mut a = opened();
+        a.set_masked(vec![(20.0, 40.0)]);
+        assert_eq!(read(&mut a), masked, "put on while it opens");
         let now = std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap();
         assert_eq!(now, written, "its file stays");
     }
+
+    // Nor does `session.json` say what they were read at: read again for a
+    // mask, by `session` too.
+    let record = take.join("session.json");
+    let about = std::fs::read_to_string(&record).unwrap();
+    let mut unsaid: serde_json::Value = serde_json::from_str(&about).unwrap();
+    unsaid.as_object_mut().unwrap().remove("lift_deg").unwrap();
+    std::fs::write(&record, unsaid.to_string()).unwrap();
+    assert_eq!(run_kept(&take).read_at, None);
+    let mut a = opened();
+    read(&mut a);
+    saved(&mut a, vec![(20.0, 40.0)]);
+    let mut a = opened();
+    assert!(run_shown(&a).hours.is_empty(), "nothing says, and a mask");
+    let hour = read(&mut a).hours[0].read_s;
+    assert!(hour < first.hours[0].read_s - 15.0, "{hour}");
+    let session = power_reserve::read_whole(&take).unwrap().unwrap();
+    assert_eq!(session.hours[0].read_s, hour, "session's");
+    saved(&mut a, Vec::new());
+    std::fs::write(&record, about).unwrap();
 
     app.set_masked(vec![(20.0, 40.0)]);
     app.save_again();
