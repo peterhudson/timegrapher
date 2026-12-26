@@ -3885,6 +3885,54 @@ fn an_unsaved_copy_whose_take_is_deleted_is_offered_as_never_saved() {
     }
 }
 
+/// The Watches folder being moved, a take in it is for a moment at neither
+/// place: Open Take and Delete Copy… wait for the move, and the sound is
+/// still known as a copy once it ends and at the next start (Felix 91 on
+/// #4569).
+#[test]
+fn an_unsaved_copys_take_is_not_looked_for_while_it_is_moved() {
+    let base = std::env::temp_dir().join(format!("otg-copy-moving-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, moved) = (base.join("Timegrapher Data"), base.join("Moved"));
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Kermit")).unwrap();
+    let takes = lib.find("Kermit").unwrap().dir.join("takes");
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (left, _) = left_in(&scratch_dir(), &app, &takes);
+    app.use_library(Some(root.clone()));
+    // Other tests leave sound in the same folder: this one's alone.
+    let start = |app: &mut TimegrapherApp| {
+        app.last_run.kept = kept_sounds(&scratch_dir());
+        app.last_run.kept.retain(|k| k.dir == left);
+        assert_eq!(app.last_run.kept.len(), 1);
+    };
+    start(&mut app);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((moved.clone(), rx));
+    std::fs::rename(&root, &moved).unwrap();
+    for button in ["Open Take", "Delete Copy…"] {
+        app.message = None;
+        kept_says(&mut app, Some(button));
+        let said = app.message.as_ref().map(|m| m.0.as_str());
+        assert!(said.is_some_and(|m| m.contains("moved")), "{said:?}");
+        assert!(app.last_run.kept_delete_ask.is_none());
+    }
+    app.look_at_their_takes();
+    tx.send(Ok(None)).unwrap();
+    app.poll_library_move(&egui::Context::default());
+    for when in ["moved", "at the next start"] {
+        let said = kept_says(&mut app, None);
+        assert!(said.contains("Open Take"), "{when}: {said}");
+        let now = app.last_run.kept[0].streamed_to.clone().unwrap();
+        assert!(now.starts_with(&moved), "{when}: {}", now.display());
+        start(&mut app);
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&left);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Another recording in the take's place before the app starts (#4493):
 /// what is left is offered as sound never saved, from the first. A take
 /// whose `session.json` can't tell is never said to hold it.

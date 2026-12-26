@@ -210,9 +210,11 @@ impl TimegrapherApp {
 
     /// The app deleted a take, or its sound: look again at the takes of all
     /// the unsaved sound offered, so none is said to be there still (#4563).
+    /// Not at one being moved, which follows as the move ends.
     pub(super) fn look_at_their_takes(&mut self) {
-        let kept = self.last_run.kept.iter().map(|k| k.dir.clone());
-        for dir in kept.collect::<Vec<_>>() {
+        let still = |k: &&KeptSound| !k.streamed_to.as_ref().is_some_and(|t| self.moving_holds(t));
+        let kept = self.last_run.kept.iter().filter(still);
+        for dir in kept.map(|k| k.dir.clone()).collect::<Vec<_>>() {
             self.look_at_its_take(&dir);
         }
     }

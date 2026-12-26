@@ -4175,7 +4175,8 @@ since been moved or deleted, or another recording put in its place, what is left
 as unsaved sound like any other. The take is looked at again as **Delete Copy…** and **Delete** are
 pressed: if what was said of it is no longer true, nothing is deleted and the question says what is true
 now (#4493). So it is as **Open Take** is pressed, which then opens nothing, and once a take is
-deleted in Watches or its sound removed there: the message says what is true now (#4563). A take the app moved itself, to another watch or with the
+deleted in Watches or its sound removed there: the message says what is true now (#4563). While the
+Watches folder is being moved, **Open Take** and **Delete Copy…** wait for the move to end. A take the app moved itself, to another watch or with the
 whole Watches folder, is still that take where it is now (#4532). Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
 the take it was recording into held the rest, and has since been moved
