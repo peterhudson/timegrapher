@@ -171,7 +171,7 @@ The library the desktop app keeps its watches and their takes in:
 It only reads, so it can run while the app is open. `list`
 (`watches/1`) gives each watch with its calibre, number of takes,
 newest take and size, and how many takes wait in Unsorted; archived
-watches only with `--all`. `show NAME` (`watch/1`) gives one watch's
+watches only with `--all`. `show NAME` (`watch/2`) gives one watch's
 details and every take, newest first, found by its name ignoring case;
 `show Unsorted` gives the takes Quick Listen made. A field the user
 never set is `null`; the lift angle and beat rate are the calibre's as

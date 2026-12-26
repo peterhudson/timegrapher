@@ -203,55 +203,6 @@ pub fn clock_source_text(
     }
 }
 
-/// The clock of a take in the folder `dir` whose sound files are `files`,
-/// in order, for a reader with no beats to hand (a library listing a
-/// take's figures): [`clock`] from the take's clock log (`log`, a file in
-/// `dir`), USB lines (`usb_ppm`, as [`clock::usb_lines`] reads them) and
-/// known correction, with the breaks the files list placed on it
-/// ([`breaks::of_files_on_clock`]). A reader with the beats passes the
-/// clock to [`breaks`] instead.
-pub fn clock_of_files(
-    dir: &Path,
-    log: Option<&str>,
-    files: &[std::path::PathBuf],
-    usb_ppm: Option<f64>,
-    correction_ppm: Option<f64>,
-) -> Result<Option<ClockFit>, String> {
-    let first = files.first().ok_or("no sound files")?;
-    let named = |f: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", f.display());
-    let info = crate::audio::info(first).map_err(|e| named(first, &e))?;
-    let text = match log {
-        Some(log) => {
-            let file = dir.join(log);
-            Some(std::fs::read_to_string(&file).map_err(|e| named(&file, &e))?)
-        }
-        None => None,
-    };
-    let mut frames = 0u64;
-    for f in files {
-        frames += crate::audio::info(f)
-            .map_err(|e| named(f, &e))?
-            .frames
-            .unwrap_or(0);
-    }
-    let duration_s = crate::take_length::length_s(frames, info.sample_rate);
-    let mut fit = clock(
-        text.as_deref(),
-        info.sample_rate,
-        info.bytes_per_frame,
-        usb_ppm,
-        correction_ppm,
-        duration_s,
-    )
-    .map_err(|e| match log {
-        Some(log) => named(&dir.join(log), &e),
-        None => e,
-    })?;
-    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
-    breaks::of_files_on_clock(&paths, fit.as_mut(), info.sample_rate);
-    Ok(fit)
-}
-
 /// Where a take lists its breaks.
 #[derive(Debug, Clone, Copy)]
 pub enum Listed<'a> {
@@ -1554,19 +1505,85 @@ pub struct ReadClock {
 /// correction with its words), on sound at `rate` Hz with
 /// `bytes_per_frame`, `duration_s` long; with its steady error and where
 /// it came from in words, said once for every surface. USB lines that
-/// don't apply ([`UsbClock::applies`]) correct nothing and are given back
-/// as `usb_not_used`. `correction` is asked only where it may be used:
+/// don't apply ([`UsbClock::applies`], by what the clock log measured)
+/// correct nothing and are given back as `usb_not_used`. `correction` is asked only where it may be used:
 /// before `usb` with no clock log, and after it where no lines apply and
-/// the log can't correct.
+/// the log can't correct. `place` puts the take's breaks on the clock:
+/// placing them can have a clock log fitted again, and whether it corrects
+/// is judged on that last fit (#3404), so a known correction is taken up
+/// after it, and so are USB lines that need the log to agree with them
+/// (#3920).
 pub fn read_clock(
     (text, path): (Option<&str>, Option<&Path>),
     (rate, bytes_per_frame): (u32, u32),
     duration_s: f64,
     usb: impl FnOnce() -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
+    place: impl FnOnce(Option<&mut ClockFit>),
 ) -> Result<ReadClock, String> {
-    let (log, format) = ((text, path), (rate, bytes_per_frame));
-    read_placed_clock(log, format, duration_s, usb, correction, |_| {})
+    let (mut correction_known, ask) = match text {
+        Some(_) => (None, Some(correction)),
+        None => (correction()?, None),
+    };
+    let usb_read = usb()?;
+    let mut usb_applied = usb_read.and_then(|c| c.applied(None));
+    let usb_ppm = usb_applied.map(|c| c.ppm);
+    let correction_ppm = correction_known.as_ref().map(|(p, _)| *p);
+    let mut fit = clock(
+        text,
+        rate,
+        bytes_per_frame,
+        usb_ppm,
+        correction_ppm,
+        duration_s,
+    )
+    .map_err(|err| match path {
+        Some(p) => format!("{}: {err}", p.display()),
+        None => err,
+    })?;
+    let mut from = clock_from(text.is_some(), usb_ppm, correction_ppm).filter(|_| fit.is_some());
+    place(fit.as_mut());
+    let timing = fit.as_ref().and_then(ClockFit::timing);
+    if let (None, Some(fit)) = (usb_applied, fit.as_mut()) {
+        usb_applied = usb_read.and_then(|c| c.applied(timing.as_ref()));
+        if let Some(c) = usb_applied {
+            fit.rate_from_usb(c.ppm);
+            from = Some(ClockFrom::LogRatedByUsb);
+        }
+    }
+    let uncorrected = !fit.as_ref().is_some_and(ClockFit::corrects);
+    if let Some(ask) = ask.filter(|_| uncorrected) {
+        correction_known = ask()?;
+        if let Some((ppm, _)) = correction_known {
+            from = Some(match fit {
+                Some(_) => ClockFrom::LogRatedByCorrection,
+                None => ClockFrom::Correction,
+            });
+            fit = Some(or_correction(fit, ppm, duration_s));
+        }
+    }
+    let ppm = from.and_then(|from| match from {
+        ClockFrom::Log => None,
+        ClockFrom::LogRatedByUsb | ClockFrom::Usb => usb_applied.map(|c| c.ppm),
+        ClockFrom::LogRatedByCorrection | ClockFrom::Correction => {
+            correction_known.as_ref().map(|(p, _)| *p)
+        }
+    });
+    let source = from.map(|from| {
+        clock_source_text(
+            from,
+            usb_applied.map(|c| c.correction().1).as_deref(),
+            correction_known.as_ref().map(|(_, t)| t.as_str()),
+            path,
+        )
+    });
+    Ok(ReadClock {
+        fit,
+        from,
+        ppm,
+        source,
+        usb_not_used: usb_read.filter(|_| usb_applied.is_none()),
+    })
 }
 
 /// The clock of the recording kept in `dir` as listening has read it, with
@@ -1584,7 +1601,7 @@ pub fn heard_clock(
     let log = dir.join(CLOCK_LOG);
     let text = fs::read_to_string(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let json = breaks::read_session(&dir.join(RECORD));
-    read_placed_clock(
+    read_clock(
         (Some(&text), Some(&log)),
         format,
         duration_s,
@@ -1597,76 +1614,7 @@ pub fn heard_clock(
     )
 }
 
-/// [`read_clock`], with the take's breaks put on the clock by `place`:
-/// placing them can have a clock log fitted again, and whether it corrects
-/// is judged on that last fit (#3404), so a known correction is taken up
-/// after it.
-fn read_placed_clock(
-    (text, path): (Option<&str>, Option<&Path>),
-    (rate, bytes_per_frame): (u32, u32),
-    duration_s: f64,
-    usb: impl FnOnce() -> Result<Option<UsbClock>, String>,
-    correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
-    place: impl FnOnce(Option<&mut ClockFit>),
-) -> Result<ReadClock, String> {
-    let (mut correction_known, ask) = match text {
-        Some(_) => (None, Some(correction)),
-        None => (correction()?, None),
-    };
-    let usb_read = usb()?;
-    let usb_known = usb_read.and_then(UsbClock::applied).map(|c| c.correction());
-    let usb_ppm = usb_known.as_ref().map(|(p, _)| *p);
-    let correction_ppm = correction_known.as_ref().map(|(p, _)| *p);
-    let mut fit = clock(
-        text,
-        rate,
-        bytes_per_frame,
-        usb_ppm,
-        correction_ppm,
-        duration_s,
-    )
-    .map_err(|err| match path {
-        Some(p) => format!("{}: {err}", p.display()),
-        None => err,
-    })?;
-    let mut from = clock_from(text.is_some(), usb_ppm, correction_ppm).filter(|_| fit.is_some());
-    place(fit.as_mut());
-    let uncorrected = !fit.as_ref().is_some_and(ClockFit::corrects);
-    if let Some(ask) = ask.filter(|_| uncorrected) {
-        correction_known = ask()?;
-        if let Some((ppm, _)) = correction_known {
-            from = Some(match fit {
-                Some(_) => ClockFrom::LogRatedByCorrection,
-                None => ClockFrom::Correction,
-            });
-            fit = Some(or_correction(fit, ppm, duration_s));
-        }
-    }
-    let ppm = from.and_then(|from| match from {
-        ClockFrom::Log => None,
-        ClockFrom::LogRatedByUsb | ClockFrom::Usb => usb_ppm,
-        ClockFrom::LogRatedByCorrection | ClockFrom::Correction => {
-            correction_known.as_ref().map(|(p, _)| *p)
-        }
-    });
-    let source = from.map(|from| {
-        clock_source_text(
-            from,
-            usb_known.as_ref().map(|(_, t)| t.as_str()),
-            correction_known.as_ref().map(|(_, t)| t.as_str()),
-            path,
-        )
-    });
-    Ok(ReadClock {
-        fit,
-        from,
-        ppm,
-        source,
-        usb_not_used: usb_read.filter(|c| !c.applies()),
-    })
-}
-
-/// The clock of an entry ([`read_placed_clock`]), from its clock `log`
+/// The clock of an entry ([`read_clock`]), from its clock `log`
 /// (its text and file), the USB clock and the card correction: as it was
 /// recorded for a take `kept` as its analysis alone, or from its sound
 /// `files`; with its breaks put on it by `place`. None of it when the
@@ -1698,7 +1646,7 @@ fn entry_clock(
                 spread_ppm: u.spread_ppm,
             });
             let h = &k.header;
-            read_placed_clock(
+            read_clock(
                 log,
                 (h.sample_rate, h.bytes_per_frame),
                 duration_s,
@@ -1710,7 +1658,7 @@ fn entry_clock(
         None => {
             let info = crate::audio::info(&files[0])
                 .map_err(|err| format!("{}: {err}", files[0].display()))?;
-            read_placed_clock(
+            read_clock(
                 log,
                 (info.sample_rate, info.bytes_per_frame),
                 duration_s,
@@ -1945,7 +1893,8 @@ pub fn measure_opened(
             );
         }
     }
-    clock_said(&mut measurement, clock_ppm, &clock_source, usb_not_used);
+    let not_used = usb_not_used.map(|c| c.not_used(fit.as_ref()));
+    clock_said(&mut measurement, clock_ppm, &clock_source, not_used);
     Ok(EntryRead {
         files,
         kept,
@@ -1972,12 +1921,11 @@ fn clock_said(
     m: &mut Measurement,
     ppm: Option<f64>,
     source: &Option<String>,
-    usb_not_used: Option<UsbClock>,
+    usb_not_used: Option<crate::measure::Caveat>,
 ) {
     m.clock_ppm = ppm;
     m.clock_source = source.clone();
     if let Some(c) = usb_not_used {
-        let c = crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm };
         crate::measure::add(&mut m.caveats, c);
     }
 }
@@ -2210,9 +2158,14 @@ mod tests {
             };
             crate::audio::write_wav(f, &audio).unwrap();
         }
-        let fit = clock_of_files(&dir, None, &files, None, Some(10.0))
-            .unwrap()
-            .unwrap();
+        let set = EntrySettings {
+            stream: StreamConfig::default(),
+            card_clock: false,
+            settle_s: None,
+        };
+        let known = |_: &Path| Ok(Some((10.0, "stored".into())));
+        let read = open_files(&files, None, &set, |_| Ok(None), known, |_, _| {}).unwrap();
+        let fit = read.clock.unwrap();
         assert_eq!((fit.ppm, fit.span_s), (10.0, 30.0));
         // The sound to read is all of it, known before any is read.
         let cfg = StreamConfig {

@@ -658,6 +658,7 @@ mod tests {
             total_s,
             usb,
             correction,
+            |_| {},
         )?;
         Ok(AppliedClock::of(c.fit, c.ppm, c.source))
     }
