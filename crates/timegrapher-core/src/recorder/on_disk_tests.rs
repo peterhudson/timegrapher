@@ -107,6 +107,54 @@ fn a_take_stopped_just_after_a_new_hour_counts_that_hour() {
     let _ = fs::remove_dir_all(&parent);
 }
 
+/// Stopped in the first moment of its second hour, whose file is still
+/// empty (#4373): that file is left out, and the hour before it reads. An
+/// empty file its `session.json` lists, or with sound after it, or with no
+/// such list to tell by, may be sound lost, so is not left out unsaid.
+#[test]
+fn a_take_stopped_as_a_new_hour_begins_reads_without_its_empty_file() {
+    let parent = parent("begun");
+    let mut r = Recorder::start(&parent, info(100)).unwrap();
+    r.keep_flac = false;
+    for s in 1..=SEGMENT_S / 10 {
+        r.write(&block(100, 10, s * 10)).unwrap();
+    }
+    let mut first = block(100, 1, SEGMENT_S + 1);
+    first.samples.truncate(10);
+    r.write(&first).unwrap();
+    let dir = killed(r);
+    let (whole, empty) = (dir.join("audio-001.wav"), dir.join("audio-002.wav"));
+    assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
+
+    let read = || crate::take_path::recordings_in(&dir).unwrap();
+    assert_eq!(read(), std::slice::from_ref(&whole));
+    let take = parent.join("take");
+    fs::create_dir_all(&take).unwrap();
+    fs::copy(&whole, take.join("audio-001.wav")).unwrap();
+    assert_eq!(sound_not_in(&dir, &take), NotIn::Seconds);
+    assert_eq!(mend_stopped(&dir).unwrap(), Some(SEGMENT_S as f64));
+    let mut about = record(&dir);
+    assert_eq!(about["segments"], serde_json::json!(["audio-001.wav"]));
+
+    let later = dir.join("audio-003.wav");
+    fs::copy(&whole, &later).unwrap();
+    assert_eq!(read(), [whole.clone(), empty.clone(), later.clone()]);
+    fs::remove_file(&later).unwrap();
+    about["segments"] = serde_json::json!(["audio-001.wav", "audio-002.wav"]);
+    fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+    let both = [whole, empty];
+    assert_eq!(read(), both);
+    assert_eq!(sound_on_disk_s(&dir), None);
+    // With no list to tell by, it may be an hour lost as it was copied.
+    for unsaid in ["", "{", "{}"] {
+        fs::write(dir.join(take::RECORD), unsaid).unwrap();
+        assert_eq!(read(), both, "{unsaid:?}");
+    }
+    fs::remove_file(dir.join(take::RECORD)).unwrap();
+    assert_eq!(read(), both);
+    let _ = fs::remove_dir_all(&parent);
+}
+
 /// A recording kept as its analysis alone has no sound to read a length
 /// from, but its `session.json` still follows it as it goes.
 #[test]

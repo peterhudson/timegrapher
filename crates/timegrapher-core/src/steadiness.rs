@@ -273,6 +273,12 @@ pub struct Autocorrelation {
     /// Lags, seconds, and the correlation at each.
     pub lag_s: Vec<f64>,
     pub r: Vec<f64>,
+    /// The correlation of each reading with the next, which the thinned
+    /// `r` of over 600 lags leaves out (#4382). None where it can't be read:
+    /// no pair of neighbours, or every reading the same. For the words;
+    /// the JSON gives the lags in `lag_s`.
+    #[serde(skip)]
+    pub lag_one_r: Option<f64>,
     /// Half-width of the 95% band for independent readings, 1.96/√n.
     pub band: f64,
     /// The same band at each of `lag_s`, from the pairs that lag was read
@@ -1109,6 +1115,7 @@ fn autocorrelation_less(
             .map(|k| k as f64 * step)
             .collect(),
         r: r.iter().step_by(stride).copied().collect(),
+        lag_one_r: r.get(1).copied().filter(|v| v.is_finite()),
         band,
         band_by_lag: pairs
             .iter()

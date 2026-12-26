@@ -142,6 +142,9 @@ pub struct Note {
 struct SessionFile<'a> {
     #[serde(flatten)]
     info: &'a SessionInfo,
+    /// [`crate::set_rate::WATCH_RATE_KEY`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bph_from_watch: Option<bool>,
     /// The input's endpoint id, beside its name `device` (#2406).
     #[serde(skip_serializing_if = "Option::is_none")]
     device_id: Option<&'a str>,
@@ -278,6 +281,9 @@ pub fn clock_line_due(audio_s: f64, last: Option<SystemTime>, at: SystemTime) ->
 pub struct Recorder {
     dir: PathBuf,
     info: SessionInfo,
+    /// What `info` was before the take, begun, was given a watch, or
+    /// another one than it was begun on: what it was recorded with (#4344).
+    before_watch: Option<SessionInfo>,
     /// The position at the start, which `set_info` never changes: later
     /// positions are the "position" notes.
     first_position: String,
@@ -459,6 +465,7 @@ impl Recorder {
             dir,
             first_position: info.position.clone(),
             info,
+            before_watch: None,
             started_utc,
             writer: None,
             segments: Vec::new(),
@@ -858,8 +865,13 @@ impl Recorder {
     }
 
     /// Update the settings saved with the recording (a new position, lift
-    /// angle or calibre).
+    /// angle or calibre). What the take had before it was given a watch
+    /// stays what its copies say it was recorded with
+    /// ([`Recorder::copy_info`]).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {
+        if info.watch != self.info.watch && self.before_watch.is_none() {
+            self.before_watch = Some(self.info.clone());
+        }
         self.info.position = info.position;
         self.info.lift_deg = info.lift_deg;
         self.info.bph = info.bph;
@@ -881,8 +893,34 @@ impl Recorder {
             .map_err(io::Error::other)
     }
 
-    /// `session.json`'s text; for a saved copy, naming each hour as the
-    /// copy holds it (`copy`, one file for each of `segments`).
+    /// The settings a saved copy's `session.json` gives, and its
+    /// [`crate::set_rate::WATCH_RATE_KEY`]. A take given a watch once it
+    /// had begun says what it was recorded with before, as one filed under
+    /// a watch later does, so a wrong watch's settings and wind go when it
+    /// is moved on (#4344); a beat rate set since is marked, and stands.
+    /// The recording's own file says what is set now: sound never saved
+    /// opens with that.
+    fn copy_info(&self) -> (SessionInfo, Option<bool>) {
+        let now = &self.info;
+        let Some(before) = &self.before_watch else {
+            return (now.clone(), None);
+        };
+        let (bph, mark) = match (before.bph, now.bph) {
+            (None, Some(_)) => (None, Some(true)),
+            (Some(_), None) => (None, Some(false)),
+            (recorded, _) => (recorded, None),
+        };
+        let info = SessionInfo {
+            position: now.position.clone(),
+            bph,
+            ..before.clone()
+        };
+        (info, mark)
+    }
+
+    /// `session.json`'s text; for a saved copy, what [`Recorder::copy_info`]
+    /// gives, naming each hour as the copy holds it (`copy`, one file for
+    /// each of `segments`, or none for a copy without its sound).
     fn session_text(
         &self,
         ended: Option<String>,
@@ -904,8 +942,13 @@ impl Recorder {
                 ..b.clone()
             })
             .collect();
+        let (info, bph_from_watch) = match copy {
+            Some(_) => self.copy_info(),
+            None => (self.info.clone(), None),
+        };
         let f = SessionFile {
-            info: &self.info,
+            info: &info,
+            bph_from_watch,
             device_id: self.device_id.as_deref(),
             device_twin: self.device_twin,
             device_port: self.device_port.as_deref(),
@@ -1034,7 +1077,7 @@ impl Recorder {
         self.flush()?;
         let mut name = self.copy_name(calibre);
         name.push("_analysis");
-        let session = self.session_text(Some(utc(SystemTime::now())), result, None)?;
+        let session = self.session_text(Some(utc(SystemTime::now())), result, Some(&[]))?;
         let mut files = vec![(take::RECORD.to_string(), session.into_bytes())];
         let mut names: Vec<_> = fs::read_dir(&self.dir)?
             .filter_map(|e| e.ok())

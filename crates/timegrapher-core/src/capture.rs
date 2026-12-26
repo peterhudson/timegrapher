@@ -639,6 +639,13 @@ pub fn default_note(offered: &[InputChoice]) -> Option<&'static str> {
         .then_some("System default may be one of these microphones.")
 }
 
+/// Whether input `id` is the desktop sound server's on Linux, not a
+/// microphone of its own: it stands for whichever one the desktop's sound
+/// settings choose, so it may be one another station has (#4370).
+pub fn is_sound_server(id: &str) -> bool {
+    matches!(id, "alsa:default" | "alsa:pipewire" | "alsa:pulse")
+}
+
 /// The inputs worth offering a person, from a device list (see `list`).
 ///
 /// On Linux, ALSA lists every card several times over (front, dsnoop,

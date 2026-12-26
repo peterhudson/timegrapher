@@ -139,6 +139,7 @@ impl TimegrapherApp {
             let _ = tx.send(read_own(&base, at));
         });
         let dir = dir.to_path_buf();
+        self.bench.results.bg.results_as_kept = false;
         self.bench.results.bg.results_again = Some(ResultsAgain { dir, rx });
     }
 
@@ -636,8 +637,14 @@ pub(super) mod tests {
             app.positions_saved().cloned()
         };
         assert_eq!(read(&mut app).as_ref(), Some(&mine), "as the test kept it");
+        let ctx = egui::Context::default();
+        let each = |app: &TimegrapherApp| app.recorded_lengths(&ctx, guided::Kind::Positions);
+        let lengths = Some(fields::duration_range(30.0, 40.0));
+        assert_eq!(each(&app), lengths, "as measured");
         // Dial Up 6 s longer, and Dial Down after its settling, 6 s later.
         app.move_position_change(40.0, 46.0);
+        assert_eq!(app.positions_saved(), Some(&mine), "until it is saved");
+        assert_eq!(each(&app), lengths, "beside the kept figures (#4326)");
         app.save_marks();
         assert!(outdated(&dir), "its row reads it again");
         let dragged = read(&mut app).expect("read again");
@@ -654,9 +661,26 @@ pub(super) mod tests {
             assert_ne!(now, was, "its stretch is another");
         }
         assert_eq!(kept(&dir).unwrap(), mine, "its file");
+        // Dragged back or masked, and not saved: beside those figures still.
+        let again = Some(fields::duration_range(24.0, 46.0));
+        assert_eq!(each(&app), again, "as read again");
         app.move_position_change(46.0, 40.0);
+        app.set_masked(vec![(0.0, 9.0)]);
+        assert_eq!(app.positions_saved(), Some(&dragged), "until it is saved");
+        assert_eq!(each(&app), again, "beside the figures read again (#4390)");
+        app.set_masked(Vec::new());
         app.save_marks();
         assert!(!outdated(&dir), "dragged back");
+        assert_eq!(read(&mut app).as_ref(), Some(&mine));
+        // A position with too little left to read has a dash there, and no
+        // length beside it.
+        app.set_masked(vec![(45.0, 80.0)]);
+        app.save_marks();
+        let dash = read(&mut app).expect("read again");
+        assert_eq!(dash.positions[1].rate_s_per_day, None);
+        assert_eq!(each(&app), Some(fields::duration_range(40.0, 40.0)));
+        app.set_masked(Vec::new());
+        app.save_marks();
         assert_eq!(read(&mut app).as_ref(), Some(&mine));
         // Other positions listed at other times, by an edit outside the app,
         // as its brush is off here: not the test's to read again, so its own
@@ -674,9 +698,68 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A position measured twice, the first time masked whole since: that
+    /// row alone is dashes, and it alone has no length in Each Position
+    /// (Vernon 412 on #4390).
+    #[test]
+    fn a_position_measured_twice_leaves_out_only_the_time_with_no_figures() {
+        use timegrapher_core::test_marks::{Test, FILE};
+        let dir = std::env::temp_dir().join(format!("otg-again-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let positions = ["DD", "DU", "DD"];
+        let full = guided::FullWind {
+            stops: positions
+                .map(|p| {
+                    timegrapher_core::session::Position::parse(p)
+                        .unwrap()
+                        .into()
+                })
+                .to_vec(),
+            positions: positions.map(kept_row).to_vec(),
+            ..finished(&dir)
+        };
+        let measured = [(0.0, 25.0), (25.0, 50.0), (50.0, 80.0)];
+        let entries = positions.iter().zip(measured).map(|(p, (a, b))| {
+            format!(
+                "[[recording]]\nfile = \".\"\nposition = \"{p}\"\nsettle_s = 0.0\nstart_s = {a:?}\nend_s = {b:?}\n"
+            )
+        });
+        let entries: String = entries.collect();
+        let text = format!("watch = \"Kermit\"\nbph = 21600\nlift = 46.0\n\n{entries}");
+        std::fs::write(dir.join(timegrapher_core::take::MANIFEST), text).unwrap();
+        let marks = TestMarks::new(Test::Positions, Vec::new(), measured.to_vec());
+        std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+        let file = dir.join(guided::RESULTS_FILE);
+        std::fs::write(&file, full.to_json()).unwrap();
+        std::fs::write(&file, read_own(&dir, None).unwrap().to_json()).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+            }
+        };
+        read(&mut app);
+        app.set_masked(vec![(0.0, 25.0)]);
+        app.save_marks();
+        read(&mut app);
+        let again = app.positions_saved().expect("read again");
+        let figures: Vec<_> = again.positions.iter().map(|r| r.has_figures()).collect();
+        assert_eq!(figures, [false, true, true]);
+        let each = app.recorded_lengths(&egui::Context::default(), guided::Kind::Positions);
+        assert_eq!(each, Some(fields::duration_range(25.0, 30.0)));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An hour's file gone from the middle of a test's take ends the
     /// position it is in there (#4254). That is no change dragged: the test
-    /// keeps the figures it measured while the sound was whole (#4273).
+    /// keeps the figures it measured while the sound was whole (#4273), and
+    /// Each Position says how long that was; at another lift angle both are
+    /// of what is left (#4336).
     #[test]
     fn a_test_with_an_hour_gone_keeps_its_results() {
         use timegrapher_core::test_marks::{Test, FILE};
@@ -686,6 +769,7 @@ pub(super) mod tests {
         m.recordings.truncate(2);
         // Dial Down into the third hour, which goes.
         m.recordings[1].end_s = Some(58.0);
+        m.recordings[0].masked = vec![[5.0, 8.0]];
         let manifest = dir.join(timegrapher_core::take::MANIFEST);
         std::fs::write(manifest, toml::to_string(&m).unwrap()).unwrap();
         let marks = TestMarks::new(Test::Positions, Vec::new(), vec![(2.0, 20.0), (22.0, 58.0)]);
@@ -712,6 +796,39 @@ pub(super) mod tests {
         app.load_reserve(&dir);
         assert!(!app.results_reading());
         assert_eq!(app.positions_saved(), Some(&mine));
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let ctx = egui::Context::default();
+        let each = |app: &mut TimegrapherApp, kind, lift: Option<f64>| {
+            if let Some(lift) = lift {
+                app.pick_lift(lift);
+            }
+            let began = Instant::now();
+            loop {
+                app.poll();
+                let read = !app.results_reading() && app.bench.recording.batch.is_none();
+                let words = app.recorded_lengths(&ctx, kind);
+                if let Some(words) = words.filter(|_| read) {
+                    break (words, app.positions_saved() == Some(&mine));
+                }
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let words = fields::duration_range;
+        let kept = (words(15.0, 36.0), true);
+        let (positions, poise) = (guided::Kind::Positions, guided::Kind::Poise);
+        assert_eq!(each(&mut app, positions, None), kept, "as measured");
+        // Dynamic Poise's table is of the sound there is.
+        let left = words(15.0, 18.0);
+        assert_eq!(each(&mut app, poise, None).0, left, "its own table's");
+        let lift = m.lift.unwrap() + 3.0;
+        let again = each(&mut app, positions, Some(lift));
+        assert_eq!(again, (left.clone(), false), "what is left");
+        // Results kept with no marks: the table's lengths beside them.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        app.open_recording(&dir, false);
+        assert_eq!(each(&mut app, positions, None), (left, true), "no marks");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

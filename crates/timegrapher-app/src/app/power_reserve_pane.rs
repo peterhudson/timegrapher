@@ -282,8 +282,7 @@ impl TimegrapherApp {
         if self.running() {
             self.pause();
         }
-        // Whatever the status line said before is past.
-        self.message = None;
+        self.message_past();
         self.reserve_session();
         self.start_microphone();
         // Once the input has opened, off the frame (#2698).
@@ -436,12 +435,13 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_hours_s = now;
+        let at = self.reserve_reads_on().read_at();
         let Some((run, kept)) = self
             .bench
             .test
             .reserve
             .as_ref()
-            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_hours())))
+            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_at(&at))))
         else {
             return;
         };
@@ -457,6 +457,7 @@ impl TimegrapherApp {
             t.so_far.truncate(kept as usize);
             t.so_far.extend(fresh);
             t.settled = settled;
+            t.so_far_at = Some(at);
             // The first whole hour brings the charts: room for them, once.
             first_chart = !had && whole(t);
         }
@@ -597,7 +598,7 @@ impl TimegrapherApp {
         // Its settlings left out as a mask is, as session reads the run
         // (#1233); the run still starts at its first beat, so the log
         // leaves out only the masks by hand.
-        let (by_hand, masked) = (self.bench.take.masked.clone(), self.engine_masked());
+        let (by_hand, settlings) = (self.bench.take.masked.clone(), self.engine_masked());
         let (position, sound) = (
             self.bench.take.position,
             self.bench.keeping.no_sound.is_none(),
@@ -620,18 +621,21 @@ impl TimegrapherApp {
             let log = steady::log_masked(&live, &by_hand)?;
             let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
-            let (fit, breaks) = (fit.as_ref(), &breaks[..]);
+            let heard = power_reserve::Sound {
+                log: &log,
+                clock: fit.as_ref(),
+                breaks: &breaks,
+                masked: &by_hand,
+            };
             let r = match take.as_deref() {
                 None => power_reserve::from_long_take_so_far(
-                    &log,
-                    fit,
-                    breaks,
-                    &masked,
+                    &heard,
+                    &settlings,
                     live.lost(),
                     &codes,
                     before.as_ref(),
                 ),
-                take => power_reserve::of_take(take, &log, fit, breaks, &masked, &codes, sound),
+                take => power_reserve::of_take(take, &heard, &settlings, &codes, sound),
             }?;
             let position = Position::from_name(&r.position).unwrap_or(position);
             let mut t = reserve::Test::new(position, r.sound_kept, String::new(), 0.0);

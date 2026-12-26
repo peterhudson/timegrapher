@@ -786,3 +786,64 @@ fn a_take_recorded_for_a_watch_and_moved_twice_reads_as_recorded() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take begun with no watch and saved by the app once it was given the
+/// wrong one, filed under it or still in Unsorted Takes: moved to the right
+/// one it has that one's wind, and is read as it was recorded (#4344).
+#[test]
+fn a_take_kept_in_the_wrong_watch_and_moved_reads_as_recorded() {
+    use timegrapher_core::recorder::{utc, Recorder, SessionInfo};
+    let base = scratch("kept-wrong");
+    let args = ["watches", "new", "Wrong", "--calibre", "Rolex 3235"];
+    ok(&base, &args);
+    ok(&base, &["watches", "new", "Right"]);
+    let ago = |h: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(h * 3600);
+    let mut lib = Library::open(&base.join("lib")).unwrap();
+    for (name, h) in [("Wrong", 5), ("Right", 3)] {
+        let mut w = lib.find(name).unwrap().watch.clone();
+        w.full_wind = Some(utc(ago(h)));
+        lib.update(&w).unwrap();
+    }
+    let filed = lib.find("Wrong").unwrap().dir.join(TAKES);
+    let unsorted = lib.unsorted_dir().unwrap();
+    drop(lib);
+    let info = |watch: &str, lift_deg, bph, calibre: &str| SessionInfo {
+        watch: watch.into(),
+        position: "DU".into(),
+        lift_deg,
+        bph,
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: calibre.into(),
+        escapement: None,
+    };
+    let toml = "watch = \"Wrong\"\ncalibre = \"Rolex 3235\"\nbph = 28800\nlift = 55.0\n\
+        lift_known = true\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nwind_h = 5.0\n";
+    for into in [filed, unsorted] {
+        let mut r = Recorder::start(&base.join("live"), info("", 52.0, None, "")).unwrap();
+        let block = timegrapher_core::capture::Block {
+            samples: vec![0.1; 8000],
+            at: std::time::SystemTime::now(),
+        };
+        r.write(&block).unwrap();
+        r.set_info(info("Wrong", 55.0, Some(28_800), "Rolex 3235"))
+            .unwrap();
+        let files = [("session.toml", toml.as_bytes())];
+        let kept = r.save_copy_with_files(&into, "", None, &files).unwrap();
+        drop(r);
+        let kept = kept.to_str().unwrap();
+        let doc = ok(&base, &["watches", "move-take", kept, "--to", "Right"]);
+        assert_eq!(doc["settings_changed"], true);
+        let (at, m) = moved(&doc);
+        assert_eq!((m.watch.as_deref(), &m.calibre), (Some("Right"), &None));
+        assert_eq!(
+            (m.lift, m.lift_known, m.bph),
+            (Some(52.0), Some(false), None)
+        );
+        assert!(timegrapher_core::set_rate::recorded_on_auto(&at));
+        assert_eq!(m.recordings[0].wind_h, Some(3.0), "{}", into.display());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

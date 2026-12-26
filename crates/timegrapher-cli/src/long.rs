@@ -1407,7 +1407,7 @@ fn print_cycles(r: &LongReport, wheels: &[Wheel]) {
     let shortest = |s: &timegrapher_core::longterm::Search| println!("  {}", s.shortest_text());
     let level =
         timegrapher_core::steady_views::false_alarm_level(LongConfig::default().false_alarm);
-    println!("Periodic changes in rate (the rate itself, not 10 s readings):");
+    println!("Periodic changes in rate (the rate read from the beats, not 10 s readings):");
     shortest(&r.timing.search);
     if r.rate_components.is_empty() && r.timing.search.searched() {
         println!("  none named ({level}, held across the take's tests)");
@@ -1415,6 +1415,9 @@ fn print_cycles(r: &LongReport, wheels: &[Wheel]) {
     for c in &r.rate_components {
         let (size, unit) = c.size();
         line(&c.component, session::size_words(size, unit), None);
+        if let Some(note) = session::amplitude_swings_too(r, &c.component) {
+            println!("    {note}");
+        }
     }
     if !r.rate_components.is_empty() {
         println!("  {}", session::RATE_SHARE_NOTE);

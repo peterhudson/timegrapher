@@ -78,7 +78,7 @@ readings give their own spectrum from 20 s up, tallest at that mesh,
   in and a line keeps its size as samples go missing.
 - **The rate's swing in readings:** a timing sine of size *a* ms at period
   *P* swings the rate by 2 · *a* · 2π/*P* · 86.4 s/d peak to peak, of which a
-  10 s reading keeps 3(sin *x* − *x* cos *x*)/*x*³, with *x* = π · 10/*P*.
+  10 s reading keeps (sin *x*/*x*)², with *x* = π · 10/(2 · *P*).
   M11 explains both.
 - **The tallest peak** is a point higher than both its neighbours, so a
   spectrum still climbing at the long end, as the rate's slow wander

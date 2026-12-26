@@ -222,7 +222,10 @@ whose `bph` names a rate, reads as above. A take moved in the app into a
 watch that sets a beat rate (one with its sound, not one kept as its
 analysis alone) takes that rate into its session file, and
 `session.json` gets `"bph_from_watch": true`, so the watch's rate
-stands; older builds ignore the key.
+stands; older builds ignore the key. A take given its watch once it had
+begun, as with the app's Keep in a Watch, is saved the same way: the watch,
+calibre, lift angle and beat rate in its `session.json` are those it had
+before, and `session.toml` has the watch's (#4344).
 
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
@@ -845,6 +848,11 @@ On less Off needs all three stretches, one after another in one position
 of one recording. For a test stopped early, or with a stretch left out, the
 sentence says so in its place, and there is still no average. An entry added
 by hand beside the test's is read and named by its position alone.
+
+Its beat error is from the unlock in all three stretches, or where one
+lacks it from the drop in all three, and says so: "beat error from the
+drop …" (#4392). Each reading's own line still gives its own, from the
+unlock where it was heard.
 
 In the JSON each of the test's readings has `complication`, `"off"` or
 `"on"`, and `report.complication` gives the figures.

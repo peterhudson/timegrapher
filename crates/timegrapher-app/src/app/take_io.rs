@@ -134,6 +134,7 @@ impl TimegrapherApp {
         self.bench.panes_view.strip_end = None;
         self.bench.recording.meter.level = Level::of(&[]);
         self.bench.recording.meter.clipped_at = None;
+        self.bench.stopped_why = None;
         // What a plan's last wait couldn't save is still to be read.
         self.message = (self.bench.test.plan_run.as_mut()).and_then(|r| r.not_kept.take());
         self.bench.take.not_known = None;
@@ -711,15 +712,15 @@ impl TimegrapherApp {
     /// file lists them: one entry per stretch in one position, from the
     /// end of its settling to the next change, in seconds into the
     /// recording; one with no times while the watch stayed put.
-    fn opened_entries(&self) -> Entries {
+    pub(super) fn opened_entries(&self) -> Entries {
         entries_of(
             &self.bench.session.position_spans(self.bench.take.position),
             &self.bench.session.settles(),
         )
     }
 
-    /// The positions shown and their settling, and those recorded under
-    /// any painting, as the session has them now; while the take is read
+    /// The positions shown and their settling, and those kept under them
+    /// ([`crate::session::Session::under`]), as the session has them now; while the take is read
     /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
         if let Some((now, _)) = &self.bench.take.carried_positions {
@@ -727,7 +728,7 @@ impl TimegrapherApp {
         }
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
-            self.bench.session.recorded(),
+            self.bench.session.under(),
             self.bench.session.ends().clone(),
         )
     }
@@ -1965,10 +1966,15 @@ impl TimegrapherApp {
             (Some(e), _) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
             (Some(e), _) => watches_view::Picked::watch(e.watch.id.clone()),
             (None, _) if no_watch => watches_view::Picked::NOTHING,
-            (None, Some(setup)) => heard_with(&setup.watch)
-                .map_or(watches_view::Picked::NOTHING, |e| {
-                    watches_view::Picked::watch(e.watch.id.clone())
-                }),
+            (None, Some(setup)) => {
+                // A saved take's session file says whose it is now (#4344).
+                let now = read_manifest(&take).ok().flatten();
+                let now = now.and_then(|(m, _)| m.watch).filter(|w| !w.is_empty());
+                heard_with(now.as_ref().unwrap_or(&setup.watch))
+                    .map_or(watches_view::Picked::NOTHING, |e| {
+                        watches_view::Picked::watch(e.watch.id.clone())
+                    })
+            }
             (None, None) => return,
         };
         if self.watches_view.is_picked(&own) {
@@ -2491,7 +2497,7 @@ impl TimegrapherApp {
     /// seconds first, as at a quit, unless the user said they may go
     /// (Vernon 416 on #3956).
     pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
-        self.message = None;
+        self.message_past();
         self.stop();
         if !self.said_may_go() {
             self.save_last_seconds();
@@ -2529,18 +2535,36 @@ impl TimegrapherApp {
     pub(super) fn say(&mut self, m: String, error: bool) {
         self.message = Some((m, error));
         self.message_from = Some(self.tab_of(&self.bench));
+        self.bench.stopped_why = None;
+    }
+
+    /// Whatever the status bar said is past, why the bench stopped too.
+    pub(super) fn message_past(&mut self) {
+        self.message = None;
+        self.bench.stopped_why = None;
     }
 
     /// The message as the tab on show reads it: one that another tab's
-    /// bench said is led by that tab's name, "Bravo: Saved…" (#3992).
+    /// bench said is led by that tab's name, "Bravo: Saved…" (#3992), and
+    /// comes after why this tab's bench stopped by itself (#4372).
     pub(super) fn message_here(&self) -> Option<(String, bool)> {
-        let (m, error) = self.message.clone()?;
         let own = self.tab_of(&self.bench);
-        let from = (self.message_from.as_ref())
-            .filter(|f| **f != own)
-            .map(|f| self.name_of(f))
-            .filter(|f| !m.starts_with(f.as_str()));
-        Some((from.map_or(m.clone(), |f| format!("{f}: {m}")), error))
+        let own_said = self.message_from.as_ref() == Some(&own);
+        let said = self.message.clone().map(|(m, error)| {
+            let from = (self.message_from.as_ref())
+                .filter(|_| !own_said)
+                .map(|f| self.name_of(f))
+                .filter(|f| !m.starts_with(f.as_str()));
+            (from.map_or(m.clone(), |f| format!("{f}: {m}")), error)
+        });
+        let Some(why) = self.bench.stopped_why.clone() else {
+            return said;
+        };
+        match said {
+            Some(said) if own_said && said.0.starts_with(&why.0) => Some(said),
+            Some(said) => Some(said_after(why, said)),
+            None => Some(why),
+        }
     }
 
     pub(super) fn info_msg(&mut self, m: String) {
@@ -2558,28 +2582,32 @@ impl TimegrapherApp {
     /// and why, or that a test plan stopped (#4158), or that the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
-        self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
+        self.bench.stopped_why = self.message.clone();
     }
 
-    /// Say that the take is saved, or its test read again. What
-    /// [`Self::stand_error`] said stays while it is on the status bar, `m`
-    /// under it in place of any such line before (#3742). Any other message
-    /// goes: a save that works puts right the one that failed.
+    /// Say that the take is saved, or its test read again. Why a bench
+    /// stopped by itself ([`bench::Bench::stopped_why`]) stays while it is
+    /// on the status bar, or was said by this bench, `m` after it in place
+    /// of any such line before (#3742). Any other message goes: a save that
+    /// works puts right the one that failed.
     pub(super) fn done_msg(&mut self, m: String) {
-        let shown = self.message.as_ref().filter(|(_, error)| *error);
-        let why = (self.stand_said.clone())
-            .filter(|why| shown.is_some_and(|(all, _)| all.starts_with(why.as_str())));
-        let from = self.message_from.clone();
-        self.info_msg(m);
-        if let (Some(why), Some((m, _))) = (why, self.message.clone()) {
+        let own = self.tab_of(&self.bench);
+        let here = self.bench.stopped_why.clone();
+        let shown = (self.benches())
+            .find(|b| self.message_from.as_ref() == Some(&self.tab_of(b)))
+            .and_then(|b| b.stopped_why.clone())
+            .filter(|(why, _)| (self.message.as_ref()).is_some_and(|(all, _)| all.starts_with(why)))
+            .zip(self.message_from.clone());
+        self.info_msg(m.clone());
+        self.bench.stopped_why = here.clone();
+        if let Some((why, from)) = shown.or(here.zip(Some(own.clone()))) {
             // Another tab's line under it names its own tab.
-            let own = self.tab_of(&self.bench);
-            let m = match from.as_ref() == Some(&own) {
+            let m = match from == own {
                 true => m,
                 false => format!("{}: {m}", self.name_of(&own)),
             };
-            self.message = Some((format!("{why}\n{m}"), true));
-            self.message_from = from;
+            self.message = Some(said_after(why, (m, false)));
+            self.message_from = Some(from);
         }
     }
 
@@ -3248,6 +3276,7 @@ impl TimegrapherApp {
         (self.bench.session).load_turns(&self.bench.take.masked, kept, length_s);
         let joins = std::mem::take(&mut self.bench.take.pending_joins);
         self.bench.session.set_joins(joins);
+        self.place_test_marks();
         self.reserve_cycle_card();
         self.bench.take.opened_positions = Some(self.positions_now());
         // An opened take is never listened to again (only a paused
@@ -3719,6 +3748,13 @@ pub(super) fn open_in_background(
             Err(e) => std::panic::resume_unwind(e),
         }
     });
+}
+
+/// The status bar's `why` with `said` after it: on one line, or under it
+/// where either is an error, whose notice has the room.
+fn said_after((why, bad): (String, bool), (said, error): (String, bool)) -> (String, bool) {
+    let gap = if bad || error { '\n' } else { ' ' };
+    (format!("{why}{gap}{said}"), bad || error)
 }
 
 /// What listening says about a break core's gap rule found: sound the

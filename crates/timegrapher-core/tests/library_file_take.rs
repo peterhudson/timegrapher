@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{
-    file_take_under, keep_take_pick, unname_take, Library, TakePick, Watch, TAKES,
+    file_take_under, keep_take_pick, let_go_of_watch, unname_take, Library, TakePick, Watch, TAKES,
 };
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
@@ -926,4 +926,92 @@ fn a_session_folder_moved_on_keeps_no_wind_of_the_watch_it_leaves() {
         assert_eq!(m.recordings[0].wind_h, None, "{}", dir.display());
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A take given the wrong watch and still in Unsorted Takes, its file
+/// naming that watch, lets go of its settings and its wind when it is moved
+/// to the right one (#4344); filed under the watch it names, it keeps them.
+/// Where two watches have the name, nobody knows whose they are.
+#[test]
+fn a_take_waiting_in_unsorted_lets_go_of_the_watch_its_file_names() {
+    let user = UserCalibres::default();
+    for (to, twin) in [("Right", false), ("Wrong", false), ("Right", true)] {
+        let root = scratch(&format!("waits-{to}-{twin}")).join("lib");
+        let mut lib = Library::create(&root).unwrap();
+        let mut given = wrong();
+        given.full_wind = Some("2026-12-24T07:00:00.000Z".into());
+        let mut right = Watch::new("Right");
+        right.full_wind = Some("2026-12-24T09:00:00.000Z".into());
+        lib.add(&given).unwrap();
+        lib.add(&right).unwrap();
+        let to = lib.find(to).unwrap().watch.clone();
+        if twin {
+            // Copied in by hand.
+            let copy = root.join("Wrong copy");
+            std::fs::create_dir_all(&copy).unwrap();
+            let toml = "id = \"0123456789abcdef\"\nname = \"Wrong\"\n";
+            std::fs::write(copy.join("watch.toml"), toml).unwrap();
+        }
+        let kept = lib.unsorted_dir().unwrap().join("a take");
+        std::fs::create_dir_all(&kept).unwrap();
+        let json = r#"{"watch": "", "started_utc": "2026-12-24T12:00:00.000Z",
+            "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+        let toml = "lift = 52.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\n";
+        take(&kept, toml, json);
+        // Saved with the watch given it: its name, settings and wind.
+        file_take_under(&kept, None, &given, &user).unwrap();
+        let set = (read_at(&kept), manifest(&kept).recordings[0].wind_h);
+        assert_eq!(set.1, Some(5.0));
+        lib.scan();
+        assert_eq!(lib.watch_left(&kept).is_none(), twin);
+        let from = lib.watch_left(&kept).map(|e| e.watch.clone());
+        let moved = lib.move_take(&kept, &to.id).unwrap();
+        file_take_under(&moved, from.as_ref(), &to, &user).unwrap();
+        let wind = manifest(&moved).recordings[0].wind_h;
+        if to.name == "Right" && !twin {
+            assert_eq!(read_at(&moved), (None, Some(52.0), false, None));
+            assert_eq!(wind, Some(3.0));
+        } else {
+            assert_eq!((read_at(&moved), wind), set, "{twin}");
+        }
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+}
+
+/// What is held for a take and not saved yet goes back as its file does when
+/// the take leaves a wrong watch (#4360), recorded on Auto or at a set rate.
+/// A lift angle picked stays, whether that watch has it too or not, and so
+/// does all of a take kept as its analysis.
+#[test]
+fn settings_not_saved_yet_go_back_as_the_takes_file_does() {
+    let user = UserCalibres::default();
+    let dir = scratch("held");
+    let auto = r#"{"lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+    let set = r#"{"lift_deg": 50.0, "bph": 21600, "calibre": "ETA 2824-2",
+        "first_position": "DU"}"#;
+    let held = "calibre = \"Rolex 3235\"\nlift = 55.0\nlift_known = true\nbph = 28800\n";
+    let eta = Some("ETA 2824-2".to_string());
+    let recorded = || timegrapher_core::recorder::recorded_setup(&dir).unwrap();
+    for (json, want) in [
+        (auto, (None, Some(52.0), Some(false), None)),
+        (set, (eta, Some(50.0), Some(true), Some(21_600))),
+    ] {
+        take(&dir, "lift = 52.0\nlift_known = false\n", json);
+        let now = toml::from_str(held).unwrap();
+        let m = let_go_of_watch(&dir, &recorded(), &wrong(), &now, &user).unwrap();
+        assert_eq!((m.calibre, m.lift, m.lift_known, m.bph), want, "{json}");
+    }
+    let picked = toml::from_str("lift = 47.0\nlift_known = true\n").unwrap();
+    let mut both = Watch::new("Both");
+    both.lift = Some(47.0);
+    take(&dir, "", r#"{"lift_deg": 47.0, "bph": null}"#);
+    for w in [wrong(), both] {
+        assert!(let_go_of_watch(&dir, &recorded(), &w, &picked, &user).is_none());
+    }
+    use timegrapher_core::analysis_take::{DIR, HEADER};
+    std::fs::create_dir_all(dir.join(DIR)).unwrap();
+    std::fs::write(dir.join(DIR).join(HEADER), "{}").unwrap();
+    let now = toml::from_str(held).unwrap();
+    assert!(let_go_of_watch(&dir, &recorded(), &wrong(), &now, &user).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

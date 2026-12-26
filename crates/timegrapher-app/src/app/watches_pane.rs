@@ -651,7 +651,9 @@ impl TimegrapherApp {
         let moved = match &mut self.library {
             Ok(Some(l)) => {
                 filed = l.is_unsorted(take);
-                from = l.watch_of(take).map(|w| w.watch.clone());
+                // Filed under the watch its file names already, it leaves none.
+                let left = l.watch_left(take).filter(|w| w.watch.id != id);
+                from = left.map(|w| w.watch.clone());
                 match id.is_empty() {
                     true => l.unfile_take(take),
                     false => l.move_take(take, id),
@@ -674,9 +676,7 @@ impl TimegrapherApp {
                     let under = library::file_take_under(&to, from.as_ref(), &w, &self.cal.user);
                     // Its row's wind may be the watch's now (#4236).
                     self.scan_library();
-                    if under != Ok(false) {
-                        self.read_moved_everywhere(&to, &w, under.is_ok());
-                    }
+                    self.read_moved_everywhere(&to, from.as_ref(), &w, &under);
                     name = w.name;
                     if let Err(e) = under {
                         return self.error(format!(
@@ -696,11 +696,66 @@ impl TimegrapherApp {
         }
     }
 
-    /// [`Self::read_moved_again`] on every bench.
-    fn read_moved_everywhere(&mut self, to: &Path, w: &library::Watch, filed: bool) {
+    /// [`Self::read_moved_again`] on every bench, where the take, moved out
+    /// of `from`, is read with something else now: by its file (`written`,
+    /// as core's `file_take_under` gives it), or by what the bench holds.
+    fn read_moved_everywhere(
+        &mut self,
+        to: &Path,
+        from: Option<&library::Watch>,
+        w: &library::Watch,
+        written: &Result<bool, String>,
+    ) {
+        let filed = written.is_ok();
         for i in 0..self.bench_count() {
-            self.with_bench(i, |a| a.read_moved_again(to, w, filed));
+            self.with_bench(i, |a| {
+                let holds = a.holds_own_settings(to, filed);
+                let back = holds && from.is_some_and(|f| a.let_go_of_watch(to, f));
+                if back || *written != Ok(false) {
+                    a.read_moved_again(to, w, filed);
+                }
+            });
         }
+    }
+
+    /// Whether the bench's take, moved to `to`, is the session's own,
+    /// stopped, with something its file lacks, its new settings too where
+    /// they couldn't be `filed` in it.
+    fn holds_own_settings(&self, to: &Path, filed: bool) -> bool {
+        !self.running()
+            && self.bench.session.saved_to() == Some(to)
+            && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved())
+    }
+
+    /// What the watch `from` set goes from the bench as it goes from the
+    /// file of the take at `to`, moved out of it (core's
+    /// [`library::let_go_of_watch`], #4360). Whether anything changed.
+    fn let_go_of_watch(&mut self, to: &Path, from: &library::Watch) -> bool {
+        let Some(r) = self.bench.session.recorder.as_ref() else {
+            return false;
+        };
+        let recorded = r.copy_setup();
+        let now = Manifest {
+            bph: self.bench.take.bph,
+            ..self.manifest_header()
+        };
+        let Some(m) = library::let_go_of_watch(to, &recorded, from, &now, &self.cal.user) else {
+            return false;
+        };
+        if m.calibre != now.calibre {
+            self.put_calibre(m.calibre.unwrap_or_default());
+            self.bench.take.escapement_set = m.escapement;
+        }
+        if let (Some(l), Some(known)) = (m.lift, m.lift_known) {
+            if (m.lift, m.lift_known) != (now.lift, now.lift_known) {
+                self.set_lift(l);
+                self.bench.take.lift_context = (l, known);
+            }
+        }
+        if m.bph != now.bph {
+            self.put_moved_bph(m.bph);
+        }
+        true
     }
 
     /// The bench's take, moved to `to` in the watch `w`, read again with
@@ -716,7 +771,7 @@ impl TimegrapherApp {
         if let Some(t) = opened.as_deref().filter(|_| filed && self.marks_unsaved()) {
             self.put_file_settings(t);
             self.read_on_show_again(t);
-        } else if session && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved()) {
+        } else if self.holds_own_settings(to, filed) {
             self.put_watch_settings(w);
             self.start_stop_read();
         } else if filed && (opened.is_some() || session) {
@@ -725,8 +780,8 @@ impl TimegrapherApp {
     }
 
     /// What the watch `w` sets, put on the bench as
-    /// [`library::file_take_under`] puts it in a take moved there: what the
-    /// watch leaves unset stays.
+    /// [`library::file_take_under`] puts it in a take moved there. What the
+    /// watch leaves unset is as [`Self::let_go_of_watch`] left it.
     fn put_watch_settings(&mut self, w: &library::Watch) {
         if let Some(c) = w.calibre.clone().filter(|c| !c.is_empty()) {
             self.put_calibre(c);
@@ -735,14 +790,19 @@ impl TimegrapherApp {
             self.set_lift(l);
             self.bench.take.lift_context = (l, true);
         }
-        let bph = w.take_bph(&self.cal.user);
-        // Without its sound, its beats stay at the rate they were read at.
-        let bph = bph.filter(|&b| self.rate_refused(Some(b)).is_none());
-        if bph.is_some() && !self.set_live_bph(bph) {
+        if let Some(b) = w.take_bph(&self.cal.user) {
+            self.put_moved_bph(Some(b));
+        }
+        self.note_settings();
+    }
+
+    /// The beat rate `bph` a move gives the session's take. Without its
+    /// sound, its beats stay at the rate they were read at.
+    fn put_moved_bph(&mut self, bph: Option<u32>) {
+        if self.rate_refused(bph).is_none() && !self.set_live_bph(bph) {
             self.bench.recording.anchor = None;
             self.clear_trends();
         }
-        self.note_settings();
     }
 
     /// The take now at `to`, moved back to Unsorted Takes (#3506): it
@@ -755,9 +815,7 @@ impl TimegrapherApp {
         }
         let name = file_name(to);
         let unnamed = library::unname_take(to, from, &self.cal.user);
-        if unnamed == Ok(true) {
-            self.read_moved_everywhere(to, &library::Watch::new(""), true);
-        }
+        self.read_moved_everywhere(to, from, &library::Watch::new(""), &unnamed);
         match unnamed {
             Ok(_) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
             Err(e) => self.error(format!(
@@ -1131,6 +1189,9 @@ impl TimegrapherApp {
             };
             if let Some((p, name)) = went {
                 if saved_here {
+                    // What is picked and not saved yet, a beat rate too, is
+                    // noted before the take is another watch's.
+                    self.note_settings();
                     self.wind_left(from, to);
                 }
                 match p.watch.clone() {

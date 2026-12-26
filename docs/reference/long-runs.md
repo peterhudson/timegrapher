@@ -18,9 +18,10 @@ Clock        not calibrated: rates are read on the sound card's clock, whose err
 Rate         +4.0 s/d over the run (the time gained over the time heard); 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
-Periodic changes in rate (the rate itself, not 10 s readings):
+Periodic changes in rate (the rate read from the beats, not 10 s readings):
   Shortest cycle searched: 3 s
       60.00 s ±2.00   rate swing 36.98 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range
+    The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.
   A rate cycle is found in the beat timing, which wanders as a walk, so a share of its variation says nothing about the cycle and none is given (–).
 Periodic changes in amplitude:
   Shortest cycle searched: 16 s
@@ -347,13 +348,15 @@ minus the slope of the average cycle, in s/d. A cycle shorter than 30 s
 (three 10 s rate readings) is reported as the timing swing instead, in ms
 peak to peak: an escape wheel's tooth pattern moves each beat by a fraction
 of a millisecond, which as a slope is hundreds of s/d that no rate reading
-would show. The swing in s/d is that of the rate itself, moment to
-moment through the cycle. A rate reading is the slope of a line fitted
-through its 10 s of beats, so `series`' cycle (folded from the readings)
+would show. The swing in s/d is that of the rate read from the beats,
+moment to moment through the cycle. Where the amplitude has a cycle of the
+same period, within the search's resolution, `long` says that some or
+all of the swing may not be the rate: a change of amplitude moves the
+drop, and with it the beats. A rate reading is read from the two
+halves of its 10 s of beats, so `series`' cycle (folded from the readings)
 and the FFT's swing in the readings (`spectra[].reading_swing`) show
-less of it: 3(sin *x* − *x* cos *x*)/*x*³ of it, *x* = π·10/*P*, for a
-sine of period *P* (a plain average over the 10 s would keep sin *x*/*x*,
-which is 18% less at 20 s). The JSON keeps `peak_to_peak` in s/d and adds
+less of it: (sin *x*/*x*)² of it, *x* = π·10/(2·*P*), for a
+sine of period *P*. The JSON keeps `peak_to_peak` in s/d and adds
 `timing_peak_to_peak_ms`, plus `size` and `size_unit` for the figure to
 show.
 

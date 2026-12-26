@@ -39,13 +39,12 @@ ends, so a strong line stays narrow and a weak one beside it still shows.
 
 ```text
 rate swing, peak to peak = 2 × a × 2π/P × 86.4   s/d   (a in ms, P in s)
-kept by a 10 s reading   = 3(sin x − x cos x) ÷ x³,  x = π × 10 ÷ P
+kept by a 10 s reading   = (sin x ÷ x)²,  x = π × 10 ÷ (2 × P)
 ```
 
-86.4 turns ms per second into s/d. A rate reading is the slope of a line
-fitted through its 10 s of beats, and that fit keeps the share above of
-a swing at period *P*: nearly all of a slow one, 89% at 30 s, 77% at 20 s. (A
-plain 10 s average would keep sin *x* ÷ *x*, 18% less at 20 s.)
+86.4 turns ms per second into s/d. A rate reading is read from the two
+halves of its 10 s of beats (M2), and it keeps the share above of a swing
+at period *P*: nearly all of a slow one, 91% at 30 s, 81% at 20 s.
 
 ## The STFT Map: the Same Window for Every Period
 

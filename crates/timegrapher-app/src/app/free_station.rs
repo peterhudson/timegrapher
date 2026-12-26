@@ -7,7 +7,7 @@
 //! station to use, then opens that station's tab.
 //!
 //! A station is free when its bench neither listens nor reads a take and
-//! it has a microphone picked (the bench on show's may listen to the
+//! it has a microphone picked (the only station may listen to the
 //! System Default). One app-wide order: the
 //! bench on show's station, then the stations with a tab in tab order,
 //! then the rest in station order.
@@ -54,8 +54,7 @@ impl TimegrapherApp {
     /// Why station `s` can't take a new take now, if it can't: its bench
     /// listens or reads a take, or, not on show, has a test set up; or it
     /// has no microphone picked (its menu asks for one), tab or not. The
-    /// bench on show's station listens to the System Default with none
-    /// picked, as it always has.
+    /// only station listens to the System Default with none picked.
     pub(super) fn station_busy(&self, s: usize) -> Option<String> {
         let title = self.station_title(s);
         let tab = self.tab_of_station(s);
@@ -71,7 +70,9 @@ impl TimegrapherApp {
                 let test = set_up.map_or("", test_name);
                 Some(format!("{title} has a {test} set up."))
             }
-            _ if self.shown_station() != Some(s) && self.mic_label(s) == stations::CHOOSE_MIC => {
+            _ if (self.shown_station() != Some(s) || self.stations.len() > 1)
+                && self.mic_label(s) == stations::CHOOSE_MIC =>
+            {
                 Some(format!(
                     "{title} has no microphone. Pick one in Settings › Stations."
                 ))

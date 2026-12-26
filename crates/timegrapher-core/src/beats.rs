@@ -395,9 +395,21 @@ fn track_slides(
 ) -> (Vec<Found>, Option<f32>, Option<Line>) {
     let n = x.len();
     let start_span = (beat * fs * 1.5) as usize;
-    let Some((first, _)) = argmax(x, 0, start_span) else {
+    let Some((mut first, v)) = argmax(x, 0, start_span) else {
         return (Vec::new(), level, None);
     };
+    // With one side silent that span can hold noise alone, and a track
+    // started on it follows the noise for seconds (#4228): where the beat
+    // after it stands twice as high, and so does the same side's next one,
+    // as no knock would, the track starts where that beat has the first.
+    let per = beat * fs;
+    let high = |a: f64, b: f64| argmax(x, a as usize, b as usize).filter(|&(_, w)| w > 2.0 * v);
+    if let Some((at, _)) = high(1.5 * per, 2.5 * per) {
+        let again = at as f64 + 2.0 * per;
+        if high(again - 0.05 * per, again + 0.05 * per).is_some() {
+            first = (at as f64 % per) as usize;
+        }
+    }
     // Found peaks with the number of the beat each one is, and whether
     // later beats may be predicted from it (not from one found by the beat
     // window, which may be a knock's tail where the track was already off).
@@ -1080,6 +1092,42 @@ fn typical_peak(beats: &[Beat], beat: f64, locked: bool) -> f32 {
     typical.max(f32::MIN_POSITIVE)
 }
 
+/// A read's `peaks` (each its time and its height first) as beats, `beat`
+/// seconds apart, their quality still their height: each numbered on
+/// ([`beats_on`]) from the last good one, over [`JUMP_QUALITY`] of the
+/// median height, where that is within [`COUNT_LOOK`] peaks and the peak
+/// runs on its count ([`ON_COUNT_BEATS`]), else from the peak before.
+/// Counted from peak to peak, a few of noise in the place of a side not
+/// heard, each a little late, put the side still heard one beat on
+/// (#4228). A peak of noise left with no number of its own is let go.
+fn numbered_peaks(peaks: &mut Vec<Found>, beat: f64) -> Vec<Beat> {
+    let median = median_f32(&mut peaks.iter().map(|p| p.1).collect::<Vec<f32>>());
+    let is_good = |b: &Beat| b.quality > JUMP_QUALITY * median;
+    let mut beats: Vec<Beat> = Vec::with_capacity(peaks.len());
+    let mut kept = Vec::with_capacity(peaks.len());
+    for &p in peaks.iter() {
+        let mut new = Beat {
+            index: 0,
+            time: p.0,
+            quality: p.1,
+        };
+        let good = beats.iter().rev().take(COUNT_LOOK).find(|b| is_good(b));
+        let on_count = |from: &&Beat| count_on(p.0, Some(from), beat).1.abs() <= ON_COUNT_BEATS;
+        let from = good.filter(on_count).or(beats.last());
+        new.index = count_on(p.0, from, beat).0;
+        while (beats.last()).is_some_and(|b| is_good(&new) && !is_good(b) && b.index >= new.index) {
+            beats.pop();
+            kept.pop();
+        }
+        if beats.last().is_none_or(|b| b.index < new.index) {
+            beats.push(new);
+            kept.push(p);
+        }
+    }
+    *peaks = kept;
+    beats
+}
+
 /// Where a read goes on from in its take, for [`detect_carried`].
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ReadOn {
@@ -1172,17 +1220,9 @@ pub(crate) fn detect_carried(
         period: p / fs,
         scatter: sd / fs,
     });
-    let mut beats = Vec::with_capacity(peaks.len());
-    let mut index = 0i64;
-    for (k, &(t, v, ..)) in peaks.iter().enumerate() {
-        if k > 0 {
-            index += beats_on(t - peaks[k - 1].0, beat);
-        }
-        beats.push(Beat {
-            index,
-            time: t + pre / fs,
-            quality: v,
-        });
+    let mut beats = numbered_peaks(&mut peaks, beat);
+    for b in &mut beats {
+        b.time += pre / fs;
     }
     let typical = typical_peak(&beats, beat, locked);
     for b in &mut beats {
@@ -1672,7 +1712,7 @@ pub fn count_on(t: f64, last: Option<&Beat>, beat: f64) -> (i64, f64) {
 /// number of beats since (at least one), and the rest follow it. The first
 /// beat of a take is numbered 0. Also how far the count is off a whole
 /// number of beats (0 for a take's first beat), which says whether it is a
-/// guess. The one numbering for a whole file and for live listening.
+/// guess.
 pub fn number_on(
     local: &[Beat],
     anchor: usize,
@@ -1690,6 +1730,50 @@ pub fn number_on(
         })
         .collect();
     (numbered, off)
+}
+
+/// How many beats [`number_after`] and [`numbered_peaks`] look through for
+/// a good one to count from: over more, a watch far off its beat rate runs
+/// off the count.
+const COUNT_LOOK: usize = 10;
+
+/// How far off a whole number of beats a beat may lie and still run on
+/// the count: a quarter of a beat. Further off, the watch's phase moved
+/// across a hole, or it isn't read at its own rate: live makes a jump
+/// there, and the count isn't made from further back.
+pub(crate) const ON_COUNT_BEATS: f64 = 0.25;
+
+/// `local`, a pass's or chunk's beats `off` seconds in, numbered on from
+/// those `kept` ([`number_on`]), the count made between good beats
+/// ([`Beat::is_good`]): the last one kept and the first from
+/// `local[anchor]` on, where both are within [`COUNT_LOOK`]. A peak of
+/// noise kept in the place of a side not heard can sit near the middle
+/// between two beats, and a count made on it is one off, so the side still
+/// heard changed its name (#4228). A good beat from before `jump`, the last
+/// jump found, seconds, is not counted from: the count across it is a
+/// guess, already made. With no good beat near, or off the count
+/// ([`ON_COUNT_BEATS`]), it is made between the last beat kept and the
+/// anchor. The one numbering for a whole file and for
+/// live listening.
+pub fn number_after(
+    local: &[Beat],
+    off: f64,
+    anchor: usize,
+    kept: &[Beat],
+    jump: Option<f64>,
+    beat: f64,
+) -> (Vec<Beat>, f64) {
+    let near = kept.iter().rev().take(COUNT_LOOK);
+    let last = (near.take_while(|b| jump.is_none_or(|j| b.time >= j))).find(|b| b.is_good());
+    let mut good = local[anchor..].iter().take(COUNT_LOOK);
+    if let (Some(last), Some(p)) = (last, good.position(Beat::is_good)) {
+        let at = anchor + p;
+        let (numbered, count_off) = number_on(local, at, local[at].time + off, Some(last), beat);
+        if count_off.abs() <= ON_COUNT_BEATS {
+            return (numbered, count_off);
+        }
+    }
+    number_on(local, anchor, local[anchor].time + off, kept.last(), beat)
 }
 
 /// Positions `p` in `beats` where the timing of both sides steps by more
@@ -3253,6 +3337,109 @@ mod tests {
             anchor_of(&local[..2], 0.0, 9.95, 11.0, Some(&last), beat),
             None
         );
+    }
+
+    /// A read that opens on the silent side of a watch heard on one side
+    /// only, with noise a beat apart between its beats, is tracked on the
+    /// watch, not on the noise (#4228).
+    #[test]
+    fn a_track_opening_on_a_silent_side_starts_on_the_watch() {
+        let mut x = vec![0.0f32; 4_000];
+        let mut peak = |at: usize, height: f32| {
+            for (d, part) in [(-2, 0.3), (-1, 0.7), (0, 1.0), (1, 0.7), (2, 0.3)] {
+                x[at.checked_add_signed(d).unwrap()] = height * part;
+            }
+        };
+        // A beat is 100 samples: the side heard comes every 200.
+        let ticks: Vec<usize> = (170..3_900).step_by(200).collect();
+        ticks.iter().for_each(|&at| peak(at, 1.0));
+        (120..3_900).step_by(100).for_each(|at| peak(at, 0.3));
+        let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
+        for at in ticks {
+            assert!(
+                found
+                    .iter()
+                    .any(|f| (1_000.0 * f.0 - at as f64).abs() < 2.0),
+                "no beat found at {at}: {found:?}"
+            );
+        }
+    }
+
+    /// A knock in the beat after the first beat and a half doesn't move the
+    /// start of a healthy watch's track: it doesn't come again two beats on
+    /// (Vernon 418 on #4314).
+    #[test]
+    fn a_knock_near_a_reads_start_does_not_start_the_track() {
+        let mut x = vec![0.0f32; 4_000];
+        let mut peak = |at: usize, height: f32| {
+            for (d, part) in [(-2, 0.3), (-1, 0.7), (0, 1.0), (1, 0.7), (2, 0.3)] {
+                x[at.checked_add_signed(d).unwrap()] = height * part;
+            }
+        };
+        let beats: Vec<usize> = (70..3_900).step_by(100).collect();
+        beats.iter().for_each(|&at| peak(at, 1.0));
+        // Faint noise halfway between the beats, and the knock there too.
+        (20..3_900).step_by(100).for_each(|at| peak(at, 0.3));
+        peak(220, 20.0);
+        let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
+        for at in beats {
+            assert!(
+                found
+                    .iter()
+                    .any(|f| (1_000.0 * f.0 - at as f64).abs() < 2.0),
+                "no beat found at {at}: {found:?}"
+            );
+        }
+    }
+
+    /// With one side silent, noise found in its place never moves the count
+    /// of the side still heard, within a read or from one read to the next
+    /// (#4228).
+    #[test]
+    fn noise_in_a_silent_sides_place_moves_no_count() {
+        let numbered = |peaks: &[(f64, f32)]| {
+            let mut found: Vec<Found> = peaks.iter().map(|p| (p.0, p.1, None, None)).collect();
+            let beats = numbered_peaks(&mut found, 1.0);
+            let times: Vec<f64> = found.iter().map(|p| p.0).collect();
+            assert_eq!(beats.iter().map(|b| b.time).collect::<Vec<_>>(), times);
+            beats
+        };
+        let good = |beats: &[Beat]| -> Vec<(i64, f64)> {
+            let g = beats.iter().filter(|b| b.is_good());
+            g.map(|b| (b.index, b.time)).collect()
+        };
+        // Two peaks of noise between the beats, then one near the next beat.
+        let read = numbered(&[
+            (0.0, 1.0),
+            (0.55, 0.1),
+            (1.45, 0.1),
+            (2.0, 1.0),
+            (3.6, 0.1),
+            (4.0, 1.0),
+            (6.0, 1.0),
+        ]);
+        assert_eq!(good(&read), [(0, 0.0), (2, 2.0), (4, 4.0), (6, 6.0)]);
+        assert!(read.windows(2).all(|w| w[1].index > w[0].index));
+        // Noise ends one read and starts the next: from 7.4 to 8.6 is one
+        // beat, which would number the beat at 10 the ninth.
+        let mut kept = read;
+        kept.push(Beat {
+            index: 7,
+            time: 7.4,
+            quality: 0.1,
+        });
+        let next = numbered(&[(0.0, 0.1), (1.4, 1.0), (3.4, 1.0), (5.4, 1.0)]);
+        let (on, count_off) = number_after(&next, 8.6, 0, &kept, None, 1.0);
+        let at: Vec<i64> = good(&on).iter().map(|g| g.0).collect();
+        assert_eq!(at, [10, 12, 14]);
+        assert!(count_off.abs() < 1e-9, "{count_off}");
+        // With no good beat near, the count is from the last one kept.
+        let noise = numbered(&[(0.0, 0.1), (1.0, 0.1)]);
+        let weak: Vec<Beat> = noise.iter().map(|b| Beat { quality: 0.1, ..*b }).collect();
+        assert_eq!(number_after(&weak, 8.6, 0, &kept, None, 1.0).0[0].index, 8);
+        // Nor is it from a good beat before a jump.
+        let after = number_after(&next, 8.6, 0, &kept, Some(7.0), 1.0).0;
+        assert_eq!(good(&after)[0].0, 9);
     }
 
     /// A side's beats for [`onto_the_drop`]: each beat a drop with a

@@ -2820,6 +2820,7 @@ fn a_weak_autocorrelation_peak_is_no_candidate() {
         Autocorrelation {
             lag_s: (0..=lags).map(|k| k as f64 * 10.0).collect(),
             r,
+            lag_one_r: Some(0.0),
             band: 1.96 / n.sqrt(),
             band_by_lag,
             ljung_box_q: 0.0,
@@ -3182,5 +3183,50 @@ fn a_cycles_wheel_is_named_at_its_grids_resolution() {
     assert_eq!(
         wheel_for(60.5, &grid(36_000.0), &wheels).as_deref(),
         Some("fourth wheel")
+    );
+}
+
+/// The lag-1 correlation said is from one reading to the next however far
+/// a list of over 600 lags is thinned (every second one here), and a
+/// series whose readings are all the same is given none (#4382).
+#[test]
+fn lag_one_is_the_next_reading_on_a_long_take_and_left_out_with_no_spread() {
+    let check = |y: Vec<f64>| {
+        check_series(
+            SeriesKind::Rate,
+            grid(y, 1.0),
+            None,
+            None,
+            None,
+            &[],
+            &Config::default(),
+        )
+    };
+    // Each reading tends to the other side of the last: lag 1 about -0.7,
+    // lag 2 about +0.5.
+    let mut last = 0.0;
+    let sides = noise(5, 2400, 0.0, 1.0)
+        .iter()
+        .map(|z| {
+            last = z - 0.7 * last;
+            last
+        })
+        .collect();
+    let s = check(sides);
+    let a = s.autocorrelation.as_ref().unwrap();
+    assert_eq!(a.lag_s[1], 2.0, "the list is thinned");
+    let line = s.stats_line();
+    assert!(a.r[1] > 0.0 && line.contains("lag-1 r -0."), "{line}");
+    assert!(
+        s.headline.contains("(lag-1 correlation -0."),
+        "{}",
+        s.headline
+    );
+    let same = check(vec![249.0; 1200]);
+    assert!(same.autocorrelation.is_some(), "long enough to be tested");
+    let same = same.stats_line();
+    assert!(
+        !same.contains("NaN") && !same.contains("lag-1") && !same.contains("Ljung"),
+        "{same}"
     );
 }

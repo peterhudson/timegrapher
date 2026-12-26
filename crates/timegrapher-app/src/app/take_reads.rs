@@ -127,6 +127,9 @@ pub(super) struct Background {
     pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// Those on show were read again on Auto, so at no rate set (#4225).
     pub(super) results_on_auto: bool,
+    /// Those on show are the test's own, as its file has them, not read
+    /// again from the sound there is now (#4336).
+    pub(super) results_as_kept: bool,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<super::test_read::OpenedMarks>,
@@ -604,7 +607,7 @@ impl TimegrapherApp {
             .into_iter()
             .map(|(a, b, p)| (a, b, guided::position_label(p)))
             .collect();
-        guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_read());
+        guided::mark_ended_in_settle(&mut t, &ended, self.settle_shown());
         t
     }
 
@@ -617,7 +620,7 @@ impl TimegrapherApp {
             settling: self.row_settle(t),
             uncounted: self.settle_uncounted(),
             ended: self.rows_ended_in_settle(),
-            settle_s: self.bench.session.settle_read(),
+            settle_s: self.settle_shown(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
         }
@@ -752,13 +755,50 @@ impl TimegrapherApp {
     /// yet among them, as the engine masks them ([`Self::mask_engine`]);
     /// none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
+        self.as_read_with(stretches, &self.bench.take.masked)
+    }
+
+    /// How long each stretch of the take on show was read as its session
+    /// file has it, with no change since that isn't saved: what `rows`,
+    /// results read from the file, were measured over (#4390). A stretch
+    /// whose row has no figures is left out.
+    pub(super) fn lengths_as_saved(&self, rows: &[guided::KeptRow]) -> Option<Vec<f64>> {
+        let take = &self.bench.take;
+        let (shown, under, ends) = take.opened_positions.clone()?;
+        let mut saved = crate::session::Session::default();
+        let now = super::take_io::load_positions(
+            &mut saved,
+            &shown.0,
+            &shown.1,
+            (under, ends),
+            self.read_end(self.bench.recording.live.as_ref()?),
+            take.position,
+        );
+        let (read, masked) =
+            self.as_read_with(stretches_in(&saved, now), take.opened_masks.as_ref()?)?;
+        // A position's stretches and its rows are both in the take's order.
+        let row = |i: usize| {
+            let p = read[i].0;
+            let before = read[..i].iter().filter(|s| s.0 == p).count();
+            let own = |r: &&guided::KeptRow| core_session::Position::parse(&r.position) == Some(p);
+            rows.iter().filter(own).nth(before)
+        };
+        let lengths = (read.iter().enumerate())
+            .filter(|&(i, _)| row(i).is_none_or(guided::KeptRow::has_figures))
+            .map(|(_, s)| core_session::settled_s(&masked, s.1, s.2));
+        Some(lengths.collect())
+    }
+
+    /// [`Self::as_read`] with `by_hand` masked by hand.
+    fn as_read_with(
+        &self,
+        stretches: Vec<(core_session::Position, f64, f64)>,
+        by_hand: &[(f64, f64)],
+    ) -> Option<TakeSpans> {
         let live = self.bench.recording.live.as_ref()?;
         let end = self.read_end(live);
         let masked = core_session::masked_spans(
-            &self
-                .bench
-                .take
-                .masked
+            &by_hand
                 .iter()
                 .copied()
                 .chain(self.e_stop_masked())

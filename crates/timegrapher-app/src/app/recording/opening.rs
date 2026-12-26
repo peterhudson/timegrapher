@@ -168,6 +168,11 @@ impl TimegrapherApp {
     /// opening for, with what waited on it (#2733). Otherwise the first
     /// input's failure would show under the pick, and the pick go untried.
     pub(in crate::app) fn open_the_pick(&mut self) {
+        if self.opening_input() && self.mic_unpicked().is_some() {
+            self.stop_opening();
+            self.refuse_mic();
+            return;
+        }
         let picked = self.bench.recording.device.clone();
         let Some(o) = self
             .bench
@@ -360,7 +365,7 @@ impl TimegrapherApp {
         // Its card may have another name since the pause (#4160).
         self.bench.recording.source_label = heard_from(&shown, &c);
         self.bench.panes_view.strip_end = None;
-        self.message = None;
+        self.message_past();
         applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
         self.bench.recording.input_fault = None;
         self.bench.recording.hearing.let_go();

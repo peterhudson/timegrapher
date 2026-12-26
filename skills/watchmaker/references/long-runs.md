@@ -50,9 +50,10 @@ Clock        not calibrated: rates are read on the sound card's clock, whose err
 Rate         +4.0 s/d over the run (the time gained over the time heard); 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
-Periodic changes in rate (the rate itself, not 10 s readings):
+Periodic changes in rate (the rate read from the beats, not 10 s readings):
   Shortest cycle searched: 3 s
       60.00 s ±2.00   rate swing 36.98 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range
+    The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.
   A rate cycle is found in the beat timing, which wanders as a walk, so a share of its variation says nothing about the cycle and none is given (–).
 Periodic changes in amplitude:
   Shortest cycle searched: 16 s
