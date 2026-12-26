@@ -526,11 +526,12 @@ opens it on its run. The `--json` document
 adds `power_reserve` with the same contents. `session FOLDER --json` gives
 it too, as `power_reserve`, whenever the folder holds `power-reserve.json`
 (the app's Power Reserve takes do), and leaves the key out otherwise.
-Its `read_at` is the `lift_deg` and `escapement` its `hours[]` were read at:
+Its `read_at` is the `lift_deg`, `escapement` and `masked` stretches
+(`[[from_s, to_s], …]`, left out for none) its `hours[]` were read at:
 the take's own, whatever `--lift` or `--calibre` gives. Where the file's were
-read at another, as after a move to another watch, they are read again from
-the take, never written into it; where they can't be, `hours` is empty and
-`read_at` left out.
+read at another, as after a move to another watch or a mask saved since, they
+are read again from the take, never written into it; where they can't be,
+`hours` is empty and `read_at` left out.
 With a sound file gone from the take's start or middle, its hours can't be read
 again: `hours` is empty, `read_at` still says what the file's were read at, and
 the text says so.

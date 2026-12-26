@@ -2298,10 +2298,13 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. `read_at` is the `lift_deg` and
-`escapement` the hours were read at: a take moved to a watch with another
-opens without them, then has them read again at its own, and nothing written
-into it; moved back, its file's stand (#4289). With a sound file gone from the
+when not read. `read_at` is the `lift_deg`,
+`escapement` and `masked` stretches (seconds of the take, left out for none)
+the hours were read at: a take moved to a watch with another, or saved with
+other masks in its run since,
+opens without them, then has them read again as it is now, and nothing written
+into it; moved back, or the masks as they were, its file's stand (#4289,
+#4342). A file kept before it named its masks is taken to have had none. With a sound file gone from the
 take's start or middle, they can't be read again, for a lift angle or a mask
 changed either: the pane shows none and says why, and those the file keeps
 show again once the change is undone (#4254). For a file kept before it said,

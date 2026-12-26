@@ -656,15 +656,12 @@ impl TimegrapherApp {
         if self.reserve_outdated() {
             let mut r = t.results.clone()?;
             if let (true, Some(dir), Some(on)) = (t.off_sound, &t.saved, &t.kept_on) {
-                let kept = (*on == self.reserve_reads_on())
-                    .then(|| power_reserve::read_in(dir).ok().flatten());
-                if let Some(kept) = kept.flatten() {
-                    return Some(Box::new(move || Some(kept)));
+                let now = self.reserve_reads_on();
+                r = power_reserve::read_in(dir).ok().flatten().unwrap_or(r);
+                let at = r.read_at.clone().unwrap_or_else(|| on.read_at());
+                if on.bph != now.bph || !r.reads_same(&at, &now.read_at()) {
+                    r.leave_out(at);
                 }
-                r.leave_out(power_reserve::ReadAt {
-                    lift_deg: on.lift_deg,
-                    escapement: on.escapement,
-                });
                 return Some(Box::new(move || Some(r)));
             }
             let (log, fit, breaks) = self.reserve_inputs()?;
