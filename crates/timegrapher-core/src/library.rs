@@ -75,8 +75,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// are facts, `session.json`'s too (#3191). 13: a take gained
 /// `complication_test` (#3652). 14: a take's last part is as long as its
 /// own sound (#4227). 15: USB lines past 100 ppm correct a take
-/// whose clock log agrees with them (#3920).
-const CACHE_FORMAT: u32 = 15;
+/// whose clock log agrees with them (#3920). 16: an unlock is read past a
+/// faint sound before it (#4527).
+const CACHE_FORMAT: u32 = 16;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
