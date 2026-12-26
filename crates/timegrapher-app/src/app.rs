@@ -742,9 +742,9 @@ fn pane_icon(pane: Pane) -> theme::Icon {
 }
 
 /// The Input Level's hover.
-const LEVEL_HINT: &str = "The microphone's gain. For the system default this is the sound \
-     server's input volume, which it puts back on the microphone each time it opens it; for a \
-     direct device it is the card's capture level. Aim for ticks peaking in the shaded band, \
+const LEVEL_HINT: &str = "The microphone's gain. This is the input volume the sound server \
+     keeps, which it puts back on the microphone by itself; for some direct devices it is the \
+     card's own capture level. Aim for ticks peaking in the shaded band, \
      around -10 dBFS, and never clipping.";
 
 /// The Peak meter's hover.
