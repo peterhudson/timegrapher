@@ -1020,6 +1020,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.results = Some(r);
             t.read_on = Some(read_on);
+            t.hours_due = false;
         }
         if outdated {
             self.reserve_read_again();

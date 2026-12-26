@@ -90,6 +90,8 @@ pub struct Test {
     pub results: Option<Results>,
     /// What they were read on; none yet for an opened take's.
     pub read_on: Option<ReadOn>,
+    /// Their hours were left out on opening, to be read again (#4289).
+    pub hours_due: bool,
     /// Read again and not yet in its take.
     pub owed: bool,
     /// So read at another beat rate: a run its take doesn't have.
@@ -151,6 +153,7 @@ impl Test {
             ending: None,
             results: None,
             read_on: None,
+            hours_due: false,
             owed: false,
             new_run: false,
             so_far: Vec::new(),
