@@ -569,8 +569,7 @@ impl Session {
     /// ending by the next change of position. A guided test's settling
     /// stays as the test read it: its table is fixed (#1956).
     pub fn resettle(&mut self, s: f64) {
-        self.set_settle_s(s);
-        self.opened_settle_s = None;
+        self.keep_settle_reset(s);
         let turns = &self.turns;
         let under_way = self.settle_to.is_some();
         let tests = self.tests.clone();
@@ -604,6 +603,14 @@ impl Session {
     pub fn settle_reset(&self) -> Option<f64> {
         let set = self.opened_s.is_some() && self.opened_settle_s.is_none();
         (set && !self.settles().is_empty()).then(|| self.settle_len())
+    }
+
+    /// The Settle of an opened take is `s`, set since it opened
+    /// ([`Session::settle_reset`]), with no settling redrawn: put back once
+    /// the take is read again (#4443).
+    pub fn keep_settle_reset(&mut self, s: f64) {
+        self.set_settle_s(s);
+        self.opened_settle_s = None;
     }
 
     /// While listening at `now`: `Some(true)` while settling (read

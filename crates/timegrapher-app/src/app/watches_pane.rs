@@ -1724,6 +1724,7 @@ impl TimegrapherApp {
             self.bench.take.carried_positions = Some((
                 self.positions_now(),
                 self.bench.take.opened_positions.clone(),
+                self.settle_reset_now(),
             ));
         }
         self.bench.take.reread_with = Some(self.watch_setup());

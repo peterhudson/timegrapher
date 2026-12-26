@@ -1911,6 +1911,72 @@ fn a_move_while_a_settling_is_cut_says_the_whole_one() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// A Settle set on an opened take, its one settling cut short by the next
+/// change, is still said, and saved with the take, once the take is read
+/// again: at another beat rate, and at a third before that reading is in,
+/// then in another watch. The one the take was taken with, where it keeps
+/// one, is not said in its place (#4443).
+#[test]
+fn a_settle_set_on_an_opened_take_outlasts_a_reading() {
+    use timegrapher_core::recorder::settle_kept;
+    let b = base("settle-set");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let read = |app: &mut TimegrapherApp| {
+        let began = Instant::now();
+        while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let said = |app: &TimegrapherApp| {
+        let s = &app.bench.session;
+        (s.settles()[0].1, app.settle_shown(), s.settling_left(1.0))
+    };
+    for (name, record, kept) in [
+        ("keeps-none", "{\"lift_deg\": 52.0}", None),
+        ("keeps-its-own", "{\"settle_s\": 6.0}", Some(6.0)),
+    ] {
+        let take = root.join("Daytona").join(library::TAKES).join(name);
+        drop(super::tests::opened_recording(&take, "audio-001.wav", 30.0));
+        std::fs::write(
+            take.join(MANIFEST),
+            "watch = \"Daytona\"\nlift = 52.0\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n\
+             settle_s = 6.0\nend_s = 15.0\n\n[[recording]]\nfile = \".\"\nposition = \"CU\"\n\
+             start_s = 15.0\nsettle_s = 0.0\n",
+        )
+        .unwrap();
+        std::fs::write(take.join(timegrapher_core::take::RECORD), record).unwrap();
+        assert_eq!(settle_kept(&take), kept);
+        app.open_recording(&take, false);
+        read(&mut app);
+        assert_eq!(app.settle_shown(), 6.0, "{name}");
+        app.bench.session.resettle(20.0);
+        let set = (15.0, 20.0, Some(19.0));
+        assert_eq!(said(&app), set, "{name}: set");
+        app.change_bph(Some(21_600));
+        assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+        app.change_bph(Some(19_800));
+        read(&mut app);
+        assert_eq!(app.bench.take.bph, Some(19_800));
+        assert_eq!(said(&app), set, "{name}: at another beat rate");
+        app.move_take(&take, &reverso);
+        assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+        read(&mut app);
+        assert_eq!(app.bench.take.lift_deg, 44.0, "{name}: moved");
+        assert_eq!(said(&app), set, "{name}: in the other watch");
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{name}: {:?}", app.message);
+        let moved = PathBuf::from(&app.bench.keeping.opened_path);
+        assert_eq!(settle_kept(&moved), Some(20.0), "{name}: saved");
+        app.open_recording(&moved, false);
+        read(&mut app);
+        assert_eq!(said(&app), set, "{name}: opened again");
+    }
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// A take open by its sound file is read again on a move, as one open by
 /// its folder is: with nothing unsaved, and with masks it keeps (#4096).
 /// Moved back to Unsorted Takes, the next Listen is a Quick Listen.
