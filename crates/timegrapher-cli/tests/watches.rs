@@ -249,33 +249,49 @@ fn watches_lists_and_shows_the_library_as_json() {
     let _ = std::fs::remove_dir_all(config_dir());
 }
 
-/// `show --json` gives a take's end rate corrected by its clock, which no
-/// scan reads (#4431), though the app's cache lists the clock as unread.
+/// A take whose USB lines corrected the rate its card showed keeps that rate
+/// at its end: `show --json` gives it as it was shown, beside the take's own
+/// reading, and no figure with the card's error taken out a second time
+/// (#4458).
 #[test]
-fn show_reads_the_clocks_of_the_watchs_takes() {
-    let root = library("clocks");
+fn a_rate_corrected_as_it_was_heard_is_not_corrected_again() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let root = library("corrected-once");
     let dir = (root.join("Pepsi").join(TAKES)).join("2026-10-20 14.32 Dial Up");
-    // A log over the take's 40 s, from a card 50 ppm slow.
-    let mut log = String::from("unix_s,frames\n");
-    for k in 0..14 {
-        let audio_s = 3.0 * f64::from(k);
-        let at = 1_700_000_000.0 + audio_s * (1.0 + 50e-6);
-        log += &format!("{at:.6},{}\n", (audio_s * 48_000.0) as u64);
+    // A watch at +10.2 s/d reads +5.0 on a card 60 ppm fast, whose lines
+    // say so.
+    let ppm = 60.0;
+    let shown = timegrapher_core::clockstore::correct_rate(5.0, ppm);
+    let mut a = generate(
+        &SynthConfig {
+            duration_s: 40.0,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let step = std::f64::consts::TAU / f64::from(a.sample_rate);
+    for k in 3..=10 {
+        let w = 1000.0 * f64::from(k) * (1.0 - ppm * 1e-6) * step;
+        for (i, v) in a.samples.iter_mut().enumerate() {
+            *v += (0.001 * (w * i as f64).sin()) as f32;
+        }
     }
-    std::fs::write(dir.join("clock.csv"), log).unwrap();
-    let toml = std::fs::read_to_string(dir.join("session.toml")).unwrap();
-    std::fs::write(dir.join("session.toml"), toml + "clock = \"clock.csv\"\n").unwrap();
-    let app = Library::open(&root).unwrap();
-    assert!(app.clocks_unread().contains(&dir));
+    timegrapher_core::audio::write_wav(&dir.join("take_part01-001.wav"), &a).unwrap();
+    let end = serde_json::json!({ "result": { "rate_s_per_day": shown } });
+    std::fs::write(dir.join("session.json"), end.to_string()).unwrap();
     let lib = root.to_string_lossy().into_owned();
     let out = run(&["watches", "show", "pepsi", "--library", &lib, "--json"]);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let at_end = &doc["takes"][0]["at_end"];
-    assert_eq!(at_end["rate_s_per_day"], 4.2);
-    let corrected = at_end["rate_corrected_s_per_day"].as_f64().unwrap();
-    let want = timegrapher_core::clockstore::correct_rate(4.2, -50.0);
-    assert!((corrected - want).abs() < 0.05, "{corrected} {want}");
-    drop(app);
+    let t = &doc["takes"][0];
+    let read = t["reading"]["rate_s_per_day"].as_f64().unwrap();
+    assert!((read - shown).abs() < 0.1, "{read} {shown}");
+    let rates: Vec<(&String, &Value)> = (t["at_end"].as_object().unwrap().iter())
+        .filter(|(k, _)| k.contains("rate"))
+        .collect();
+    let want = serde_json::json!(shown);
+    assert_eq!(rates, [(&"rate_s_per_day".to_string(), &want)]);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(config_dir());
 }
