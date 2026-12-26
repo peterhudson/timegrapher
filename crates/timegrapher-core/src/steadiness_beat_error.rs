@@ -98,6 +98,16 @@ fn wind_down_by(
         start.beat_error_ms.zip(start.beat_error_source),
         end.beat_error_ms.zip(end.beat_error_source),
     ]);
+    // From the drop at every end that has one: each end's own reason, once.
+    let mut caveats = selected.caveats();
+    if selected.beat_error_source == Some(crate::session::BeatErrorSource::Drop) {
+        caveats.clear();
+        for end in [&start, &end].iter().filter(|s| s.beat_error_ms.is_some()) {
+            for &c in &end.caveats {
+                crate::measure::add(&mut caveats, c);
+            }
+        }
+    }
     let diff = |a: Option<f64>, b: Option<f64>| Some(b? - a?);
     let rate_change = diff(start.rate_s_per_day, end.rate_s_per_day);
     let amplitude_change = diff(start.amplitude_deg, end.amplitude_deg);
@@ -126,7 +136,7 @@ fn wind_down_by(
     Some(WindDown {
         beat_error_source: selected.beat_error_source,
         beat_error_sources: selected.beat_error_sources,
-        caveats: selected.caveats(),
+        caveats,
         start,
         end,
         hours_apart,
@@ -282,6 +292,78 @@ mod tests {
             BeatErrorSources { unlock: 1, drop: 1 }
         );
     }
+    /// The sound of #4576, 90 s at 285° with Tick's unlock missing: the
+    /// take, its beat error and the readings behind both give the reason
+    /// `analyze` gives. Without its windows' findings, none.
+    #[test]
+    fn a_series_from_the_drop_gives_the_reason_analyze_gives() {
+        use crate::measure::{Caveat, DropWhy};
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 90.0,
+            odd_gains: Some([0.0, 0.25, 1.0]),
+            ..Default::default()
+        };
+        let audio = crate::synth::generate(&cfg, |_| 285.0, |_| 0.0);
+        let sc = crate::stream::StreamConfig::default();
+        let mut log = crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &sc);
+        let whole = crate::analysis::analyze(&audio, &sc.analysis).summary;
+        let from_drop = |caveats: &[Caveat]| -> Vec<Caveat> {
+            let from = |c: &&Caveat| matches!(c, Caveat::BeatErrorFromDrop { .. });
+            caveats.iter().filter(from).copied().collect()
+        };
+        let why = DropWhy::SidesDisagree;
+        assert_eq!(
+            from_drop(&whole.caveats),
+            [Caveat::BeatErrorFromDrop { why }]
+        );
+        for why in [DropWhy::SidesDisagree, DropWhy::UnlockNotFound] {
+            let lc = LongConfig::default();
+            let long = crate::longrun::read_take(&log, None, &[], false, None, &lc);
+            let r = check(&log, None, &long, &lc, &Config::default());
+            let (_, readings) = reading_grids(&log, None, &[], 10.0);
+            let want = [Caveat::BeatErrorFromDrop { why }];
+            assert_eq!(r.beat_error_source, Some(BeatErrorSource::Drop));
+            assert_eq!(from_drop(&r.caveats), want);
+            assert_eq!(from_drop(&r.series[2].caveats), want);
+            assert_eq!(from_drop(&readings.caveats()), want);
+            for w in &mut log.amplitude_windows {
+                w.edit_extra(|x| (x.sides_disagree, x.side_misread) = (false, false));
+            }
+        }
+    }
+
+    /// Each end of a wind-down gives its own reason for the drop, and the
+    /// change between them gives both, or the one they share (#4576).
+    #[test]
+    fn a_wind_down_from_the_drop_gives_each_ends_reason() {
+        use crate::measure::{Caveat, DropWhy};
+        let flat = |y: f64| Grid {
+            t0: 0.0,
+            step: 10.0,
+            y: vec![y; 720],
+        };
+        let from = |why| Caveat::BeatErrorFromDrop { why };
+        let found = [from(DropWhy::UnlockNotFound), from(DropWhy::SidesDisagree)];
+        // Windows from `n` on whose sides disagree, of 3600.
+        for (n, start, end, both) in [
+            (0, found[1], found[1], &found[1..]),
+            (1800, found[0], found[1], &found[..]),
+            (3600, found[0], found[0], &found[..1]),
+        ] {
+            let mut log = log(3600);
+            for (i, w) in log.amplitude_windows.iter_mut().enumerate() {
+                w.beat_error_unlock_ms = None;
+                w.edit_extra(|x| x.sides_disagree = i >= n);
+            }
+            let cfg = Config::default();
+            let wind = wind_down_sourced(&flat(1.0), &flat(270.0), &log, None, &[], &cfg).unwrap();
+            assert_eq!(wind.beat_error_source, Some(BeatErrorSource::Drop));
+            assert_eq!(wind.start.caveats, [start], "{n}");
+            assert_eq!(wind.end.caveats, [end], "{n}");
+            assert_eq!(wind.caveats, both, "{n}");
+        }
+    }
+
     #[test]
     fn selected_source_median_uncertainty_covers_mixed_and_gapped_readings() {
         let mut rng = crate::synth::Rng::new(658_2026);
