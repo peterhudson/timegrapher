@@ -647,7 +647,7 @@ fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
     };
     let said = |a: &TimegrapherApp| {
         let m = a.message.clone().unwrap().0;
-        m.contains(timegrapher_core::recorder::MIDDLE_GONE)
+        m.contains(timegrapher_core::recorder::SOUND_GONE)
     };
     let (whole, read) = open();
     assert_eq!((read, said(&whole)), ([1; 4], false));
@@ -700,6 +700,109 @@ fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
         "{:?}",
         left.message
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Whichever of a take's hours is gone, the app reads no position on other
+/// sound: its four positions, and one with all but its third hour masked,
+/// which is never read on the fourth (#4495, #4496). With its first gone it
+/// opens in none, all of it masked, and says why, and nothing is saved over
+/// its times.
+#[test]
+fn whichever_hour_is_gone_no_position_moves_to_other_sound() {
+    let base = std::env::temp_dir().join(format!("tg-app-any-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, four, _) = four_hours(&base);
+    let mut one = four.clone();
+    one.recordings.truncate(1);
+    let e = &mut one.recordings[0];
+    (e.position, e.start_s, e.end_s) = (Some("CD".into()), None, None);
+    e.masked = vec![[0.0, 40.0], [60.0, 80.0]];
+    let rates = [("DU", 5.0), ("DD", 60.0), ("CD", -90.0), ("CL", 150.0)];
+    for (m, up_to) in [(&four, [0, 1, 2, 3]), (&one, [0, 0, 0, 1])] {
+        let listed = toml::to_string(m).unwrap();
+        std::fs::write(dir.join(MANIFEST), &listed).unwrap();
+        for gone in 0..4 {
+            let hour = dir.join(format!("audio-00{}.flac", gone + 1));
+            std::fs::rename(&hour, base.join("away")).unwrap();
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.start_batch(&dir);
+            let t = Instant::now();
+            while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+                app.poll();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let name = format!("{gone} gone: {:?}", app.message);
+            let settings = app.shown_entry_settings(m);
+            let (now, _) = read_manifest(&dir).unwrap().unwrap();
+            let rows = super::compare_take::table_of_take(&dir, &now, settings);
+            let rows = rows.map_or_else(|_| Vec::new(), |t| super::compare_take::kept_rows(&t));
+            let read: Vec<_> = (rows.iter())
+                .filter_map(|r| Some((r.position.as_str(), r.rate_s_per_day?.round())))
+                .collect();
+            let want = match m.recordings.len() {
+                1 => &rates[2..2 + up_to[gone]],
+                _ => &rates[..up_to[gone]],
+            };
+            assert_eq!(read, want, "{name}");
+            let shown = app.reading().and_then(|r| r.rate_s_per_day);
+            assert!(
+                shown.is_none_or(|r| want.iter().any(|w| w.1 == r.round())),
+                "{name} {shown:?}"
+            );
+            let said = app.message.clone().unwrap().0;
+            let lost = gone < 3;
+            assert_eq!(
+                said.contains(timegrapher_core::recorder::SOUND_GONE),
+                lost,
+                "{name}"
+            );
+            assert_eq!(app.names_no_position(), gone == 0, "{name}");
+            if lost {
+                app.set_masked(vec![(8.0, 9.0)]);
+                app.save_marks();
+                assert!(app.marks_unsaved(), "{name}");
+            }
+            assert_eq!(std::fs::read_to_string(dir.join(MANIFEST)).unwrap(), listed);
+            std::fs::rename(base.join("away"), &hour).unwrap();
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take in one position with no time in its session file, its first hour's
+/// file gone, then masked: the mask is of the sound left, and is there when
+/// the take is opened again (#4496).
+#[test]
+fn a_mask_saved_with_the_first_hour_gone_opens_as_saved() {
+    let base = std::env::temp_dir().join(format!("tg-app-mask-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, mut m, _) = four_hours(&base);
+    m.recordings.truncate(1);
+    m.recordings[0].start_s = None;
+    m.recordings[0].end_s = None;
+    std::fs::write(dir.join(MANIFEST), toml::to_string(&m).unwrap()).unwrap();
+    std::fs::remove_file(dir.join("audio-001.flac")).unwrap();
+    let open = || {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.start_batch(&dir);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app
+    };
+    let masks = vec![(20.0, 60.0)];
+    let mut app = open();
+    app.set_masked(masks.clone());
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let app = open();
+    assert_eq!(app.bench.take.masked, masks);
+    assert!(!app.names_no_position(), "{:?}", app.message);
+    let (m, _) = read_manifest(&dir).unwrap().unwrap();
+    assert_eq!(m.placed_to_s, None);
     let _ = std::fs::remove_dir_all(&base);
 }
 

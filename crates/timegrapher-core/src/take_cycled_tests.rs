@@ -807,7 +807,7 @@ fn a_cycled_run_with_an_hour_gone_is_not_read() {
     assert!(read(&several).unwrap().is_some());
     fs::remove_file(dir.join("b.wav")).unwrap();
     let why = read(&several).unwrap_err();
-    assert!(why.contains(crate::recorder::MIDDLE_GONE), "{why}");
+    assert!(why.contains(crate::recorder::SOUND_GONE), "{why}");
     assert!(read(&one).unwrap().is_some());
     let _ = fs::remove_dir_all(&dir);
 }

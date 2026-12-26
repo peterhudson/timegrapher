@@ -2693,7 +2693,7 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_run: Option<crate::plan::PlanLink>,
     /// To where the take's sound is whole, seconds, where an hour is gone
-    /// from its middle: set as the session file is read
+    /// from its start or its middle: set as the session file is read
     /// ([`crate::recorder::keep_placed`]), never in it.
     #[serde(skip)]
     pub placed_to_s: Option<f64>,

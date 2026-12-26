@@ -2835,7 +2835,11 @@ fn refile(
         }
         // One just given its session file is read with its clock log now.
         let changed = text.is_empty() || read_with(&doc) != was;
-        edits.push((dir, file, text, doc.to_string(), kept, unmark, changed));
+        let mut now = doc.to_string();
+        if text.is_empty() {
+            now = crate::recorder::of_sound_left(dir, now);
+        }
+        edits.push((dir, file, text, now, kept, unmark, changed));
     }
     let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());
     let mut any = false;

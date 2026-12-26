@@ -104,7 +104,7 @@ pub struct Test {
     /// What the hours an opened take keeps were read on.
     pub kept_on: Option<ReadOn>,
     /// Sound is gone from the opened take, so they can't be read again
-    /// (core `recorder::off_its_sound`, #4254).
+    /// (core `recorder::sound_gone_at_s`, #4254).
     pub off_sound: bool,
     /// Their hours were left out on opening, to be read again (#4289, #4342).
     pub hours_due: bool,

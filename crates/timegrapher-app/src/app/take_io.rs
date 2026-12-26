@@ -1751,7 +1751,7 @@ impl TimegrapherApp {
             escapement: self.escapement(),
             masked: self.bench.take.masked.clone(),
         };
-        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let off_sound = timegrapher_core::recorder::sound_gone_at_s(dir).is_some();
         let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
@@ -2299,7 +2299,7 @@ impl TimegrapherApp {
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
                 if m.placed_to_s.is_some() {
-                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
+                    self.add_open_note(timegrapher_core::recorder::SOUND_GONE);
                     // Not one of its positions known, it is in none.
                     let end = timegrapher_core::take_length::of_files(&files);
                     if let Some(end) = end.filter(|_| out.0.is_empty()) {

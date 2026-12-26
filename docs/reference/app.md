@@ -4139,9 +4139,10 @@ or deleted", Delete… says that last part can't be got back, and Open
 reads the part that is there. Its positions and masks are counted from the
 start of that part. Where an hour is gone from the middle, they can't be,
 so it opens in no position, all of it masked, and the status bar says why (#4167).
-A saved take of several positions with an hour's file gone from the middle
-opens with its positions up to there, and the status bar says "Some of its sound is
-gone from the middle, so its positions after that aren't known." Its masks and
+A saved take of several positions with an hour's file gone from the start or the
+middle opens with its positions up to there, none with its first gone (#4495), and
+the status bar says "Some of its sound is gone, so its positions after that aren't
+known." So does one of one position with a mask or a time past there (#4496). Its masks and
 positions can't be saved, nor its analysis alone kept, until the file is put
 back; a Power Reserve Test turned through several positions shows no results
 (#4254). A 24 Hours After test, or a test of positions picked, still shows the

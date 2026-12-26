@@ -395,7 +395,7 @@ Settle`; a left-out entry with both ends gives them, `0–13 s`.
 also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
 take of two or more, any that holds under 10 s after its Settle, less masked
 time (#3006), and any after an hour's file that is gone from the take's
-middle, or in it (#4254), under
+start or middle, or in it (#4254, #4495), under
 "Left out" in its summary and report and in `left_out` in its JSON).
 `regress` counts an entry left out for its given `settle_s` or for under
 10 s as a failed reading. The Watches list reads

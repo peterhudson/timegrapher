@@ -1376,7 +1376,7 @@ pub enum Caveat {
     /// The take's entries name `count` positions, so what goes with the
     /// amplitude across it may go with the position instead (#651).
     Positions { count: usize },
-    /// An hour's file is gone from the middle of the take, so what its
+    /// An hour's file is gone from before the take's last, so what its
     /// positions after that are of isn't known, and they are left out
     /// ([`crate::recorder::keep_placed`], #4254).
     SoundGone,
@@ -1756,7 +1756,7 @@ impl Caveat {
                 "The take holds {count} positions, so a rate that changes with the \
                  position can show as one that goes with the amplitude."
             ),
-            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::MIDDLE_GONE),
+            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::SOUND_GONE),
             Caveat::LeadLeftOut { seconds } => format!(
                 "{seconds:.0} s before the watch was heard held no regular beat, and are left \
                  out of the readings."
