@@ -4014,7 +4014,11 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     a beat rate typed in the other for one calibre. A change to a calibre the
     other copy has renamed or deleted since isn't kept, nor is the calibre
     made again: the warning line says so until a change is kept, and the list
-    shows what the file holds (#4506). These protections do not add numerical
+    shows what the file holds (#4506). What the other copy changed is taken
+    by the tabs set to that calibre too, once this copy has read it: its lift
+    angle, unless the take's session file gives its own or it was picked by
+    hand, its beat rate where the tab has no take, and its wheels (#4592).
+    These protections do not add numerical
     validation to the catalogue.
   - **Share with the Project….** It opens a GitHub issue in the browser,
     filled in with what you added to the calibre (periods and tooth and
