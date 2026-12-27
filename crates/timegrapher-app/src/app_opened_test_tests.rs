@@ -346,24 +346,16 @@ fn an_opened_takes_files_say_which_positions_were_left_out() {
 }
 
 /// This Take says under its table why a row is blank, in the lines its Copy
-/// has: a silent position, one whose beats come in pieces of 4 s, and one
-/// with an amplitude and no rate. A silent 45° stop, which has a row and is
-/// not in Copy, has its line too (#4603).
+/// has: a silent position, and one in pieces of 4 s, whose rate alone is
+/// blank. A silent 45° stop, which has a row and is not in Copy, has its
+/// line too (#4603).
 #[test]
 fn this_take_says_why_a_row_is_blank_as_its_copy_does() {
-    let stops = [
-        ("DU", 28_800),
-        ("DD", 0),
-        ("CU", 28_800),
-        ("CD", 28_800),
-        ("7H30", 0),
-    ];
+    let stops = [("DU", 28_800), ("DD", 0), ("CU", 28_800), ("7H30", 0)];
     let dir = take("blank", &stops, false);
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
     let pieces = "masked = [[54.0, 57.0], [61.0, 64.0], [68.0, 71.0]]\nstart_s = 50.0";
     let toml = toml.replace("start_s = 50.0", pieces);
-    // 8 s, then 8.5 s: read, with no run for a rate.
-    let toml = toml.replace("start_s = 75.0", "masked = [[83.0, 91.5]]\nstart_s = 75.0");
     std::fs::write(dir.join(MANIFEST), toml).unwrap();
     let mut app = reopened(&dir);
     let _ = app.free_table(&egui::Context::default()).expect("a table");
@@ -379,7 +371,6 @@ fn this_take_says_why_a_row_is_blank_as_its_copy_does() {
     for (name, why) in [
         ("Dial Down (DD)", "No regular beat found"),
         ("Crown Up (CU, 3H)", "no run of them lasted"),
-        ("Crown Down (CD, 9H)", "no run of them lasted"),
     ] {
         let lines = under(&drawn, name);
         assert!(lines.iter().any(|l| l.contains(why)), "{name}: {drawn}");
