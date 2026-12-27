@@ -658,3 +658,58 @@ fn a_mask_already_past_its_files_end_is_kept_as_it_was() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A folder listed whole and by its files: the entry for the whole has every
+/// mask in the strip's seconds, and a file's own only those over it, in its
+/// own seconds, wherever it comes on the strip; opened, they are where they
+/// were (#4587).
+#[test]
+fn masks_in_a_folder_listed_whole_and_by_file_go_to_each_entrys_own_sound() {
+    let (whole, a, b) = ((".", "DU"), ("a.wav", "DU"), ("b.wav", "DD"));
+    let masks = [[2.0, 3.0], [14.0, 15.0]];
+    let (first, second) = (vec![[2.0, 3.0]], vec![[4.0, 5.0]]);
+    for (listed, want) in [
+        (&[whole, a, b][..], vec![&first, &second]),
+        (&[a, b, whole], vec![&first, &second]),
+        // The one listed is the first on the strip, the other after it.
+        (&[whole, b], vec![&first]),
+    ] {
+        let dir = folder_of("whole", listed, &["a.wav", "b.wav"]);
+        save_marks_to_take(&dir, &masks, None, &[]).unwrap();
+        let (m, entries) = read_manifest(&dir).unwrap().unwrap();
+        let (own, over): (Vec<_>, Vec<_>) = entries.iter().partition(|e| e.file != ".");
+        assert_eq!(over[0].masked, masks, "{listed:?}");
+        let own: Vec<_> = own.iter().map(|e| &e.masked).collect();
+        assert_eq!(own, want, "{listed:?}");
+        let shown = marks_in(&dir).unwrap().masks;
+        assert_eq!(shown, [(2.0, 3.0), (14.0, 15.0)], "{listed:?}");
+        // As core lays the take.
+        assert_eq!(timegrapher_core::take_context::masks_of(&dir, &m), shown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// What a session file says of a WAV whose FLAC is read is said not to be
+/// used, naming each such WAV once, and of no other (#4588).
+#[test]
+fn a_listed_wav_left_out_for_its_flac_is_named() {
+    let said = |listed: &[(&str, &str)], there: &[&str]| {
+        let dir = folder_of("left-out", listed, there);
+        let said = not_used(&dir, &recordings_in(&dir).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        said
+    };
+    let (du, dd) = (("du.wav", "DU"), ("dd.wav", "DD"));
+    let both = ["du.wav", "du.flac", "dd.wav", "dd.flac"];
+    let one = said(&[du, dd], &both[..3]).unwrap();
+    assert!(one.contains("has for du.wav aren't used"), "{one}");
+    // Nothing the folder is read by listed, and one listed twice.
+    assert_eq!(said(&[du], &both[..2]).as_ref(), Some(&one));
+    let two = said(&[du, dd, du], &both).unwrap();
+    assert!(two.contains("has for dd.wav, du.wav aren't used"), "{two}");
+    // Its WAV read, its FLAC listed, the WAV gone, or the whole listed.
+    assert_eq!(said(&[du, dd], &["du.wav", "dd.wav"]), None);
+    assert_eq!(said(&[("du.flac", "DU"), dd], &both[..3]), None);
+    assert_eq!(said(&[du, dd], &["du.flac", "dd.wav"]), None);
+    assert_eq!(said(&[(".", "DU")], &both), None);
+}

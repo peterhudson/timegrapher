@@ -2364,6 +2364,9 @@ impl TimegrapherApp {
         if let Some(n) = &order_note {
             self.add_open_note(n);
         }
+        if let Some(n) = session_marks::not_used(path, &files) {
+            self.add_open_note(&n);
+        }
         let label = take_label(path, files.len());
         let settings = self.shown_entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3470,9 +3473,10 @@ pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
 /// session file `m` and that file's `entries` for the folder, laid out by
 /// core (`take_context::entry_layout`): each sound file's place on the
 /// strip, those no entry is for too (#4575), and each entry's window there,
-/// one per entry (#1154). None for a lone file, a folder of one, one core
-/// can't lay out, or one with an entry for the whole folder, which reads
-/// over the take whole as before.
+/// one per entry (#1154), one for the whole folder over all of it (#4587).
+/// None for a lone file, a folder of one, one core can't lay out, or one
+/// whose every entry is for the whole folder, in the strip's seconds as
+/// they are.
 pub(super) fn folder_layout(
     path: &Path,
     m: &Manifest,
@@ -3480,7 +3484,7 @@ pub(super) fn folder_layout(
 ) -> Option<(Vec<FilePart>, Vec<EntryWindow>)> {
     let whole = entries
         .iter()
-        .any(|e| timegrapher_core::take::names_whole_folder(&e.file));
+        .all(|e| timegrapher_core::take::names_whole_folder(&e.file));
     if !path.is_dir() || whole {
         return None;
     }

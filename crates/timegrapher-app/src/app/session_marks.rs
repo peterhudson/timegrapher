@@ -184,11 +184,8 @@ fn not_kept(
         .enumerate()
         .find(|&(i, _)| !windows.iter().any(|w| w.parts.contains(&i)) && (positions || over(i)))?;
     let name = capture_label(&f.path);
-    // Listed as the WAV beside it, which may be another recording (#3402).
-    let wav = m.recordings.iter().map(|e| &e.file).find(|w| {
-        let wav = dir.join(w);
-        wav.is_file() && same(&timegrapher_core::flac::kept_name(&wav), &f.path)
-    });
+    let mut listed = m.recordings.iter().map(|e| &e.file);
+    let wav = listed.find(|w| read_as(dir, w, &f.path));
     Some(match (wav, positions) {
         (Some(wav), _) => format!(
             "doesn't list {name}. It lists {wav}, which is there too: move one of the two to \
@@ -199,6 +196,34 @@ fn not_kept(
             "doesn't list {name}, so masks over it can't be saved there. Bring that sound \
              back into the readings to save the rest."
         ),
+    })
+}
+
+/// Whether the listed `file` is a WAV still in `dir` beside `flac`, the
+/// FLAC of its name read in its place, which may be another recording
+/// (#3402).
+fn read_as(dir: &Path, file: &str, flac: &Path) -> bool {
+    let wav = dir.join(file);
+    timegrapher_core::flac::is_wav(&wav)
+        && wav.is_file()
+        && same(&timegrapher_core::flac::kept_name(&wav), flac)
+}
+
+/// What the folder `path`, of which `files` are read, is opened without:
+/// what its session file says of each WAV whose FLAC is read ([`read_as`],
+/// #4588).
+pub(super) fn not_used(path: &Path, files: &[PathBuf]) -> Option<String> {
+    let mut wavs = timegrapher_core::take_path::listed_order(path).filter(|_| path.is_dir())?;
+    wavs.retain(|w| files.iter().any(|f| read_as(path, w, f)));
+    wavs.sort();
+    wavs.dedup();
+    (!wavs.is_empty()).then(|| {
+        format!(
+            "The position and masks {MANIFEST} has for {} aren't used: a FLAC of the same name \
+             is there too and is read in its place. Move one of the two to another folder, \
+             then open the take again.",
+            wavs.join(", ")
+        )
     })
 }
 
