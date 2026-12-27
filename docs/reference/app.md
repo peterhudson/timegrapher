@@ -2125,7 +2125,11 @@ in a run of at least eight such beats each within one and a half beats of
 the last, or, where one side is silent, each two beats after the last to
 within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
-stop on the way. Silence is counted over sound listened to: seconds the
+stop on the way, unless the watch ran on through it: where, in every 30 s of
+it, a quarter or more of the beats due were found, good or not, each two of
+the watch's own beats after another to within 2 ms, the watch was still
+ticking, as when its sound has changed near its end (core
+`power_reserve`'s `ran_on`, #4604). Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core
 `power_reserve::Heard::lost`, #3729). A run still going at 80 h ends there. While it runs the
 pane shows one line, the run time from the first beat heard and how the
