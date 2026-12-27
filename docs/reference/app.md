@@ -3596,8 +3596,9 @@ asked about again. The pair stays in doubt on its station's card. For a
 kept stand whose board may be a twin's it opens at each launch, and each
 time a controller is plugged in, until the pair is checked. **Find
 Stands**, in Settings › Stations, opens it at any time. It then opens each
-controller and asks which servos answer, off the screen's thread, and
-moves nothing. Its title says "Looking for stands…", "Stand to pair",
+controller and asks which servos answer, and lists the sound inputs every
+2 s, both off the screen's thread, and moves nothing. Its title says
+"Looking for stands…", "Stand to pair",
 "2 stands to pair", "Every stand plugged in is paired", "Couldn't look for
 every stand" (a controller's port couldn't be opened) or "No stand found",
 with why for each controller that gave no stand. Closing it once it has

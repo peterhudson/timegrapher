@@ -20,11 +20,15 @@
 use super::stand_drawing::{Pose, StandDrawing};
 use super::stand_find::{left_out_line, Heard, LeftOut, Mic};
 use super::*;
+use crate::away::Away;
 use crate::settings::Tape;
 use std::collections::BTreeMap;
 use std::time::Instant;
 use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::pairing::{self, Kept, Listed, StandId, LIST_EVERY_S};
+
+/// The inputs being listed: none if they couldn't be.
+type Listing = Away<Option<Vec<InputDevice>>>;
 
 /// The pairing screen, and what decides when it opens.
 pub(crate) struct Pairing {
@@ -36,10 +40,18 @@ pub(crate) struct Pairing {
     /// another in tests.
     rekey: fn(&StandId) -> Result<Option<StandId>, String>,
     /// Lists the inputs again, so a microphone plugged in since is offered:
-    /// [`recording::inputs::list`], none in tests unless given.
-    inputs: fn() -> Option<Vec<InputDevice>>,
-    /// When the inputs were last listed while the screen is open.
+    /// [`recording::inputs::list`] on a thread of its own, as the sound
+    /// system can take seconds to answer and the E-STOP can't wait for it
+    /// (#4675). None in tests unless given.
+    inputs: fn() -> Listing,
+    /// When the inputs were last asked for while the screen is open.
     inputs_at: Option<Instant>,
+    /// The inputs asked for, until they are taken in.
+    listing: Option<Listing>,
+    /// The screen has opened and its first listing hasn't ended.
+    opening: bool,
+    /// The look for stands ended before that listing: its tiles wait.
+    look_waits: bool,
     /// When the ports were last listed.
     listed_at: Option<Instant>,
     /// The ports listed last; `None` before the first listing (launch).
@@ -90,12 +102,14 @@ impl Default for Pairing {
             } else {
                 pairing::keep_again
             },
-            inputs: if cfg!(test) {
-                || None
-            } else {
-                || recording::inputs::list().ok()
-            },
+            #[cfg(not(test))]
+            inputs: || Away::run("list inputs", || recording::inputs::list().ok()),
+            #[cfg(test)]
+            inputs: || Away::answered(None),
             inputs_at: None,
+            listing: None,
+            opening: false,
+            look_waits: false,
             listed_at: None,
             ports: None,
             asked: false,
@@ -236,6 +250,10 @@ impl TimegrapherApp {
         }
         self.stands.pairing.listed_at = Some(Instant::now());
         ctx.request_repaint_after(every);
+        // A microphone's doubt needs the inputs listed.
+        if self.stations.iter().any(|s| s.stand.is_some()) {
+            self.ensure_devices();
+        }
         let listed = self.listed();
         let p = &mut self.stands.pairing;
         let launch = p.ports.is_none();
@@ -267,16 +285,12 @@ impl TimegrapherApp {
     }
 
     /// The ports listed for the stands the stations keep, in station order.
-    fn listed(&mut self) -> Listed {
+    fn listed(&self) -> Listed {
         let kept: Vec<StandId> = self
             .stations
             .iter()
             .filter_map(|s| s.stand.clone())
             .collect();
-        // A microphone's doubt needs the inputs listed.
-        if !kept.is_empty() {
-            self.ensure_devices();
-        }
         (self.stands.pairing.lister)(&kept)
     }
 
@@ -400,25 +414,36 @@ impl TimegrapherApp {
 
     /// Open the pairing screen and look for the stands.
     pub(super) fn open_pairing(&mut self) {
-        // First: twins may have changed names since.
+        let p = &mut self.stands.pairing;
+        (p.open, p.opening, p.look_waits) = (true, true, false);
+        p.stopped = false;
+        p.tiles.clear();
+        self.asks_about();
         self.relist_inputs();
+        self.look_for_stands();
+    }
+
+    /// Note what the open screen asks about, by the inputs as last listed:
+    /// as it opens, and once its first listing is in, as twins may have
+    /// changed names since.
+    fn asks_about(&mut self) {
         let listed = self.listed();
         let checks = self.unsure_pairs(&listed);
         let ask = self.to_ask(&listed);
         let p = &mut self.stands.pairing;
-        p.open = true;
-        p.opened_for = ask;
-        p.checks = checks;
-        p.stopped = false;
-        p.tiles.clear();
-        self.look_for_stands();
+        (p.checks, p.opened_for) = (checks, ask);
     }
 
     /// The look ended: while the screen is open, a tile for each stand no
     /// station keeps and each unsure pair. One free microphone and one
-    /// stand are paired at once, with no move.
+    /// stand are paired at once, with no move: so not before the inputs
+    /// have been listed, as another may have been plugged in.
     pub(super) fn pairing_found(&mut self) {
         if !self.stands.pairing.open {
+            return;
+        }
+        if self.stands.pairing.opening {
+            self.stands.pairing.look_waits = true;
             return;
         }
         self.not_asked_about();
@@ -485,11 +510,12 @@ impl TimegrapherApp {
             .filter_map(|&k| tiles.get(k))
             .map(|t| t.id.clone())
             .collect();
-        self.relist_inputs();
         let mics = self.pairing_mics();
         if mics.is_empty() {
             return;
         }
+        // A listing under way isn't taken in while Find listens.
+        self.stands.pairing.listing = None;
         // A Quick Listen on a microphone Find listens on stops first.
         for (m, _) in &mics {
             if let Mic::Station(i) = *m {
@@ -521,15 +547,41 @@ impl TimegrapherApp {
     }
 
     /// List the inputs again, so a microphone plugged in since is offered
-    /// (Vernon 330): as the screen opens, before Find, and every
-    /// [`LIST_EVERY_S`] while it is open and Find isn't listening.
-    /// A take's microphone is never changed under it, even if a listing
-    /// leaves it out (Vernon 330).
+    /// (Vernon 330): as the screen opens, and every [`LIST_EVERY_S`] while
+    /// it is open and Find isn't listening. The window draws on meanwhile;
+    /// [`Self::take_listing`] takes them in.
     fn relist_inputs(&mut self) {
-        self.stands.pairing.inputs_at = Some(Instant::now());
-        if let Some(devices) = (self.stands.pairing.inputs)() {
+        let p = &mut self.stands.pairing;
+        p.inputs_at = Some(Instant::now());
+        p.listing = Some((p.inputs)());
+        self.take_listing();
+    }
+
+    /// Take in the inputs asked for, once they are listed; if they couldn't
+    /// be, the last listed stay. A take's microphone is never changed under
+    /// it, even if a listing leaves it out (Vernon 330). The screen's first
+    /// listing ended, it knows what it asks about, and shows the stands
+    /// found meanwhile.
+    fn take_listing(&mut self) {
+        let Some(answer) = (self.stands.pairing.listing.as_ref()).and_then(Away::answer) else {
+            return;
+        };
+        self.stands.pairing.listing = None;
+        if let Ok(Some(devices)) = answer {
             self.inputs_listed(devices);
         }
+        if std::mem::take(&mut self.stands.pairing.opening) {
+            self.asks_about();
+            if std::mem::take(&mut self.stands.pairing.look_waits) {
+                self.pairing_found();
+            }
+        }
+    }
+
+    /// The screen has no tiles to show yet: the look for stands, or the
+    /// screen's first listing of the inputs, hasn't ended.
+    fn pairing_looks(&self) -> bool {
+        self.stands.finding.is_some() || self.stands.pairing.opening
     }
 
     /// Pick by Hand: keep the stands heard, then open Settings › Stations
@@ -545,7 +597,7 @@ impl TimegrapherApp {
         let found = (self.stands.found.iter()).any(|f| !f.stands.is_empty());
         let unopened = (self.stands.found.iter()).any(|f| !f.unopened.is_empty());
         match n {
-            _ if self.stands.finding.is_some() => "Looking for stands…".into(),
+            _ if self.pairing_looks() => "Looking for stands…".into(),
             0 if unopened => "Couldn't look for every stand".into(),
             0 if found => "Every stand plugged in is paired".into(),
             0 => "No stand found".into(),
@@ -677,10 +729,17 @@ impl TimegrapherApp {
         }
         self.poll_stands(ctx);
         let every = Duration::from_secs_f64(LIST_EVERY_S);
-        let due = (self.stands.pairing.inputs_at).is_none_or(|t| t.elapsed() >= every);
-        if due && !self.stands.find.running() {
-            self.relist_inputs();
-            ctx.request_repaint_after(every);
+        if !self.stands.find.running() {
+            self.take_listing();
+            let p = &self.stands.pairing;
+            if p.listing.is_none() && stand_watch::due(p.inputs_at, every) {
+                self.relist_inputs();
+            }
+            // Until it is in, looked at again soon.
+            ctx.request_repaint_after(match self.stands.pairing.listing {
+                Some(_) => Duration::from_millis(100),
+                None => every,
+            });
         }
         let window = ctx.content_rect();
         let inner = window.shrink(theme::inset(window.width()));
@@ -725,7 +784,7 @@ impl TimegrapherApp {
     fn pairing_page(&mut self, ui: &mut egui::Ui, w: f32) -> Option<Act> {
         let pal = *theme::pal(ui);
         let mut act = None;
-        let looking = self.stands.finding.is_some();
+        let looking = self.pairing_looks();
         let finding = self.stands.find.running();
         let n = self.stands.pairing.tiles.len();
         let title = self.pairing_title();
