@@ -183,15 +183,19 @@ impl TimegrapherApp {
         }
     }
 
-    /// The take just added at `to`, never saved, saved as its watch's: with
-    /// the watch's settings, as one moved there has them, and read again
-    /// where it is on show (#4398). Any other keeps its own. Why not, where
-    /// its session file couldn't be written.
+    /// The take just added at `to`, where core gives it its watch's settings
+    /// ([`library::added_takes_settings`]), saved with them as one moved
+    /// there is, and read again where it is on show (#4398, #4647). Any
+    /// other keeps its own. Why not, where its session file couldn't be
+    /// written.
     fn file_added(&mut self, to: &Path) -> Option<String> {
         let watch = match &self.library {
-            Ok(Some(l)) if library::never_saved(to) => l.watch_of(to)?.watch.clone(),
+            Ok(Some(l)) => l.watch_of(to)?.watch.clone(),
             _ => return None,
         };
+        if !library::added_takes_settings(to, &watch, &self.cal.user) {
+            return None;
+        }
         let under = library::file_take_under(to, None, &watch, &self.cal.user);
         self.scan_library();
         self.read_moved_everywhere(to, None, &watch, &under);

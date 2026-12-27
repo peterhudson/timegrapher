@@ -847,7 +847,12 @@ first", core `library::plan_add`, the check the app's add makes too).
 A take never saved, such as one a crash left with its `session.json`
 alone, gets a `session.toml` there from what it was recorded with, with the
 watch's name and settings written into it as `move-take` writes them
-(#4398); any other keeps its own.
+(#4398). One whose `session.toml` names no calibre, gives no lift angle or
+only an assumed one (`lift_known = false`), and gives no `bph` other than
+the watch's, has them written too where that watch has a calibre (#4647); a
+folder of takes, only where each take in it is such a one. Any other keeps
+its own. One kept as its analysis alone gets the watch's name, not its
+settings.
 `move-take` moves a take of the library (its `path` from `show`) to
 another watch, filing one from Unsorted, and writes into its
 `session.toml` the watch's name and the calibre, lift angle and beat
