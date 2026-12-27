@@ -484,19 +484,29 @@ fn a_joined_lock_is_judged_on_the_cards_own_clock() {
     }
 }
 
-/// What a run hears before its watch starts is chance only while it is under
-/// three readings long; nothing later is, however short, and a run that opens
-/// on its watch isn't asked where it starts (#4523).
+/// Noise before the watch isn't heard, however long it passes for a watch:
+/// here every reading of its 200 s does. A run that opens on its watch keeps
+/// every reading (#4523).
 #[test]
-fn only_short_parts_before_the_watch_starts_are_chance() {
-    let (one, two, watch, late) = ((30.0, 50.0), (70.0, 95.0), (200.0, 600.0), (630.0, 650.0));
-    let all = [one, two, watch, late];
-    let before = |heard: &[(f64, f64)], lead| chance_before(heard, AVERAGE_S, || lead);
-    assert_eq!(before(&all, Some(200.0)), [one, two]);
-    assert_eq!(before(&all, Some(80.0)), [one]);
-    assert_eq!(before(&all, Some(700.0)), [one, two]);
-    assert_eq!(before(&all, None), []);
-    let asked = || panic!("asked of a run that opens on its watch");
-    assert_eq!(chance_before(&[(30.0, 60.0), two], AVERAGE_S, asked), []);
-    assert_eq!(chance_before(&[], AVERAGE_S, asked), []);
+fn noise_heard_before_the_watch_is_unheard_however_long() {
+    let mut log = watch(700.0);
+    let heard_from = |log: &BeatLog, spans: &[(f64, f64)]| {
+        let mut t = heard_throughout(log);
+        unhear_lead(&mut t, log, None, &[], &[], spans);
+        crate::live::heard_spans(&t, AVERAGE_S, &[(0.0, 700.0)], 700.0)
+    };
+    let whole = [(0.0, 700.0)];
+    assert_eq!(heard_from(&log, &whole), heard_from(&log, &[]));
+    for (i, b) in log.beats.iter_mut().enumerate() {
+        if b.time < 200.0 {
+            b.time += 0.02 * ((i * 7919 % 101) as f64 / 101.0 - 0.5);
+        }
+    }
+    let heard = heard_from(&log, &whole);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    // The start is found on 10 s windows, and the first reading kept covers 10 s.
+    assert!((180.0..=200.0).contains(&heard[0].0), "{heard:?}");
+    // The second run opens on the watch: only the first run's noise goes.
+    let runs = [(0.0, 300.0), (300.0, 700.0)];
+    assert_eq!(heard_from(&log, &runs), heard);
 }

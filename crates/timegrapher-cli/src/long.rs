@@ -652,8 +652,8 @@ fn read_with(
         (at, trend_of(&log, &cfg.analysis, cuts, fit, at.average_s))
     });
     let whole = [(0.0, log.duration_s)];
-    if let Some((at, t)) = &mut trend {
-        unhear_lead(t, at.average_s, &log, fit, &breaks, &[], &whole);
+    if let Some((_, t)) = &mut trend {
+        unhear_lead(t, &log, fit, &breaks, &[], &whole);
     }
     let (log, breaks, masked, time_out, unread_s) =
         match heard_of(trend.as_ref(), &whole, log.duration_s, || {
@@ -757,7 +757,7 @@ fn take_trend(
     let whole = [(0.0, log.duration_s)];
     let (spans, holes) = runs.map_or((&whole[..], &[][..]), |s| (&s.read, &s.holes));
     let out = session::with_holes(&ctx.masked, holes);
-    unhear_lead(&mut trend, average_s, log, clock, &ctx.breaks, &out, spans);
+    unhear_lead(&mut trend, log, clock, &ctx.breaks, &out, spans);
     trend
 }
 

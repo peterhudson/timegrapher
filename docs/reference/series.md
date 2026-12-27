@@ -22,9 +22,9 @@ instant to its last: an unheard stretch inside a run is left out as a
 mask is, so the run keeps its time, and only changes of position are
 joined. Where no three readings together hear a watch and the whole take
 reads as none, nothing is left out and it says no regular beat was found
-(#4248). In the noise before a watch, in the take or in one position's run,
-what is heard for under three readings together is left out with the rest of
-it, up to where `session` starts to read the watch (#4523).
+(#4248). Noise before the watch is left out even where a reading of it passes
+for one: a take, or a position's run, is read from where `session` starts to
+read the watch (#4523).
 
 Each series' headline leads with the first of these that the tests
 detect, and adds a sentence for the others:
