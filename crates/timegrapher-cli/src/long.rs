@@ -18,7 +18,7 @@ use timegrapher_core::periodicity::{standard_wheels, Wheel};
 use timegrapher_core::session;
 use timegrapher_core::set_rate;
 use timegrapher_core::stream::{BeatLog, StreamConfig};
-use timegrapher_core::take_context::{Masks, TakeContext};
+use timegrapher_core::take_context::{Masks, Stretches, TakeContext};
 use timegrapher_core::{audio, joined, take, take_length, take_path};
 
 /// Which wheels to name: a calibre's train, and the escape wheel at a
@@ -734,10 +734,12 @@ fn wheels_of(m: &timegrapher_core::session::Manifest) -> Vec<Wheel> {
 
 /// A take's readings over `average_s`, read heard only: as the app's
 /// opened take reads them, cut at its breaks, moves and settlings, with
-/// its masks ([`trend_of`]).
+/// its masks ([`trend_of`]), less what passes for a watch in the noise before
+/// it in each of its `runs`, or in the whole take with none ([`unhear_lead`]).
 fn take_trend(
     ctx: &TakeContext,
     m: &timegrapher_core::session::Manifest,
+    runs: Option<&Stretches>,
     log: &BeatLog,
     cfg: &StreamConfig,
     average_s: f64,
@@ -750,7 +752,13 @@ fn take_trend(
         settles: &settles,
         masked: &ctx.masked,
     };
-    trend_of(log, &cfg.analysis, cuts, ctx.clock.as_ref(), average_s)
+    let clock = ctx.clock.as_ref();
+    let mut trend = trend_of(log, &cfg.analysis, cuts, clock, average_s);
+    let whole = [(0.0, log.duration_s)];
+    let (spans, holes) = runs.map_or((&whole[..], &[][..]), |s| (&s.read, &s.holes));
+    let out = session::with_holes(&ctx.masked, holes);
+    unhear_lead(&mut trend, average_s, log, clock, &ctx.breaks, &out, spans);
+    trend
 }
 
 /// [`read`] of the take described by the session file `manifest`, read as
@@ -816,7 +824,8 @@ fn read_take(
     };
     let files: Vec<PathBuf> = ctx.files.iter().map(|f| f.path.clone()).collect();
     note_join_order(&files);
-    let mut trend = heard_at.map(|at| (at, take_trend(&ctx, &m, &log, &cfg, at.average_s)));
+    let runs = stretches.as_ref();
+    let trend = heard_at.map(|at| (at, take_trend(&ctx, &m, runs, &log, &cfg, at.average_s)));
     let clock = crate::clock_cmd::AppliedClock::of(ctx.clock, ctx.clock_ppm, ctx.clock_source);
     let fit = clock.as_ref().map(|c| &c.fit);
     // Every stretch left out, masked by hand, a hole, or (read heard only)
@@ -825,11 +834,6 @@ fn read_take(
     // joined end to end on the clock.
     let whole = [(0.0, log.duration_s)];
     let spans = stretches.as_ref().map_or(&whole[..], |s| &s.read);
-    let holes = stretches.as_ref().map_or(&[][..], |s| &s.holes);
-    let out = session::with_holes(&ctx.masked, holes);
-    if let Some((at, t)) = &mut trend {
-        unhear_lead(t, at.average_s, &log, fit, &ctx.breaks, &out, spans);
-    }
     let heard = heard_of(trend.as_ref(), spans, log.duration_s, || {
         longrun::whole_reading(&log, fit, &ctx.breaks).watch_heard
     });
