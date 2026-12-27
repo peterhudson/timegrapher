@@ -171,6 +171,15 @@ impl Coverage {
         MIN_WINDOW_SHARE * self.windows_in_span as f64 >= 1.0
             && too_few_windows(self.windows_used, self.windows_in_span)
     }
+
+    /// Whether a rate read from them over `beats` is withheld:
+    /// [`Self::too_few_for_rate`], and both sides of the watch heard. With
+    /// one silent hardly a window has good beats all through it, but the
+    /// one line through the side that is heard reads true (Norm 268 on
+    /// #4407, Norm 262 on #4590).
+    pub(crate) fn withholds_rate(self, beats: &[crate::beats::Beat]) -> bool {
+        self.too_few_for_rate() && crate::timing::both_sides_heard(beats)
+    }
 }
 
 /// The figure named by a per-reading coverage caveat.
