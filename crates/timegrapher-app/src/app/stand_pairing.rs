@@ -255,8 +255,11 @@ impl TimegrapherApp {
         let mut checks = self.unsure_pairs(&listed).into_iter();
         let doubt = checks.any(|id| !ask.contains_key(&id.detail()));
         if !p.asked && (new || doubt) {
+            // How many, never which: the log goes in public reports.
             applog::info(&format!(
-                "pairing: a stand to pair or check is plugged in: {ask:?}"
+                "pairing: opened for {} controllers no station has, {} pairs to check",
+                listed.unkept.len(),
+                self.unsure_pairs(&listed).len()
             ));
             self.stands.pairing.asked = true;
             self.open_pairing();
@@ -413,6 +416,7 @@ impl TimegrapherApp {
         if !self.stands.pairing.open {
             return;
         }
+        self.not_asked_about();
         let stands = (self.stands.found.iter()).flat_map(|f| f.stands.clone());
         let mut tiles = Vec::new();
         for s in stands {
@@ -446,6 +450,22 @@ impl TimegrapherApp {
             }
         }
         self.stands.pairing.tiles = tiles;
+    }
+
+    /// A controller the look couldn't look on (its port busy) wasn't asked
+    /// about, nor was a Check it then didn't find: closing the screen
+    /// doesn't count for them (#4673).
+    fn not_asked_about(&mut self) {
+        let Some(found) = (self.stands.found.as_ref()).filter(|f| !f.unlooked.is_empty()) else {
+            return;
+        };
+        let p = &mut self.stands.pairing;
+        for id in &p.checks {
+            if !found.stands.iter().any(|s| s.id == *id) {
+                p.opened_for.remove(&id.detail());
+            }
+        }
+        p.opened_for.retain(|c, _| !found.unlooked.contains(c));
     }
 
     /// Find Pairs, Wiggle Again: Find moves the stands of tiles `which`.
@@ -518,8 +538,10 @@ impl TimegrapherApp {
     pub(super) fn pairing_title(&self) -> String {
         let n = self.stands.pairing.tiles.len();
         let found = (self.stands.found.iter()).any(|f| !f.stands.is_empty());
+        let unlooked = (self.stands.found.iter()).any(|f| !f.unlooked.is_empty());
         match n {
             _ if self.stands.finding.is_some() => "Looking for stands…".into(),
+            0 if unlooked => "Couldn't look for every stand".into(),
             0 if found => "Every stand plugged in is paired".into(),
             0 => "No stand found".into(),
             1 => "Stand to pair".into(),

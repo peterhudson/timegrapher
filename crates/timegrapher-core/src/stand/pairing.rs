@@ -44,6 +44,8 @@ pub struct Found {
     pub notes: Vec<String>,
     /// The whole of each fault a note shortens, for the log.
     pub faults: Vec<String>,
+    /// The controllers it couldn't look on, each as in [`Listed::unkept`].
+    pub unlooked: Vec<String>,
 }
 
 /// Why a wiggle failed: a few words for the screen ("the stand's
@@ -156,6 +158,7 @@ fn stands_on(
 ) -> Found {
     let mut found: Vec<(StandId, bool)> = Vec::new();
     let mut notes = Vec::new();
+    let mut unlooked = Vec::new();
     for info in infos {
         let own: Vec<&StandSettings> = kept.iter().filter(|s| info.has(&s.controller)).collect();
         if !own.is_empty() {
@@ -174,7 +177,10 @@ fn stands_on(
                 ids.len(),
                 info.port
             )),
-            Err(e) => notes.push(format!("Couldn't look on {}: {e}", info.port)),
+            Err(e) => {
+                notes.push(format!("Couldn't look on {}: {e}", info.port));
+                unlooked.push(info.key.text());
+            }
         }
     }
     found.sort();
@@ -192,6 +198,7 @@ fn stands_on(
             .collect(),
         notes,
         faults: Vec::new(),
+        unlooked,
     }
 }
 
@@ -211,9 +218,8 @@ pub fn find() -> Found {
         Ok(i) => i,
         Err(e) => {
             return Found {
-                stands: Vec::new(),
                 notes: vec![format!("Couldn't list the controllers: {e}")],
-                faults: Vec::new(),
+                ..Found::default()
             }
         }
     };

@@ -73,6 +73,7 @@ fn two_servos_answering_are_one_stand_and_others_say_why_not() {
             "Couldn't look on /dev/ttyACM3: busy"
         ]
     );
+    assert_eq!(found.unlooked, ["serial:D"]);
 }
 
 /// A controller with stands kept for it gives those, and isn't asked who

@@ -107,7 +107,9 @@ A microphone with no station that hears a stand gets a new station.
 
 **To open the screen yourself**, press **Find Stands** in **Settings >
 Stations**. If it finds none, it says "No stand found" and why, such as
-only one servo answering.
+only one servo answering. "Couldn't look for every stand" means a stand's
+USB port couldn't be opened, for example because another program is using
+it. The app asks about that stand again the next time it starts.
 
 ### Naming the Stand
 

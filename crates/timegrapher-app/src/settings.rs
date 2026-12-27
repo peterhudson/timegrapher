@@ -169,7 +169,10 @@ pub struct Settings {
     /// What the pairing screen has been closed for: a controller no station
     /// had, or a stand whose microphone may be a twin's, with where that
     /// was. It doesn't open on its own for them again.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "or_default"
+    )]
     pub stands_asked: BTreeMap<String, String>,
     /// The field the Watches view's list shows under each name (List
     /// Shows); `None` is the calibre.
@@ -1018,6 +1021,16 @@ mod tests {
             stands_asked: BTreeMap::from([("serial:A".into(), String::new())]),
             ..Default::default()
         }
+    }
+
+    /// What the pairing screen was closed for, in a form a later build
+    /// keeps, is none here, and costs no other setting.
+    #[test]
+    fn a_later_form_of_stands_asked_keeps_every_other_setting() {
+        let later = serde_json::json!({"library": "/watches", "stands_asked": {"serial:A": [1]}});
+        let s: Settings = serde_json::from_value(later).unwrap();
+        assert!(s.stands_asked.is_empty());
+        assert_eq!(s.library, Some("/watches".into()));
     }
 
     /// Have v1.2 run on `kept` and quit: it reads its own entry, and

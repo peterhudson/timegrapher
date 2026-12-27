@@ -227,6 +227,66 @@ fn a_check_of_a_microphone_is_asked_for_once_until_the_twins_change_places() {
     closed(start(Some(unread), &id(1)));
 }
 
+/// A stand on a port that was busy was never shown, so closing the screen
+/// doesn't count for it: it is asked about at the next start, and the
+/// title doesn't say every stand is paired (#4673).
+#[test]
+fn a_stand_on_a_busy_port_is_asked_about_at_the_next_start() {
+    fn two(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into(), "/dev/ttyACM1".into()],
+            unkept: vec!["serial:A".into(), "serial:B".into()],
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    let id = |n: usize| format!("alsa:hw:CARD={n},DEV=0");
+    let mut app = app_with(Some(&id(1)), Some(sim_stand(1)), two, |_| Ok(None));
+    app.add_station_on(Some(id(2)));
+    app.stands.pairing.read_mics.push(id(2));
+    app.devices = [1, 2]
+        .map(|n| InputDevice {
+            id: id(n),
+            ..usb(n)
+        })
+        .into();
+    let port = "alsa:usb:1-8,DEV=0";
+    app.stands.pairing.mic_ports.insert(id(1), port.into());
+    let asked = |app: &mut TimegrapherApp, stands: usize, unlooked: &[&str]| {
+        app.open_pairing();
+        app.stands_found(Found {
+            unlooked: unlooked.iter().map(|c| c.to_string()).collect(),
+            ..found(stands)
+        });
+        let title = app.pairing_title();
+        app.stands.pairing.close();
+        let asked = app.settings().stands_asked;
+        (title, asked.into_keys().collect::<Vec<_>>())
+    };
+    let check = sim_stand(1).detail();
+    // The Check's stand wasn't found either: neither it nor B counts.
+    let (title, keys) = asked(&mut app, 0, &["serial:B"]);
+    assert_eq!(title, "Couldn't look for every stand");
+    assert_eq!(keys, ["serial:A"]);
+    app.stands.pairing.ports = None;
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "asked about at the next start");
+    // The Check is on the screen, and B still couldn't be looked on.
+    let (_, keys) = asked(&mut app, 1, &["serial:B"]);
+    assert_eq!(keys, ["serial:A", &check]);
+    let (_, keys) = asked(&mut app, 1, &[]);
+    assert_eq!(keys, ["serial:A", "serial:B", &check]);
+    // Closed for once, it stays so though its port is busy later.
+    let (_, keys) = asked(&mut app, 1, &["serial:B"]);
+    assert_eq!(keys, ["serial:A", "serial:B", &check]);
+    app.stands.pairing.checks.clear();
+    app.stands.pairing.open = true;
+    app.stands_found(Found {
+        unlooked: vec!["serial:B".into()],
+        ..found(1)
+    });
+    assert_eq!(app.pairing_title(), "Couldn't look for every stand");
+}
+
 /// A kept stand whose board may be a twin's could turn another watch, so
 /// it is asked about at each start until Find has checked it.
 #[test]
