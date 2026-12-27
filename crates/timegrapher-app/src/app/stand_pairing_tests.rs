@@ -251,10 +251,10 @@ fn a_stand_on_a_busy_port_is_asked_about_at_the_next_start() {
         .into();
     let port = "alsa:usb:1-8,DEV=0";
     app.stands.pairing.mic_ports.insert(id(1), port.into());
-    let asked = |app: &mut TimegrapherApp, stands: usize, unlooked: &[&str]| {
+    let asked = |app: &mut TimegrapherApp, stands: usize, unopened: &[&str]| {
         app.open_pairing();
         app.stands_found(Found {
-            unlooked: unlooked.iter().map(|c| c.to_string()).collect(),
+            unopened: unopened.iter().map(|c| c.to_string()).collect(),
             ..found(stands)
         });
         let title = app.pairing_title();
@@ -270,7 +270,7 @@ fn a_stand_on_a_busy_port_is_asked_about_at_the_next_start() {
     app.stands.pairing.ports = None;
     tick(&mut app);
     assert!(app.stands.pairing.open, "asked about at the next start");
-    // The Check is on the screen, and B still couldn't be looked on.
+    // The Check is on the screen, and B's port still couldn't be opened.
     let (_, keys) = asked(&mut app, 1, &["serial:B"]);
     assert_eq!(keys, ["serial:A", &check]);
     let (_, keys) = asked(&mut app, 1, &[]);
@@ -281,7 +281,7 @@ fn a_stand_on_a_busy_port_is_asked_about_at_the_next_start() {
     app.stands.pairing.checks.clear();
     app.stands.pairing.open = true;
     app.stands_found(Found {
-        unlooked: vec!["serial:B".into()],
+        unopened: vec!["serial:B".into()],
         ..found(1)
     });
     assert_eq!(app.pairing_title(), "Couldn't look for every stand");
@@ -308,6 +308,157 @@ fn a_board_that_may_be_a_twins_is_asked_about_at_each_start() {
     again.apply_settings(first.settings());
     tick(&mut again);
     assert!(again.stands.pairing.open);
+}
+
+/// The same with the app open: a hub with the stand and both microphones
+/// is unplugged and plugged in again, and the twins have changed names.
+#[test]
+fn twins_that_change_places_while_the_app_is_open_are_asked_about() {
+    use crate::app::recording::inputs::{PLUGGED_IN, PORTS};
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    let id = |n: usize| format!("alsa:hw:CARD={n},DEV=0");
+    let (x, y) = ("alsa:usb:1-8,DEV=0", "alsa:usb:1-6,DEV=0");
+    let plug = |a: &str, b: &str| {
+        PLUGGED_IN.set(
+            [1, 2]
+                .map(|n| InputDevice {
+                    id: id(n),
+                    ..usb(n)
+                })
+                .into(),
+        );
+        PORTS.set(vec![(id(1), a.into()), (id(2), b.into())]);
+    };
+    plug(x, y);
+    let mut app = app_with(Some(&id(1)), Some(sim_stand(1)), sure, |_| Ok(None));
+    app.add_station_on(Some(id(2)));
+    app.stands.pairing.read_mics.push(id(2));
+    app.rescan();
+    assert!(app.mic_unsure(0));
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "asked at launch");
+    app.stands.pairing.close();
+    let replug = |app: &mut TimegrapherApp| {
+        app.stands.pairing.lister = nothing_listed;
+        tick(app);
+        app.stands.pairing.lister = sure;
+        tick(app);
+    };
+    replug(&mut app);
+    assert!(!app.stands.pairing.open, "in the same ports: not again");
+    plug(y, x);
+    replug(&mut app);
+    assert!(app.mic_unsure(0));
+    assert!(app.stands.pairing.open, "in the other's port: asked again");
+}
+
+/// Closed for one controller at one start and for another at the next: both
+/// stay closed.
+#[test]
+fn each_controller_closed_for_stays_so() {
+    fn on(key: &str, kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: vec![key.into()],
+            kept: vec![Kept::Missing; kept.len()],
+        }
+    }
+    let start = |s: Option<Settings>, lister: fn(&[StandId]) -> Listed| {
+        let mut app = app_with(None, None, lister, |_| Ok(None));
+        s.into_iter().for_each(|s| app.apply_settings(s));
+        tick(&mut app);
+        let opened = app.stands.pairing.open;
+        app.stands.pairing.close();
+        (opened, app.settings())
+    };
+    let (a, s) = start(None, |k| on("serial:A", k));
+    let (b, s) = start(Some(s), |k| on("serial:B", k));
+    let (again, _) = start(Some(s), |k| on("serial:A", k));
+    assert_eq!((a, b, again), (true, true, false));
+}
+
+/// A board and a microphone both in doubt: the closed Check of the
+/// microphone doesn't answer for the board.
+#[test]
+fn a_doubted_board_with_a_doubted_microphone_is_asked_about_at_each_start() {
+    use crate::app::recording::inputs::{PLUGGED_IN, PORTS};
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    let id = |n: usize| format!("alsa:hw:CARD={n},DEV=0");
+    PLUGGED_IN.set(
+        [1, 2]
+            .map(|n| InputDevice {
+                id: id(n),
+                ..usb(n)
+            })
+            .into(),
+    );
+    PORTS.set(
+        [1, 2]
+            .map(|n| (id(n), format!("alsa:usb:1-{n},DEV=0")))
+            .into(),
+    );
+    let start = |s: Option<Settings>| {
+        let mut app = app_with(Some(&id(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
+        app.add_station_on(Some(id(2)));
+        app.stands.pairing.read_mics.push(id(2));
+        s.into_iter().for_each(|s| app.apply_settings(s));
+        app.rescan();
+        assert!(app.mic_unsure(0));
+        tick(&mut app);
+        assert!(app.stands.pairing.open);
+        app.stands.pairing.close();
+        app.settings()
+    };
+    let closed = start(None);
+    start(Some(closed));
+}
+
+/// Not Now (or Esc) and Pair Only each count as closing it.
+#[test]
+fn not_now_and_pair_only_close_it_for_later_starts() {
+    fn one(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: vec!["serial:A".into()],
+            kept: vec![Kept::Missing; kept.len()],
+        }
+    }
+    for esc in [true, false] {
+        let mut app = app_with(None, None, one, |_| Ok(None));
+        tick(&mut app);
+        assert!(app.stands.pairing.open);
+        if esc {
+            let ctx = themed();
+            let key = egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for events in [vec![], vec![key]] {
+                let input = egui::RawInput { events, ..wide() };
+                let _ = ctx.run(input, |ctx| app.pairing_screen(ctx));
+            }
+        } else {
+            app.pair_heard(false);
+        }
+        assert!(!app.stands.pairing.open);
+        let kept = app.settings().stands_asked;
+        assert!(kept.keys().eq(["serial:A"]), "esc {esc}: {kept:?}");
+    }
 }
 
 /// One free microphone and one stand: paired at once, nothing moved.

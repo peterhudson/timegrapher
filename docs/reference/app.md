@@ -3599,9 +3599,9 @@ Stands**, in Settings › Stations, opens it at any time. It then opens each
 controller and asks which servos answer, off the screen's thread, and
 moves nothing. Its title says "Looking for stands…", "Stand to pair",
 "2 stands to pair", "Every stand plugged in is paired", "Couldn't look for
-every stand" (a controller's port couldn't be opened, or it didn't answer
-the look) or "No stand found", with why for each controller that gave no
-stand. Closing it doesn't count for a controller it couldn't look on: that
+every stand" (a controller's port couldn't be opened) or "No stand found",
+with why for each controller that gave no stand. Closing it once it has
+looked doesn't count for a controller whose port couldn't be opened: that
 one is asked about again at the next start.
 
 Each stand has a tile with its drawing and its state. With one stand and

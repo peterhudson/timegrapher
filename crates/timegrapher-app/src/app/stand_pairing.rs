@@ -273,9 +273,13 @@ impl TimegrapherApp {
             .iter()
             .filter_map(|s| s.stand.clone())
             .collect();
-        // A microphone's doubt needs the inputs listed.
+        // A microphone's doubt needs the inputs listed, and again once one
+        // has moved: twins may have changed names.
         if !kept.is_empty() {
             self.ensure_devices();
+            if self.mics_moved() {
+                self.rescan();
+            }
         }
         (self.stands.pairing.lister)(&kept)
     }
@@ -452,11 +456,11 @@ impl TimegrapherApp {
         self.stands.pairing.tiles = tiles;
     }
 
-    /// A controller the look couldn't look on (its port busy) wasn't asked
+    /// A controller whose port the look couldn't open wasn't asked
     /// about, nor was a Check it then didn't find: closing the screen
     /// doesn't count for them (#4673).
     fn not_asked_about(&mut self) {
-        let Some(found) = (self.stands.found.as_ref()).filter(|f| !f.unlooked.is_empty()) else {
+        let Some(found) = (self.stands.found.as_ref()).filter(|f| !f.unopened.is_empty()) else {
             return;
         };
         let p = &mut self.stands.pairing;
@@ -465,7 +469,7 @@ impl TimegrapherApp {
                 p.opened_for.remove(&id.detail());
             }
         }
-        p.opened_for.retain(|c, _| !found.unlooked.contains(c));
+        p.opened_for.retain(|c, _| !found.unopened.contains(c));
     }
 
     /// Find Pairs, Wiggle Again: Find moves the stands of tiles `which`.
@@ -538,10 +542,10 @@ impl TimegrapherApp {
     pub(super) fn pairing_title(&self) -> String {
         let n = self.stands.pairing.tiles.len();
         let found = (self.stands.found.iter()).any(|f| !f.stands.is_empty());
-        let unlooked = (self.stands.found.iter()).any(|f| !f.unlooked.is_empty());
+        let unopened = (self.stands.found.iter()).any(|f| !f.unopened.is_empty());
         match n {
             _ if self.stands.finding.is_some() => "Looking for stands…".into(),
-            0 if unlooked => "Couldn't look for every stand".into(),
+            0 if unopened => "Couldn't look for every stand".into(),
             0 if found => "Every stand plugged in is paired".into(),
             0 => "No stand found".into(),
             1 => "Stand to pair".into(),

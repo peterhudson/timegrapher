@@ -48,7 +48,7 @@ fn two_servos_answering_are_one_stand_and_others_say_why_not() {
         "/dev/ttyACM0" => Ok(vec![1, 2]),
         "/dev/ttyACM1" => Ok(vec![3, 4]),
         "/dev/ttyACM2" => Ok(vec![1]),
-        _ => Err("busy".into()),
+        _ => Err(NoAnswer::Port("busy".into())),
     });
     let ids: Vec<_> = found.stands.iter().map(|s| s.id.clone()).collect();
     // Named in the order of their identities, not of the ports.
@@ -73,7 +73,18 @@ fn two_servos_answering_are_one_stand_and_others_say_why_not() {
             "Couldn't look on /dev/ttyACM3: busy"
         ]
     );
-    assert_eq!(found.unlooked, ["serial:D"]);
+    assert_eq!(found.unopened, ["serial:D"]);
+}
+
+/// A USB device that isn't a stand but sends text by itself (a GPS
+/// receiver) was looked on: only a port that couldn't be opened is
+/// `unopened`.
+#[test]
+fn a_port_that_opened_and_sent_no_servo_packet_was_looked_on() {
+    let infos = [info("a", serial("A"))];
+    let found = stands_on(&infos, &[], |_| Err(NoAnswer::Bus("no packet".into())));
+    assert_eq!(found.notes, ["Couldn't look on a: no packet"]);
+    assert!(found.unopened.is_empty());
 }
 
 /// A controller with stands kept for it gives those, and isn't asked who

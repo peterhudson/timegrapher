@@ -44,8 +44,9 @@ pub struct Found {
     pub notes: Vec<String>,
     /// The whole of each fault a note shortens, for the log.
     pub faults: Vec<String>,
-    /// The controllers it couldn't look on, each as in [`Listed::unkept`].
-    pub unlooked: Vec<String>,
+    /// The controllers whose port couldn't be opened, each as in
+    /// [`Listed::unkept`].
+    pub unopened: Vec<String>,
 }
 
 /// Why a wiggle failed: a few words for the screen ("the stand's
@@ -145,6 +146,14 @@ impl StandId {
     }
 }
 
+/// Why a controller couldn't be asked which servos answer: its port
+/// couldn't be opened, or what came back on it isn't a servo bus's, as from
+/// a USB device that isn't a stand.
+enum NoAnswer {
+    Port(String),
+    Bus(String),
+}
+
 /// The stands on the controllers `infos`: those the stands' settings
 /// `kept` hold for each, else the two servos that answer `scan` (one
 /// stand, its roles left to Set Up). A controller with no stand kept and
@@ -154,11 +163,11 @@ impl StandId {
 fn stands_on(
     infos: &[ControllerInfo],
     kept: &[StandSettings],
-    mut scan: impl FnMut(&ControllerInfo) -> Result<Vec<u8>, String>,
+    mut scan: impl FnMut(&ControllerInfo) -> Result<Vec<u8>, NoAnswer>,
 ) -> Found {
     let mut found: Vec<(StandId, bool)> = Vec::new();
     let mut notes = Vec::new();
-    let mut unlooked = Vec::new();
+    let mut unopened = Vec::new();
     for info in infos {
         let own: Vec<&StandSettings> = kept.iter().filter(|s| info.has(&s.controller)).collect();
         if !own.is_empty() {
@@ -177,9 +186,12 @@ fn stands_on(
                 ids.len(),
                 info.port
             )),
-            Err(e) => {
+            Err(why) => {
+                let (NoAnswer::Port(e) | NoAnswer::Bus(e)) = why;
                 notes.push(format!("Couldn't look on {}: {e}", info.port));
-                unlooked.push(info.key.text());
+                if matches!(why, NoAnswer::Port(_)) {
+                    unopened.push(info.key.text());
+                }
             }
         }
     }
@@ -198,7 +210,7 @@ fn stands_on(
             .collect(),
         notes,
         faults: Vec::new(),
-        unlooked,
+        unopened,
     }
 }
 
@@ -225,8 +237,8 @@ pub fn find() -> Found {
     };
     let (kept, unreadable) = kept();
     let mut found = stands_on(&infos, &kept, |info| {
-        let mut ctl = Controller::open(info).map_err(|e| e.to_string())?;
-        ctl.scan(0..=SCAN_UP_TO).map_err(|e| e.to_string())
+        let mut ctl = Controller::open(info).map_err(|e| NoAnswer::Port(e.to_string()))?;
+        (ctl.scan(0..=SCAN_UP_TO)).map_err(|e| NoAnswer::Bus(e.to_string()))
     });
     if let Some(e) = unreadable {
         found.notes.push(format!("{}.", capitalised(UNREADABLE)));

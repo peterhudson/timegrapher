@@ -342,6 +342,14 @@ mod tests {
         assert_eq!((panes.reserve_info, panes.positions_info), (!was.0, !was.1));
         let cards = [("usb:1-1", "C"), ("usb:1-2", "B")];
         assert_eq!(k.mic_cards, cards.map(|(p, c)| (p.into(), c.into())).into());
+        // So is what each copy's pairing screen was closed for (#4657).
+        let asked = |key: &str| [(key.to_string(), String::new())].into();
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.stands_asked = asked("serial:A");
+        a.save();
+        b.s.stands_asked = asked("serial:B");
+        b.save();
+        assert!(kept(&f).stands_asked.keys().eq(["serial:A", "serial:B"]));
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
