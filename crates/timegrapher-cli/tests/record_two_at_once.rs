@@ -388,6 +388,20 @@ fn a_take_whose_lift_the_file_refuses_is_kept_on_its_own() {
     let _ = fs::remove_dir_all(session.parent().unwrap());
 }
 
+/// The slow take gives a beat rate and the quick one, on Auto, none: the
+/// session file it writes would have the slow one read on Auto, so the slow
+/// one is refused (#4614).
+#[test]
+fn a_take_at_a_given_rate_is_kept_from_a_session_on_auto() {
+    let (slow, quick, session) = race("rate-given", &["--bph", "28800"], &[]);
+    let err = kept_on_its_own(&slow, &quick, &session);
+    assert!(
+        err.contains("add bph = 28800 at the top of the file"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(session.parent().unwrap());
+}
+
 /// A session file written by hand while the take recorded, naming a
 /// calibre whose rate the take on Auto didn't have: refused too.
 #[test]

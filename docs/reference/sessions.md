@@ -151,6 +151,10 @@ confirmation from the default.
 Older program versions that reject unknown manifest fields cannot read the new
 marker; removing it restores their legacy inference, not the original context.
 
+`record` refuses a beat rate or lift given, by a flag or by `--calibre`, that
+the session file leaves out, unless the calibre the file names gives the same:
+`session` would read the take on Auto, or at another lift (#4614).
+
 When appending a `record` take, an explicit lift cannot silently replace an
 existing session's assumed context, even at the same numeric value. Use another
 folder, or edit `lift_known = true` only if that supplied context applies to all

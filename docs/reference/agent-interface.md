@@ -485,7 +485,11 @@ to record a position again is the agent's call from those facts.
 given. A session file already in FOLDER sets them for every take; a
 `--bph`, `--lift` or `--calibre` that disagrees with it is an error, so one session is
 measured one way. So is a co-axial `--calibre` where the file names no
-known calibre and no `escapement`: its takes are read as a Swiss lever's (#4611). `--wind-h` is the hours since full wind (0 for the
+known calibre and no `escapement`: its takes are read as a Swiss lever's (#4611).
+So is a beat rate or lift given, by its flag or by `--calibre`, that the file
+leaves out, unless the calibre the file names gives the same: `session` would
+read the take without it. The error says the lines to add to the file (#4614).
+`--wind-h` is the hours since full wind (0 for the
 fully wound half of a test, 24 for the run-down half); without it the
 take carries no `wind_h`, and the report says the state of wind was not
 given. `--file` reads a
