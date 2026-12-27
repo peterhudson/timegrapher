@@ -1729,11 +1729,23 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
         assert_eq!(app.message, None, "nothing tried on each frame");
         old(&app);
     }
-    drop(app);
-    for (t, from) in [(&du, du_away), (&lu, lu_away)] {
+    // Opened again with the sound back, from any tab, each is read again.
+    let opens: [(_, _, usize, fn(&mut TimegrapherApp, PathBuf)); 2] = [
+        (&du, du_away, 0, |a, t| {
+            a.take_action(Some(watches::TakeAction::Open(t)))
+        }),
+        (&lu, lu_away, 2, |a, t| a.open_take_tab(t)),
+    ];
+    for (t, from, tab, open) in opens {
         std::fs::rename(from, t.join("take.wav")).unwrap();
-        assert_eq!(reopened(t).bench.take.calibre, coaxial);
+        app.tab_pressed(tabs::TabPress::Bench(tab));
+        open(&mut app, t.clone());
+        read_whole(&mut app);
+        assert_eq!(app.take_on_show().as_ref(), Some(t));
+        assert_eq!(app.bench.take.calibre, coaxial);
+        assert!(!app.bench.take.pick_unread);
     }
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
 

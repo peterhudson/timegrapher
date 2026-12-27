@@ -957,6 +957,7 @@ impl TimegrapherApp {
         let escapement = (pick.calibre).is_some_and(|c| self.calibre_changes_escapement(c));
         if (rate || escapement) && self.rate_kept().is_none() {
             if let Err(why) = to_open(&take, self.in_watches(&take)) {
+                self.bench.take.pick_unread = true;
                 return Some(why);
             }
         }
@@ -2419,6 +2420,7 @@ impl TimegrapherApp {
     /// are returned.
     fn clear_for_open(&mut self, carried: bool) -> Option<Vec<(f64, f64)>> {
         if self.bench.take.reread_with.is_none() {
+            self.bench.take.pick_unread = false;
             self.bench.take.carried_positions = None;
             // Nor are its saved positions the next take's, should that
             // one fail while it is read.
