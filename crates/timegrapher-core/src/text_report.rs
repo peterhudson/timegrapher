@@ -496,9 +496,9 @@ pub fn estimate_note(readings: &[Reading]) -> Option<&'static str> {
 }
 
 /// The conditions found in one position's measurement, as plain facts:
-/// no regular beat, no run of beats long enough for a rate, clipping, a
-/// short stretch of beats, how its beat error and sides were read, and what
-/// was left out as another watch's.
+/// no regular beat, no run of beats long enough for a rate, a rate off
+/// every standard rate on Auto, clipping, a short stretch of beats, how its
+/// beat error and sides were read, and what was left out as another watch's.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
     if !m.watch_heard {
@@ -547,6 +547,9 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
 fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
     match c {
         Caveat::ShortSpan { .. } => Some(format!("{label}: {}", c.short(0.0, 0)?)),
+        Caveat::OffStandardRate(o) => {
+            Some(format!("{label}: {}", crate::measure::off_standard_line(o)))
+        }
         Caveat::BeatErrorAsSize => Some(format!(
             "{label}: beat error given as a size, its sign differs either side of a cut"
         )),

@@ -125,7 +125,7 @@ catalogue at each invocation. Their past settings cannot be recovered from
 the label alone, and appending does not silently rewrite that history.
 The session JSON's `input.settings.calibre` identifies the resolved canonical
 selection; its descriptive `calibre` field can retain the original label.
-If `record --calibre` overrides an unknown or different parent label, a later
+If `record --calibre` overrides an unknown parent label, a later
 `session` may need the same explicit override to interpret fields the parent
 did not store. Appending still preserves that parent label and enforces its
 existing numeric/context consistency checks.
@@ -227,7 +227,11 @@ analysis alone) takes that rate into its session file, and
 stands; older builds ignore the key. A take given its watch once it had
 begun, as with the app's Keep in a Watch, is saved the same way: the watch,
 calibre, lift angle and beat rate in its `session.json` are those it had
-before, and `session.toml` has the watch's (#4344).
+before, and `session.toml` has the watch's (#4344). Where the `wind_h` it
+was given there comes from the watch's full wind, `session.json` says so
+with `"wind_h_from_watch": 5.0`, those hours (#4509): they go when the take
+leaves that watch, and any other `wind_h` stays. Older builds ignore the
+key.
 
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
@@ -302,7 +306,9 @@ watch of one gets it: the calibre can be renamed or deleted after (#4263,
 #4497). `record` also saves the key in the take's own folder where the
 session's file sets another escapement than the calibre gives, so the take
 reads the same alone, and refuses a `--calibre` other than the one the
-session's file names, as it refuses another lift angle. A take of a co-axial
+session's file names, as it refuses another lift angle. It also refuses a
+co-axial `--calibre` where that file names no known calibre and has no `escapement`
+line: the take would be read there as a Swiss lever's (#4611). A take of a co-axial
 calibre of the user's own saved without the key gets it when the app renames or
 deletes that calibre, if the take is in the Watches folder. Another calibre
 picked over an opened take takes the key's place.

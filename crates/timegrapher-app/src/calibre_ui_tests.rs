@@ -2327,6 +2327,28 @@ fn a_lift_and_a_rate_typed_in_two_copies_are_both_kept() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A save takes in what another copy changed, as deleting a calibre does:
+/// what there was before is handed on for the tabs to follow, and nothing
+/// is where only this copy changed anything (#4592).
+#[test]
+fn a_save_hands_on_what_another_copy_changed() {
+    let (dir, path) = store_fixture("save-takes-in");
+    let mut one = Calibres::open(Some(path.clone()));
+    let name = one.new_custom("Grandad");
+    one.new_custom("Other");
+    let mut two = Calibres::open(Some(path));
+    assert_eq!(one.before_others, None);
+    one.user.custom[0].lift_angle_deg = Some(54.0);
+    assert!(one.save());
+    assert_eq!(one.before_others, None);
+    two.user.remove_custom("Other");
+    assert!(two.save());
+    assert_eq!(two.lift(&name), Some(54.0));
+    let was = two.before_others.expect("handed on");
+    assert_eq!(was.custom[0].lift_angle_deg, None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// #4506: a change typed to a calibre another copy has renamed isn't kept,
 /// which is said until a change is, and the list shows its new name; typed
 /// there, it is kept.

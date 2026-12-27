@@ -179,6 +179,12 @@ the tops of the ticks are cut off (clipped), which moves the drop.
   enough to time the unlock, with room for a louder tick.
 - **Linux:** move **Input Level** and let go; the change is made when you
   release it.
+  - Input Level is the desktop's own input volume: moving one moves the
+    other.
+  - For a **(direct)** input this needs PipeWire, and a sound card with
+    one input that has a gain of its own. Once you have moved it, the level
+    then stays when headphones are plugged in or out. On another card it can jump: look
+    at the Level meter after you plug something in.
 - **macOS and Windows:** the system sets the level. **Open Sound
   Settings…** opens the system's input settings. Watch the Level meter
   here as you change it there.

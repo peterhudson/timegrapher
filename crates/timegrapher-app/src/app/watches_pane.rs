@@ -510,8 +510,10 @@ impl TimegrapherApp {
                     self.open_run(dir, kept, true);
                 }
             }
-            // The take on show is not read again.
-            Some(watches::TakeAction::Open(dir)) if self.take_on_show().as_ref() == Some(&dir) => {
+            // The take on show is not read again, unless it has a pick to take up.
+            Some(watches::TakeAction::Open(dir))
+                if self.take_on_show().as_ref() == Some(&dir) && !self.bench.take.pick_unread =>
+            {
                 self.bench.keeping.take_picked = Some(dir);
                 self.watches_view.view = View::Bench;
             }

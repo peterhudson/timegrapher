@@ -716,9 +716,13 @@ impl TimegrapherApp {
 
     /// Show tab `i`, which has `held`, asked for `path`. Where one is only
     /// a recording in the other, the status line says so, in words that stay
-    /// so on any tab turned to since.
+    /// so on any tab turned to since. One that couldn't follow a pick made
+    /// on another tab is read again (#4565).
     fn show_tab_with(&mut self, i: usize, path: &Path, held: &Path) {
         self.show_bench(i);
+        if self.bench.take.pick_unread {
+            return self.open_recording(held, true);
+        }
         let (asked, held_name) = (capture_label(path), capture_label(held));
         match (path.is_dir(), held.is_dir()) {
             (false, true) => self.info_msg(format!(

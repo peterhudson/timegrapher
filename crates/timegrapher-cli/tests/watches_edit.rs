@@ -856,6 +856,7 @@ fn a_take_kept_in_the_wrong_watch_and_moved_reads_as_recorded() {
             at: std::time::SystemTime::now(),
         };
         r.write(&block).unwrap();
+        r.set_wind_h_from_watch(Some(5.0));
         r.set_info(info("Wrong", 55.0, Some(28_800), "Rolex 3235"))
             .unwrap();
         let files = [("session.toml", toml.as_bytes())];

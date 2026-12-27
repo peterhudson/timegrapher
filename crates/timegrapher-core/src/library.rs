@@ -1766,14 +1766,13 @@ impl Library {
         // One filed under the watch its file names already leaves none.
         let left = self
             .watch_left(take)
-            .filter(|w| w.dir.join(TAKES) != takes)
-            .map(|e| e.watch.full_wind.clone());
+            .is_some_and(|w| w.dir.join(TAKES) != takes);
         crate::recorder::rename_settled(take, &to)
             .map_err(|e| format!("Moving {}: {e}", take.display()))?;
-        if let Some(full_wind) = left {
+        if left {
             // The take is moved: a session file that can't be written is
             // said by what writes its new watch, or none, into it next.
-            let _ = left_watch(&to, full_wind.as_deref());
+            let _ = left_watch(&to);
         }
         self.scan();
         Ok(to)
@@ -2733,13 +2732,13 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
 /// The watch's beat rate stands though the take was recorded on Auto
 /// (Peter on #2357): such a take's session.json is marked
 /// ([`crate::set_rate::mark_watch_rate`]). Only one recorded on Auto
-/// ([`crate::set_rate::recorded_on_auto`]) is marked (#2450): a take
-/// recorded at a set rate, or whose session.json can't be read, keeps
-/// that file as it is.
+/// ([`crate::set_rate::recorded_on_auto`]) is marked so (#2450), never a
+/// take recorded at a set rate, or whose session.json can't be read.
 ///
 /// A take begun with no watch, with no wind given, takes its hours since
 /// this watch's full wind, as one given its watch on the Bench does
-/// (#4236). No reading rests on it.
+/// (#4236), and its session.json says so
+/// ([`crate::full_wind::mark_from_watch`], #4509). No reading rests on it.
 ///
 /// Whether what the take is read with changed, so it is read again. The
 /// one rule for every move of a take into a watch: the app's and
@@ -2753,19 +2752,19 @@ pub fn file_take_under(
     refile(take, from.filter(|f| f.id != w.id), Some(w), user)
 }
 
-/// The session file of the take in `take`, moved out of a watch last wound
-/// at `full_wind`, without that watch's wind
-/// ([`crate::full_wind::left_watch`]).
-fn left_watch(take: &Path, full_wind: Option<&str>) -> Result<(), String> {
+/// The session file of the take in `take`, moved out of a watch, without
+/// the wind that watch gave it ([`crate::full_wind::left_watch`]).
+fn left_watch(take: &Path) -> Result<(), String> {
     let file = take.join(take::MANIFEST);
     let Some((text, mut doc)) = session_doc(&file)? else {
         return Ok(());
     };
-    crate::full_wind::left_watch(take, &mut doc, full_wind);
+    crate::full_wind::left_watch(take, &mut doc);
     match doc.to_string() {
-        same if same == text => Ok(()),
-        new => write_atomic(&file, new.as_bytes()),
+        same if same == text => {}
+        new => write_atomic(&file, new.as_bytes())?,
     }
+    crate::full_wind::mark_from_watch(take, None)
 }
 
 /// The take in `take`, moved to Unsorted Takes, names no watch in its
@@ -2795,6 +2794,7 @@ fn refile(
     }
     let recorded = |d: &PathBuf| crate::recorder::recorded_setup(d).is_some();
     let mut edits = Vec::new();
+    let mut wind_h = None;
     for dir in &dirs {
         let file = dir.join(take::MANIFEST);
         let own = match session_doc(&file)? {
@@ -2808,7 +2808,7 @@ fn refile(
         };
         // The wind of the take moved alone: that is all [`left_watch`] takes off.
         if let Some(w) = to.filter(|_| dir == take) {
-            crate::full_wind::given_watch(dir, &mut doc, w.full_wind.as_deref());
+            wind_h = crate::full_wind::given_watch(dir, &mut doc, w.full_wind.as_deref());
         }
         match to {
             Some(w) if !w.name.is_empty() => doc["watch"] = toml_edit::value(w.name.as_str()),
@@ -2844,6 +2844,9 @@ fn refile(
         edits.push((dir, file, text, now, kept, unmark, changed));
     }
     let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());
+    if wind_h.is_some() {
+        crate::full_wind::mark_from_watch(take, wind_h)?;
+    }
     let mut any = false;
     for (dir, file, was, now, kept, unmark, changed) in edits {
         if now != was {

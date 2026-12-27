@@ -1,6 +1,6 @@
 # 21. Power Reserve Test
 
-![Power Reserve filled from a 60-hour take that ran until the watch stopped, the Paper Strip above, marks 1 to 12](images/power-reserve.png)
+![Power Reserve filled from a 60-hour take that ran until the watch stopped, the Paper Strip above, marks 1 to 13](images/power-reserve.png)
 
 **What it shows:** how long the watch runs from full wind until it stops,
 in one position, and how its rate, amplitude and beat error change hour
@@ -21,16 +21,17 @@ View menu.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Series** (three icons) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts left on share the room; with all three off, the table stands alone. | To give one chart the whole height, or the table the whole pane. |
-| 2 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. | Set the position on the card before you start. |
-| 3 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23). | A run of 40 hours or more is a large file. The pane's hover before a test gives the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. |
-| 4 | **New Test** | Sets the test up on a clear Bench and starts nothing. **Cancel Test** then takes its place. | To start a run. |
-| 5 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column and a "BE Angle (deg)" column. | For a spreadsheet or a service record. |
-| 6 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. |
-| 7 | **i** (Info) | Opens the Info panel: the run in full ("No beat heard since 17 Nov 22:42" when it ended that way), where the take is kept, the beats' pauses, and what grey means in the table. | For the whole story behind the title's short form. |
+| 2 | **Hide Outliers** | Scales each chart to the run. Hours far off it, such as the last ones before the watch stops, are marked at the chart's edge with a bar and an arrow, and that chart's title row counts them: "Off the scale: 1 h". The table keeps every figure. On unless switched off; greyed when no hour is far off the rest. | Off, to see every hour on the scale, though a few wild ones can flatten the rest. |
+| 3 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. | Set the position on the card before you start. |
+| 4 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23). | A run of 40 hours or more is a large file. The pane's hover before a test gives the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. |
+| 5 | **New Test** | Sets the test up on a clear Bench and starts nothing. **Cancel Test** then takes its place. | To start a run. |
+| 6 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column and a "BE Angle (deg)" column. | For a spreadsheet or a service record. |
+| 7 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. |
+| 8 | **i** (Info) | Opens the Info panel: the run in full ("No beat heard since 17 Nov 22:42" when it ended that way), where the take is kept, the beats' pauses, and what grey means in the table. | For the whole story behind the title's short form. |
 
 ## On a Motorised Stand
 
-With a stand on the station, mark 2 is a **Positions** button instead of
+With a stand on the station, mark 3 is a **Positions** button instead of
 the line naming the card's position:
 
 - **Current Position Only (DU)**: the run in the one position on the
@@ -89,7 +90,8 @@ sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
 watch. With only the Tick or only the Tock heard, eight of those in a row,
 evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
-or more inside it is counted as a stop on the way. Time the app lost the
+or more inside it is counted as a stop on the way, unless beats under
+that quality show that the watch ticked on, in step, through it. Time the app lost the
 sound for is no silence, nor is a stretch you mask in a long take read as
 a run: to keep such a run's stop, leave 10 minutes of its silence unmasked. A run still going at
 80 hours ends there.
@@ -129,11 +131,11 @@ beat rate the test started with. If that is wrong, stop the test, press
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 8 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". In a later step of a test plan the time counts from the plan's full wind, and says so: "Ran 41 h 12 min from the wind · No beat heard". The position is in the toolbar, and the run in full in the Info panel (mark 7). |
-| 9 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step for its figure. |
-| 10 | The amplitude | The amplitude against the same hours. |
-| 11 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
-| 12 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes and a Read of 0%. |
+| 9 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". In a later step of a test plan the time counts from the plan's full wind, and says so: "Ran 41 h 12 min from the wind · No beat heard". The position is in the toolbar, and the run in full in the Info panel (mark 8). |
+| 10 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step, or an off-scale hour's mark, for its figure. |
+| 11 | The amplitude | The amplitude against the same hours. |
+| 12 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
+| 13 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes and a Read of 0%. |
 
 **BE Angle** is the hour's beat error as an angle of the balance's
 swing: amplitude × π × beat rate / 7200 × beat error. The beat error in
@@ -181,13 +183,14 @@ take's end. The Info panel says it in full: "Ran 59 h 46 min in … from
 the take's start". Nothing is written into the take.
 
 **In the picture** is a Dandong 3235, fully wound, left dial up on the
-stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard". The
-Paper Strip above it shows the whole
-take, the amplitude line falling to the right. Hour by hour, the amplitude falls from 253° in
-the first hour to about 210° at 42 hours, then faster, to 118° in the
-56–57 h hour: the steady fall and the late drop of a mainspring letting
-down. The last two steps of the amplitude chart are grey; the table's
-last hours, below, say why. The rate is −50 s/d in the first hour,
+stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard".
+The Paper Strip above it shows the whole take, the amplitude line falling
+to the right. Hour by hour, the amplitude falls from 253° in the first hour
+to about 210° at 42 hours, then faster, to 115° in the 56–57 h
+hour: the steady fall and the late drop of a mainspring letting down. The
+last two steps of the amplitude chart are grey; the table's
+last hours, below, say why. The last part hour's beat error, 1.93 ms, is
+off the scale of the others, so an arrow at the chart's edge marks it. The rate is −50 s/d in the first hour,
 between −65 and −73 s/d from then to 15 hours, about −103 s/d at
 42 hours, then climbs to about −35 s/d from 51 to 54 hours, and falls to
 −144 s/d in the last part hour. So this watch's rate moves by about 70 s/d over its reserve: what it
@@ -216,7 +219,7 @@ the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
 | A run well short of the calibre's power reserve | The mainspring, its lubrication, the barrel, or a wind that wasn't full. |
 | The amplitude falling steadily, then faster near the end | The mainspring letting down; the last hours have the least power. |
 | The rate moving as the amplitude falls | The watch's isochronism (chapter 19). |
-| Stops on the way | Silences of 30 s or more: the watch stopping and starting, or its pickup slipping. |
+| Stops on the way | Silences of 30 s or more in which the watch wasn't heard ticking on: the watch stopping and starting, or its pickup slipping. |
 | A low Read % in an hour | Little of that hour could be read: noise, or a weak sound late in the run. |
 
 **Good practice:** compare the run with the maker's figure for the

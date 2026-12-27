@@ -23,7 +23,7 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   declared holdout take has no session file.
   `record` exits 0 for every take it adds to its test. If the session file
   changed while the take recorded (another `record` into the same folder, or an
-  edit) and now gives another calibre, beat rate or lift, the take is kept on its own,
+  edit) and now gives another calibre, escapement, beat rate or lift, the take is kept on its own,
   and `record` exits 1, naming the take's folder (#2407). `doctor`
   exits `0` whatever it detects.
 - Nothing listens unless asked: `doctor` and `record` open the microphone
@@ -471,7 +471,7 @@ appended to, comments and all) with its position,
 `wind_h` when given, and start time, and a comment line above the entry
 for each fact worth seeing there ("No regular beat found (timing scatter
 X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. If the session file changed while the take
-recorded and now gives another calibre, beat rate or lift, the take is not added: it is
+recorded and now gives another calibre, escapement, beat rate or lift, the take is not added: it is
 kept on its own, and `record` exits 1 with an error naming the take's folder
 (#2407); a Power Reserve Test's `power-reserve.json` is then written in that
 folder, beside its own `session.toml`, not in FOLDER (#2596). A session
@@ -485,8 +485,9 @@ to record a position again is the agent's call from those facts.
 
 `--calibre` fills bph and lift from the calibre table when they are not
 given. A session file already in FOLDER sets them for every take; a
-`--bph` or `--lift` that disagrees with it is an error, so one session is
-measured one way. `--wind-h` is the hours since full wind (0 for the
+`--bph`, `--lift` or `--calibre` that disagrees with it is an error, so one session is
+measured one way. So is a co-axial `--calibre` where the file names no
+known calibre and no `escapement`: its takes are read as a Swiss lever's (#4611). `--wind-h` is the hours since full wind (0 for the
 fully wound half of a test, 24 for the run-down half); without it the
 take carries no `wind_h`, and the report says the state of wind was not
 given. `--file` reads a
@@ -844,8 +845,9 @@ A take `record --watch` filed is a folder of takes, and each one's
 `session.toml` is written too (#4309). A take begun with no watch, and
 with no `wind_h`, gets its hours since the watch's full wind, where that
 came before the take, and lets go of them when it is moved out of that
-watch; if that watch was wound again in between, they no longer match
-and stay. A take in Unsorted whose `session.toml` names a watch of the
+watch; its `session.json` keeps them as `wind_h_from_watch` meanwhile. A
+`wind_h` given by hand stays, though it is what the watch gives too
+(#4509). A take in Unsorted whose `session.toml` names a watch of the
 library leaves that watch (#4344). `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`
 of its `session.toml`, the rest of the file kept, as the app's Note…
@@ -1171,7 +1173,9 @@ when present, otherwise drop. Each carries `beat_error_source`,
 observations of the other source were excluded, and `counted`: `readings`, or
 `windows` when the counts are of the amplitude's 2 s windows, as in the
 steadiness figures. Reports written before `counted` read as `readings`. Drop-only statistics carry
-`beat_error_from_drop`. Minimum counts apply after selection; a difference with
+`beat_error_from_drop`. In `series` it carries the same `why` as a reading's, from the
+windows each figure is read from; `wind_down` gives each end's, so it can hold the
+caveat twice where the two ends' reasons differ. Minimum counts apply after selection; a difference with
 only one selected endpoint is null.
 
 Counts describe the immediate inputs to that statistic: repeated readings for a

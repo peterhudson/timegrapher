@@ -83,11 +83,8 @@ impl SeriesReadings {
         }
         if long.withholds(SeriesKind::BeatError) {
             self.selected_be = crate::session::BeatErrorSelection {
-                beat_error_source: None,
-                beat_error_sources: Default::default(),
-                values: Vec::new(),
                 counted: self.selected_be.counted,
-                turned: false,
+                ..crate::session::select_beat_errors([])
             };
         }
         self

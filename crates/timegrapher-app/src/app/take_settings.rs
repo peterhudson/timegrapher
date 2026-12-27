@@ -111,6 +111,10 @@ pub(super) struct TakeSettings {
     /// Auto was picked for the take on show, so it is read on Auto, not at
     /// the beat rate its session file or calibre gives (#3741).
     pub(super) auto_picked: bool,
+    /// Its session file holds a pick made on another tab that this one
+    /// couldn't follow, its sound away: opened again from any tab, the take
+    /// is read again (#4565).
+    pub(super) pick_unread: bool,
     /// What the take on show's readings rest on.
     pub(super) rev: Revision,
     /// Masks on the recording on show let go by the answer to the ask
@@ -163,6 +167,7 @@ impl Default for TakeSettings {
             mic_setup: None,
             reread_with: None,
             auto_picked: false,
+            pick_unread: false,
             rev: Revision::default(),
             masks_let_go: false,
             plan_link: None,

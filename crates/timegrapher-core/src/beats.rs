@@ -620,7 +620,7 @@ fn side(k: i64) -> usize {
 /// searches when a knock outmatches the beat, seconds. Beat-to-beat
 /// changes in timing are tenths of a millisecond; professional
 /// timegraphers gate to about 2 ms.
-const BEAT_WINDOW_S: f64 = 0.002;
+pub(crate) const BEAT_WINDOW_S: f64 = 0.002;
 /// How well the best match in that window must compare with the typical
 /// beat's to be taken as the beat; below it the whole span is searched.
 const BEAT_WINDOW_FLOOR: f32 = 0.5;

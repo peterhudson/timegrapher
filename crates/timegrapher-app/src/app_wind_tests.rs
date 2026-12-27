@@ -1611,6 +1611,63 @@ fn a_take_moved_keeps_a_wind_that_isnt_the_watchs() {
     }
 }
 
+/// A wind given by hand on the Bench stays with the take when it moves on,
+/// though it is just the watch's own: set before the take, or once it was
+/// given the watch and saved with that one's (#4509). One set to Not Given
+/// there takes the next watch's, on the Bench as in its file.
+#[test]
+fn a_take_moved_keeps_a_wind_set_by_hand_that_is_the_watchs_too() {
+    for way in ["before", "given first", "not given"] {
+        let (mut app, base) = with_watch(&format!("4509-{way}"), "Pepsi");
+        app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+        let watchs = app.wound_unix();
+        let first = app.open_watch().unwrap().watch.id.clone();
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&library::Watch::new("Diver")).unwrap();
+        let next = lib.find("Diver").unwrap().watch.id.clone();
+        wind_watch(&mut app, &next, guided::unix_now() - 3.0 * 3600.0);
+        app.pick_unsorted();
+        if way == "before" {
+            app.set_wound(watchs);
+        }
+        begin_take(&mut app, &base.join("live"));
+        let _tx = queued_capture(&mut app, &base);
+        app.stop_listening();
+        save_and_settle(&mut app);
+        app.move_take(&saved_at(&app), &first);
+        match way {
+            "given first" => app.pick_wind(WindPick::HoursBefore(5.0)),
+            "not given" => {
+                // The watch wound since: that stays, and the pick is the
+                // take's alone (#4187).
+                wind_watch(&mut app, &first, guided::unix_now() - 4.0 * 3600.0);
+                app.pick_wind(WindPick::NotGiven);
+            }
+            _ => {}
+        }
+        let (there, then) = match way {
+            "not given" => (None, Some(3.0)),
+            _ => (Some(5.0), Some(5.0)),
+        };
+        // A save after it says so too.
+        app.set_masked(vec![(0.2, 0.4)]);
+        save_and_settle(&mut app);
+        let wind = |app: &TimegrapherApp| {
+            let (m, _) = read_manifest(&saved_at(app)).unwrap().unwrap();
+            (app.take_wind_h(), full_wind::take_wind_h(&m))
+        };
+        assert_eq!(wind(&app), (there, there), "{way}");
+        app.move_take(&saved_at(&app), &next);
+        assert_eq!(app.open_watch().unwrap().watch.id, next);
+        let what = format!("{way}: {:?}", app.message);
+        assert_eq!(wind(&app), (then, then), "{what}");
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Quick Listen's take given to the wrong watch with Keep in a Watch,
 /// then moved to the right one, straight or by way of Unsorted Takes, has
 /// that one's wind and is read as it was recorded (#4344): stopped or

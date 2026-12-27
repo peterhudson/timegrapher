@@ -583,7 +583,7 @@ pub const TOOLS: &[ToolSpec] = &[
             folder (the result's `session_file` is in it) as `folder` for the next position. \
             Recording into the library is refused while the app has it open. Every take is \
             added to the folder's session.toml, ready for run_session, unless that file \
-            changed while the take recorded and now gives another calibre, beat rate or lift (then \
+            changed while the take recorded and now gives another calibre, escapement, beat rate or lift (then \
             the take is kept on its own and the call fails, naming the take's folder); the check states the facts about its \
             sound (`watch_heard` and the timing scatter, and the beats clipped). This \
             uses the microphone: before every call, tell the person which position to put the \
