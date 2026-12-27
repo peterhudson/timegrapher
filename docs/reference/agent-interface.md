@@ -545,7 +545,7 @@ is `wind_s + run_s`, core `Results::reserve_s`), `wind_h` (the hours after
 winding the test began at, as the session file gives them, left out at full wind,
 where not given and beside a `wind_s`: such a run is no power reserve, and the text
 says "Ran 1 min 59 s in DU, from 24 h after winding"), the silences of 30 s or
-more inside the run, and
+more inside the run that the watch didn't run on through, and
 `hours[]`, each hour measured as `session` measures a stretch, with
 `read_s`, its seconds of whole 10 s readings, and `rate_se`,
 `amplitude_se` and `beat_error_se`, each figure's ±: the standard error in
