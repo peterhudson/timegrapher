@@ -995,6 +995,28 @@ fn a_positions_table_off_standard_has_no_rate() {
     assert_eq!((i.x, i.d_rate, i.dvh_rate), (None, None, None), "{i:?}");
 }
 
+/// A watch regulated part way through a take: Auto locked on to it off
+/// every standard rate, so its later position, back on one, has no rate
+/// either, and the line that says why is true of it too (Vernon 412 on
+/// #4602).
+#[test]
+fn a_position_back_on_a_standard_rate_says_when_auto_locked_on() {
+    use timegrapher_core::session::{positions_table, Position};
+    let mut audio = watch(17_570, 0.0, 40.0);
+    audio.samples.extend(watch(18_000, 0.0, 40.0).samples);
+    let log = log_of(&audio, None);
+    let stretches = [(Position::CH, 0.0, 40.0), (Position::H9, 40.0, 80.0)];
+    let mut t = positions_table((&log, None, &[], &[]), &[], &stretches, 5.0);
+    t.judge_lock(None, &log);
+    let m = t.rows.iter().find(|r| r.position == Position::H9);
+    let m = m.and_then(|r| r.measurement.as_ref()).expect("read");
+    assert_eq!(m.rate_s_per_day, None);
+    let said = timegrapher_core::text_report::conditions("Crown Down", None, m);
+    let why = "Crown Down: no rate in s/d, as the watch was not near a standard rate when \
+               Auto locked on (1800";
+    assert!(said.iter().any(|l| l.starts_with(why)), "{said:?}");
+}
+
 /// Room noise with no watch, opened on Auto (Norm 128 and Vernon 173 on
 /// #2860): its rate is only guessed (`BeatLog::rate_guessed`), at 72,000,
 /// and its "lock rate" is in reach of 43,200. A guess is not a lock, so
