@@ -1,7 +1,7 @@
 //! Select one source before a beat-error statistic is computed.
 
-use super::{chosen_beat_error, BeatErrorSource};
-use crate::measure::{Caveat, Counted};
+use super::{chosen_beat_error, sides_disagree_most, BeatErrorSource, WindowFigures};
+use crate::measure::{Caveat, Counted, DropWhy};
 use serde::Serialize;
 
 /// Counts of the sourced readings offered to an aggregate, before selection.
@@ -24,6 +24,9 @@ pub struct BeatErrorSelection {
     /// counts their sizes, as Steadiness does. Set only by the readings of
     /// a whole take ([`crate::steadiness::reading_grids`]).
     pub turned: bool,
+    /// Why the values are the drop's, where they are: known for windows
+    /// alone ([`select_window_beat_errors`]), else as not found.
+    pub why: DropWhy,
 }
 
 impl BeatErrorSelection {
@@ -31,7 +34,7 @@ impl BeatErrorSelection {
     pub fn caveats(&self) -> Vec<Caveat> {
         let mut caveats = Vec::new();
         if let Some(source) = self.beat_error_source {
-            if let Some(caveat) = source.caveat() {
+            if let Some(caveat) = source.caveat_why(self.why) {
                 caveats.push(caveat);
             }
             let readings = self.beat_error_sources.unlock + self.beat_error_sources.drop;
@@ -87,6 +90,7 @@ pub fn select_beat_errors(
         values,
         counted: Counted::Readings,
         turned: false,
+        why: DropWhy::default(),
     }
 }
 
@@ -106,18 +110,23 @@ pub fn window_beat_error(
 
 /// [`select_beat_errors`] over the amplitude's windows, read for
 /// `escapement`, each offering its chosen beat error
-/// ([`window_beat_error`]); the caveats count windows, not readings.
+/// ([`window_beat_error`]); the caveats count windows, not readings, and
+/// give the reason a reading of the same windows gives for the drop
+/// ([`WindowFigures::drop_why`]; its signs can't disagree, as the drop is
+/// chosen only where no window has the unlock's, #4576).
 pub fn select_window_beat_errors<'a>(
     windows: impl IntoIterator<Item = &'a crate::amplitude::AmplitudeWindow>,
     escapement: crate::escapement::Escapement,
 ) -> BeatErrorSelection {
+    let windows: Vec<_> = windows.into_iter().collect();
     BeatErrorSelection {
         counted: Counted::Windows,
-        ..select_beat_errors(
-            windows
-                .into_iter()
-                .map(|w| window_beat_error(w, escapement)),
-        )
+        why: WindowFigures {
+            sides_disagree: sides_disagree_most(&windows),
+            ..Default::default()
+        }
+        .drop_why(),
+        ..select_beat_errors(windows.iter().map(|w| window_beat_error(w, escapement)))
     }
 }
 

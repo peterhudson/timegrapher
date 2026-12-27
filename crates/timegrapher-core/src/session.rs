@@ -586,11 +586,19 @@ impl Measurement {
         let Some(o) = crate::timing::OffStandard::reading(bph, self.rate_s_per_day, se) else {
             return;
         };
+        self.withhold_rate();
+        crate::measure::off_standard_withheld(o, self.confidence.as_mut(), &mut self.caveats);
+    }
+
+    /// Give no rate, and nothing read from its windows.
+    fn withhold_rate(&mut self) {
         self.rate_s_per_day = None;
         self.rate_window_median_s_per_day = None;
         (self.rate_p05, self.rate_p95) = (None, None);
         self.rate_states = twostate::find(&[], &twostate::Params::default());
-        crate::measure::off_standard_withheld(o, self.confidence.as_mut(), &mut self.caveats);
+        if let Some(c) = self.confidence.as_mut() {
+            c.rate.se = None;
+        }
     }
 
     /// This reading of `log`'s beats, judged as every reading of a take's
@@ -1207,12 +1215,8 @@ impl BeatErrorSource {
         beat_error_ms.is_some() && source != Some(Self::Unlock)
     }
 
-    /// The factual caveat for falling back to the drop.
-    pub fn caveat(self) -> Option<crate::measure::Caveat> {
-        self.caveat_why(crate::measure::DropWhy::UnlockNotFound)
-    }
-
-    /// [`Self::caveat`], naming `why` ([`WindowFigures::drop_why`]).
+    /// The factual caveat for falling back to the drop, naming `why`
+    /// ([`WindowFigures::drop_why`]).
     pub fn caveat_why(self, why: crate::measure::DropWhy) -> Option<crate::measure::Caveat> {
         (self == Self::Drop).then_some(crate::measure::Caveat::BeatErrorFromDrop { why })
     }
@@ -1391,7 +1395,8 @@ pub(crate) fn measure_reading_joined(
         turned,
         figures,
     } = stretch_fits(&beats, Some(log.bph), &cuts, &amp).on_enough(&beats, &cuts, to_s - from_s);
-    let cells = window_cells(&holes, log.duration_s, part, from_s, to_s);
+    let to_read = Cuts::new(clock, &log.listed(breaks), masked);
+    let cells = window_cells(&to_read, log.duration_s, part, from_s, to_s);
     let figures = floor_figures(figures, &amp, cells);
     let amps: Vec<f64> = amp.iter().filter_map(|w| w.mean()).collect();
     let read_at = {
@@ -1657,15 +1662,16 @@ pub(crate) fn measure_reading_joined(
     m.beat_error_source =
         chosen_beat_error(m.beat_error_unlock_ms, m.beat_error_ms).map(|(_, source)| source);
     m.coverage = reading_coverage(
-        log,
-        &holes,
+        &to_read,
         &beats,
         &windows,
-        &amp,
-        from_s,
-        to_s,
+        (&amp, cells),
+        (from_t, to_t),
         m.beat_error_source,
     );
+    if m.coverage.rate.too_few_for_rate() {
+        m.withhold_rate();
+    }
     // A reading still waiting has no figure for a window count to qualify
     // (#2333).
     if m.heard_as_watch() {
@@ -1677,11 +1683,7 @@ pub(crate) fn measure_reading_joined(
             if coverage.is_thin() {
                 crate::measure::add(
                     &mut m.caveats,
-                    crate::measure::Caveat::ReadingWindows {
-                        reading,
-                        windows_used: coverage.windows_used,
-                        windows_in_span: coverage.windows_in_span,
-                    },
+                    crate::measure::Caveat::reading_windows(reading, coverage),
                 );
             }
         }
@@ -2693,7 +2695,7 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_run: Option<crate::plan::PlanLink>,
     /// To where the take's sound is whole, seconds, where an hour is gone
-    /// from its middle: set as the session file is read
+    /// from its start or its middle: set as the session file is read
     /// ([`crate::recorder::keep_placed`]), never in it.
     #[serde(skip)]
     pub placed_to_s: Option<f64>,
@@ -3130,41 +3132,42 @@ mod beat_error_source_tests {
     }
 }
 
-/// Count the same grids and cut membership used by the selected figures.
-#[allow(clippy::too_many_arguments)]
+/// The `used` rate windows, of those of their grid (length and step)
+/// from `from` to `to` (true time) that are clear of `to_read`'s holes.
+pub(crate) fn rate_coverage(
+    to_read: &Cuts,
+    beats: &[Beat],
+    used: usize,
+    (from, to): (f64, f64),
+    (window_s, step_s): (f64, f64),
+) -> crate::confidence::Coverage {
+    let windows_in_span = beats.first().map_or(0, |b| {
+        let t0 = crate::clean::lay_from(b.time, from, step_s);
+        crate::clean::nominal_windows(t0, to, window_s, step_s)
+            .filter(|&(a, b)| to_read.clear(a, b))
+            .count()
+    });
+    crate::confidence::Coverage {
+        windows_used: used,
+        windows_in_span,
+    }
+}
+
+/// The windows each figure was read from, of those of its grid from `from`
+/// to `to` (true time) that are clear of `to_read`'s holes; `amp` with its
+/// cells ([`window_cells`]).
 fn reading_coverage(
-    log: &BeatLog,
-    holes: &Cuts,
+    to_read: &Cuts,
     beats: &[Beat],
     rate: &[WindowFit],
-    amp: &[&AmplitudeWindow],
-    from: f64,
-    to: f64,
+    (amp, amp_total): (&[&AmplitudeWindow], usize),
+    (from, to): (f64, f64),
     source: Option<BeatErrorSource>,
 ) -> crate::confidence::FigureCoverage {
     use crate::confidence::{Coverage, FigureCoverage};
-    let rate_total = beats.first().map_or(0, |b| {
-        crate::clean::nominal_windows(
-            crate::clean::lay_from(b.time, holes.true_time(from), RATE_WINDOW_STEP_S),
-            holes.true_time(to),
-            RATE_WINDOW_S,
-            RATE_WINDOW_STEP_S,
-        )
-        .filter(|&(a, b)| holes.clear(a, b))
-        .count()
-    });
-    let amp_total = window_cells(
-        holes,
-        log.duration_s,
-        window_part_s(&log.amplitude_windows),
-        from,
-        to,
-    );
+    let grid = (RATE_WINDOW_S, RATE_WINDOW_STEP_S);
     FigureCoverage {
-        rate: Coverage {
-            windows_used: rate.len(),
-            windows_in_span: rate_total,
-        },
+        rate: rate_coverage(to_read, beats, rate.len(), (from, to), grid),
         amplitude: Coverage {
             windows_used: amp.iter().filter(|w| w.mean().is_some()).count(),
             windows_in_span: amp_total,
@@ -3794,3 +3797,7 @@ mod reading_coverage_tests {
         assert_eq!(slices(4.5), [true, true, true]);
     }
 }
+
+#[cfg(test)]
+#[path = "unlisted_jumps_tests.rs"]
+mod unlisted_jumps_tests;

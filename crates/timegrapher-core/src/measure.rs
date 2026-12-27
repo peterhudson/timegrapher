@@ -1177,6 +1177,17 @@ fn off_standard_text(o: &crate::timing::OffStandard) -> String {
     )
 }
 
+/// [`Caveat::OffStandardRate`] in a few words, for a line a table gives
+/// each of its positions: [`off_standard_text`] less the figures against
+/// the standard rates. It holds too where this reading's own rate is back
+/// near a standard one.
+pub(crate) fn off_standard_line(o: &crate::timing::OffStandard) -> String {
+    format!(
+        "no rate in s/d, as the watch was not near a standard rate when Auto locked on ({} heard here)",
+        crate::figure_text::beat_rate_heard_text(o.bph_measured)
+    )
+}
+
 /// The beat rate heard where a reading is off every standard rate
 /// ([`Caveat::OffStandardRate`]), for a reading whose rate is then none.
 pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {
@@ -1184,6 +1195,26 @@ pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {
         Caveat::OffStandardRate(o) => Some(*o),
         _ => None,
     })
+}
+
+/// Why a watch's reading gives no rate in s/d, where it gives none: off
+/// every standard rate ([`off_standard`]), or read from too few of its
+/// windows ([`confidence::Coverage::too_few_for_rate`], #4525).
+pub fn no_rate(caveats: &[Caveat]) -> Option<Caveat> {
+    let too_few = |c: &&Caveat| match **c {
+        Caveat::ReadingWindows {
+            reading: confidence::Figure::Rate,
+            windows_used,
+            windows_in_span,
+        } => confidence::Coverage {
+            windows_used,
+            windows_in_span,
+        }
+        .too_few_for_rate(),
+        _ => false,
+    };
+    (off_standard(caveats).map(Caveat::OffStandardRate))
+        .or_else(|| caveats.iter().find(too_few).copied())
 }
 
 /// Whether a reader gives none of `kind`'s readings over a take: every
@@ -1385,7 +1416,7 @@ pub enum Caveat {
     /// The take's entries name `count` positions, so what goes with the
     /// amplitude across it may go with the position instead (#651).
     Positions { count: usize },
-    /// An hour's file is gone from the middle of the take, so what its
+    /// An hour's file is gone from before the take's last, so what its
     /// positions after that are of isn't known, and they are left out
     /// ([`crate::recorder::keep_placed`], #4254).
     SoundGone,
@@ -1527,6 +1558,18 @@ pub enum Scope {
 }
 
 impl Caveat {
+    /// [`Caveat::ReadingWindows`] of `reading`, read from `coverage`.
+    pub(crate) fn reading_windows(
+        reading: confidence::Figure,
+        coverage: confidence::Coverage,
+    ) -> Self {
+        Caveat::ReadingWindows {
+            reading,
+            windows_used: coverage.windows_used,
+            windows_in_span: coverage.windows_in_span,
+        }
+    }
+
     /// The readings it bears on (Hugh and Norm, #1975). One reading's
     /// caveat is said beside that reading; one that bears on more than
     /// one, or on the take, is said once for the whole take. Clipping
@@ -1765,7 +1808,7 @@ impl Caveat {
                 "The take holds {count} positions, so a rate that changes with the \
                  position can show as one that goes with the amplitude."
             ),
-            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::MIDDLE_GONE),
+            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::SOUND_GONE),
             Caveat::LeadLeftOut { seconds } => format!(
                 "{seconds:.0} s before the watch was heard held no regular beat, and are left \
                  out of the readings."

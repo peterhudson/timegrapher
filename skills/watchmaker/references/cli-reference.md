@@ -203,7 +203,7 @@ first take with the watch, calibre, bph and lift) with
 its position and `--wind-h`, and a comment line for no regular beat or
 clipping. `timegrapher session FOLDER` then reads them all. If the session
 file changed while a take recorded (another `record` into the same folder, or
-an edit) and now gives another calibre, beat rate or lift, that take is not added: it
+an edit) and now gives another calibre, escapement, beat rate or lift, that take is not added: it
 is kept on its own, and `record` exits 1, naming the take's folder.
 
 Without a FOLDER, `--watch NAME` names a watch in the desktop app's
@@ -239,7 +239,9 @@ least that long;
 `run_s` in true seconds; `silent_s`, seconds listened to after the last
 beat: from 30 on, don't say that the watch still ran at the end; `wind_s`, a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0 (the power reserve
-is `wind_s + run_s`); the silences of 30 s or more that the watch didn't run on through; `times`, `sound`: every
+is `wind_s + run_s`); `wind_h`, the hours after winding the test began at, left
+out at full wind (with it, `run_s` is how long the watch was heard, not its power
+reserve: don't call it one); the silences of 30 s or more that the watch didn't run on through; `times`, `sound`: every
 time is in seconds of the take's own sound; `hours[]`, each
 measured as `session` measures a stretch). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the
@@ -479,7 +481,7 @@ JSON body:
 | `overall` | As for `analyze` (rate corrected when `clock` is given), except that `rate_s_per_day` and `period_s` are the time gained over the time heard at every length, from the phase at each stretch's ends (#2093); `analyze` and `session` read it so from 35 min heard (#3490). `jitter_us` is the median within 10 s windows, as `analyze` gives it (#3643) |
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |
 | `amplitude_deg`, `amplitude_p05`, `amplitude_p95` | Median and spread |
-| `caveats[]` | `sides_by_count` (`count`) and `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides` and `Conditions` lines say the same |
+| `caveats[]` | `sides_by_count` (`count`), `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) and `beat_error_from_drop` (`why`; the unlock's is null) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides`, `Conditions` and `Beat error` lines say the same |
 | `rate_periods`, `amplitude_periods` | Components found: `{ period_s, resolution_s, significance, harmonics, explained, peak_to_peak, wheel, nearest_wheel }`; a rate cycle at the period of an amplitude cycle also has `note`, that some or all of it may not be the rate: say so with its size |
 
 Component fields: `significance` is −log10 of the false-alarm chance (2 =

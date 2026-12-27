@@ -172,6 +172,10 @@ pub(super) fn table_of_take(
     if timegrapher_core::test_marks::none_measured_in(base, m) == Ok(true) {
         return Ok(guided::FreeTable::default());
     }
+    // In no position known, its sound would all be read as the first (#4495).
+    if !m.recordings.is_empty() && m.recordings.iter().all(|e| m.sound_gone(e)) {
+        return Err(take::NoReading::SoundGone.to_string());
+    }
     let analysis = settings.stream.analysis.clone();
     let (o, log) = timegrapher_core::take_context::TakeContext::open(
         base,

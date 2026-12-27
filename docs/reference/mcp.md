@@ -157,7 +157,7 @@ takes, is refused while the app has the library open.
 Before each take it tells you how to place the watch and waits for you; your
 chat app also asks you to allow each tool call. Every take is added to the
 test, unless the session file changed while it recorded and now gives another
-calibre, beat rate or lift; then the take is kept on its own and the tool fails, naming
+calibre, escapement, beat rate or lift; then the take is kept on its own and the tool fails, naming
 the take's folder. The check says when no regular beat was found or beats were clipped.
 
 `check_steadiness` preserves the CLI series document's top-level `clock`
@@ -477,7 +477,7 @@ document, about what the numbers alone do not say:
   how many of the expected beats were found and clipped (or that no
   regular beat was found, with the timing scatter), and the test the take
   was added to: every take is added, unless the session file changed while it
-  recorded and now gives another calibre, beat rate or lift (then the take is kept on its
+  recorded and now gives another calibre, escapement, beat rate or lift (then the take is kept on its
   own and the tool fails, naming the take's folder).
 - `check_steadiness`: each series' headline with its number of readings,
   median, SD and reading-to-reading scatter, then the titles of the

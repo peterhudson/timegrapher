@@ -519,6 +519,7 @@ impl TimegrapherApp {
     /// A new take: nothing of it masked, painted or read from a file yet.
     pub(super) fn no_marks_yet(&mut self) {
         self.put_masked(Vec::new());
+        self.bench.take.pick_unread = false;
         self.bench.take.opened_masks = None;
         self.bench.take.file_marks = None;
         self.bench.take.opened_positions = None;
@@ -917,22 +918,35 @@ impl TimegrapherApp {
 
     /// `pick` written to the take that keeps it, so it reopens and its row
     /// reads with it, and to the other takes of its session, whose tabs
-    /// follow it.
+    /// follow it. One no session file lists opens without that file, which
+    /// is another recording's or missing, so it is said not to be kept
+    /// (#4510). So is one whose sound is gone since it was opened.
     pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
         let Some(take) = self.keeps_picks() else {
             return;
         };
         let kept = match (self.only_reads(&take), take_dir(&take)) {
             (Some(why), _) => Err(why),
-            (None, Some(dir)) => library::keep_take_pick(dir, &pick, &self.cal.user),
+            (None, Some(dir)) => read_manifest(&take).and_then(|m| match m {
+                Some(_) => library::keep_take_pick(dir, &pick, &self.cal.user),
+                None => Err(match to_open(&take, true) {
+                    Ok(_) => "no session.toml in its folder lists it, so it will open again \
+                              without the pick."
+                        .into(),
+                    Err(why) => format!("its sound can't be read. {why}"),
+                }),
+            }),
             (None, None) => return,
         };
         match kept {
             Ok(dirs) => {
                 let shown = self.shown_at;
+                let mut unread = Vec::new();
                 for i in (0..self.bench_count()).filter(|&i| i != shown) {
-                    self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
+                    let why = self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
+                    unread.extend(why.flatten().map(|why| (self.tab_name(i), why)));
                 }
+                self.say_not_followed(what, &unread);
                 self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save the {what} to the take: {e}")),
@@ -942,12 +956,21 @@ impl TimegrapherApp {
     /// `pick`, made on another tab and written to the session files in
     /// `dirs`, put on this bench where its take is read from one of them
     /// (#4499). For another escapement the take is read again once it is on
-    /// show ([`Self::keep_escapement`]).
-    fn follow_pick(&mut self, dirs: &[PathBuf], pick: &library::TakePick) {
+    /// show ([`Self::keep_escapement`]). One that needs the sound read again
+    /// while that can't be is not followed, and the answer is why (#4565).
+    fn follow_pick(&mut self, dirs: &[PathBuf], pick: &library::TakePick) -> Option<String> {
         use timegrapher_core::take_path::shares_marks;
-        let take = self.take_on_show().or_else(|| self.bench.take_not_read());
-        if !take.is_some_and(|t| dirs.iter().any(|d| shares_marks(d, &t))) {
-            return;
+        let take = self.take_on_show().or_else(|| self.bench.take_not_read())?;
+        if !dirs.iter().any(|d| shares_marks(d, &take)) {
+            return None;
+        }
+        let rate = pick.bph.is_some_and(|b| b != self.bench.take.bph);
+        let escapement = (pick.calibre).is_some_and(|c| self.calibre_changes_escapement(c));
+        if rate || escapement {
+            if let Err(why) = to_open(&take, self.in_watches(&take)) {
+                self.bench.take.pick_unread = true;
+                return Some(why);
+            }
         }
         if let Some(c) = pick.calibre {
             self.put_calibre(c.to_string());
@@ -959,6 +982,7 @@ impl TimegrapherApp {
         if let Some(bph) = pick.bph.filter(|&b| b != self.bench.take.bph) {
             self.bph_changed(bph);
         }
+        None
     }
 
     /// Why nothing can be saved into the take at `path` for the moment: the
@@ -1790,7 +1814,7 @@ impl TimegrapherApp {
             escapement: self.escapement(),
             masked: self.bench.take.masked.clone(),
         };
-        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let off_sound = timegrapher_core::recorder::sound_gone_at_s(dir).is_some();
         let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
@@ -2337,9 +2361,17 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
-                if m.placed_to_s.is_some() {
-                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
-                    // Not one of its positions known, it is in none.
+                if let Some(to) = m.placed_to_s {
+                    self.add_open_note(timegrapher_core::recorder::SOUND_GONE);
+                    // Nor are the masks after that of what is on the strip.
+                    let masked = self.bench.take.masked.iter().filter(|m| m.0 < to);
+                    self.put_masked(masked.map(|m| (m.0, m.1.min(to))).collect());
+                    self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+                    // Not one of its positions known, it is in none but
+                    // where it is painted.
+                    if out.0.is_empty() {
+                        self.bench.take.pending_ends = (Some(f64::NEG_INFINITY), Vec::new());
+                    }
                     let end = timegrapher_core::take_length::of_files(&files);
                     if let Some(end) = end.filter(|_| out.0.is_empty()) {
                         self.put_masked(vec![(0.0, end)]);
@@ -2363,6 +2395,9 @@ impl TimegrapherApp {
         }
         if let Some(n) = &order_note {
             self.add_open_note(n);
+        }
+        if let Some(n) = session_marks::not_used(path, &files) {
+            self.add_open_note(&n);
         }
         let label = take_label(path, files.len());
         let settings = self.shown_entry_settings(&opening.1);
@@ -2407,6 +2442,7 @@ impl TimegrapherApp {
     /// are returned.
     fn clear_for_open(&mut self, carried: bool) -> Option<Vec<(f64, f64)>> {
         if self.bench.take.reread_with.is_none() {
+            self.bench.take.pick_unread = false;
             self.bench.take.carried_positions = None;
             // Nor are its saved positions the next take's, should that
             // one fail while it is read.
@@ -3469,37 +3505,53 @@ pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
 /// A take opened from the folder `path` of several sound files, with its
 /// session file `m` and that file's `entries` for the folder, laid out by
 /// core (`take_context::entry_layout`): each sound file's place on the
-/// strip, and each entry's window there, one per entry (#1154). None for
-/// a lone file, a folder of one, one core can't lay out, or one with an
-/// entry for the whole folder, which reads over the take whole as before.
+/// strip, those no entry is for too (#4575), and each entry's window there,
+/// one per entry (#1154), one for the whole folder over all of it. None for
+/// a lone file, a folder of one, one core can't lay out, or one whose
+/// every entry is [`for_the_folder`].
 pub(super) fn folder_layout(
     path: &Path,
     m: &Manifest,
     entries: &[RecordingEntry],
 ) -> Option<(Vec<FilePart>, Vec<EntryWindow>)> {
-    let whole = entries
-        .iter()
-        .any(|e| timegrapher_core::take::names_whole_folder(&e.file));
-    if !path.is_dir() || whole {
+    if !path.is_dir() || entries.iter().all(for_the_folder) {
         return None;
     }
+    // Entries for one file alone would be laid out over that file: one for
+    // the folder has all it holds laid out.
+    let folder = RecordingEntry {
+        file: ".".into(),
+        ..Default::default()
+    };
     let listed = Manifest {
-        recordings: entries.to_vec(),
+        recordings: entries.iter().cloned().chain([folder]).collect(),
         ..m.clone()
     };
-    let (files, windows) =
+    let (files, mut windows) =
         timegrapher_core::take_context::entry_layout(path, &listed, None).ok()?;
+    windows.pop();
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
 }
 
+/// Whether `e` is an entry for the take's whole folder. Beside entries for
+/// its files it reads over the take whole, so only their masks are laid
+/// where those files are (#4587).
+fn for_the_folder(e: &RecordingEntry) -> bool {
+    timegrapher_core::take::names_whole_folder(&e.file)
+}
+
 /// The recordings a take opened from the folder `path` is joined from, by
-/// core over its [`folder_layout`]; none for a take that is one.
+/// core over its [`folder_layout`]; none for a take that is one, as an
+/// entry [`for_the_folder`] says.
 fn recordings_in_layout(
     path: &Path,
     entries: &[RecordingEntry],
     layout: &Option<(Vec<FilePart>, Vec<EntryWindow>)>,
 ) -> Vec<timegrapher_core::session::Recording> {
-    layout.as_ref().map_or_else(Vec::new, |(files, windows)| {
+    let joined = layout
+        .as_ref()
+        .filter(|_| !entries.iter().any(for_the_folder));
+    joined.map_or_else(Vec::new, |(files, windows)| {
         timegrapher_core::take_context::recordings(path, entries, files, windows)
     })
 }
@@ -3668,7 +3720,8 @@ pub(super) fn manifest_positions(
 }
 
 /// The positions the session file `m` lists for `entries`, as
-/// [`manifest_positions`] reads them.
+/// [`manifest_positions`] reads them: with one [`for_the_folder`] among
+/// them, each from the take's start.
 #[expect(
     clippy::disallowed_methods,
     reason = "the strip shows the session file's positions as the take starts to open, before its TakeContext arrives, laid by core's folder layout"
@@ -3680,7 +3733,7 @@ pub(super) fn listed_in(
     layout: Option<&[EntryWindow]>,
 ) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
     use timegrapher_core::take::listed_position;
-    let listed: Vec<_> = match layout {
+    let listed: Vec<_> = match layout.filter(|_| !entries.iter().any(for_the_folder)) {
         Some(windows) => (entries.iter().zip(windows))
             .filter_map(|(e, w)| listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s))
             .collect(),

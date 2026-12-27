@@ -1,5 +1,5 @@
-//! The Positions Test and Dynamic Poise tables as text a spreadsheet or a
-//! shop system takes (#2851): the one writer the app's Save as CSV… and
+//! The Positions Test, Dynamic Poise and Power Reserve tables as text a
+//! spreadsheet or a shop system takes (#2851): the one writer the app's Save as CSV… and
 //! Copy, `timegrapher session` and the MCP server all emit. Lines about
 //! the watch and the test, the table the pane shows with each figure's
 //! standard error in a column of its own, the summary rows and the notes
@@ -12,9 +12,11 @@
 //! ([`file_text`]) so a spreadsheet reads it as UTF-8; the clipboard's
 //! text has none.
 
+use crate::be_angle;
 use crate::csv;
 use crate::figure_text::{base_digits, fixed_text, pm_text};
 use crate::poise;
+use crate::power_reserve::Results;
 use crate::session::{self, Position, PositionValue, Reading, SourcedFigures};
 use crate::stop::table::PositionsFigures;
 use crate::text_report::{self, Earlier};
@@ -23,6 +25,7 @@ use crate::text_report::{self, Earlier};
 /// plain-text reports ([`text_report::POSITIONS_FILE`]).
 pub const POSITIONS_FILE: &str = "positions-report.csv";
 pub const POISE_FILE: &str = "poise-report.csv";
+pub const POWER_RESERVE_FILE: &str = "power-reserve-report.csv";
 
 /// The byte-order mark a CSV file opens with: without it, Excel on
 /// Windows reads the file in the system's code page and garbles `°` and
@@ -105,6 +108,58 @@ pub fn line(cells: &[String], sep: char) -> String {
         .join(&sep.to_string());
     l.push('\n');
     l
+}
+
+/// A Power Reserve run ([`Results`]) of `watch`: the run, then after a
+/// blank line its hours.
+pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
+    let mut out = String::new();
+    let line = |cells: &[String]| line(cells, sep);
+    out += &line(&["Watch".into(), watch.into()]);
+    if !r.started_utc.is_empty() {
+        out += &line(&["Started (UTC)".into(), r.started_utc.clone()]);
+    }
+    out += &line(&["Position".into(), r.position.clone()]);
+    out += &line(&[r.run_label(), r.run_words()]);
+    out += &line(&["Ended".into(), r.ending_text()]);
+    if let Some(w) = r.source.text() {
+        out += &line(&["Read from".into(), w.into()]);
+    }
+    if let Some(w) = r.hours_words() {
+        out += &line(&["Hours".into(), w]);
+    }
+    out += "\n";
+    out += &line(&[
+        "Hour".into(),
+        "Length (s)".into(),
+        "Rate (s/d)".into(),
+        "Amplitude (deg)".into(),
+        "Beat error (ms)".into(),
+        "Beat error from".into(),
+        format!("{} (deg)", be_angle::NAME),
+        "Read (s)".into(),
+    ]);
+    // Core's figure rule, plain: no plus, an ASCII minus, never "-0".
+    let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
+    for h in &r.hours {
+        out += &line(&[
+            h.hour.to_string(),
+            fixed_text(h.span_s, 0),
+            num(h.rate_s_per_day, base_digits::RATE),
+            num(h.amplitude_deg, base_digits::AMPLITUDE),
+            num(h.beat_error_ms.map(f64::abs), base_digits::BEAT_ERROR),
+            // Empty when none is recorded, as for a figure not measured.
+            h.beat_error_source
+                .map_or_else(String::new, |s| s.to_string()),
+            h.be_angle().map_or_else(String::new, |a| a.number()),
+            fixed_text(h.read_s, 0),
+        ]);
+    }
+    if let Some(n) = crate::power_reserve::estimate_note(&r.hours) {
+        out += "\n";
+        out += &line(&[n.into()]);
+    }
+    out
 }
 
 /// The positions of `figures` in the order they first come: a table's
@@ -209,25 +264,31 @@ pub fn positions_listed(
 /// Positions Test's and an Average row, each stop named by the hour
 /// ([`Position::label`]), then core's words on the fit
 /// ([`poise::shown_fit`]) once there is one, its hours named as `h.names`
-/// names them (#2940).
+/// names them (#2940), then the notes: each condition `readings` found in
+/// the sound first, as in [`positions`]' (#4580).
 pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> String {
     let mut out = head(h, readings, sep);
     out.push('\n');
     let figures = text_report::figures(readings);
     let ix = session::sourced_indices_over(None, &figures, order);
     let pf = PositionsFigures::of(ix);
-    out += &table(&pf, &|p| p.poise_label_in(h.names), sep);
+    let label = |p: Position| p.poise_label_in(h.names);
+    out += &table(&pf, &label, sep);
     if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
-    let estimate = text_report::estimate_note(readings);
-    let unread = h.unread.iter().map(String::as_str);
-    for n in unread
+    let conditions = readings
+        .iter()
+        .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement));
+    let estimate = text_report::estimate_note(readings).map(String::from);
+    let run = crate::take::run_note(readings).map(String::from);
+    for n in conditions
+        .chain(h.unread.iter().cloned())
         .chain(estimate)
-        .chain(crate::take::run_note(readings))
+        .chain(run)
     {
-        out += &line(&[n.into()], sep);
+        out += &line(&[n], sep);
     }
     out
 }

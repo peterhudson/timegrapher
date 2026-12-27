@@ -148,22 +148,21 @@ fn hour_start_s(about: &serde_json::Value, hours: &[String]) -> Option<f64> {
     Some(start as f64 / rate as f64)
 }
 
-/// What is said where an hour of a take's sound is gone from between two
-/// that are here, so the times kept of what comes after can't be placed.
-pub const MIDDLE_GONE: &str =
-    "Some of its sound is gone from the middle, so its positions after that aren't known.";
+/// What is said where an hour of a take's sound is gone from before some
+/// that is here, so the times kept of what comes after can't be placed.
+pub const SOUND_GONE: &str = "Some of its sound is gone, so its positions after that aren't known.";
 
 /// The line, a comment, of a session file whose times count over the sound
-/// that was left when they were given, an hour gone from its middle, not
-/// from the whole take's start ([`of_sound_left`], #4254).
+/// that was left when they were given, an hour gone from its start or its
+/// middle, not from the whole take's start ([`of_sound_left`], #4254).
 pub const OF_SOUND_LEFT: &str =
     "# Some of the sound was gone when this was written: its times count over what was left.\n";
 
-/// `text`, a session file whose positions were just given to the sound now
-/// in `dir`, with [`OF_SOUND_LEFT`] where an hour is gone from its middle:
-/// at its end, where no edit to a key takes it out.
+/// `text`, a session file whose times were just given to the sound now in
+/// `dir`, with [`OF_SOUND_LEFT`] where an hour is gone from before some that
+/// is here: at its end, where no edit to a key takes it out.
 pub fn of_sound_left(dir: &Path, mut text: String) -> String {
-    if middle_gone_at_s(dir).is_some() && !says_of_sound_left(&text) {
+    if sound_gone_at_s(dir).is_some() && !says_of_sound_left(&text) {
         if !text.ends_with('\n') {
             text.push('\n');
         }
@@ -176,46 +175,39 @@ fn says_of_sound_left(text: &str) -> bool {
     text.lines().any(|l| l == OF_SOUND_LEFT.trim_end())
 }
 
-/// To where the times kept of the take in `dir` are those of its sound,
-/// seconds, where an hour its `session.json` lists is gone from between two
-/// that are there: that hour's start, or 0 where the take's first is gone
-/// too. None where none is. Hours gone from its start alone give none: a
-/// crashed take's last part, its times already moved back
-/// ([`mend_positions`]), looks the same (#4167).
-pub fn middle_gone_at_s(dir: &Path) -> Option<f64> {
+/// To where times counted from the start of the take in `dir` are those of
+/// its sound, seconds, where an hour its `session.json` lists is gone from
+/// before one that is there: the first such hour's start, 0 for the take's
+/// first (#4495). None where none is: one with only its last hours gone, or
+/// all of its sound, keeps its times.
+pub fn sound_gone_at_s(dir: &Path) -> Option<f64> {
     let about = read_record(dir)?;
     let listed = listed_segments(&about);
-    let here: Vec<bool> = listed.iter().map(|s| segment_here(dir, s)).collect();
-    let first = here.iter().position(|h| *h)?;
-    let last = here.iter().rposition(|h| *h)?;
-    let gone = (first..last).find(|&i| !here[i])?;
-    match first {
-        0 => Some(hour_start_s(&about, &listed[..=gone]).unwrap_or(0.0)),
-        _ => Some(0.0),
-    }
+    let last = listed.iter().rposition(|s| segment_here(dir, s))?;
+    let gone = listed[..last].iter().position(|s| !segment_here(dir, s))?;
+    Some(hour_start_s(&about, &listed[..=gone]).unwrap_or(0.0))
 }
 
-/// Whether the times kept of the take in `dir` lie on other sound than is
-/// left of it, as an hour is gone from its start or its middle. A crashed
-/// take's last part, its times already moved back (#4167), looks the same
-/// from its files. One with only its last hours gone, or all of its sound,
-/// keeps its times.
-pub fn off_its_sound(dir: &Path) -> bool {
-    middle_gone_at_s(dir).is_some() || gone_before_s(dir).is_some_and(|s| s > 0.0)
-}
-
-/// [`middle_gone_at_s`] for the take in `dir` whose session file is `m`,
-/// read from `text`: none where its times don't rest on what is gone, as it
-/// names one stretch, or was written of the sound left ([`OF_SOUND_LEFT`]).
+/// [`sound_gone_at_s`] for the take in `dir` whose session file is `m`,
+/// read from `text`: none where its times don't rest on what is gone, as
+/// it names one stretch with no time or mask past that (#4496), or was
+/// written of the sound left ([`OF_SOUND_LEFT`]), as a crashed take's last
+/// part is ([`mend_positions`]).
 pub fn placed_to_s(dir: &Path, text: &str, m: &crate::session::Manifest) -> Option<f64> {
-    let whole = m
-        .recordings
-        .iter()
-        .filter(|e| take::names_whole_folder(&e.file));
-    if whole.count() < 2 || m.audio == Some(false) || says_of_sound_left(text) {
+    if m.audio == Some(false) || says_of_sound_left(text) {
         return None;
     }
-    middle_gone_at_s(dir)
+    let to_s = sound_gone_at_s(dir)?;
+    let whole = |e: &&crate::session::RecordingEntry| take::names_whole_folder(&e.file);
+    let whole: Vec<_> = m.recordings.iter().filter(whole).collect();
+    let rests = match whole[..] {
+        [] => false,
+        [e] => (e.start_s.iter().chain(&e.end_s))
+            .chain(e.masked.iter().flatten())
+            .any(|t| *t > to_s),
+        _ => true,
+    };
+    rests.then_some(to_s)
 }
 
 /// Keep the positions of the session file `m`, read from `text` in `dir`,
@@ -251,8 +243,8 @@ pub const SO_FAR: &str = "# A test so far: its times count from the start of the
 /// ([`SO_FAR`]), left by a program that stopped, to the sound still there:
 /// its positions and masks moved back by what is gone before it
 /// ([`gone_before_s`]), and its hours since full wind on by as much
-/// (#4220), once. The file goes where none of its positions is left, or
-/// where they can't be placed.
+/// (#4220), once: it says so then ([`OF_SOUND_LEFT`]). The file goes where
+/// none of its positions is left, or where they can't be placed.
 pub fn mend_positions(dir: &Path) -> io::Result<()> {
     let file = dir.join(take::MANIFEST);
     let gone_s = gone_before_s(dir);
@@ -280,7 +272,7 @@ pub fn mend_positions(dir: &Path) -> io::Result<()> {
     if m.recordings.is_empty() {
         return fs::remove_file(&file);
     }
-    let text = toml::to_string_pretty(&m).map_err(io::Error::other)?;
+    let text = of_sound_left(dir, toml::to_string_pretty(&m).map_err(io::Error::other)?);
     crate::library::write_atomic(&file, text.as_bytes()).map_err(io::Error::other)
 }
 

@@ -201,6 +201,15 @@ impl Settings {
         }
         Escapement::kept(self.calibre.as_deref()?, gives)
     }
+
+    /// The calibre the take is read with, by its full name; else the label
+    /// the session file gives, when no calibre is known by it.
+    fn calibre_said(&self) -> String {
+        let row = self.calibre_row.as_ref().map(|r| r.name.as_str());
+        let label = self.calibre.as_deref().map(str::trim);
+        row.or(label.filter(|c| !c.is_empty()))
+            .map_or("no calibre".to_string(), |c| format!("calibre {c}"))
+    }
 }
 
 impl Options {
@@ -341,10 +350,9 @@ fn watch_calibre(name: &str) -> Result<Option<String>, String> {
 }
 
 /// Every take is kept and added to the session, unless the session file
-/// changed while it recorded and now gives another calibre, beat rate or
-/// lift: then
-/// it is kept on its own and refused (#2407). The report states what was
-/// measured.
+/// changed while it recorded and now gives another calibre, escapement,
+/// beat rate or lift: then it is kept on its own and refused (#2407). The
+/// report states what was measured.
 pub fn run(o: &Options) -> Result<(), String> {
     let (o, rep, settings) = record(o)?;
     if o.json {
@@ -479,8 +487,14 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = match ending {
         Some((ending, test_bph)) => {
+            // The take that keeps its run itself keeps its wind too, or the
+            // run would read as from full wind (#4516).
+            if o.wind_h.is_some() {
+                timegrapher_core::full_wind::set_take_wind_h(&dir, o.wind_h)?;
+            }
             let settings = (&set, test_bph);
-            Some(reserve_results(&dir, &started, pos, settings, ending)?)
+            let run = reserve_results(&dir, &started, pos, settings, ending)?;
+            Some(run.map(|r| r.begun_at(o.wind_h)))
         }
         None => None,
     };
@@ -641,10 +655,22 @@ fn resolved(
     };
     // Another calibre than the file's would be read by its name there, not
     // as it was recorded (#4497). A label nothing is known by stands.
-    if let (Some(_), Some(a), Some(there)) = (&o.calibre, table, m.calibre.as_deref()) {
-        if take::calibre_named(there, user).is_some_and(|c| c.name != a.name) {
-            return Err(differs("calibre", a.name.clone(), there.to_string()));
+    let label = m.calibre.as_deref();
+    let there = label.and_then(|c| take::calibre_named(c, user));
+    if let (Some(_), Some(a), Some(label)) = (&o.calibre, table, label) {
+        if there.as_ref().is_some_and(|c| c.name != a.name) {
+            return Err(differs("calibre", a.name.clone(), label.to_string()));
         }
+    }
+    // Nor can a co-axial's join a file with no calibre known by its name and
+    // no escapement: its takes are read as a Swiss lever's (#4611).
+    if let (None, None, true, Some(a)) = (there, m.escapement, escapement.is_co_axial(), table) {
+        return Err(format!(
+            "{} names no known calibre, so this take would not be read there as the {}'s, a \
+             co-axial; name the calibre in the file, or record into another folder",
+            file.display(),
+            a.name
+        ));
     }
     // An inherited catalogue fills holes only. A newly supplied flag/calibre
     // still cannot change a session's persisted numeric/context settings.
@@ -1431,9 +1457,10 @@ fn session_lock(dir: &Path) -> Result<fs::File, String> {
 /// is now, read under [`session_lock`]: the settings were chosen before
 /// the take was recorded, and another `record` into the same folder can
 /// have written the file since (#2407). It joins when the file, read as
-/// it is now, would give the take the beat rate and lift it was recorded
-/// with. The lift is compared exactly: both come from the same numbers
-/// (a flag, or the file's value as it was written).
+/// it is now, would give the take the beat rate, lift, calibre and
+/// escapement it was recorded with (the last two #4574). The lift is
+/// compared exactly: both come from the same numbers (a flag, or the
+/// file's value as it was written).
 fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
     let (m, user) = session_file(o)?;
     let Some(m) = m else {
@@ -1487,6 +1514,19 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
             kind(set.lift_known),
             lift(set.lift, set.lift_known)
         ));
+    }
+    let said = |s: &Settings| {
+        [
+            s.calibre_said(),
+            format!("escapement {}", s.escapement.key()),
+        ]
+    };
+    for (now, was) in said(&now).into_iter().zip(said(set)) {
+        if now != was {
+            return Err(format!(
+                "The file now gives {now}, and this take was recorded with {was}"
+            ));
+        }
     }
     Ok(())
 }
@@ -1649,18 +1689,11 @@ fn print_report(r: &Report) {
         }
     }
     match &r.power_reserve {
-        Some(Some(p)) => println!("{}", reserve_line(p)),
+        Some(Some(p)) => println!("{}", p.line()),
         Some(None) => println!("{}.", power_reserve::NO_RUN),
         None => {}
     }
     println!("Added to     {}", r.session_file);
-}
-
-/// The report's line for a Power Reserve Test's run: its run in core's
-/// words ([`power_reserve::run_words`]), then how it ended.
-fn reserve_line(p: &power_reserve::Results) -> String {
-    let run = p.run_words();
-    format!("Power reserve {run}. {}.", p.ending_text())
 }
 
 /// What `record` says as it starts: the position, the input, the folder,
@@ -2526,13 +2559,11 @@ mod tests {
             let saved: Manifest = toml::from_str(&header(&set)).unwrap();
             assert_eq!(saved.escapement, kept, "{calibre}");
         }
-        // A label nothing is known by is the name written, so the key goes
-        // with it.
-        let label = toml::from_str("calibre = \"Shop label\"").unwrap();
-        let set = settings_with(&o, Some(label), &user).unwrap();
-        assert_eq!(set.calibre.as_deref(), Some("Shop label"));
-        assert_eq!(set.escapement_kept(), Some(Escapement::CoAxial));
+        // A label nothing is known by has its takes read as a lever's (#4611).
         o.calibre = Some("Mine".into());
+        let label = toml::from_str("calibre = \"Shop label\"").unwrap();
+        let e = settings_with(&o, Some(label), &user).err().unwrap();
+        assert!(e.contains("would not be read there as the Mine's"), "{e}");
         let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
         let set = settings_with(&o, Some(folder), &user).unwrap();
         assert_eq!(set.escapement_kept(), Some(Escapement::SwissLever));
@@ -2561,6 +2592,107 @@ mod tests {
             let set = settings_with(&o, file(), &user).unwrap();
             assert_eq!(set.escapement_kept().map(|x| x.key()), Some(own));
         }
+    }
+
+    /// A co-axial calibre given for a file that names none known can't join it:
+    /// `session` would read the take as a Swiss lever's there (#4611). A
+    /// lever's can, and so can a co-axial's where the file names the
+    /// escapement.
+    #[test]
+    fn a_co_axial_take_is_refused_by_a_file_that_names_no_calibre() {
+        let user = UserCalibres::default();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        let mut read = |given: &str, line: &str| {
+            o.calibre = Some(given.into());
+            let m = toml::from_str(&format!("{line}\nbph = 21600\n")).unwrap();
+            settings_with(&o, Some(m), &user).map(|s| s.escapement)
+        };
+        let why = "names no known calibre, so this take would not be read there as the Omega \
+                   3861's, a co-axial; name the calibre in the file, or record into another folder";
+        for line in ["", "calibre = \" \"", "calibre = \"Shop label\""] {
+            let e = read("3861", line).unwrap_err();
+            assert!(e.ends_with(why), "{e}");
+        }
+        use Escapement::{CoAxial, SwissLever};
+        for (given, line, escapement) in [
+            ("3861", "calibre = \"Omega 3861\"", CoAxial),
+            ("3861", "escapement = \"co-axial\"", CoAxial),
+            (
+                "3861",
+                "calibre = \"Shop label\"\nescapement = \"co-axial\"",
+                CoAxial,
+            ),
+            ("3861", "escapement = \"swiss lever\"", SwissLever),
+            ("7S26", "", SwissLever),
+            ("7S26", "calibre = \"Shop label\"", SwissLever),
+        ] {
+            assert_eq!(read(given, line), Ok(escapement), "{given} into {line:?}");
+        }
+    }
+
+    /// A take joins its session only while the file still gives it the
+    /// calibre and escapement it was recorded with, whatever was edited
+    /// (#4574). The same calibre by another name still joins.
+    #[test]
+    fn a_take_joins_only_with_the_calibre_it_was_recorded_with() {
+        let dir = std::env::temp_dir().join(format!("tg-record-joins-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // What `record` says of a take started with `was` (and `given`,
+        // its --calibre) once the file is `now`, all at one rate and lift.
+        let joins = |was: &str, given: Option<&str>, now: &str| {
+            let mut o = options(dir.clone());
+            o.calibre = given.map(Into::into);
+            let write = |head: &str| {
+                let text = format!("{head}\nbph = 21600\nlift = 53\nlift_known = true\n");
+                fs::write(dir.join(MANIFEST), text).unwrap();
+            };
+            write(was);
+            let set = settings(&o).unwrap();
+            write(now);
+            still_joins(&o, &set)
+        };
+        let seiko = "calibre = \"Seiko 7S26\"";
+        let omega = "calibre = \"Omega 3861\"";
+        let label = "calibre = \"Shop label\"";
+        let refused = |was: &str, now: &str, why: &str| {
+            assert_eq!(
+                joins(was, None, now),
+                Err(why.to_string()),
+                "{was} -> {now}"
+            );
+        };
+        let by = ", and this take was recorded with";
+        let (s, x) = ("calibre Seiko 7S26", "calibre Omega 3861");
+        refused(seiko, omega, &format!("The file now gives {x}{by} {s}"));
+        refused(omega, seiko, &format!("The file now gives {s}{by} {x}"));
+        refused("", seiko, &format!("The file now gives {s}{by} no calibre"));
+        refused(seiko, "", &format!("The file now gives no calibre{by} {s}"));
+        refused(
+            seiko,
+            label,
+            &format!("The file now gives calibre Shop label{by} {s}"),
+        );
+        // The same calibre, set to be read for the other escapement: with
+        // the calibre from the file, or given.
+        let coaxial = format!("{seiko}\nescapement = \"co-axial\"");
+        let why = format!("The file now gives escapement co-axial{by} escapement swiss lever");
+        refused(seiko, &coaxial, &why);
+        assert_eq!(joins(seiko, Some("Seiko 7S26"), &coaxial), Err(why));
+        // Nothing the take is read with differs.
+        let short = "calibre = \"7S26\"";
+        let lever = format!("{seiko}\nescapement = \"swiss lever\"");
+        for (was, given, now) in [
+            (seiko, None, seiko),
+            (seiko, None, short),
+            (seiko, None, &lever),
+            (label, None, label),
+            (label, Some("Seiko 7S26"), label),
+            ("", None, "calibre = \"\""),
+        ] {
+            assert_eq!(joins(was, given, now), Ok(()), "{was} -> {now}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn options(folder: PathBuf) -> Options {
@@ -2977,12 +3109,12 @@ mod tests {
         two_min.run_s = 120.0;
         two_min.silent_s = Some(0.0);
         assert_eq!(
-            reserve_line(&two_min),
+            two_min.line(),
             "Power reserve at least 2 min 00 s. Ended early while the watch still ran."
         );
         two_min.ending = Ending::ByHand;
         assert_eq!(
-            reserve_line(&two_min),
+            two_min.line(),
             "Power reserve 2 min 00 s. Stopped by hand while the watch still ran."
         );
         // Every other ending is written as the live check gave it.

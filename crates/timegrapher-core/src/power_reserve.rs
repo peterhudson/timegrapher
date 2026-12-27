@@ -996,6 +996,17 @@ fn chart_axis<'a>(hours: impl IntoIterator<Item = &'a Hour>, kind: SeriesKind) -
 /// read at another beat rate than its own, or one heard too short a time.
 pub const NO_RUN: &str = "No power reserve run: the sound couldn't be read as a watch's";
 
+/// [`title`] of a test ended with no run (#4561): "No run · Stopped by hand".
+pub fn no_run_title(ending: Ending) -> String {
+    format!("No run \u{b7} {}", ending.short())
+}
+
+/// [`sentence`] of a test ended with no run (#4561): [`NO_RUN`], then how it
+/// ended. A watch may have been heard, at another beat rate than the test's.
+pub fn no_run_sentence(ending: Ending) -> String {
+    format!("{NO_RUN}. {}.", ending.text_after(None))
+}
+
 /// What a test's run is measured from, as the pane says it under the run.
 pub const RUN_MEASURED: &str = "The run is from the first beat heard to the last, in true time.";
 
@@ -1016,7 +1027,7 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 /// error in words, as opening the take says it (Felix 66 on #3295). The
 /// one reader of a take's file: a run kept before #3735 is moved onto the
 /// take's sound here ([`Results::times`]). A run turned through several
-/// positions, an hour of its sound gone from the middle, is an error too:
+/// positions, an hour of its sound gone from its start or middle, is an error too:
 /// its visits count from the whole take's start (#4254).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
@@ -1025,9 +1036,9 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
         Ok(text) => Results::from_json(&text)
             .and_then(|r| r.on_its_sound(dir))
             .and_then(|r| {
-                match r.mean_over().is_some() && crate::recorder::middle_gone_at_s(dir).is_some() {
-                    true => Err(crate::recorder::MIDDLE_GONE.into()),
-                    false => Ok(Some(r.with_read_at(dir))),
+                match r.mean_over().is_some() && crate::recorder::sound_gone_at_s(dir).is_some() {
+                    true => Err(crate::recorder::SOUND_GONE.into()),
+                    false => Ok(Some(r.with_read_at(dir).begun_as_said(dir))),
                 }
             })
             .map_err(|e| why(&e)),
@@ -1039,7 +1050,8 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
 /// [`read_in`], its hours read again from the take's beats where the file
 /// keeps them from before #3430 ([`Results::hours_left_out`]), or where the
 /// take is read at another lift angle, for another escapement or with other
-/// masks now ([`Results::to_read_again`]), nothing written into the take. A take
+/// masks now ([`Results::to_read_again`]), or where its clock is known only
+/// since ([`Results::clock_since`]), nothing written into the take. A take
 /// that can't be opened leaves them out, and so does one with sound gone
 /// from before its last hour ([`Results::to_read_again`]).
 pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
@@ -1057,11 +1069,14 @@ pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
         let mut takes = inside
             .filter(|e| e.date.as_deref() == Some(&r.started_utc))
             .map(|e| dir.join(&e.file));
-        let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
+        let off = |d: &std::path::Path| crate::recorder::sound_gone_at_s(d).is_some();
         let off = off(dir) || takes.any(|d| off(&d));
-        if r.to_read_again(own.as_ref(), off) {
+        let due = r.to_read_again(own.as_ref(), off);
+        if due || (r.on_card_clock() && !off) {
             if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
-                r.read_hours_in(&ctx, &log);
+                if due || r.clock_since(ctx.clock.as_ref()) {
+                    r.read_hours_in(&ctx, &log);
+                }
             }
         }
     }
@@ -1159,6 +1174,12 @@ pub struct Results {
     /// 0 for a test begun at full wind, and in results saved before it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wind_s: f64,
+    /// Hours after winding the test began, as its take's session file gives
+    /// them ([`Results::begun_at`]): its run is then no power reserve
+    /// (#4516). Left out at full wind, where the wind wasn't given, and
+    /// where `wind_s` counts the run from the wind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind_h: Option<f64>,
     /// Silences inside the run after which the beats came back.
     #[serde(default)]
     pub pauses: Vec<Pause>,
@@ -1217,6 +1238,7 @@ impl Results {
             run_s: to_true(b) - to_true(a),
             silent_s: None,
             wind_s: 0.0,
+            wind_h: None,
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
             read_at: None,
@@ -1286,6 +1308,24 @@ impl Results {
         left_out.or_else(|| self.mean_over().map(rounds::hours_words))
     }
 
+    /// With the wind `wind_h` its take's session file gives it, as
+    /// [`Results::wind_h`] keeps it: a test not begun at full wind, to the
+    /// tenth of an hour a state of wind is told by.
+    pub fn begun_at(mut self, wind_h: Option<f64>) -> Results {
+        let counts = self.source.is_test() && self.wind_s <= 0.0;
+        self.wind_h = wind_h.filter(|h| counts && crate::full_wind::tenths(*h) > 0.0);
+        self
+    }
+
+    /// Where its run began, where that isn't full wind: "from 24 h after
+    /// winding", or a long take's start.
+    fn began(&self) -> Option<String> {
+        match (self.source, self.wind_h) {
+            (Source::LongTake, _) => Some("from the take's start".into()),
+            (Source::Test, h) => h.map(|h| format!("from {}", crate::reading_text::wind_words(h))),
+        }
+    }
+
     /// With what its hours were read at, for a file kept before it said
     /// ([`ReadAt::recorded`]).
     fn with_read_at(mut self, dir: &std::path::Path) -> Results {
@@ -1293,6 +1333,15 @@ impl Results {
             self.read_at = ReadAt::recorded(dir);
         }
         self
+    }
+
+    /// [`Results::begun_at`] the wind the session file in `dir` gives the
+    /// run now; as kept where there is none to read.
+    fn begun_as_said(self, dir: &std::path::Path) -> Results {
+        match crate::plan::run_down::manifest_of_run(dir, &self.started_utc) {
+            Ok(m) => self.begun_at(crate::full_wind::take_wind_h(&m)),
+            Err(_) => self,
+        }
     }
 
     /// The stretches `masked` leaves out of its run, cleaned: one outside it
@@ -1322,7 +1371,7 @@ impl Results {
     /// they were read at; they are left out until then. Where nothing says
     /// what they were read at they stand, but with a mask in the run now
     /// they are read again, as none may have been then. Never where the
-    /// take's times are `off` its sound ([`crate::recorder::off_its_sound`]):
+    /// take's times are `off` its sound ([`crate::recorder::sound_gone_at_s`]):
     /// each hour would be read on another's sound (#4254). They stay left
     /// out, and `read_at` still says what they were read at, which is how
     /// [`Self::left_out_words`] knows.
@@ -1336,6 +1385,20 @@ impl Results {
             self.read_at = self.read_at.take().filter(|_| off);
         }
         (other || self.hours_left_out()) && !off
+    }
+
+    /// Whether its hours were read on the sound card's own clock, no other
+    /// being known then: a short test's, saved before its take's clock log
+    /// was read (#4534).
+    pub fn on_card_clock(&self) -> bool {
+        let unknown = |h: &Hour| h.caveats.contains(&crate::measure::Caveat::ClockUnknown);
+        self.hours.iter().any(unknown)
+    }
+
+    /// Whether they were, and its take's `clock` corrects rates now: they are
+    /// to be read again, to be on the clock the take's readings are.
+    pub(crate) fn clock_since(&self, clock: Option<&crate::clock::ClockFit>) -> bool {
+        self.on_card_clock() && clock.is_some_and(crate::clock::ClockFit::corrects)
     }
 
     /// Leave its hours, read at `was`, out for good.
@@ -1703,6 +1766,7 @@ pub fn sentence(
         &ended_text(ending, silent_s, last_beat),
         source,
         position,
+        None,
     )
 }
 
@@ -1715,16 +1779,21 @@ fn ended_text(ending: Ending, silent_s: Option<f64>, last_beat: Option<&str>) ->
     }
 }
 
-/// [`sentence`] from the run and its ending already in words. A run whose
-/// every visit was left out has no `position` to name (#3415).
-fn worded(run: &str, ended: &str, source: Source, position: &str) -> String {
+/// [`sentence`] from the run and its ending already in words, a test's not
+/// begun at full wind naming where it `began` ([`Results::began`]) and never
+/// a power reserve. A run whose every visit was left out has no `position`
+/// to name (#3415).
+fn worded(run: &str, ended: &str, source: Source, position: &str, began: Option<&str>) -> String {
     let position = match position {
         "" => "no named position",
         p => p,
     };
-    match source.text() {
-        None => format!("Power reserve {run} in {position}. {ended}."),
-        Some(from) => format!("Ran {run} in {position} from the take's start. {ended}. {from}."),
+    match (source.text(), began) {
+        (None, None) => format!("Power reserve {run} in {position}. {ended}."),
+        (None, Some(began)) => format!("Ran {run} in {position}, {began}. {ended}."),
+        (Some(from), _) => {
+            format!("Ran {run} in {position} from the take's start. {ended}. {from}.")
+        }
     }
 }
 
@@ -1833,22 +1902,31 @@ impl Results {
     }
 
     /// What the run time is, as a table's row names it: "Power reserve"
-    /// for a test; for a long take, not known to start fully wound, "Ran
-    /// from the take's start".
-    pub fn run_label(&self) -> &'static str {
-        match self.source {
-            Source::Test => "Power reserve",
-            Source::LongTake => "Ran from the take's start",
-        }
+    /// for a test; "Ran from 24 h after winding" for one not begun at full
+    /// wind; for a long take, not known to start fully wound, "Ran from the
+    /// take's start".
+    pub fn run_label(&self) -> String {
+        self.began()
+            .map_or_else(|| "Power reserve".into(), |b| format!("Ran {b}"))
     }
 
-    /// The run as a line begins: "Ran 41 h 12 min" for a test, "Ran at
-    /// least 65 h 03 min from the take's start" for a long take.
+    /// The run as a line begins: "Ran 41 h 12 min" for a test begun at full
+    /// wind, "Ran 1 min 59 s from 24 h after winding" for one that wasn't,
+    /// "Ran at least 65 h 03 min from the take's start" for a long take.
     pub fn ran(&self) -> String {
-        match self.source {
-            Source::Test => format!("Ran {}", self.run_words()),
-            Source::LongTake => format!("Ran {} from the take's start", self.run_words()),
-        }
+        let began = self.began().map_or_else(String::new, |b| format!(" {b}"));
+        format!("Ran {}{began}", self.run_words())
+    }
+
+    /// The run and how it ended, with no position: "Power reserve 41 h 12
+    /// min. No beat heard since 17 Nov 22:42.", or [`Results::ran`] where
+    /// it is no power reserve.
+    pub fn line(&self) -> String {
+        let run = match self.began() {
+            None => format!("Power reserve {}", self.run_words()),
+            Some(_) => self.ran(),
+        };
+        format!("{run}. {}.", self.ending_text())
     }
 
     /// [`last_beat_words`] of this run.
@@ -1873,6 +1951,7 @@ impl Results {
             &self.ending_text(),
             self.source,
             position,
+            self.began().as_deref(),
         )
     }
 
@@ -1939,6 +2018,12 @@ pub fn write(dir: &std::path::Path, r: &Results) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     wrote
+}
+
+/// The note that a co-axial's amplitudes are estimates, where any of
+/// `hours` is one's.
+pub fn estimate_note(hours: &[Hour]) -> Option<&'static str> {
+    crate::measure::coaxial_estimate_note(hours.iter().flat_map(|h| &h.caveats))
 }
 
 /// The whole seconds a run time counts, so every place that gives it
@@ -2009,6 +2094,50 @@ mod title_tests {
         assert!(r.measured().contains("plan's full wind"));
         let back = Results::from_json(&r.to_json()).unwrap();
         assert_eq!(back.reserve_s(), r.reserve_s());
+    }
+
+    /// A test begun hours after winding is named by what was heard and from
+    /// when, never a power reserve; one at full wind, to the tenth of an
+    /// hour, or a plan's Cycle counted from the wind, reads as before
+    /// (#4516).
+    #[test]
+    fn a_run_not_begun_at_full_wind_is_no_power_reserve() {
+        let heard = Heard {
+            first_s: Some(0.2),
+            last_s: Some(119.9),
+            ..Heard::default()
+        };
+        let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
+        // Heard to its end, so it says that the watch still ran (#4513).
+        r.silent_s = Some(0.0);
+        let ended = "Stopped by hand while the watch still ran.";
+        let late = r.clone().begun_at(Some(24.0));
+        assert_eq!(
+            late.sentence("DU"),
+            format!("Ran 1 min 59 s in DU, from 24 h after winding. {ended}")
+        );
+        assert_eq!(
+            late.line(),
+            format!("Ran 1 min 59 s from 24 h after winding. {ended}")
+        );
+        assert_eq!(late.run_label(), "Ran from 24 h after winding");
+        assert_eq!(Results::from_json(&late.to_json()).unwrap(), late);
+        let mut cycle = r.clone();
+        cycle.wind_s = 86_400.0;
+        for (r, wind_h) in [
+            (r.clone(), None),
+            (r.clone(), Some(0.0)),
+            (r.clone(), Some(0.04)),
+            (late, Some(0.0)),
+            (cycle, Some(24.0)),
+        ] {
+            let r = r.begun_at(wind_h);
+            assert_eq!(r.wind_h, None);
+            assert!(!r.to_json().contains("wind_h"), "left out");
+            assert!(r.sentence("DU").starts_with("Power reserve "), "{wind_h:?}");
+            assert!(r.line().starts_with("Power reserve "), "{wind_h:?}");
+            assert_eq!(r.run_label(), "Power reserve");
+        }
     }
 }
 

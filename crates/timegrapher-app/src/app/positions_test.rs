@@ -184,19 +184,17 @@ impl TimegrapherApp {
             None => String::new(),
         };
         let (title, body) = if self.reserve_running() {
-            let run = self
-                .bench
-                .test
-                .reserve
-                .as_ref()
-                .map_or(0.0, |t| t.run_so_far_s());
+            let run = (self.bench.test.reserve.as_ref()).and_then(|t| t.run_kept_s());
             (
                 "Stop the Power Reserve Test?".to_string(),
-                format!(
-                    "The run so far, {} from the first beat heard, is kept{kept}. Its run time \
-                     then says it was stopped by hand.",
-                    power_reserve::run_text(run)
-                ),
+                match run {
+                    Some(run) => format!(
+                        "The run so far, {} from the first beat heard to the last, is kept{kept}. \
+                         Its run time then says it was stopped by hand.",
+                        power_reserve::run_text(run)
+                    ),
+                    None => format!("The take so far is kept{kept}. It has no run yet."),
+                },
             )
         } else {
             let test = self.bench.test.guided.as_ref();
@@ -256,8 +254,8 @@ impl TimegrapherApp {
         let live = self.bench.recording.live.as_ref();
         let settled = live.map_or(0.0, |l| l.settled_s());
         let switch = live.and_then(|l| l.template_switch_s());
-        let another_clock = test.read_on_another_clock(ppm);
-        if test.needs_reading() || test.read_after(switch) || another_clock {
+        let again = test.read_on_another_clock(ppm) || test.read_beside_given_up();
+        if test.needs_reading() || test.read_after(switch) || again {
             if let Some(log) = self.guided_log() {
                 let clock = self.reading_clock(log.duration_s);
                 if let Some(test) = self.bench.test.guided.as_mut() {

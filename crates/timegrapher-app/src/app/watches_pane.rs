@@ -510,8 +510,10 @@ impl TimegrapherApp {
                     self.open_run(dir, kept, true);
                 }
             }
-            // The take on show is not read again.
-            Some(watches::TakeAction::Open(dir)) if self.take_on_show().as_ref() == Some(&dir) => {
+            // The take on show is not read again, unless it has a pick to take up.
+            Some(watches::TakeAction::Open(dir))
+                if self.take_on_show().as_ref() == Some(&dir) && !self.bench.take.pick_unread =>
+            {
                 self.bench.keeping.take_picked = Some(dir);
                 self.watches_view.view = View::Bench;
             }
@@ -1378,6 +1380,8 @@ impl TimegrapherApp {
             } => self.start_take_add(from, id, keep_original),
             watches::Ask::Add { watch: None, .. } => {}
         }
+        // A take deleted, or some of it.
+        self.look_at_their_takes();
     }
 
     /// Whether the bench's stopped session, saved into `take`, holds what
@@ -1528,6 +1532,7 @@ impl TimegrapherApp {
             }
             (Err(e), _) => Err(e),
         };
+        self.look_at_their_takes();
         match placed {
             Ok(None) => self.info_msg(format!(
                 "Removed the sound from \"{}\" and kept its analysis. It now uses {} \

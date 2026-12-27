@@ -44,6 +44,9 @@ struct TakeWind {
     wound: Option<f64>,
     /// Whether it was begun with no watch, and has been given none since.
     no_watch: bool,
+    /// Whether it is that of the watch it was given since, never set by
+    /// hand, though that comes to the same (#4509).
+    from_watch: bool,
 }
 
 /// The full wind before a test's Start set it, and what it was set on:
@@ -99,7 +102,11 @@ impl TimegrapherApp {
             None => self.wound_unix(),
         };
         let no_watch = self.open_watch().is_none();
-        self.bench.take.wind.of_take = Some(TakeWind { wound, no_watch });
+        self.bench.take.wind.of_take = Some(TakeWind {
+            wound,
+            no_watch,
+            from_watch: false,
+        });
     }
 
     /// Pick the watch `id` for the Bench. A take begun with no watch and
@@ -110,8 +117,8 @@ impl TimegrapherApp {
             .pick(watches_view::Picked::watch(id.to_string()));
         let watchs = self.wound_unix();
         if let Some(t) = &mut self.bench.take.wind.of_take {
-            if std::mem::take(&mut t.no_watch) {
-                t.wound = t.wound.or(watchs);
+            if std::mem::take(&mut t.no_watch) && t.wound.is_none() {
+                (t.wound, t.from_watch) = (watchs, true);
             }
         }
     }
@@ -125,15 +132,14 @@ impl TimegrapherApp {
         let Ok(Some(l)) = &self.library else { return };
         let name = &self.bench.take.watch;
         let given = || l.watches.iter().find(|w| w.watch.name == *name);
-        let Some(was) = l.watch_of(from).or_else(given) else {
+        if l.watch_of(from).or_else(given).is_none() {
             return;
-        };
-        let watchs = (was.watch.full_wind.as_deref()).and_then(full_wind::unix_of_utc);
+        }
         let named = read_manifest(to).ok().flatten().and_then(|(m, _)| m.watch);
         if named.is_some_and(|w| w.is_empty()) {
             if let Some(t) = &mut self.bench.take.wind.of_take {
-                if t.wound == watchs {
-                    (t.wound, t.no_watch) = (None, true);
+                if t.wound.is_none() || t.from_watch {
+                    (t.wound, t.no_watch, t.from_watch) = (None, true, false);
                 }
             }
         }
@@ -154,8 +160,16 @@ impl TimegrapherApp {
     /// Full wind at `at` for the take begun alone, where one is.
     fn set_take_wound(&mut self, at: Option<f64>) {
         if let Some(t) = &mut self.bench.take.wind.of_take {
-            t.wound = at;
+            (t.wound, t.from_watch) = (at, false);
         }
+    }
+
+    /// The hours since full wind the take is saved with, where they are
+    /// those of the watch it was given ([`Recorder::set_wind_h_from_watch`]).
+    pub(super) fn wind_h_from_watch(&self) -> Option<f64> {
+        let given = self.bench.take.wind.of_take.as_ref();
+        let watchs = given.is_some_and(|t| t.from_watch) && self.test_wind_h().is_none();
+        self.take_wind_h().filter(|_| watchs)
     }
 
     /// Full wind at `at` for the takes to come, not the one begun: kept
@@ -323,13 +337,14 @@ impl TimegrapherApp {
     /// Power Reserve Test's its own from its start (#2001); any other
     /// take the card's.
     pub(super) fn entry_wind_h(&self) -> Option<f64> {
-        self.bench
-            .test
-            .guided
-            .as_ref()
-            .and_then(|t| t.wind_h())
-            .or_else(|| self.bench.test.reserve.as_ref().and_then(|t| t.wind_h))
-            .or_else(|| self.take_wind_h())
+        self.test_wind_h().or_else(|| self.take_wind_h())
+    }
+
+    /// The hours since full wind a test gives its entries itself.
+    fn test_wind_h(&self) -> Option<f64> {
+        let test = &self.bench.test;
+        let guided = test.guided.as_ref().and_then(|t| t.wind_h());
+        guided.or_else(|| test.reserve.as_ref().and_then(|t| t.wind_h))
     }
 
     /// The take on show's hours since full wind (inner none where not
@@ -390,6 +405,9 @@ impl TimegrapherApp {
             a.bench.take.wind.shown = None;
             if a.take_on_show().as_deref() == Some(take) {
                 a.saved_test_wind(take);
+                if let Some(t) = &mut a.bench.test.reserve {
+                    t.results = t.results.take().map(|r| r.begun_at(wind_h));
+                }
             }
             None::<()>
         });
