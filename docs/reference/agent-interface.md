@@ -592,6 +592,12 @@ true. A PATH already there when `record` starts is refused (exit 2, a
 usage error, before anything is made), so a stop file left from an earlier run never ends a
 new one at once; `record` never removes it.
 
+A microphone that has sent sound and then sends none for 5 s, with no
+error, is opened again, then every 10 s while it stays silent, and stderr says
+so (#4541). The same take goes on, the time lost left out as a break. It
+ends (exit 1) once 10 min pass with no sound, or after 5 s when no sound
+ever came.
+
 `--live PATH` keeps the take's latest readings in PATH while it records,
 for a live view (the MCP server's Live view reads it). The file is
 replaced whole about once a second of audio, through `PATH` with a `.tmp`

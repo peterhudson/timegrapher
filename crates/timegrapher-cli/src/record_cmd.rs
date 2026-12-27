@@ -35,6 +35,8 @@ use serde::Serialize;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "live")]
+use std::time::Instant;
 use std::time::{Duration, SystemTime};
 use timegrapher_core::analysis::Clipping;
 use timegrapher_core::audio;
@@ -43,6 +45,8 @@ use timegrapher_core::breaks;
 use timegrapher_core::calibre_store::{self, UserCalibres};
 #[cfg(test)]
 use timegrapher_core::calibres;
+#[cfg(feature = "live")]
+use timegrapher_core::capture::{self, Capture};
 use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
@@ -1123,15 +1127,28 @@ fn live(
     set: &Settings,
     about: SessionInfo,
 ) -> Result<Captured, String> {
-    use timegrapher_core::capture;
-    use timegrapher_core::station::Heard;
     let (dev, device_info) = capture::find(o.device.as_deref())?;
     let (cap, _, _) = capture::open_for_duration(&dev, &device_info, None, o.seconds)?;
     let listed = capture::list().unwrap_or_default();
+    let twin = capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label);
+    listen(o, pos, set, about, (&cap, twin))
+}
+
+/// The take of what `cap` hears, `twin` when another input has its name.
+#[cfg(feature = "live")]
+fn listen(
+    o: &Options,
+    pos: Position,
+    set: &Settings,
+    about: SessionInfo,
+    (cap, twin): (&Capture, bool),
+) -> Result<Captured, String> {
+    use std::sync::mpsc::RecvTimeoutError;
+    use timegrapher_core::station::Heard;
     let mut station = Station::new(Input {
         label: cap.label.clone(),
         device_id: cap.device_id.clone(),
-        twin: capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label),
+        twin,
         sample_rate: cap.sample_rate,
         bits: cap.bits,
         is_file: false,
@@ -1146,13 +1163,23 @@ fn live(
     let mut stop = o.power_reserve.then(|| StopWatch::new(fs_hz, set));
     let mut asked = StopFile::new(o.stop_file.as_deref());
     let mut next_note = 10.0;
+    let mut quiet = Quiet::new();
     'listen: while !station.full() {
         if asked.asked() {
             break;
         }
-        let Ok(event) = cap.rx.recv_timeout(Duration::from_secs(5)) else {
-            return Err("the input stopped delivering audio".into());
+        // Never long, so a stop file is seen while no sound comes.
+        let event = match cap.rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => {
+                quiet.wait(cap, Instant::now())?;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Err(NO_AUDIO.into()),
         };
+        if matches!(event, Event::Audio(_)) {
+            quiet.heard();
+        }
         if let Event::Error(e) = event {
             return Err(format!("recording failed: {e}"));
         }
@@ -1207,6 +1234,84 @@ fn live(
         stop.map(|mut s| s.ended(asked.seen)),
         asked.seen,
     ))
+}
+
+/// Why a recording ends when its input sends no sound.
+#[cfg(feature = "live")]
+const NO_AUDIO: &str = "the input stopped delivering audio";
+
+/// How long an input sends nothing, s, before it is silent.
+#[cfg(feature = "live")]
+const QUIET_S: f64 = 5.0;
+
+/// An input that sends nothing, though it reports no error. Once it has
+/// sent sound it is opened again, as the app does (#4530, #4541): at once,
+/// then every [`capture::OPEN_AGAIN_EVERY_S`], and the take goes on. It
+/// has failed once [`power_reserve::STOP_AFTER_S`] pass with no sound, or
+/// at once if it never sent any.
+#[cfg(feature = "live")]
+struct Quiet {
+    /// When the last sound came, or listening began.
+    since: Instant,
+    /// It has sent sound.
+    sent: bool,
+    /// When it was last opened again in this silence.
+    opened: Option<Instant>,
+    /// Why it last didn't open again, said once.
+    why: Option<String>,
+}
+
+#[cfg(feature = "live")]
+impl Quiet {
+    fn new() -> Quiet {
+        Quiet {
+            since: Instant::now(),
+            sent: false,
+            opened: None,
+            why: None,
+        }
+    }
+
+    /// Sound came.
+    fn heard(&mut self) {
+        *self = Quiet {
+            sent: true,
+            ..Quiet::new()
+        };
+    }
+
+    /// No sound is waiting: open `cap`'s input again when that is due. An
+    /// error once the input has failed, never before it has been opened
+    /// again and given time to send: a computer waking from a long sleep
+    /// may count it all as silence.
+    fn wait(&mut self, cap: &Capture, now: Instant) -> Result<(), String> {
+        let ago_s = |at: Instant| now.saturating_duration_since(at).as_secs_f64();
+        let quiet_s = ago_s(self.since);
+        let stream = cap.stream.as_ref().filter(|_| self.sent);
+        if quiet_s < QUIET_S {
+            return Ok(());
+        }
+        let Some(stream) = stream else {
+            return Err(NO_AUDIO.into());
+        };
+        match self.opened {
+            Some(at) if ago_s(at) < capture::OPEN_AGAIN_EVERY_S => return Ok(()),
+            Some(_) if quiet_s >= power_reserve::STOP_AFTER_S => return Err(NO_AUDIO.into()),
+            Some(_) => {}
+            None => eprintln!(
+                "  no sound is arriving from this input: opening it again. The recording carries \
+                 on, and ends if none comes for {} min",
+                fixed_text(power_reserve::STOP_AFTER_S / 60.0, 0)
+            ),
+        }
+        let why = stream.open_again().err();
+        if let Some(e) = why.as_ref().filter(|_| why != self.why) {
+            eprintln!("  the input didn't open again: {e}");
+        }
+        self.why = why;
+        self.opened = Some(now);
+        Ok(())
+    }
 }
 
 #[cfg(not(feature = "live"))]
@@ -1697,7 +1802,8 @@ fn say_break(lost: &breaks::Live) {
         ),
         breaks::Live::Break(gap) => {
             eprintln!(
-                "  the sound stopped for {} s (the computer slept?); left out as a break",
+                "  the sound stopped for {} s (the computer slept, or the input fell silent?); \
+                 left out as a break",
                 fixed_text(gap, 1)
             );
         }
@@ -2637,6 +2743,144 @@ mod tests {
         let info = audio::info(&files[0]).unwrap();
         let secs = info.frames.unwrap() as f64 / f64::from(info.sample_rate);
         assert!(secs > 715.0 && secs < 740.0, "{secs}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A microphone of `tx`'s sound, whose stream `open` opens: on each
+    /// opening, how many there were before.
+    #[cfg(feature = "live")]
+    fn mic(
+        base: &Path,
+        mut open: impl FnMut(u32, &std::sync::mpsc::SyncSender<Event>) -> Result<(), String>
+            + Send
+            + 'static,
+    ) -> Capture {
+        let _ = fs::remove_dir_all(base);
+        fs::create_dir_all(base).unwrap();
+        let wav = base.join("mic.wav");
+        let sound = audio::Audio {
+            samples: vec![0.0; 480],
+            sample_rate: 48_000,
+        };
+        audio::write_wav(&wav, &sound).unwrap();
+        let mut cap = capture::replay_file(&wav).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(capture::QUEUE_BLOCKS);
+        cap.rx = rx;
+        cap.is_file = false;
+        let mut n = 0;
+        let stream = capture::Stream::start(move || {
+            n += 1;
+            open(n - 1, &tx).map(|()| Box::new(()) as capture::OpenStream)
+        });
+        cap.stream = Some(stream.unwrap());
+        cap
+    }
+
+    /// `record` listening to a microphone that falls silent opens it again
+    /// and goes on with the same take, the time lost its one break. A stop
+    /// file ends it at once while it is silent (#4541).
+    #[cfg(feature = "live")]
+    #[test]
+    fn a_silent_input_is_opened_again_and_its_take_goes_on() {
+        let base = std::env::temp_dir().join(format!("otg-record-quiet-{}", std::process::id()));
+        let stop = base.join("stop");
+        let asks = stop.clone();
+        // 1 s of sound; 14 s lost, then 9 s; then a refusal, and Stop.
+        let cap = mic(&base, move |n, tx| {
+            let (from_ms, blocks) = match n {
+                0 => (0, 50),
+                1 => (15_000, 450),
+                _ => {
+                    fs::write(&asks, "").unwrap();
+                    return Err("busy".into());
+                }
+            };
+            for k in 1..=blocks {
+                let at =
+                    SystemTime::UNIX_EPOCH + Duration::from_millis(1_000_000 + from_ms + 20 * k);
+                let samples = vec![0.0; 960];
+                tx.send(Event::Audio(Block { samples, at })).unwrap();
+            }
+            Ok(())
+        });
+        let mut o = options(base.clone());
+        o.seconds = 60.0;
+        o.stop_file = Some(stop);
+        let about = SessionInfo {
+            watch: String::new(),
+            position: "DU".into(),
+            lift_deg: 52.0,
+            bph: None,
+            device: String::new(),
+            sample_rate: 0,
+            bits: 0,
+            software: String::new(),
+            calibre: String::new(),
+            escapement: None,
+        };
+        let pos = Position::parse("DU").unwrap();
+        let began = Instant::now();
+        let got = listen(&o, pos, &reserve_set(None), about, (&cap, false));
+        let took = began.elapsed().as_secs_f64();
+        let (mut station, _, _, _, stopped) = got.unwrap();
+        assert!(stopped);
+        // Two silences of 5 s, and no wait for the next opening.
+        assert!(took < 2.0 * QUIET_S + 5.0, "{took}");
+        assert_eq!(station.recorded_s(), 10.0);
+        let dir = station.stop().unwrap();
+        let session = fs::read_to_string(dir.join("session.json")).unwrap();
+        let session: serde_json::Value = serde_json::from_str(&session).unwrap();
+        let breaks = session["breaks"].as_array().unwrap();
+        assert_eq!(breaks.len(), 1, "{breaks:?}");
+        let of = |key: &str| breaks[0][key].as_f64().unwrap();
+        assert!((of("gap_s") - 14.0).abs() < 0.05, "{breaks:?}");
+        assert!((of("audio_s") - 1.0).abs() < 0.05, "{breaks:?}");
+        drop(cap);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A silent input is opened again at once, then every 10 s, refused or
+    /// not, and has failed once 10 min pass, though never before it was
+    /// opened again; one that never sent any sound fails at once (#4541).
+    #[cfg(feature = "live")]
+    #[test]
+    fn a_silent_input_is_tried_every_ten_seconds_for_ten_minutes() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let base = std::env::temp_dir().join(format!("otg-record-tries-{}", std::process::id()));
+        let opens = std::sync::Arc::new(AtomicU32::new(0));
+        let count = opens.clone();
+        let cap = mic(&base, move |n, _| {
+            count.store(n, Ordering::SeqCst);
+            match n {
+                2 => Err("busy".into()),
+                _ => Ok(()),
+            }
+        });
+        let failed = || Err(NO_AUDIO.to_string());
+        // What a wait `s` seconds into `q`'s silence says, and the openings
+        // so far.
+        let at = |q: &mut Quiet, s: f64| {
+            let now = q.since + Duration::from_secs_f64(s);
+            (q.wait(&cap, now), opens.load(Ordering::SeqCst))
+        };
+        let mut q = Quiet::new();
+        assert_eq!(at(&mut q, 4.9), (Ok(()), 0));
+        assert_eq!(at(&mut q, 5.0), (failed(), 0), "never sent any sound");
+        q.heard();
+        assert_eq!(at(&mut q, 4.9), (Ok(()), 0));
+        // At 5 s, then every 10 s to 595 s; the second is refused.
+        for n in 0..60 {
+            let due = 5.0 + 10.0 * f64::from(n);
+            assert_eq!(at(&mut q, due), (Ok(()), n + 1));
+            assert_eq!(at(&mut q, due + 9.9), (Ok(()), n + 1));
+        }
+        assert_eq!(at(&mut q, 605.0), (failed(), 60));
+        // Sound, then a sleep counted as silence: opened again first.
+        q.heard();
+        assert_eq!(at(&mut q, 30_000.0), (Ok(()), 61));
+        assert_eq!(at(&mut q, 30_009.9), (Ok(()), 61));
+        assert_eq!(at(&mut q, 30_010.0), (failed(), 61));
+        drop(cap);
         let _ = fs::remove_dir_all(&base);
     }
 
