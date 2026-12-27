@@ -358,6 +358,75 @@ fn twins_that_change_places_while_the_app_is_open_are_asked_about() {
     assert!(app.stands.pairing.open, "in the other's port: asked again");
 }
 
+/// Microphones that changed places are asked about without listing the
+/// inputs as the window draws: a sound system that doesn't answer would
+/// hold the window, and its E-STOP, each time. The screen lists them once,
+/// as it opens, and what it is closed for is what it then shows.
+#[test]
+fn a_moved_microphone_is_asked_about_without_listing_the_inputs() {
+    use crate::app::recording::inputs::PORTS;
+    static LISTED: Mutex<usize> = Mutex::new(0);
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    fn twins() -> Vec<InputDevice> {
+        let on = |n: usize| InputDevice {
+            id: format!("alsa:hw:CARD={n},DEV=0"),
+            ..usb(n)
+        };
+        [1, 2].map(on).into()
+    }
+    let plug = |a: &str, b: &str| {
+        let [one, two] = [0, 1].map(|n| twins()[n].id.clone());
+        PORTS.set(vec![(one, a.into()), (two, b.into())]);
+    };
+    let (x, y) = ("alsa:usb:1-8,DEV=0", "alsa:usb:1-6,DEV=0");
+    plug(x, y);
+    let mics = twins().into_iter().map(|d| d.id).collect::<Vec<_>>();
+    let mut app = app_with(Some(&mics[0]), Some(sim_stand(1)), sure, |_| Ok(None));
+    app.add_station_on(Some(mics[1].clone()));
+    app.stands.pairing.read_mics.push(mics[1].clone());
+    app.inputs_listed(twins());
+    app.stands.pairing.inputs = || {
+        *LISTED.lock().unwrap() += 1;
+        Some(twins())
+    };
+    let replug = |app: &mut TimegrapherApp| {
+        app.stands.pairing.lister = nothing_listed;
+        tick(app);
+        app.stands.pairing.lister = sure;
+        tick(app);
+    };
+    replug(&mut app);
+    assert!(app.stands.pairing.open);
+    app.stands.pairing.close();
+    // Moved, and no listing answers: the ticks don't ask for one, as
+    // `rescan` would have emptied the list.
+    plug(y, x);
+    app.stands.pairing.asked = true;
+    for _ in 0..3 {
+        tick(&mut app);
+    }
+    assert_eq!(app.devices.len(), 2, "not listed by the ticks");
+    assert_eq!(*LISTED.lock().unwrap(), 1, "only as the screen opened");
+    // The stand is back before its microphone, whose port can't be read
+    // yet: it is taken to be where it was, until it is back too.
+    PORTS.set(Vec::new());
+    replug(&mut app);
+    assert!(!app.stands.pairing.open, "no microphone to ask about yet");
+    plug(y, x);
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "in the other's port: asked again");
+    assert_eq!(*LISTED.lock().unwrap(), 2);
+    app.stands.pairing.close();
+    replug(&mut app);
+    assert!(!app.stands.pairing.open, "closed for what it showed");
+}
+
 /// Closed for one controller at one start and for another at the next: both
 /// stay closed.
 #[test]

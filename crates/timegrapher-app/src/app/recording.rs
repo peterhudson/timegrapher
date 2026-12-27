@@ -251,19 +251,14 @@ impl TimegrapherApp {
     /// moved since, or if this one is only known by its name, so its card
     /// can say so; else they aren't, as the sound system can take a while.
     pub(super) fn mic_to_open(&mut self, i: usize) -> Option<String> {
-        if self.mics_moved() || (!self.bench.recording.devices_listed && self.mic_by_name(i)) {
+        let mut mics = (0..self.stations.len()).filter_map(|j| self.station_mic(j));
+        let moved = mics.any(|m| self.stands.pairing.mic_moved(m));
+        if moved || (!self.bench.recording.devices_listed && self.mic_by_name(i)) {
             self.rescan();
         }
         let sure = self.stations[i].mic_sure;
         let mic = self.station_mic(i)?;
         Some(self.stands.pairing.mic_kept(mic, sure))
-    }
-
-    /// Whether a station's microphone is in another USB port than when the
-    /// inputs were last listed.
-    pub(super) fn mics_moved(&self) -> bool {
-        let mut mics = (0..self.stations.len()).filter_map(|j| self.station_mic(j));
-        mics.any(|m| self.stands.pairing.mic_moved(m))
     }
 
     /// List the inputs again, after one is plugged in.

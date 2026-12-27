@@ -273,13 +273,9 @@ impl TimegrapherApp {
             .iter()
             .filter_map(|s| s.stand.clone())
             .collect();
-        // A microphone's doubt needs the inputs listed, and again once one
-        // has moved: twins may have changed names.
+        // A microphone's doubt needs the inputs listed.
         if !kept.is_empty() {
             self.ensure_devices();
-            if self.mics_moved() {
-                self.rescan();
-            }
         }
         (self.stands.pairing.lister)(&kept)
     }
@@ -337,7 +333,11 @@ impl TimegrapherApp {
     fn to_ask(&self, listed: &Listed) -> BTreeMap<String, String> {
         let mic = |i: usize| {
             let mic = self.station_mic(i)?;
-            let port = self.stands.pairing.mic_kept(mic, true);
+            // Where it is now, else where it was when last listed. Asks
+            // the system for its cards: listing the inputs can wait, and
+            // the E-STOP with it (Felix 97).
+            let port = recording::inputs::usb_port(mic)
+                .unwrap_or_else(|| self.stands.pairing.mic_kept(mic, true));
             let known = capture::kept_by_port(&port);
             let stand = self.stations[i].stand.as_ref()?.detail();
             known.then(|| (stand, format!("{mic} at {port}")))
@@ -400,6 +400,8 @@ impl TimegrapherApp {
 
     /// Open the pairing screen and look for the stands.
     pub(super) fn open_pairing(&mut self) {
+        // First: twins may have changed names since.
+        self.relist_inputs();
         let listed = self.listed();
         let checks = self.unsure_pairs(&listed);
         let ask = self.to_ask(&listed);
@@ -409,7 +411,6 @@ impl TimegrapherApp {
         p.checks = checks;
         p.stopped = false;
         p.tiles.clear();
-        self.relist_inputs();
         self.look_for_stands();
     }
 
