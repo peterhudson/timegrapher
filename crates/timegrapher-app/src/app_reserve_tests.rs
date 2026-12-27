@@ -1964,6 +1964,8 @@ fn an_opened_run_follows_the_wind_a_move_gives_its_take() {
 fn a_run_just_ended_follows_the_wind_a_move_gives_its_take() {
     let (mut app, base, _tx) = reserve_listening("moved-held", |a| {
         a.watches_view.watch_open = None;
+        a.watches_view.unsorted_open = true;
+        a.bench.take.watch.clear();
     });
     app.stop_listening();
     app.save_again();
