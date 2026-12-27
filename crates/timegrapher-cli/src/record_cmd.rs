@@ -655,10 +655,22 @@ fn resolved(
     };
     // Another calibre than the file's would be read by its name there, not
     // as it was recorded (#4497). A label nothing is known by stands.
-    if let (Some(_), Some(a), Some(there)) = (&o.calibre, table, m.calibre.as_deref()) {
-        if take::calibre_named(there, user).is_some_and(|c| c.name != a.name) {
-            return Err(differs("calibre", a.name.clone(), there.to_string()));
+    let label = m.calibre.as_deref();
+    let there = label.and_then(|c| take::calibre_named(c, user));
+    if let (Some(_), Some(a), Some(label)) = (&o.calibre, table, label) {
+        if there.as_ref().is_some_and(|c| c.name != a.name) {
+            return Err(differs("calibre", a.name.clone(), label.to_string()));
         }
+    }
+    // Nor can a co-axial's join a file with no calibre known by its name and
+    // no escapement: its takes are read as a Swiss lever's (#4611).
+    if let (None, None, true, Some(a)) = (there, m.escapement, escapement.is_co_axial(), table) {
+        return Err(format!(
+            "{} names no known calibre, so this take would not be read there as the {}'s, a \
+             co-axial; name the calibre in the file, or record into another folder",
+            file.display(),
+            a.name
+        ));
     }
     // An inherited catalogue fills holes only. A newly supplied flag/calibre
     // still cannot change a session's persisted numeric/context settings.
@@ -2547,13 +2559,11 @@ mod tests {
             let saved: Manifest = toml::from_str(&header(&set)).unwrap();
             assert_eq!(saved.escapement, kept, "{calibre}");
         }
-        // A label nothing is known by is the name written, so the key goes
-        // with it.
-        let label = toml::from_str("calibre = \"Shop label\"").unwrap();
-        let set = settings_with(&o, Some(label), &user).unwrap();
-        assert_eq!(set.calibre.as_deref(), Some("Shop label"));
-        assert_eq!(set.escapement_kept(), Some(Escapement::CoAxial));
+        // A label nothing is known by has its takes read as a lever's (#4611).
         o.calibre = Some("Mine".into());
+        let label = toml::from_str("calibre = \"Shop label\"").unwrap();
+        let e = settings_with(&o, Some(label), &user).err().unwrap();
+        assert!(e.contains("would not be read there as the Mine's"), "{e}");
         let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
         let set = settings_with(&o, Some(folder), &user).unwrap();
         assert_eq!(set.escapement_kept(), Some(Escapement::SwissLever));
@@ -2581,6 +2591,42 @@ mod tests {
             o.calibre = there.split(' ').nth(1).map(Into::into);
             let set = settings_with(&o, file(), &user).unwrap();
             assert_eq!(set.escapement_kept().map(|x| x.key()), Some(own));
+        }
+    }
+
+    /// A co-axial calibre given for a file that names none known can't join it:
+    /// `session` would read the take as a Swiss lever's there (#4611). A
+    /// lever's can, and so can a co-axial's where the file names the
+    /// escapement.
+    #[test]
+    fn a_co_axial_take_is_refused_by_a_file_that_names_no_calibre() {
+        let user = UserCalibres::default();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        let mut read = |given: &str, line: &str| {
+            o.calibre = Some(given.into());
+            let m = toml::from_str(&format!("{line}\nbph = 21600\n")).unwrap();
+            settings_with(&o, Some(m), &user).map(|s| s.escapement)
+        };
+        let why = "names no known calibre, so this take would not be read there as the Omega \
+                   3861's, a co-axial; name the calibre in the file, or record into another folder";
+        for line in ["", "calibre = \" \"", "calibre = \"Shop label\""] {
+            let e = read("3861", line).unwrap_err();
+            assert!(e.ends_with(why), "{e}");
+        }
+        use Escapement::{CoAxial, SwissLever};
+        for (given, line, escapement) in [
+            ("3861", "calibre = \"Omega 3861\"", CoAxial),
+            ("3861", "escapement = \"co-axial\"", CoAxial),
+            (
+                "3861",
+                "calibre = \"Shop label\"\nescapement = \"co-axial\"",
+                CoAxial,
+            ),
+            ("3861", "escapement = \"swiss lever\"", SwissLever),
+            ("7S26", "", SwissLever),
+            ("7S26", "calibre = \"Shop label\"", SwissLever),
+        ] {
+            assert_eq!(read(given, line), Ok(escapement), "{given} into {line:?}");
         }
     }
 

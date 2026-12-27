@@ -483,8 +483,9 @@ to record a position again is the agent's call from those facts.
 
 `--calibre` fills bph and lift from the calibre table when they are not
 given. A session file already in FOLDER sets them for every take; a
-`--bph` or `--lift` that disagrees with it is an error, so one session is
-measured one way. `--wind-h` is the hours since full wind (0 for the
+`--bph`, `--lift` or `--calibre` that disagrees with it is an error, so one session is
+measured one way. So is a co-axial `--calibre` where the file names no
+known calibre and no `escapement`: its takes are read as a Swiss lever's (#4611). `--wind-h` is the hours since full wind (0 for the
 fully wound half of a test, 24 for the run-down half); without it the
 take carries no `wind_h`, and the report says the state of wind was not
 given. `--file` reads a
