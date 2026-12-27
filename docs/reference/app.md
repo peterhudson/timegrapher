@@ -914,7 +914,11 @@ that folder's `session.toml` and its other takes' get the pick too, and any of
 them open in another tab is read with it (#4499). Where a tab's sound can't be
 read again for a new beat rate or calibre, it stays as it was read and the
 status bar names it: "DU: still at the old beat rate, as the sound can't be
-read. Open again once the sound is back." (#4565) Where no `session.toml` in its
+read. Open again once the sound is back." (#4565) A take of the session whose
+folder has been moved away, or has lost its `session.toml`, can't get the pick,
+and the status bar names it: "Couldn't save the beat rate to "DU", in the same
+session: its session.toml can't be found, so it will open again without the
+pick." (#4606) Where no `session.toml` in its
 folder lists the recording, none is changed and the status bar says it will open again
 without the pick (#4510); a watch the card sets still keeps it. The table of a
 test kept in it is read again at that lift or beat rate too, "Reading the

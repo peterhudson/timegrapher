@@ -2634,6 +2634,36 @@ fn a_pick_on_a_recording_no_session_file_lists_is_said_not_to_be_kept() {
     }
 }
 
+/// The note that a recording has no watch settings is said as it opens, and
+/// not again once it is read again at a beat rate picked: it named the lift
+/// angle it opened at, not the one picked since (#4598).
+#[test]
+fn the_note_of_no_settings_is_not_said_again_after_a_pick() {
+    let (mut app, base) = two("note-once");
+    let take = base.join("elsewhere");
+    drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+    let settle = |app: &mut TimegrapherApp| {
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        app.message.clone().map_or(String::new(), |(m, _)| m)
+    };
+    app.open_recording(&take, false);
+    let note = "No watch settings in the file: Calibre Not Set, Lift 52°, Dial Up. ";
+    let said = settle(&mut app);
+    assert!(said.starts_with(note), "{said}");
+    app.pick_lift(44.0);
+    app.pick_bph(Some(28_800));
+    let said = settle(&mut app);
+    assert!(said.starts_with("Analysed the whole recording."), "{said}");
+    assert_eq!(app.bench.take.lift_deg, 44.0);
+    // Opened again, it starts from the defaults again, and says so.
+    app.open_recording(&take, false);
+    let said = settle(&mut app);
+    assert!(said.starts_with(note), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take whose sound goes while it is open says so of a lift picked, never
 /// that its session file doesn't list it (Felix 93 on #4595).
 #[test]

@@ -57,7 +57,7 @@ pub(super) fn to_open(path: &Path, in_watches: bool) -> Result<ToOpen, String> {
 /// How [`TimegrapherApp::say_unread`]'s message starts.
 const SOUND_UNREAD: &str = "The take's sound can't be read, so the ";
 
-/// What [`TimegrapherApp::say_not_followed`]'s message says of the tabs it
+/// What [`TimegrapherApp::say_not_everywhere`]'s message says of the tabs it
 /// names first.
 const NOT_FOLLOWED: &str = ": still at the old ";
 
@@ -103,24 +103,49 @@ impl TimegrapherApp {
         ));
     }
 
-    /// The `what` picked on this tab is in the session files of the takes in
-    /// the tabs `unread` too, each with why its sound can't be read again,
-    /// so those tabs still show what they were read with (#4565). Said of
-    /// them by name, whichever tab is on show.
-    pub(super) fn say_not_followed(&mut self, what: &str, unread: &[(String, String)]) {
-        if unread.is_empty() {
+    /// The `what` picked on this tab isn't everywhere in its session: the
+    /// takes in `left_out` have no session file there to get it (#4606), and
+    /// the tabs `unread`, whose takes got it, each with why its sound can't
+    /// be read again, still show what they were read with (#4565). Said of
+    /// them by name, whichever tab is on show. With neither, what the last
+    /// such pick left out is no longer said.
+    pub(super) fn say_not_everywhere(
+        &mut self,
+        what: &str,
+        left_out: &[PathBuf],
+        unread: &[(String, String)],
+    ) {
+        let not_saved = format!("Couldn't save the {what} to \"");
+        if left_out.is_empty() && unread.is_empty() {
+            (self.message).take_if(|(m, _)| m.starts_with(&not_saved));
             return;
         }
         // Another escapement picked has the take here read again on the next
         // frame, which would clear this.
         self.keep_escapement();
-        let (tabs, whys): (Vec<_>, Vec<_>) = unread.iter().cloned().unzip();
-        self.error(format!(
-            "{}{NOT_FOLLOWED}{what}, as the sound can't be read. Open again once the sound is \
-             back.\n{}",
-            tabs.join(", "),
-            whys.join("\n")
-        ));
+        let mut said = Vec::new();
+        if !left_out.is_empty() {
+            let takes: Vec<_> = left_out.iter().map(|t| capture_label(t)).collect();
+            let (its, it) = match takes.len() {
+                1 => ("its", "it"),
+                _ => ("their", "they"),
+            };
+            said.push(format!(
+                "{not_saved}{}\", in the same session: {its} session.toml can't be found, so \
+                 {it} will open again without the pick.",
+                takes.join("\", \"")
+            ));
+        }
+        if !unread.is_empty() {
+            let (tabs, whys): (Vec<_>, Vec<_>) = unread.iter().cloned().unzip();
+            said.push(format!(
+                "{}{NOT_FOLLOWED}{what}, as the sound can't be read. Open again once the sound \
+                 is back.\n{}",
+                tabs.join(", "),
+                whys.join("\n")
+            ));
+        }
+        self.error(said.join(" "));
         self.message_from = None;
     }
 

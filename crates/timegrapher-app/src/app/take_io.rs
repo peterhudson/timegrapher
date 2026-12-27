@@ -920,7 +920,8 @@ impl TimegrapherApp {
     /// reads with it, and to the other takes of its session, whose tabs
     /// follow it. One no session file lists opens without that file, which
     /// is another recording's or missing, so it is said not to be kept
-    /// (#4510). So is one whose sound is gone since it was opened.
+    /// (#4510). So is one whose sound is gone since it was opened, and each
+    /// other take of the session that couldn't get it (#4606).
     pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
         let Some(take) = self.keeps_picks() else {
             return;
@@ -939,14 +940,14 @@ impl TimegrapherApp {
             (None, None) => return,
         };
         match kept {
-            Ok(dirs) => {
+            Ok(library::PickKept { dirs, left_out }) => {
                 let shown = self.shown_at;
                 let mut unread = Vec::new();
                 for i in (0..self.bench_count()).filter(|&i| i != shown) {
                     let why = self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
                     unread.extend(why.flatten().map(|why| (self.tab_name(i), why)));
                 }
-                self.say_not_followed(what, &unread);
+                self.say_not_everywhere(what, &left_out, &unread);
                 self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save the {what} to the take: {e}")),
@@ -2251,7 +2252,10 @@ impl TimegrapherApp {
         if let Some(p) = from_name {
             self.bench.take.position = p;
         }
-        self.bench.keeping.open_note = Some(match from_name {
+        // Said as it opened: read again with the settings on show, they
+        // aren't these any more (#4598).
+        let first = self.bench.take.reread_with.is_none();
+        self.bench.keeping.open_note = first.then(|| match from_name {
             Some(p) => format!(
                 "No watch settings in the file: Calibre Not Set, Lift {DEFAULT_LIFT_DEG}°, \
                  {} from the file name.",
