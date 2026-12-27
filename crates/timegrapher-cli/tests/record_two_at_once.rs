@@ -363,7 +363,9 @@ fn a_co_axial_take_is_kept_from_a_session_that_names_no_calibre() {
     let (slow, quick, session) = race("co-axial", &named, &plain);
     let err = kept_on_its_own(&slow, &quick, &session);
     assert!(
-        err.contains("names no calibre, so this take would not be read there as the Omega 3861's"),
+        err.contains(
+            "names no known calibre, so this take would not be read there as the Omega 3861's"
+        ),
         "{err}"
     );
     let _ = fs::remove_dir_all(session.parent().unwrap());

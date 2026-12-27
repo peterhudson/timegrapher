@@ -125,7 +125,7 @@ catalogue at each invocation. Their past settings cannot be recovered from
 the label alone, and appending does not silently rewrite that history.
 The session JSON's `input.settings.calibre` identifies the resolved canonical
 selection; its descriptive `calibre` field can retain the original label.
-If `record --calibre` overrides an unknown or different parent label, a later
+If `record --calibre` overrides an unknown parent label, a later
 `session` may need the same explicit override to interpret fields the parent
 did not store. Appending still preserves that parent label and enforces its
 existing numeric/context consistency checks.
@@ -303,7 +303,7 @@ watch of one gets it: the calibre can be renamed or deleted after (#4263,
 session's file sets another escapement than the calibre gives, so the take
 reads the same alone, and refuses a `--calibre` other than the one the
 session's file names, as it refuses another lift angle. It also refuses a
-co-axial `--calibre` where that file names no calibre and has no `escapement`
+co-axial `--calibre` where that file names no known calibre and has no `escapement`
 line: the take would be read there as a Swiss lever's (#4611). A take of a co-axial
 calibre of the user's own saved without the key gets it when the app renames or
 deletes that calibre, if the take is in the Watches folder. Another calibre
