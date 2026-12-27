@@ -50,6 +50,8 @@ mod strip;
 mod take_note;
 mod take_readings;
 mod take_wind;
+#[cfg(test)]
+mod test_settings;
 mod text_size;
 mod tfmap;
 mod theme;
