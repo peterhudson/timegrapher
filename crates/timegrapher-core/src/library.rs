@@ -2866,13 +2866,32 @@ fn refile(
 
 /// Whether the take in `take` was never saved, only recorded: it has no
 /// session.toml, or a guided test's so far ([`crate::recorder::SO_FAR`]).
-/// Added to a watch, it takes that watch's settings ([`file_take_under`]),
+/// Added to a watch, it takes that watch's settings ([`added_takes_settings`]),
 /// as it would have if it had been saved into it.
 pub fn never_saved(take: &Path) -> bool {
     match crate::recorder::read_settled(&take.join(take::MANIFEST)) {
         Ok(text) => text.starts_with(crate::recorder::SO_FAR),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
+}
+
+/// Whether a take in the watch `w`, its session file `m`, opens with that
+/// watch's calibre, lift angle and beat rate: it names no calibre, and the
+/// watch has one.
+pub fn watch_fills_in(m: &Manifest, w: &Watch) -> bool {
+    let named = |c: &Option<String>| c.as_deref().is_some_and(|c| !c.is_empty());
+    !named(&m.calibre) && named(&w.calibre)
+}
+
+/// Whether the take in `take`, just added to the watch `w`, is given that
+/// watch's settings ([`file_take_under`]): one never saved ([`never_saved`]),
+/// or one that would open with them ([`watch_fills_in`]) and has no lift
+/// angle of its own, only an assumed one or none, so its row in Watches is
+/// read with them too (#4647). Any other keeps its own: a lift angle picked
+/// for the take is never written over (#4270).
+pub fn added_takes_settings(take: &Path, w: &Watch) -> bool {
+    let bare = |m: &Manifest| take::file_lift_known(m, None) != Some(true);
+    never_saved(take) || manifest_of(take).is_ok_and(|m| bare(&m) && watch_fills_in(&m, w))
 }
 
 /// The session file of the take in `take`, which has none, from what its

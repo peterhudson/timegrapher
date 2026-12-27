@@ -1907,6 +1907,57 @@ fn an_opened_run_follows_the_wind_set_on_its_take() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A run on show, its take filed under a watch that gives it its wind, says
+/// so as its card and file do, and no longer once it is moved out again,
+/// with its hours being read again meanwhile or not (#4633).
+#[test]
+fn an_opened_run_follows_the_wind_a_move_gives_its_take() {
+    let base = std::env::temp_dir().join(format!("otg-app-run-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut w = library::Watch::new("Pepsi");
+    w.full_wind = Some("2026-10-27T10:48:00Z".into());
+    lib.add(&w).unwrap();
+    let takes = lib.unsorted_dir().unwrap();
+    drop(lib);
+    let ctx = egui::Context::default();
+    let r = reserve::finished_run(3).results.unwrap();
+    for reading in [false, true] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let take = takes.join(format!("run {reading}"));
+        std::fs::create_dir_all(&take).unwrap();
+        let about = r#"{"watch": "", "started_utc": "2026-10-27T14:00:00Z"}"#;
+        std::fs::write(take.join("session.json"), about).unwrap();
+        open_with_results(&mut app, &take, Some(&r.to_json()));
+        let mut at = take;
+        for (id, says, card) in [
+            (w.id.as_str(), "from 3.2 h after winding", Some(3.2)),
+            ("", "Power reserve ", None),
+        ] {
+            if reading {
+                app.old_hours_shown(&ctx);
+                app.set_lift(app.bench.take.lift_deg - 4.0);
+                app.old_hours_shown(&ctx);
+                assert!(app.bench.results.bg.old_hours.is_some());
+            }
+            app.move_take(&at, id);
+            at = PathBuf::from(&app.bench.keeping.opened_path);
+            assert_eq!(app.shown_wind(), Some(card), "{:?}", app.message);
+            let t = Instant::now();
+            while app.old_hours_reader().is_some() {
+                assert!(t.elapsed().as_secs() < 60, "still reading");
+                app.old_hours_shown(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let said = run_shown(&app).sentence("DU");
+            assert!(said.contains(says), "{reading}: {said}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a

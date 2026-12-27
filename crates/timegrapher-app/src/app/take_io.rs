@@ -1972,14 +1972,11 @@ impl TimegrapherApp {
     /// A take in a watch whose session file names no calibre (one kept
     /// from Quick Listen by an older app) opens with the watch's details.
     pub(super) fn watch_fills_in(&mut self, take: &Path, m: &Manifest) {
-        if m.calibre.as_deref().is_some_and(|c| !c.is_empty()) {
-            return;
-        }
         let w = match &self.library {
             Ok(Some(l)) => l.watch_of(take).map(|e| e.watch.clone()),
             _ => None,
         };
-        if let Some(w) = w.filter(|w| w.calibre.as_deref().is_some_and(|c| !c.is_empty())) {
+        if let Some(w) = w.filter(|w| library::watch_fills_in(m, w)) {
             self.take_watch_details(&w);
         }
     }

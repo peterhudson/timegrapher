@@ -171,6 +171,36 @@ fn a_take_never_saved_is_added_with_its_watchs_settings() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take saved with no calibre takes the settings of the watch it is added
+/// to where that has one, as it opens in the app (#4647), but for one with a
+/// lift angle picked for it (#4270).
+#[test]
+fn a_take_that_names_no_calibre_is_added_with_its_watchs_settings() {
+    let base = scratch("no-calibre");
+    let from = base.join("2026-11-12 10.00 Dial Up");
+    take(&from);
+    let calibre = ["watches", "new", "Tank", "--calibre", "2824-2"];
+    ok(&base, &calibre);
+    let bare = std::fs::read_to_string(from.join("session.toml")).unwrap();
+    for (lift, given) in [
+        ("", true),
+        ("lift = 52.0\nlift_known = false\n", true),
+        ("lift = 52.0\nlift_known = true\n", false),
+    ] {
+        let was = format!("{lift}{bare}");
+        std::fs::write(from.join("session.toml"), &was).unwrap();
+        let doc = ok(
+            &base,
+            &["watches", "add-take", "Tank", from.to_str().unwrap()],
+        );
+        let to = PathBuf::from(doc["take"].as_str().unwrap());
+        let toml = std::fs::read_to_string(to.join("session.toml")).unwrap();
+        assert_eq!(toml.contains("2824-2"), given, "{lift}{toml}");
+        assert_eq!(toml == was, !given, "{lift}{toml}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn takes_are_added_moved_kept_as_analysis_and_deleted() {
     let base = scratch("takes");
