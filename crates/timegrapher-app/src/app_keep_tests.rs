@@ -3910,7 +3910,11 @@ fn an_unsaved_copys_take_is_not_looked_for_while_it_is_moved() {
     start(&mut app);
     let (tx, rx) = std::sync::mpsc::channel();
     app.library_moving = Some((moved.clone(), rx));
-    std::fs::rename(&root, &moved).unwrap();
+    // Windows moves no folder with an open file in it, as its lock is.
+    if let Ok(Some(l)) = &mut app.library {
+        l.unlock();
+    }
+    timegrapher_core::recorder::rename_settled(&root, &moved).unwrap();
     for button in ["Open Take", "Delete Copy…"] {
         app.message = None;
         kept_says(&mut app, Some(button));
