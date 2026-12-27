@@ -284,6 +284,61 @@ fn a_takes_positions_are_listed_in_take_seconds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An entry for the folder that says no more than its files' position and a
+/// settling is the take's one position, read to its end, from its own
+/// settling or the first file's (#4621). One that says more, or a file in
+/// another position, leaves each entry listed.
+#[test]
+fn a_folder_listed_whole_and_by_file_is_in_one_position_to_its_end() {
+    use timegrapher_core::session::Position;
+    let dir = synthetic_take("whole-and-files");
+    let listed = |whole: &str, files: &str| {
+        let m: Manifest = toml::from_str(&format!(
+            "bph = 28800\n[[recording]]\nfile = '.'\nposition = 'DU'\n{whole}\n{files}"
+        ))
+        .unwrap();
+        let (_, windows) = entry_layout(&dir, &m, None).unwrap();
+        let of = timegrapher_core::take_context::listed_positions;
+        let all: Vec<_> = of(&m, &m.recordings, &windows)
+            .into_iter()
+            .map(|(start, from, to, p, _)| (start, from, to.unwrap(), p))
+            .collect();
+        all
+    };
+    let file = |f: &str, more: &str| format!("[[recording]]\nfile = '{f}.wav'\n{more}\n");
+    let a = file("a", "position = 'DU'");
+    let b = file("b", "position = 'dial up'");
+    assert_eq!(listed("", &a), [(0.0, 20.0, 183.0, Position::CH)]);
+    assert_eq!(
+        listed("", &(a.clone() + &b)),
+        [(0.0, 20.0, 183.0, Position::CH)]
+    );
+    assert_eq!(
+        listed("", &file("a", "")),
+        [(0.0, 20.0, 183.0, Position::CH)]
+    );
+    let late = file("a", "position = 'DU'\nsettle_s = 40");
+    assert_eq!(listed("", &late), [(0.0, 40.0, 183.0, Position::CH)]);
+    assert_eq!(
+        listed("settle_s = 30", &a),
+        [(0.0, 30.0, 183.0, Position::CH)]
+    );
+    let own = (0.0, 20.0, 60.0, Position::CH);
+    for more in ["end_s = 50", "measure_s = 30"] {
+        assert_eq!(listed(more, &a), [(0.0, 20.0, 50.0, Position::CH), own]);
+    }
+    let down = file("b", "position = 'DD'");
+    assert_eq!(
+        listed("", &(a + &down)),
+        [
+            (0.0, 20.0, 183.0, Position::CH),
+            own,
+            (60.0, 80.0, 121.0, Position::CB)
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Masks that arrive out of order, or meet, are held in order and merged,
 /// as `take::open_entry` holds them.
 #[test]

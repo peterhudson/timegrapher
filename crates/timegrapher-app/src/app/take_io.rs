@@ -3508,25 +3508,19 @@ pub(super) fn folder_layout(
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
 }
 
-/// Whether `e` is an entry for the take's whole folder. Beside entries for
-/// its files it reads over the take whole, so only their masks are laid
-/// where those files are (#4587).
+/// Whether `e` is an entry for the take's whole folder.
 fn for_the_folder(e: &RecordingEntry) -> bool {
     timegrapher_core::take::names_whole_folder(&e.file)
 }
 
 /// The recordings a take opened from the folder `path` is joined from, by
-/// core over its [`folder_layout`]; none for a take that is one, as an
-/// entry [`for_the_folder`] says.
+/// core over its [`folder_layout`]; none for a take that is one.
 fn recordings_in_layout(
     path: &Path,
     entries: &[RecordingEntry],
     layout: &Option<(Vec<FilePart>, Vec<EntryWindow>)>,
 ) -> Vec<timegrapher_core::session::Recording> {
-    let joined = layout
-        .as_ref()
-        .filter(|_| !entries.iter().any(for_the_folder));
-    joined.map_or_else(Vec::new, |(files, windows)| {
+    layout.as_ref().map_or_else(Vec::new, |(files, windows)| {
         timegrapher_core::take_context::recordings(path, entries, files, windows)
     })
 }
@@ -3695,8 +3689,7 @@ pub(super) fn manifest_positions(
 }
 
 /// The positions the session file `m` lists for `entries`, as
-/// [`manifest_positions`] reads them: with one [`for_the_folder`] among
-/// them, each from the take's start.
+/// [`manifest_positions`] reads them.
 #[expect(
     clippy::disallowed_methods,
     reason = "the strip shows the session file's positions as the take starts to open, before its TakeContext arrives, laid by core's folder layout"
@@ -3707,11 +3700,8 @@ pub(super) fn listed_in(
     duration_s: Option<f64>,
     layout: Option<&[EntryWindow]>,
 ) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
-    use timegrapher_core::take::listed_position;
-    let listed: Vec<_> = match layout.filter(|_| !entries.iter().any(for_the_folder)) {
-        Some(windows) => (entries.iter().zip(windows))
-            .filter_map(|(e, w)| listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s))
-            .collect(),
+    let listed = match layout {
+        Some(windows) => timegrapher_core::take_context::listed_positions(m, entries, windows),
         None => {
             let one_file = entries.windows(2).all(|w| w[0].file == w[1].file);
             let length = duration_s.filter(|_| one_file).unwrap_or(f64::INFINITY);

@@ -261,6 +261,47 @@ fn moved(w: Window, by: f64) -> Window {
     }
 }
 
+/// Each of `entries` of the take `m` that names a position, in take seconds
+/// as `windows` lays them ([`TakeContext::listed_positions`]). Where one for
+/// the take's whole folder says no more than its position and settling, and
+/// none for its files names another, it stands alone: they are no change of
+/// position, and it is read to the take's end, from its own settling or else
+/// the first file's, as [`TakeContext::spans`] reads it (#4621).
+pub fn listed_positions(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    windows: &[EntryWindow],
+) -> Vec<take::ListedPosition<Position>> {
+    let folder = |e: &RecordingEntry| take::names_whole_folder(&e.file);
+    let position = |e: &RecordingEntry| e.position.as_deref().and_then(Position::parse);
+    let alone = |&i: &usize| {
+        let e = &entries[i];
+        let says_as_much = |(j, f): (usize, &RecordingEntry)| {
+            j == i || !folder(f) && (f.position.is_none() || position(f) == position(e))
+        };
+        folder(e)
+            && (e.start_s, e.end_s, e.measure_s) == (None, None, None)
+            && entries.iter().enumerate().all(says_as_much)
+    };
+    let whole = (0..entries.len()).find(alone);
+    let first = entries.iter().position(|e| !folder(e));
+    if let (Some(i), Some(first)) = (whole, first) {
+        if let Ok(mut window) = windows[i].window.clone() {
+            if let (None, Ok(f)) = (entries[i].settle_s, &windows[first].window) {
+                window.from_s = f.from_s;
+            }
+            return take::listed_position(&entries[i], m, Some(window), windows[i].offset_s)
+                .into_iter()
+                .collect();
+        }
+    }
+    (entries.iter().zip(windows))
+        .filter_map(|(e, w)| {
+            take::listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s)
+        })
+        .collect()
+}
+
 /// Each entry of `m` placed on the take's timeline at `places` (its
 /// recording's offset and length): its window there, as `session` reads
 /// it in that recording, moved by the offset.
@@ -282,7 +323,8 @@ fn entry_windows(m: &Manifest, given_settle_s: Option<f64>, places: &[Place]) ->
 
 /// The recordings the session `entries` of a take in `base` name
 /// ([`take::recording_of`]), each once, at its place among the take's sound
-/// `files` as `windows` lays them ([`entry_layout`], [`TakeContext`]).
+/// `files` as `windows` lays them ([`entry_layout`], [`TakeContext`]); none
+/// for a take that is one, as an entry for its whole folder says (#4621).
 pub fn recordings(
     base: &Path,
     entries: &[RecordingEntry],
@@ -290,6 +332,9 @@ pub fn recordings(
     windows: &[EntryWindow],
 ) -> Vec<Recording> {
     let mut out: Vec<Recording> = Vec::new();
+    if entries.iter().any(|e| take::names_whole_folder(&e.file)) {
+        return out;
+    }
     for (e, w) in entries.iter().zip(windows) {
         let file = take::recording_of(base, e);
         if out.iter().all(|r| r.file != file) {
@@ -409,13 +454,7 @@ impl TakeContext {
     /// the watch has settled and the end of that (an entry that reads
     /// nothing settling to its end), and the position.
     pub fn listed_positions(&self, m: &Manifest) -> Vec<take::ListedPosition<Position>> {
-        m.recordings
-            .iter()
-            .zip(&self.entries)
-            .filter_map(|(e, w)| {
-                take::listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s)
-            })
-            .collect()
+        listed_positions(m, &m.recordings, &self.entries)
     }
 
     /// The stretches of the take that are read, take seconds, in time
