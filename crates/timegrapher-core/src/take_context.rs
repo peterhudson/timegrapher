@@ -261,17 +261,12 @@ fn moved(w: Window, by: f64) -> Window {
     }
 }
 
-/// Each of `entries` of the take `m` that names a position, in take seconds
-/// as `windows` lays them ([`TakeContext::listed_positions`]). Where one for
-/// the take's whole folder says no more than its position and settling, and
-/// none for its files names another, it stands alone: they are no change of
-/// position, and it is read to the take's end, from its own settling or else
-/// the first file's, as [`TakeContext::spans`] reads it (#4621).
-pub fn listed_positions(
-    m: &Manifest,
-    entries: &[RecordingEntry],
-    windows: &[EntryWindow],
-) -> Vec<take::ListedPosition<Position>> {
+/// The one window of a take listed whole and by its files, where one of
+/// `entries` for its whole folder says no more than its position and
+/// settling, and none for its files names another position (#4621): that
+/// entry's place in `entries` and its window, to the take's end from its own
+/// settling, or else the first file's. None for any other take.
+fn whole_alone(entries: &[RecordingEntry], windows: &[EntryWindow]) -> Option<(usize, Window)> {
     let folder = |e: &RecordingEntry| take::names_whole_folder(&e.file);
     let position = |e: &RecordingEntry| e.position.as_deref().and_then(Position::parse);
     let alone = |&i: &usize| {
@@ -283,19 +278,32 @@ pub fn listed_positions(
             && (e.start_s, e.end_s, e.measure_s) == (None, None, None)
             && entries.iter().enumerate().all(says_as_much)
     };
-    let whole = (0..entries.len()).find(alone);
-    let first = entries.iter().position(|e| !folder(e));
-    if let (Some(i), Some(first)) = (whole, first) {
-        if let Ok(mut window) = windows[i].window.clone() {
-            if let (None, Ok(f)) = (entries[i].settle_s, &windows[first].window) {
-                window.from_s = f.from_s;
-            }
-            return take::listed_position(&entries[i], m, Some(window), windows[i].offset_s)
-                .into_iter()
-                .collect();
-        }
+    let first = entries.iter().position(|e| !folder(e))?;
+    let i = (0..entries.len()).find(alone)?;
+    let mut window = windows[i].window.clone().ok()?;
+    if let (None, Ok(f)) = (entries[i].settle_s, &windows[first].window) {
+        window.from_s = f.from_s;
     }
-    (entries.iter().zip(windows))
+    Some((i, window))
+}
+
+/// Each of `entries` of the take `m` that names a position, in take seconds
+/// as `windows` lays them ([`TakeContext::listed_positions`]): the folder's
+/// alone where it says all its files' do ([`whole_alone`]), and otherwise
+/// before them, so a file in another position is read in its own.
+pub fn listed_positions(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    windows: &[EntryWindow],
+) -> Vec<take::ListedPosition<Position>> {
+    if let Some((i, window)) = whole_alone(entries, windows) {
+        return take::listed_position(&entries[i], m, Some(window), windows[i].offset_s)
+            .into_iter()
+            .collect();
+    }
+    let mut listed: Vec<_> = entries.iter().zip(windows).collect();
+    listed.sort_by_key(|(e, _)| !take::names_whole_folder(&e.file));
+    (listed.into_iter())
         .filter_map(|(e, w)| {
             take::listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s)
         })
@@ -463,9 +471,8 @@ impl TakeContext {
     /// and `long` read exactly what `session` reads of each entry, joined
     /// by [`stretches_of`]: a file carries on the one before it in the
     /// same position as [`take::continues_position`] says. An entry for
-    /// the take's whole folder, beside entries for its files, that says no
-    /// more than their position reads on from the first file's settling to
-    /// the take's end.
+    /// the take's whole folder that says all its files' do is read alone, to
+    /// the take's end ([`whole_alone`]).
     /// None, and the take read whole, when an entry names no position,
     /// when two entries' stretches overlap, or when the one stretch is the
     /// whole take and holds no hole; with an hour gone from before the last
@@ -531,49 +538,22 @@ impl TakeContext {
     }
 
     /// Each entry's window that reads something, in time order, with
-    /// whether its file carries on the one before it and its position.
-    /// An entry for the folder that only says the first file's position
-    /// reads from that file's settling to the take's end, as `session`
-    /// reads the folder (#1145); the files' own windows inside it are
-    /// read there.
+    /// whether its file carries on the one before it and its position: the
+    /// folder's alone where it says all its files' do ([`whole_alone`]), as
+    /// `session` reads the folder (#1145).
     fn windows_read(&self, m: &Manifest) -> Vec<(f64, f64, bool, Option<Position>)> {
-        let folder = |e: &RecordingEntry| take::names_whole_folder(&e.file);
-        let first_file = m.recordings.iter().position(|e| !folder(e));
-        let says_only_position = |e: &RecordingEntry| {
-            folder(e)
-                && first_file.is_some_and(|f| {
-                    e.position == m.recordings[f].position
-                        && e.start_s.is_none()
-                        && e.end_s.is_none()
-                        && e.settle_s.is_none()
-                        && e.measure_s.is_none()
-                })
-        };
-        let position = |e: &RecordingEntry| e.position.as_deref().and_then(Position::parse);
-        let window = |w: &EntryWindow| w.window.as_ref().ok().map(|w| (w.from_s, w.to_s));
-        let total = self.length_s();
-        let whole = m
-            .recordings
-            .iter()
-            .find(|e| says_only_position(e))
-            .and_then(|e| {
-                let (a, _) = window(&self.entries[first_file?])?;
-                Some((a, total, false, position(e)))
-            });
-        let inside_whole = |a: f64, b: f64| {
-            whole.is_some_and(|(wa, wb, _, _)| a >= wa - EDGE_S && b <= wb + EDGE_S)
-        };
+        if let Some((i, w)) = whole_alone(&m.recordings, &self.entries) {
+            return vec![(w.from_s, w.to_s, false, self.entries[i].position)];
+        }
         let mut read: Vec<_> = m
             .recordings
             .iter()
             .zip(&self.entries)
-            .filter(|(e, _)| !says_only_position(e))
             .filter_map(|(e, w)| {
-                let (a, b) = window(w)?;
-                (b > a && !inside_whole(a, b))
-                    .then(|| (a, b, take::continues_position(e, m), position(e)))
+                let read = w.window.as_ref().ok().filter(|r| r.to_s > r.from_s)?;
+                let carries_on = take::continues_position(e, m);
+                Some((read.from_s, read.to_s, carries_on, w.position))
             })
-            .chain(whole)
             .collect();
         read.sort_by(|a, b| a.0.total_cmp(&b.0));
         read

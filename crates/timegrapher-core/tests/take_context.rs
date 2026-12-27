@@ -279,6 +279,8 @@ fn a_takes_positions_are_listed_in_take_seconds() {
                 .map(|(s, f, t, p, c)| (s + at, f + at, t.map(|t| t + at), p, c)),
         );
     }
+    // The folder's entry, listed last, comes first (#4626).
+    want.rotate_right(1);
     assert_eq!(ctx.listed_positions(&m), want);
     assert_eq!(want.len(), 5);
     let _ = std::fs::remove_dir_all(&dir);
@@ -327,6 +329,25 @@ fn a_folder_listed_whole_and_by_file_is_in_one_position_to_its_end() {
     for more in ["end_s = 50", "measure_s = 30"] {
         assert_eq!(listed(more, &a), [(0.0, 20.0, 50.0, Position::CH), own]);
     }
+    // A folder read from later on, or listed twice, stays listed with them.
+    assert_eq!(
+        listed("start_s = 30", &a),
+        [(30.0, 50.0, 183.0, Position::CH), own]
+    );
+    let again = "[[recording]]\nfile = '.'\nposition = 'DU'\nstart_s = 60\n";
+    assert_eq!(
+        listed("", &(again.to_string() + &a)),
+        [
+            (0.0, 20.0, 183.0, Position::CH),
+            (60.0, 80.0, 183.0, Position::CH),
+            own
+        ]
+    );
+    // A file that names no position still gives its settling.
+    assert_eq!(
+        listed("", &file("a", "settle_s = 40")),
+        [(0.0, 40.0, 183.0, Position::CH)]
+    );
     let down = file("b", "position = 'DD'");
     assert_eq!(
         listed("", &(a + &down)),
@@ -564,6 +585,14 @@ fn a_takes_stretches_are_its_entries_windows() {
         }
         assert_eq!(spans(&toml), read(&[(s, 183.0)]), "{files}");
     }
+    // So where it gives its own settling, or spells the position otherwise.
+    assert_eq!(
+        spans(
+            "[[recording]]\nfile = \".\"\nposition = \"dial up\"\nsettle_s = 30\n\
+             [[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n"
+        ),
+        read(&[(30.0, 183.0)])
+    );
     // In another position, or naming more, it is a reading of its own,
     // over the first file's: read whole.
     assert_eq!(

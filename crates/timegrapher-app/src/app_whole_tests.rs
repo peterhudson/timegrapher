@@ -2944,6 +2944,11 @@ fn a_folder_listed_whole_and_by_file_compares_as_it_shows() {
             &[(".", "DU"), ("a.wav", "DU"), ("b.wav", "DD")],
             &[40.0, 40.0],
         ),
+        // Wherever the folder is listed.
+        (
+            &[("a.wav", "DU"), (".", "DU"), ("b.wav", "DD")],
+            &[40.0, 40.0],
+        ),
     ] {
         let mut text = "bph = 28800\nlift = 52.0\n".to_string();
         for (file, position) in listed {
