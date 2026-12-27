@@ -2704,3 +2704,66 @@ fn heard_at_another_rate_clears_every_figure() {
         "the evidence stays"
     );
 }
+
+/// The averages over readings and positions, and the change as the watch
+/// runs down, give their readings' own reasons for a beat error from the
+/// drop, each once (#4596): over the six and over a test's own list. The
+/// sound is of 28,800 with Tick's unlock missing.
+#[test]
+fn averages_from_the_drop_give_their_readings_reasons() {
+    use timegrapher_core::measure::{Caveat, DropWhy};
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        odd_gains: Some([0.0, 0.25, 1.0]),
+        ..Default::default()
+    };
+    let from = |why| Caveat::BeatErrorFromDrop { why };
+    let given = |c: &[Caveat]| -> Vec<Caveat> {
+        let drop = |c: &&Caveat| matches!(c, Caveat::BeatErrorFromDrop { .. });
+        c.iter().filter(drop).copied().collect()
+    };
+    let log = log_of(&cfg, 285.0, "drop-reasons");
+    let mut heard = reading(Position::CH, 0.0, 0.0, 285.0, 0.0);
+    heard.measurement = session::measure(&log, None, 0.0, f64::INFINITY);
+    let [none, sides] = [DropWhy::UnlockNotFound, DropWhy::SidesDisagree].map(from);
+    assert_eq!(given(&heard.measurement.caveats), [sides]);
+    let at = |position, wind_h, why| {
+        let mut r = heard.clone();
+        (r.position, r.wind_h) = (position, Some(wind_h));
+        for c in &mut r.measurement.caveats {
+            if matches!(c, Caveat::BeatErrorFromDrop { .. }) {
+                *c = why;
+            }
+        }
+        r
+    };
+    let (du, dd, cd) = (Position::CH, Position::CB, Position::H6);
+    let readings = [
+        at(du, 0.0, sides),
+        at(du, 0.0, sides),
+        at(dd, 0.0, sides),
+        at(du, 24.0, none),
+        at(dd, 24.0, sides),
+        at(dd, 24.0, none),
+        at(cd, 24.0, none),
+    ];
+    let list = [du, dd, cd, Position::H7h30];
+    for rep in [evaluate(&readings), evaluate_test(&readings, &list)] {
+        let [full, later] = rep.states.as_slice() else {
+            panic!("{:?}", rep.states)
+        };
+        let each = |st: &session::StateIndices| -> Vec<Vec<Caveat>> {
+            st.positions.iter().map(|v| given(&v.caveats)).collect()
+        };
+        assert_eq!(each(full), [[sides], [sides]]);
+        assert_eq!(given(&full.caveats), [sides]);
+        assert_eq!(each(later), [vec![none], vec![sides, none], vec![none]]);
+        assert_eq!(given(&later.caveats), [none, sides]);
+        let change = |p| {
+            let row = rep.isochronism.iter().find(|i| i.position == p);
+            given(&row.unwrap().caveats)
+        };
+        assert_eq!(change(du), [sides, none]);
+        assert_eq!(change(dd), [sides, none]);
+    }
+}
