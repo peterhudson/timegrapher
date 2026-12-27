@@ -57,15 +57,15 @@ not (
 
 # A pull request's macOS tests (ci.yml, #3787): what fits on one of the
 # account's five Macs. Left out are the 12 above and every other test that
-# took 8 s or more on a Mac, on average over two full runs of 25 Dec: 5% of
-# the tests, over half of the time. Linux runs them all on the same pull
+# took 8 s or more on a Mac, on average over the full runs of 25 Dec (two)
+# and of the day after (eleven). Linux runs them all on the same pull
 # request, and main on macOS (tested_at.py says when). Kept whatever they
 # take: the stand's, three that write to or are kept out of a shared
 # library, the memory budget's, and three that Norm 263 and Felix 91 kept
 # on #4234 (edge_takes, live against a whole file, a live file as it is
-# replaced). From 10 to 25 Dec every test that failed on a Mac,
+# replaced). From 10 to 26 Dec every test that failed on a Mac,
 # in a pull request or on main, was one of under 6 s. A test renamed here runs
-# on the Mac again. When the job nears its 60 minutes, add the slowest from
+# on the Mac again. When the job nears an hour, add the slowest from
 # its log.
 [profile.pr-mac]
 default-filter = """
@@ -75,20 +75,31 @@ not (
     (
         a_cycle_step_gives_each_position_its_own_reading
         | a_reading_follows_what_it_is_read_from
+        | a_takes_entries_are_sessions_windows_laid_end_to_end
         | a_takes_stretches_are_its_entries_windows
         | an_empty_stand_gives_no_readings
-        | saved_and_live_withhold_the_same_faint_sides)
+        | saved_and_live_withhold_the_same_faint_sides
+        | settle_judges_the_open_chunk_as_a_saved_read_does
+        | under_ten_seconds_heard_reads_no_figures_and_no_verdict_anywhere)
+    | amplitude_out_of_range::(
+        a_change_of_swing_is_judged_on_its_own_sound
+        | a_quiet_watch_under_the_reach_stays_out_of_range_live)
     | app::after_stop_tests::(
-        a_calibre_picked_after_stop_reads_the_take_for_its_escapement
+        a_beat_rate_put_right_after_a_test_fills_its_rows
+        | a_calibre_picked_after_a_test_reads_its_rows_for_its_escapement
+        | a_calibre_picked_after_stop_reads_the_take_for_its_escapement
         | a_change_made_while_the_stopped_take_is_read_reaches_every_pane
         | a_guided_test_not_read_whole_has_its_table_on_the_cards_clock
         | a_kept_analysis_moved_while_read_leaves_the_takes_results
+        | a_lift_changed_after_a_test_kept_as_its_analysis_reads_that_again
+        | a_lift_changed_with_the_tests_saved_take_gone_says_so
         | a_paused_take_not_read_whole_counts_its_pause_once
         | a_settle_cut_short_counts_to_its_full_time_opened_too
         | a_take_kept_with_no_sound_is_on_the_cards_clock_at_stop
         | a_take_whole_nowhere_at_stop_is_on_the_cards_clock
         | a_test_kept_as_its_analysis_is_read_again_from_it
         | a_test_read_from_its_sound_is_not_read_again_for_a_kept_analysis
+        | a_test_run_at_a_wrong_beat_rate_is_filled_once_it_is_put_right
         | after_stop_a_guided_tests_table_is_on_the_cards_clock
         | after_stop_a_long_takes_hours_are_on_the_cards_clock
         | after_stop_a_paused_takes_panes_follow_each_change
@@ -98,37 +109,69 @@ not (
         | stopped_in_a_second_settle_says_ended_in_settle)
     | app::benches_tests::(
         a_move_keeps_what_its_station_has_not_saved
+        | a_settle_set_on_an_opened_take_outlasts_a_reading
         | a_watch_lifted_off_leaves_the_charts_points_as_read
         | a_watch_put_back_while_the_run_is_read_leaves_the_run_to_the_background
-        | each_stations_sparklines_are_its_own)
+        | each_stations_sparklines_are_its_own
+        | sound_heard_after_save_at_quit_is_added_to_its_take)
+    | app::capture_tests::(
+        a_run_read_before_the_takeover_is_never_shown_after_it
+        | listening_carries_on_when_the_first_chunk_read_again_takes_over)
     | app::card_turn::tests::(
         a_pick_while_lost_time_is_worked_out_settles_after_it
         | no_late_sound_is_read_in_a_new_position)
     | app::charts_tests::(
         joined_readings_over_time_says_whose_time_it_is
+        | the_last_charts_time_labels_stay_inside_the_pane
         | time_panes_under_the_strip_put_a_late_time_at_one_place)
     | app::coaxial_tests::(
         a_co_axial_cards_chips_say_beta_wherever_it_fits
-        | a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again)
+        | a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again
+        | the_positions_table_says_a_co_axials_amplitude_is_an_estimate)
+    | app::complication_tests::(
+        a_saved_complication_take_opened_again_shows_its_results
+        | the_pane_draws_the_table_and_three_plots_amplitude_first)
+    | app::corpus_tests::(
+        a_paused_take_names_its_sides_alike_stopped_and_opened)
     | app::distributions::plot_cache_tests::(
-        the_2_s_plot_follows_the_heard_flags
-        | the_2_s_values_leave_out_what_no_reading_hears)
+        a_watch_heard_for_long_waits_for_no_answer
+        | a_watch_is_asked_again_when_none_is_heard
+        | no_watch_is_asked_again_only_when_one_is_heard_or_all_is_read_again
+        | one_reading_heard_counts_in_a_take_that_reads_as_a_watch
+        | the_2_s_plot_follows_the_heard_flags
+        | the_2_s_values_leave_out_what_no_reading_hears
+        | the_readings_go_once_what_is_heard_is_chance
+        | the_window_waits_for_no_whole_reading)
+    | app::distributions::source_tests::(
+        a_runs_unheard_stretch_keeps_the_runs_time_in_the_readings
+        | an_opened_takes_readings_leave_out_its_masks
+        | the_readings_leave_out_what_no_reading_hears)
     | app::free_station_tests::(
-        a_custom_calibre_renamed_or_deleted_is_followed_in_every_watch_and_station)
+        a_custom_calibre_renamed_or_deleted_is_followed_in_every_watch_and_station
+        | a_lift_picked_on_an_opened_take_is_the_takes)
     | app::heard_tests::(
-        a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened
+        a_rate_named_while_listening_is_never_said_to_be_found
+        | a_take_naming_another_watchs_part_is_not_listened_to_again
+        | a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened
+        | no_heard_line_on_auto_or_before_a_reading
+        | noise_with_no_watch_says_nothing_of_beats_found
         | the_heard_line_and_the_chip_give_one_number
         | the_window_says_analysing_until_the_other_rate_is_heard)
     | app::iso_positions_tests::(
         a_cycled_run_down_reads_and_draws_each_position
         | a_cycled_runs_steadiness_leaves_out_what_came_before_it
+        | a_run_downs_hours_run_from_the_takes_first_sound
         | a_stopped_cycled_runs_distributions_count_every_visit
         | each_position_is_read_on_the_takes_clock_while_heard)
+    | app::keep_tests::(
+        an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row)
     | app::layout_tests::(
         charts_has_room_for_all_three_at_1920_by_1080
         | the_paper_strip_keeps_its_dots_under_a_map)
     | app::lift_tests::(
         a_new_lift_rereads_every_guided_tests_amplitudes)
+    | app::live_usb::tests::(
+        lines_past_the_usual_are_used_once_the_computers_clock_agrees)
     | app::masks_tests::(
         a_copy_that_takes_over_shows_what_the_other_saved
         | a_mask_on_a_take_on_show_is_read_in_the_background
@@ -145,6 +188,7 @@ not (
         a_poise_test_stopped_after_one_stop_opens_as_it_stopped
         | a_rate_heard_instead_is_asked_of_each_visit_that_is_read
         | a_test_ending_on_another_watch_names_its_rate_on_the_cards
+        | a_test_stopped_while_a_position_settles_opens_as_it_stopped
         | a_watch_heard_over_two_stops_counts_in_each_its_own_part
         | an_opened_positions_test_shows_its_own_table)
     | app::plan_run::tests::(
@@ -162,14 +206,19 @@ not (
         | a_cycles_kept_visits_read_as_its_run_on_no_clock
         | a_cycles_visits_heard_at_another_rate_read_none
         | a_five_step_plan_runs_down_turning_the_watch_to_a_stop
+        | a_long_average_reads_no_beat_of_the_visit_before
+        | a_mask_added_after_a_visit_is_read_has_it_read_again
         | a_plan_behind_another_tab_ends_its_steps
         | a_plan_goes_on_with_the_screen_locked
+        | a_plan_on_auto_stays_on_auto_once_a_test_heard_the_watch
         | a_poise_after_a_cycle_under_150_is_skipped
         | a_recording_that_fails_part_way_through_a_cycle_stops_the_plan
+        | a_run_down_whose_stand_fails_part_way_goes_on_unturned
         | a_run_whose_stand_failed_reads_on_after_one_settle
         | a_step_whose_take_cant_be_saved_stops_the_plan
         | a_test_that_heard_no_beat_stops_the_plan
         | a_visit_that_ends_as_its_step_does_is_read
+        | an_input_lost_as_a_test_ends_whole_leaves_the_plan_on
         | an_input_lost_part_way_through_a_cycle_stops_the_plan)
     | app::plan_run::tests::again_tests::(
         a_knock_in_each_of_two_positions_finishes
@@ -195,12 +244,15 @@ not (
         | a_run_down_that_slips_twice_goes_on_unturned
         | a_run_that_ended_is_read_a_position_at_a_time
         | a_slip_in_a_visit_leaves_it_out_and_the_run_goes_on
+        | a_slip_then_a_failed_turn_stops_the_plan
+        | a_stand_that_cant_be_read_stops_the_plan
         | a_step_held_for_a_time_notices_a_slip
         | a_step_that_waited_for_its_turn_keeps_its_wind_and_its_visits
         | a_step_waits_for_a_slow_save_of_the_last_take
         | a_visit_set_up_changed_leaves_no_reads_from_before
         | a_visit_that_cant_be_noted_in_the_plan_is_said
         | an_analysis_only_run_cut_off_before_its_stand_arrives_leaves_no_position
+        | an_input_lost_after_the_stand_stopped_stops_the_plan
         | one_position_turns_back_after_a_slip
         | the_hours_are_measured_again_without_a_visit_left_out
         | two_visits_slipped_in_a_row_name_where_the_stand_is
@@ -219,28 +271,36 @@ not (
         a_take_compared_with_is_read_again_once_changed
         | a_take_compared_with_is_read_at_its_own_beat_rate_and_the_lift_on_show)
     | app::poise_pane::turn_dial_tests::(
-        an_opened_take_turns_the_dial_to_its_upright_stop_last_read
+        an_opened_take_passes_over_a_stop_heard_again_too_short
+        | an_opened_take_turns_the_dial_to_its_upright_stop_last_read
         | clearing_the_bench_turns_the_dial_back_to_twelve
         | the_dial_follows_the_take_on_the_bench)
     | app::poise_tests::(
         a_finished_test_on_a_card_far_off_reads_as_session
         | a_finished_test_reads_as_session_reads_its_saved_take
+        | a_finished_tests_duration_leaves_out_its_masks
         | a_finished_tests_note_is_at_the_top_of_its_pane
         | a_kept_positions_test_read_again_is_still_saved
+        | a_lift_changed_after_a_test_reads_its_saved_take_again
         | a_mask_made_during_a_save_is_in_the_tests_table_after_the_next
         | a_measured_poise_test_passes_each_check
         | a_poise_takes_row_shows_the_average_its_pane_shows
+        | a_position_masked_whole_leaves_the_others_on_the_saved_take
         | a_saved_and_opened_poise_take_passes_each_check
         | a_saved_poise_take_reads_the_same_in_the_app_and_the_cli
         | a_saved_take_of_four_stops_says_it_needs_five
+        | a_take_still_listening_with_four_stops_waits_for_five
         | a_test_opened_again_keeps_its_marks
         | a_test_read_again_keeps_why_its_stand_stopped
         | the_key_never_covers_the_heavy_spot
         | the_poise_table_shows_each_stops_duration_once)
     | app::positions_tests::(
-        a_new_position_marks_a_stretch_and_keeps_the_strip
+        a_kept_position_heard_at_another_rate_gives_no_figures
+        | a_kept_test_keeps_the_beat_rate_its_position_was_measured_at
+        | a_new_position_marks_a_stretch_and_keeps_the_strip
         | a_take_compared_with_is_read_at_its_own_beat_rate_and_the_lift_on_show
         | a_take_set_against_is_read_again_once_changed
+        | a_test_cut_short_opens_with_its_positions_as_measured
         | an_opened_takes_table_can_be_saved_and_copied
         | an_ordinary_take_of_the_six_positions_loads_to_compare_with
         | every_chart_off_leaves_the_positions_table)
@@ -250,32 +310,46 @@ not (
         | a_stopped_take_moved_back_after_a_live_cut_reads_every_card
         | a_stopped_take_moved_back_after_a_pause_reads_its_own_sound
         | a_stopped_take_moved_back_after_a_stall_says_under_ten_seconds_heard
+        | a_stopped_take_moved_back_over_regular_beats_never_says_no_beats_heard
         | an_off_standard_watch_stopped_on_auto_has_no_rate_in_s_per_day
         | at_800_a_caveat_leaves_the_reading_cards_captions_whole)
     | app::reserve_tests::(
         a_change_not_saved_keeps_no_run_out_of_its_take
         | a_failed_checkpoint_is_said_once_and_the_test_carries_on
+        | a_mask_saved_on_an_opened_test_stays_out_of_its_hours
+        | a_moved_tests_table_comes_back_at_its_old_lift_too
+        | a_moved_tests_table_reads_at_its_new_watchs_lift
         | a_quit_keeps_no_long_takes_run_as_a_tests
         | a_quit_that_cannot_ask_keeps_a_run_that_keeps_no_sound
         | a_quit_that_cant_ask_waits_for_the_run_too
         | a_quit_while_a_test_runs_keeps_its_run
         | a_run_on_an_automatic_rate_keeps_its_hours_at_the_stop
+        | a_running_tests_hours_follow_a_take_kept_in_the_wrong_watch
         | a_running_tests_hours_leave_out_what_was_heard_at_another_rate
         | a_test_begun_with_knocks_reads_its_hours_at_the_watchs_rate
         | a_test_saved_at_the_quit_question_keeps_its_run
         | a_test_whose_save_never_finished_opens_to_its_last_part
         | a_test_whose_watch_loses_a_side_keeps_its_rate_and_its_stop
+        | a_test_with_sound_to_lose_is_asked_about_once_at_quit
         | a_watch_that_ran_down_before_its_stand_failed_stopped_by_itself
+        | an_analysis_of_a_take_never_saved_waits_for_its_run
         | an_analysis_only_tests_take_opens_at_the_rate_the_bench_showed
         | an_ended_run_is_read_again_at_the_beat_rate_put_right
         | an_ended_runs_other_copies_follow_the_settings_too
         | an_ended_runs_table_follows_a_lift_angle_put_right
         | letting_a_take_go_waits_for_its_run_to_be_read_again
+        | only_a_beat_rate_saved_since_makes_a_quit_wait
         | quit_asks_about_a_run_that_keeps_no_sound_on_any_tab
+        | quitting_asks_before_it_ends_a_guided_test
         | the_listening_thread_ends_a_power_reserve_test_without_frames)
     | app::revision_tests::(
         every_pane_follows_the_lift_the_clock_and_the_masks
-        | the_steadiness_job_carries_the_calibres_meshes)
+        | the_steadiness_job_carries_the_calibres_meshes
+        | the_steadiness_job_reads_only_what_the_panes_shown_want)
+    | app::settings_tests::(
+        a_stopped_takes_charts_are_read_again_in_the_background
+        | dragged_back_a_stopped_take_keeps_the_readings_still_in_view
+        | each_change_to_a_stopped_take_shows_on_the_strip_at_once)
     | app::settle_row_tests::(
         a_watch_heard_through_its_settle_is_never_waited_for
         | a_watch_silent_since_its_settle_is_waited_for)
@@ -305,12 +379,15 @@ not (
         | the_isochronism_alone_is_kept_only_where_the_same_is_left_out
         | the_steadiness_tests_start_on_beats_heard_not_sound
         | the_tests_running_moves_no_plot_and_no_control
-        | three_minutes_of_silence_then_the_watch_is_tested_on_the_watch)
+        | three_minutes_of_silence_then_the_watch_is_tested_on_the_watch
+        | two_new_average_overs_before_the_readings_keep_the_answer)
     | app::strip_tests::(
         a_first_minutes_lines_are_the_newest_reads_own
         | a_return_after_a_dropout_stays_on_the_fitted_strip
         | a_stopped_strips_lines_read_as_the_cards
         | a_zoom_leaves_a_round_length)
+    | app::typed_rate_tests::(
+        a_typed_rate_reads_the_balance_at_it)
     | app::watch_line_tests::(
         the_card_saves_its_lift_and_beat_rate_to_a_watch_with_no_calibre
         | the_cards_keep_their_height_whatever_they_show)
@@ -318,6 +395,7 @@ not (
         a_beat_rate_set_after_the_stop_reads_the_sound_again
         | a_mask_across_the_settle_is_no_break
         | a_moment_past_a_mask_draws_its_profile_with_the_beat_lost
+        | a_rate_waits_while_a_stopped_takes_saved_sound_is_away
         | a_stop_with_no_watch_heard_keeps_its_faint_peaks
         | a_stopped_take_kept_is_read_again_from_its_saved_take
         | a_stopped_take_masked_over_beats_reads_its_profile_as_its_file_does
@@ -325,10 +403,14 @@ not (
         | a_stopped_take_moved_to_a_watch_at_another_rate_is_read_at_it
         | a_stopped_take_of_two_watches_reads_one_and_names_the_other
         | a_stopped_take_reads_its_profile_as_its_file_does_at_every_moment
+        | a_stopped_takes_own_sound_is_read_with_its_saved_copy_away
         | a_stopped_takes_rate_hover_names_its_clock_as_its_file_does
+        | a_take_cut_into_parts_shares_its_noise
         | a_takes_row_reads_its_last_position_as_the_bench_does
         | an_early_stop_reads_under_ten_seconds_heard_and_no_fault
+        | an_older_takes_default_lift_is_named_assumed_on_the_whole_take
         | listening_on_after_a_beat_rate_set_starts_afresh
+        | recordings_of_their_own_share_no_noise_in_the_app
         | the_whole_take_is_its_positions_row_just_stopped_and_opened)
     | breaks::(
         the_drop_and_the_unlock_keep_one_sign_near_a_whole_stretch)
@@ -338,7 +420,13 @@ not (
         | record_reads_a_co_axial_calibre_as_one
         | record_reads_a_co_axial_power_reserve_test_as_one)
     | coaxial_sides::(
-        live_times_a_co_axial_as_its_saved_read_does)
+        a_co_axial_reads_the_same_wherever_it_starts
+        | a_co_axial_set_after_the_template_is_built_again_is_timed_as_one
+        | a_resumed_co_axial_read_is_a_full_reads_to_the_bit
+        | live_set_to_another_escapement_times_its_later_beats_for_it
+        | live_times_a_co_axial_as_its_saved_read_does)
+    | cycle_sizes::(
+        a_named_cycle_keeps_its_size_in_the_spectrum)
     | every_reader_no_watch::(
         stand_noise_is_no_watch_in_every_reader)
     | every_tool_no_watch::(
@@ -351,7 +439,10 @@ not (
         | vintage_standard_rates_keep_their_rate_with_large_beat_error)
     | guided::tests::(
         a_masked_bump_inside_a_position_is_left_out
+        | a_position_with_no_saved_reading_keeps_no_listened_figure
+        | a_test_heard_nothing_only_with_no_rate_and_no_amplitude
         | six_positions_read_their_own_rates
+        | the_banner_stays_in_view_however_far_the_pane_is_scrolled
         | the_positions_table_writes_each_figures_pm)
     | keeper::tests::(
         a_take_is_kept_at_the_rate_listening_holds)
@@ -376,14 +467,21 @@ not (
     | live::lost_rate_tests::(
         an_uneven_watch_is_locked_on_to_at_its_own_rate_only)
     | live::newest_tests::(
-        every_change_drops_the_newest_reading)
+        every_change_drops_the_newest_reading
+        | every_change_drops_the_stopped_reading)
+    | live::one_side_tests::(
+        one_side_alone_is_said_until_the_other_is_back)
     | live::pause_sides_tests::(
         a_pause_keeps_the_sides_live_and_from_the_file)
     | live::put_back_tests::(
-        a_watch_put_back_with_knocks_is_read_again_at_its_own_rate)
+        a_slow_watch_and_a_rate_set_stay
+        | a_watch_put_back_with_knocks_is_read_again_at_its_own_rate)
     | live::quiet_watch_tests::(
         a_long_reading_on_a_second_of_beats_gives_no_figures
-        | a_watch_heard_by_the_timing_after_refused_passes_runs_on)
+        | a_watch_heard_by_the_timing_after_refused_passes_runs_on
+        | a_watch_relocked_at_its_own_rate_keeps_its_rate
+        | a_watch_the_reading_does_not_hear_is_not_heard_live
+        | a_watch_with_one_quiet_side_keeps_its_rate)
     | live::rebuild::tests::(
         a_false_lock_let_go_never_takes_over
         | a_second_read_that_hears_fewer_beats_never_takes_over)
@@ -401,7 +499,8 @@ not (
         | a_watch_at_20_db_back_from_a_silence_early_in_a_take_reads_its_own_rate
         | a_watch_at_20_db_back_from_a_silence_late_in_a_take_reads_its_own_rate
         | a_watch_back_after_a_pause_is_found_never_a_bare_unit
-        | after_a_dropout_a_reading_as_a_file_has_a_rate_or_finds_the_beat)
+        | after_a_dropout_a_reading_as_a_file_has_a_rate_or_finds_the_beat
+        | figures_after_a_pause_stay_while_the_run_since_is_regular)
     | live::sound_tests::(
         the_verdict_judges_the_whole_stretch_not_the_profiles_span)
     | live::tests::(
@@ -412,6 +511,10 @@ not (
     | long_off_standard::(
         analyze_csvs_and_session_give_no_rate_off_every_standard_rate
         | long_and_series_on_noise_give_no_figures)
+    | long_run_rate::(
+        a_long_runs_jitter_leaves_out_the_rates_drift)
+    | long_text::(
+        a_rate_cycle_at_the_amplitudes_period_is_said_to_be_maybe_not_the_rate)
     | longrun::tests::(
         a_wheels_rate_line_gives_no_s_per_day_off_every_standard_rate)
     | noise_gap::(
@@ -427,10 +530,16 @@ not (
     | other_rate::tests::(
         a_21600_take_names_the_28800_watch_in_it
         | a_28800_take_names_the_21600_watch_in_it
+        | a_few_beats_after_another_watch_make_no_lead
+        | a_mask_by_hand_is_counted_apart_from_the_other_watchs_part
         | a_run_no_watch_is_named_in_is_read_once
         | a_second_watch_that_drops_beats_is_not_searched_for_ever
         | a_second_watch_that_fades_stays_out_of_the_first_ones_rate
+        | a_shorter_watch_before_a_longer_one_is_named
         | a_stopped_take_keeps_the_rate_heard_longest_and_names_the_other
+        | a_take_all_anothers_is_no_watch_to_analyze_too
+        | a_third_watch_is_read_from_past_the_second
+        | a_watch_at_three_halves_of_the_takes_rate_is_named
         | a_watch_found_is_not_read_again_from_its_last_minute
         | a_watch_heard_after_the_one_found_is_named_too
         | a_watch_put_on_between_two_turns_of_another_is_named
@@ -439,14 +548,18 @@ not (
         | analyze_at_the_other_watchs_rate_reads_it_with_no_doubt_of_the_rate
         | analyze_names_the_other_watch_too
         | each_watch_put_on_within_a_minute_is_named
+        | every_time_of_the_second_read_is_the_takes_own
         | minutes_of_a_watch_already_found_are_not_listened_to_again
+        | noise_between_two_watches_is_no_beats_missed
         | one_watch_alone_names_no_other
         | the_first_look_misses_no_part_long_enough_to_name
+        | the_second_watch_is_read_on_its_own_sound
         | the_second_watchs_part_starts_at_its_first_beat)
     | plan::until::tests::(
         a_closed_visit_is_measured_once_and_reads_as_a_full_re_read)
     | power_reserve::tests::(
-        speech_after_the_stop_does_not_keep_a_test_going)
+        a_watch_with_one_side_silent_for_over_ten_minutes_is_still_heard
+        | speech_after_the_stop_does_not_keep_a_test_going)
     | quiet_rate_heard_instead::(
         a_quiet_stretch_is_named_at_its_rate_or_none)
     | record::(
@@ -480,13 +593,24 @@ not (
         | values_that_leave_out_a_position_read_carry_the_note)
     | session_borrow::(
         loud_handling_between_stops_does_not_grow_a_stops_pm)
+    | session_complication::(
+        a_steady_drift_is_no_effect_whatever_the_pause
+        | a_test_with_no_results_says_why_and_averages_nothing
+        | a_whole_test_gives_on_less_off_and_names_each_reading)
     | session_poise_trial::(
         a_later_test_rests_on_the_trial_and_the_kept_retest
         | a_retest_after_a_kept_trial_gives_cores_correction
         | a_retest_at_two_states_of_wind_gives_no_correction
         | each_test_is_at_the_wind_its_take_keeps)
+    | session_reserve_rounds::(
+        a_mask_saved_since_is_out_of_a_runs_hours
+        | a_moved_runs_hours_are_read_at_the_lift_of_its_watch_now
+        | a_run_in_a_folder_of_its_own_is_read_again_at_another_lift
+        | hours_with_sound_gone_are_left_out_at_another_lift)
     | session_twice::(
         a_stop_read_twice_covers_on_null_and_gapped_seeds)
+    | short_dropout::(
+        a_dropout_shorter_than_a_pause_reads_the_no_gap_rate)
     | short_log_correction::(
         a_short_take_reads_on_the_kept_correction_from_every_way_in)
     | short_return::(
@@ -497,13 +621,17 @@ not (
         a_stop_is_read_from_ten_seconds_after_its_settle)
     | skipped_places::(
         a_clock_ticking_beside_the_watch_skips_no_place
+        | a_long_take_at_a_wrong_rate_names_the_rate_heard
         | a_position_at_another_rate_names_the_rate_heard
         | a_position_is_judged_over_its_whole_stretch
         | a_position_too_quiet_to_read_names_no_rate
         | a_positions_masked_sound_names_no_rate
         | a_take_with_no_watch_to_read_names_no_rate
+        | a_watch_read_at_two_thirds_of_its_rate_is_no_watch
         | the_rate_measured_is_named_where_the_beats_hold_every_place
         | the_rate_named_is_heard_in_the_stretch_read)
+    | sound_answers::tests::(
+        points_read_stay_read_as_the_take_grows)
     | stdio::(
         a_chat_app_reads_a_watch
         | a_check_of_a_co_axial_gives_the_unlocks_beat_error
@@ -524,6 +652,8 @@ not (
     | text_reports::(
         a_poise_sessions_reports_name_no_h_in_hour_down
         | two_poise_tests_give_the_comparison_end_to_end)
+    | usb_lines_checked::(
+        a_saved_take_reads_on_lines_its_own_clock_log_agrees_with)
     | usb_whine::(
         a_whined_watch_reads_closer_to_its_truth_with_the_filter_on)
     )$/)
