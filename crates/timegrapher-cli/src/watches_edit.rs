@@ -394,7 +394,7 @@ fn add_take(
         "copied"
     };
     // As the app's add (#4398, #4647).
-    if library::added_takes_settings(&to, &w) {
+    if library::added_takes_settings(&to, &w, &user) {
         if let Err(e) = library::file_take_under(&to, None, &w, &user) {
             left.get_or_insert(format!(
                 "{} is in {name} now, but its session file couldn't be written: {e}",

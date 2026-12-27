@@ -1958,6 +1958,39 @@ fn an_opened_run_follows_the_wind_a_move_gives_its_take() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The same for a run just ended, its take the session's own, saved with no
+/// wind and never opened (Vernon 412 on #4663).
+#[test]
+fn a_run_just_ended_follows_the_wind_a_move_gives_its_take() {
+    let (mut app, base, _tx) = reserve_listening("moved-held", |a| {
+        a.watches_view.watch_open = None;
+    });
+    app.stop_listening();
+    app.save_again();
+    app.wait_for_save();
+    frames_until(&mut app, |a| a.stop_read_waits().is_none());
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    let wound = std::time::SystemTime::now() - std::time::Duration::from_secs(11_520);
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    let mut w = lib.find("Reverso").unwrap().watch.clone();
+    w.full_wind = Some(timegrapher_core::recorder::utc(wound));
+    lib.update(&w).unwrap();
+    assert!(run_shown(&app).sentence("DU").starts_with("Power reserve "));
+    app.move_take(&take, &w.id);
+    frames_until(&mut app, |a| {
+        a.move_when_read();
+        a.bench.session.saved_to() != Some(&take)
+    });
+    assert_eq!(app.take_on_show(), None, "the session's own, not opened");
+    let said = run_shown(&app).sentence("DU");
+    assert!(said.contains("from 3.2 h after winding"), "{said}");
+    app.bench.session.discard_recording();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a

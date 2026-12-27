@@ -193,7 +193,7 @@ impl TimegrapherApp {
             Ok(Some(l)) => l.watch_of(to)?.watch.clone(),
             _ => return None,
         };
-        if !library::added_takes_settings(to, &watch) {
+        if !library::added_takes_settings(to, &watch, &self.cal.user) {
             return None;
         }
         let under = library::file_take_under(to, None, &watch, &self.cal.user);

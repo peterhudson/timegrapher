@@ -173,7 +173,7 @@ fn a_take_never_saved_is_added_with_its_watchs_settings() {
 
 /// A take saved with no calibre takes the settings of the watch it is added
 /// to where that has one, as it opens in the app (#4647), but for one with a
-/// lift angle picked for it (#4270).
+/// lift angle picked for it (#4270) or another beat rate.
 #[test]
 fn a_take_that_names_no_calibre_is_added_with_its_watchs_settings() {
     let base = scratch("no-calibre");
@@ -182,12 +182,13 @@ fn a_take_that_names_no_calibre_is_added_with_its_watchs_settings() {
     let calibre = ["watches", "new", "Tank", "--calibre", "2824-2"];
     ok(&base, &calibre);
     let bare = std::fs::read_to_string(from.join("session.toml")).unwrap();
-    for (lift, given) in [
-        ("", true),
-        ("lift = 52.0\nlift_known = false\n", true),
-        ("lift = 52.0\nlift_known = true\n", false),
+    for (lift, bph, given) in [
+        ("", "28800", true),
+        ("lift = 52.0\nlift_known = false\n", "28800", true),
+        ("lift = 52.0\nlift_known = true\n", "28800", false),
+        ("", "21600", false),
     ] {
-        let was = format!("{lift}{bare}");
+        let was = format!("{lift}{}", bare.replace("28800", bph));
         std::fs::write(from.join("session.toml"), &was).unwrap();
         let doc = ok(
             &base,
@@ -197,6 +198,47 @@ fn a_take_that_names_no_calibre_is_added_with_its_watchs_settings() {
         let toml = std::fs::read_to_string(to.join("session.toml")).unwrap();
         assert_eq!(toml.contains("2824-2"), given, "{lift}{toml}");
         assert_eq!(toml == was, !given, "{lift}{toml}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A folder of takes that names no calibre itself is given its watch's
+/// settings where the takes in it have none of their own either: else each
+/// file stays as it was, moved in or not (Felix 91 on #4663).
+#[test]
+fn a_folder_of_takes_keeps_the_settings_its_takes_have() {
+    let base = scratch("folder-of-takes");
+    ok(&base, &["watches", "new", "Tank", "--calibre", "2824-2"]);
+    for (i, (own, given)) in [
+        ("", true),
+        ("lift = 44.0\nlift_known = true\n", false),
+        ("calibre = \"ETA 6497-1\"\nlift = 44.0\n", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let from = base.join(format!("folder {i}"));
+        let names = ["Dial Up DU", "Dial Down DD"];
+        names.map(|n| take(&from.join(n)));
+        let second = from.join(names[1]).join("session.toml");
+        let bare = std::fs::read_to_string(&second).unwrap();
+        std::fs::write(&second, format!("{own}{bare}")).unwrap();
+        let entries = names.map(|n| format!("\n[[recording]]\nfile = \"{n}\"\n"));
+        let head = "calibre = \"\"\nlift = 52\n";
+        let all = format!("{head}{}", entries.concat());
+        std::fs::write(from.join("session.toml"), all).unwrap();
+        let files = ["", names[0], names[1]].map(|n| Path::new(n).join("session.toml"));
+        let read = |dir: &Path| {
+            files
+                .each_ref()
+                .map(|f| std::fs::read_to_string(dir.join(f)).unwrap())
+        };
+        let was = read(&from);
+        let args = ["watches", "add-take", "Tank", from.to_str().unwrap()];
+        let doc = ok(&base, &[&args[..], &["--move"]].concat());
+        let now = read(Path::new(doc["take"].as_str().unwrap()));
+        assert_eq!(now == was, !given, "{own}{now:?}");
+        assert_eq!(now.iter().all(|t| t.contains("2824-2")), given, "{now:?}");
     }
     let _ = std::fs::remove_dir_all(&base);
 }

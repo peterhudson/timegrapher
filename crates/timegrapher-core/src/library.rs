@@ -2888,10 +2888,27 @@ pub fn watch_fills_in(m: &Manifest, w: &Watch) -> bool {
 /// or one that would open with them ([`watch_fills_in`]) and has no lift
 /// angle of its own, only an assumed one or none, so its row in Watches is
 /// read with them too (#4647). Any other keeps its own: a lift angle picked
-/// for the take is never written over (#4270).
-pub fn added_takes_settings(take: &Path, w: &Watch) -> bool {
-    let bare = |m: &Manifest| take::file_lift_known(m, None) != Some(true);
-    never_saved(take) || manifest_of(take).is_ok_and(|m| bare(&m) && watch_fills_in(&m, w))
+/// for the take is never written over (#4270), nor a beat rate that isn't
+/// the watch's. A folder of takes, which are written with it, is given them
+/// only where each of those would be.
+pub fn added_takes_settings(
+    take: &Path,
+    w: &Watch,
+    user: &crate::calibre_store::UserCalibres,
+) -> bool {
+    let bare = |m: &Manifest| {
+        let own_lift = take::file_lift_known(m, None) == Some(true);
+        let own_bph = m.bph.is_some() && m.bph != w.take_bph(user);
+        !own_lift && !own_bph && watch_fills_in(m, w)
+    };
+    let mut dirs = vec![take.to_path_buf()];
+    let listed = listed_takes(take).unwrap_or_default();
+    dirs.extend(
+        listed
+            .into_iter()
+            .filter(|t| t.join(take::MANIFEST).is_file()),
+    );
+    never_saved(take) || (dirs.iter()).all(|d| manifest_of(d).is_ok_and(|m| bare(&m)))
 }
 
 /// The session file of the take in `take`, which has none, from what its
