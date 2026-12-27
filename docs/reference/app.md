@@ -1543,6 +1543,9 @@ positions test:
   vertical less horizontal for rate and amplitude (DVH), and core's note
   on any row the Beat Error figures leave out
   (`StateIndices::beat_error_note`). The 45° stops are in none of them.
+  Then a line for each condition found in a position's sound, a 45°
+  stop's too, as under a test's table: why a rate or a whole row is
+  blank, for example (core `text_report::conditions`, #4603).
 - The figures are core `session::positions_table`'s: each position's
   stretches read together, the time between them left out as a mask is.
   While listening the table is read again every second, in the
