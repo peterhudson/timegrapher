@@ -880,8 +880,9 @@ in: it gets a `session.toml` with its positions, as recorded, and the
 watch's calibre, lift angle and beat rate, where the watch has them
 (#4398). So does a saved one with no calibre, only an assumed lift angle and
 no other beat rate (#4647). A take keeps a calibre, lift angle or beat rate
-its session file gives. Where that gives none of its own, one picked on the
-cards before the take was added goes into the file (#4679).
+its session file gives. Where that gives none of its own and the watch has a
+calibre, one picked on the cards before the take was added goes into the file
+(#4679).
 
 **Open Recording…** or **Open Folder…** in the File menu first asks where
 the recording goes (when there are watches and it isn't in them already):
