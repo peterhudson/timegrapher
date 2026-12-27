@@ -258,7 +258,11 @@ rules do not change analysis offsets or spans.
 CLI children have wall-clock execution deadlines. Offline tools allow six hours
 by default, independently of the recording's duration. Acquisition allows the
 requested length (120 seconds for `record_position`, 5 for `check_microphone`
-when omitted) plus 120 seconds for setup and processing. The optional Tick/Tock
+when omitted) plus 120 seconds for setup and processing. When
+the microphone of `record_position` falls silent, it is opened again and the
+take goes on, but only within that time: still silent then, the call ends
+with the error "execution deadline exceeded" and the last line the command
+said, that no sound is arriving (#4541). The optional Tick/Tock
 profile allows 60 seconds, capped by the original call's remaining budget.
 Configure these limits in the MCP server's environment before starting it:
 
@@ -346,9 +350,10 @@ the timegrapher app draws them:
   any chart or a row of the table rings that position in every chart,
   outlines its row and gives its figures in each chart's title. A
   session with a Power Reserve run adds a Power Reserve pane in the same
-  layout: the table of each hour's rate, amplitude, beat error and Read %,
-  and a chart per measure of the hourly levels as steps, one line broken
-  only where an hour has no figure; a figure read from too few of its
+  layout: the table of each hour's rate, amplitude, beat error and Read %
+  (each whole round's, where a stand's round takes an hour or more, #4637),
+  and a chart per measure of the levels as steps, one line broken
+  only where a row has no figure (a mean's row says why in its hover); a figure read from too few of its
   windows is grey. Hours far off the rest are left off a chart's scale,
   marked at its edge and counted in its title row, as with the app's Hide
   Outliers on; the table gives their figures. The server gives that pane its figures and words in

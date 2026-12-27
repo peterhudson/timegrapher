@@ -7,14 +7,19 @@
 //!   drops the round under way, and a new one starts after it.
 //! - **Hour:** a round belongs to the hour that holds its middle on true
 //!   time, from its first visit's measured start to its last's end.
+//! - **Rounds longer than an hour** ([`by_round`], #4637): each is a row of
+//!   its own in place of the hours, from the end of the visit before it
+//!   (else the first beat) to its last visit's end, so the turn to it is its
+//!   own. A stretch outside any is a row too, a part round.
 //! - **Figures:** each position's visits are averaged first, then the
 //!   positions. A round with a visit that lacks a figure gives none for
-//!   that quantity. An hour with no round has no figure.
+//!   that quantity. An hour with no round, and a part round, has no figure.
 
-use super::cycle::{left_out, measured, Cycled};
+use super::cycle::{left_out, measured, settlings, Cycle, Cycled};
 use super::{grid, Hour, Pause, Sound, Visit};
 use crate::clean::Cuts;
 use crate::dsp::mean_of;
+use crate::figure_text::fixed_text;
 use crate::measure::{self, Caveat};
 use crate::plan::until::{self, Span};
 use crate::session::{
@@ -36,6 +41,30 @@ pub enum HoursRead {
 /// read again ([`HoursRead`]).
 pub const OLD_HOURS: &str = "The hours kept with this run mix its positions, so they are left out.";
 
+/// [`OLD_HOURS`] of a run whose rounds are longer than an hour.
+pub const OLD_ROUNDS: &str =
+    "The hours kept with this run don't follow its rounds, so they are left out.";
+
+/// What a row of a run turned through several positions is the mean of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeanOf {
+    /// How many different positions the cycle lists.
+    pub positions: usize,
+    /// How many whole rounds are in the row, those with no figure too.
+    pub rounds: usize,
+}
+
+/// Whether a cycle through `list`, each visit `settle_s` then `each_s` long,
+/// is shown round by round, not hour by hour: one pass of it takes an hour or
+/// more (Norm 268 on #4637). A step to the position already held is no
+/// visit. Its turns aren't counted, as no setting holds their time, so a run
+/// never changes form part way.
+fn by_round<T: PartialEq>(list: &[T], settle_s: f64, each_s: f64) -> bool {
+    let next = list.iter().cycle().skip(1);
+    let visits = list.iter().zip(next).filter(|(a, b)| a != b).count();
+    visits as f64 * (settle_s + each_s) >= 3600.0
+}
+
 /// What each hour is, in a few words: "mean of 6 positions".
 fn mean_words(positions: usize) -> String {
     format!("mean of {positions} positions")
@@ -50,12 +79,87 @@ pub fn titled(line: String, positions: Option<usize>) -> String {
     }
 }
 
-/// What each hour is, in full, for the Info panel.
-pub fn hours_words(positions: usize) -> String {
+/// What each hour, or each row `by_round`, is, in full, for the Info panel.
+fn hours_words(positions: usize, by_round: bool) -> String {
+    let mean = mean_words(positions);
+    if by_round {
+        return format!("Each row is one whole round, the {mean}. A part round has no figure.");
+    }
     format!(
-        "Each hour is the {}, read over whole rounds. An hour with no whole round has no figure.",
-        mean_words(positions)
+        "Each hour is the {mean}, read over whole rounds. An hour with no whole round has no figure."
     )
+}
+
+/// A row's words from `from_h` to `to_h` hours, to a tenth: "20.3–21.3 h",
+/// at least a tenth long, as a last part hour's are.
+pub(crate) fn span_words(from_h: f64, to_h: f64) -> String {
+    let tenth = |h: f64| (10.0 * h).round() / 10.0;
+    let to = tenth(to_h).max(tenth(from_h) + 0.1);
+    format!("{}–{} h", fixed_text(from_h, 1), fixed_text(to, 1))
+}
+
+/// What a row that is only part of a round adds to its words.
+pub(crate) const PART_ROUND: &str = " \u{b7} part round";
+
+impl Hour {
+    /// Whether it is a mean of several positions with no figure.
+    pub(super) fn no_mean(&self) -> bool {
+        self.mean_of.is_some() && self.no_figure()
+    }
+
+    fn no_figure(&self) -> bool {
+        [self.rate_s_per_day, self.amplitude_deg, self.beat_error_ms] == [None; 3]
+    }
+
+    /// Whether it is time outside any whole round, in a run shown by round.
+    pub fn part_round(&self) -> bool {
+        self.start_s.is_some() && self.mean_of.is_some_and(|m| m.rounds == 0)
+    }
+
+    /// Hours from the first beat heard to its start.
+    pub fn start_h(&self) -> f64 {
+        self.start_s.map_or(f64::from(self.hour), |s| s / 3600.0)
+    }
+
+    /// A round's row in words: "2.1–4.2 h", "6.4–7.8 h · part round". None
+    /// for an hour.
+    pub fn round_label(&self) -> Option<String> {
+        self.start_s?;
+        let span = span_words(self.start_h(), self.start_h() + self.span_s / 3600.0);
+        Some(span + if self.part_round() { PART_ROUND } else { "" })
+    }
+
+    /// Why a mean of several positions has no figure, in words; none where
+    /// it has one, or for any other hour.
+    pub fn no_mean_words(&self) -> Option<String> {
+        let m = self.mean_of.filter(|_| self.no_figure())?;
+        let mean = mean_words(m.positions);
+        Some(match m.rounds {
+            0 if self.start_s.is_some() => format!("Only part of a round, so no {mean}."),
+            0 => "No whole round falls in this hour.".into(),
+            _ => format!("A position couldn't be read, so no {mean}."),
+        })
+    }
+}
+
+impl super::Results {
+    /// Its kept hours as they are read now (#4637). Those of a run shown by
+    /// round but cut by the hour count as not read, since their `read_s`
+    /// can't give a round's. An hour with no figure had no whole round.
+    pub(super) fn follow_rounds(&mut self) {
+        let Some((c, positions)) = self.cycle.as_ref().and_then(|c| Some((c, c.several()?))) else {
+            return;
+        };
+        if c.by_round() && self.hours.iter().any(|h| h.start_s.is_none()) {
+            self.hours_read = None;
+        }
+        for h in (self.hours.iter_mut()).filter(|h| h.no_figure()) {
+            h.mean_of.get_or_insert(MeanOf {
+                positions,
+                rounds: 0,
+            });
+        }
+    }
 }
 
 /// How many different positions `codes` names, where they are two or more.
@@ -69,9 +173,13 @@ pub(super) fn several<'a>(codes: impl IntoIterator<Item = &'a str>) -> Option<us
 pub struct Rounds<'a> {
     /// How many different positions its cycle lists, two or more.
     pub(super) positions: usize,
+    /// Whether each is a row of its own ([`by_round`]).
+    pub(super) by_round: bool,
     pub(super) each_s: f64,
     pub(super) visits: &'a [Visit],
     pub(super) pauses: &'a [Pause],
+    /// [`Cycled::lost_s`].
+    pub(super) lost_s: Option<(f64, f64)>,
 }
 
 impl Cycled {
@@ -85,11 +193,55 @@ impl Cycled {
     pub fn rounds<'a>(&'a self, pauses: &'a [Pause]) -> Option<Rounds<'a>> {
         Some(Rounds {
             positions: self.several()?,
+            by_round: self.by_round(),
             each_s: self.each_s,
             visits: &self.visits,
             pauses,
+            lost_s: self.lost_s,
         })
     }
+
+    /// Whether the run is shown by round, not by hour ([`by_round`]).
+    pub fn by_round(&self) -> bool {
+        by_round(&self.positions, self.settle_s, self.each_s)
+    }
+
+    /// What its hours are, in words; none for a cycle of one position.
+    pub fn hours_words(&self) -> Option<String> {
+        Some(hours_words(self.several()?, self.by_round()))
+    }
+}
+
+impl Cycle {
+    /// The run's rounds so far, `pauses` those heard: what its hours are
+    /// read over. None for a cycle of one position.
+    pub fn rounds<'a>(&'a self, pauses: &'a [Pause]) -> Option<Rounds<'a>> {
+        let (positions, settle_s, each_s) = self.settings();
+        // By their common codes, as the kept run lists them.
+        let codes: Vec<_> = positions.iter().map(|p| p.common()).collect();
+        Some(Rounds {
+            positions: self.several()?,
+            by_round: by_round(&codes, settle_s, each_s),
+            each_s,
+            visits: self.visits(),
+            pauses,
+            lost_s: self.lost_s(),
+        })
+    }
+
+    /// [`Cycled::hours_words`] of the run so far.
+    pub fn hours_words(&self) -> Option<String> {
+        let r = self.rounds(&[])?;
+        Some(hours_words(r.positions, r.by_round))
+    }
+}
+
+/// A run's row where it is shown by round, true seconds since its first
+/// beat, and its round; none for a part round.
+struct Row {
+    from_s: f64,
+    to_s: f64,
+    round: Option<Vec<Span>>,
 }
 
 impl Rounds<'_> {
@@ -110,16 +262,69 @@ impl Rounds<'_> {
         out
     }
 
+    /// The rows of a run shown by round, its first and last beats at `run`:
+    /// each round, and between and after them the time in none, but for a
+    /// turn or a Settle at the run's end.
+    fn rows(&self, cuts: &Cuts, run: (f64, f64)) -> Vec<Row> {
+        let t0 = cuts.true_time(run.0);
+        let since = |s: f64| cuts.true_time(s) - t0;
+        let end = since(run.1);
+        let mut out: Vec<Row> = Vec::new();
+        // Up to where the rows so far reach, and the same in the sound.
+        let (mut at, mut read_to) = (0.0, run.0);
+        // A microsecond's slack, as [`grid`]'s.
+        let part = |from_s: f64, to_s: f64| {
+            (to_s - from_s > 1e-6).then_some(Row {
+                from_s,
+                to_s,
+                round: None,
+            })
+        };
+        for round in self.closed() {
+            let (Some(first), Some(last)) = (round.first(), round.last()) else {
+                continue;
+            };
+            let before = self.visits.iter().rfind(|v| v.from_s < first.visit_s);
+            let before = before.and_then(|v| v.to_s).map_or(0.0, since);
+            let from_s = before.clamp(at, end);
+            let to_s = since(last.to_s).clamp(from_s, end);
+            read_to = last.to_s;
+            out.extend(part(at, from_s));
+            at = to_s;
+            out.push(Row {
+                from_s,
+                to_s,
+                round: Some(round),
+            });
+        }
+        // What is left, but for its turns and their Settles.
+        let mut turning = settlings(self.visits);
+        turning.extend(self.lost_s);
+        for (a, b) in turning {
+            if a <= read_to {
+                read_to = read_to.max(b);
+            }
+        }
+        out.extend(part(at, end).filter(|_| read_to < run.1));
+        out
+    }
+
     /// How many of the run's hours no later round can add to: those that
-    /// end by the middle of the latest round closed. A running chart
-    /// measures the rest again. The run's first beat is at `first_s`.
+    /// end by the middle of the latest round closed, or by round the rows
+    /// before that round's, whose last visit may still borrow its ± from the
+    /// sound after it. A running chart measures the rest again. The run's
+    /// first beat is at `first_s`.
     pub fn settled(&self, sound: &Sound, first_s: f64) -> u32 {
         let cuts = Cuts::new(sound.clock, sound.breaks, sound.masked);
-        let last = self
-            .closed()
-            .last()
-            .and_then(|r| hour_of(&cuts, first_s, r));
-        last.unwrap_or(0)
+        let closed = self.closed();
+        let Some(last) = closed.last() else {
+            return 0;
+        };
+        if self.by_round {
+            let to_s = last.last().map_or(first_s, |s| s.to_s);
+            return self.rows(&cuts, (first_s, to_s)).len() as u32 - 1;
+        }
+        hour_of(&cuts, first_s, last).unwrap_or(0)
     }
 }
 
@@ -144,7 +349,8 @@ struct Read {
     read_s: f64,
 }
 
-/// The run's hours from hour `from` on, on [`super::hours_from`]'s grid.
+/// The run's hours from hour `from` on, on [`super::hours_from`]'s grid, or
+/// its rows from row `from` on where it is shown by round.
 pub(super) fn hours(
     sound: &Sound,
     (first_s, last_s): (f64, f64),
@@ -155,6 +361,28 @@ pub(super) fn hours(
     let end_s = sound.log.duration_s;
     let masked = session::with_holes(sound.masked, &left_out(rounds.visits, end_s));
     let stops = measured(rounds.visits, end_s);
+    let mean = |read: &[Vec<Read>], start_s: Option<f64>, hour: u32, span_s: f64| Hour {
+        start_s,
+        mean_of: Some(MeanOf {
+            positions: rounds.positions,
+            rounds: read.len(),
+        }),
+        ..hour_from(read, hour, span_s, sound.log.bph)
+    };
+    if rounds.by_round {
+        let rows = rounds.rows(&cuts, (first_s, last_s));
+        return (rows.iter().skip(from as usize))
+            .map(|row| {
+                let read = row.round.iter();
+                let read: Vec<_> = read
+                    .map(|r| round_read(sound, &masked, &stops, r))
+                    .collect();
+                let span_s = row.to_s - row.from_s;
+                let hour = (row.from_s / 3600.0).floor() as u32;
+                mean(&read, Some(row.from_s), hour, span_s)
+            })
+            .collect();
+    }
     let closed = rounds.closed();
     grid(&cuts, first_s, last_s, from)
         .into_iter()
@@ -164,7 +392,7 @@ pub(super) fn hours(
                 .filter(|r| hour_of(&cuts, first_s, r) == Some(hour))
                 .map(|r| round_read(sound, &masked, &stops, r))
                 .collect();
-            hour_from(&read, hour, tb - ta, sound.log.bph)
+            mean(&read, None, hour, tb - ta)
         })
         .collect()
 }
@@ -292,7 +520,9 @@ fn hour_from(rounds: &[Vec<Read>], hour: u32, span_s: f64, bph: u32) -> Hour {
     );
     Hour {
         hour,
+        start_s: None,
         span_s,
+        mean_of: None,
         rate_s_per_day,
         amplitude_deg,
         beat_error_ms,

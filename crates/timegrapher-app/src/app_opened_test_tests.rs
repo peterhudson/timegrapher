@@ -345,6 +345,46 @@ fn an_opened_takes_files_say_which_positions_were_left_out() {
     }
 }
 
+/// This Take says under its table why a row is blank, in the lines its Copy
+/// has: a silent position, and one in pieces of 4 s, whose rate alone is
+/// blank. A silent 45° stop, which has a row and is not in Copy, has its
+/// line too (#4603).
+#[test]
+fn this_take_says_why_a_row_is_blank_as_its_copy_does() {
+    let stops = [("DU", 28_800), ("DD", 0), ("CU", 28_800), ("7H30", 0)];
+    let dir = take("blank", &stops, false);
+    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let pieces = "masked = [[54.0, 57.0], [61.0, 64.0], [68.0, 71.0]]\nstart_s = 50.0";
+    let toml = toml.replace("start_s = 50.0", pieces);
+    std::fs::write(dir.join(MANIFEST), toml).unwrap();
+    let mut app = reopened(&dir);
+    let _ = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let drawn = draw(&mut app, Pane::PositionsTest);
+    assert!(drawn.contains("This Take"), "{drawn}");
+    let under = |text: &str, name: &str| -> Vec<String> {
+        let own = text.lines().filter(|l| l.starts_with(&format!("{name}: ")));
+        own.map(String::from).collect()
+    };
+    let copied = app.positions_export(&egui::Context::default(), '\t');
+    let copied = copied.expect("measured");
+    for (name, why) in [
+        ("Dial Down (DD)", "No regular beat found"),
+        ("Crown Up (CU, 3H)", "no run of them lasted"),
+    ] {
+        let lines = under(&drawn, name);
+        assert!(lines.iter().any(|l| l.contains(why)), "{name}: {drawn}");
+        assert_eq!(lines, under(&copied, name), "{copied}");
+    }
+    assert!(under(&drawn, "Dial Up (DU)").is_empty(), "{drawn}");
+    let half = guided::Kind::Positions.row_label(P::H7h30);
+    let lines = under(&drawn, &half);
+    assert!(
+        lines.iter().any(|l| l.contains("No regular beat found")),
+        "{drawn}"
+    );
+}
+
 /// `dir`'s session file with each of its entries' Settle set, in turn.
 fn settle(dir: &Path, each: &[f64]) {
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();

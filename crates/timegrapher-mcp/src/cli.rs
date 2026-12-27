@@ -128,6 +128,17 @@ pub fn said(stderr: &str) -> &str {
     stderr
 }
 
+/// The last line the command line said on stderr when it was stopped at its
+/// deadline, such as that no sound arrives (#4541): never one of the sound
+/// library's own.
+fn last_said(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut lines = text.lines().rev().map(str::trim);
+    lines
+        .find(|l| !l.is_empty() && !l.starts_with("ALSA lib"))
+        .map(str::to_string)
+}
+
 /// The tool's words for a failed run's stderr: what the command line said
 /// of its failure ([`said`]), and [`NO_INPUT_HINT`] where it is that no
 /// sound input was there.
@@ -241,7 +252,14 @@ impl Scope<'_> {
                 // kill_on_drop remains the fallback if this future is dropped.
                 let _ = child.start_kill();
                 match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
-                    Ok(Ok(_)) => return Err(error),
+                    Ok(Ok(_)) => {
+                        return Err(match (&error, last_said(&err)) {
+                            (RunError::Deadline, Some(said)) => {
+                                RunError::Failed(format!("{error}. It last said: {said}"))
+                            }
+                            _ => error,
+                        })
+                    }
                     cleanup => {
                         return Err(RunError::Cleanup {
                             cause: Box::new(error),

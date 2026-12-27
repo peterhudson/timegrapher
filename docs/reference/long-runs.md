@@ -118,7 +118,9 @@ rate and joins no cycle. A take where the watch is heard throughout is
 read whole, and so is one where it is heard nowhere, to say why there are
 no figures. So too, by `long` and `series` alike, is one that reads whole as
 no watch and has no three readings together that hear one: in a long take of
-the stand's noise, one can pass by chance (#4248).
+the stand's noise, one can pass by chance (#4248). Noise before the
+watch is left out even where a reading of it passes for one: the take is
+read from where `session` starts to read the watch (#4523).
 
 Options as for `analyze` (`--bph`, `--lift`, `--notch`, `--highpass`),
 plus three that name the periodic components after wheels:

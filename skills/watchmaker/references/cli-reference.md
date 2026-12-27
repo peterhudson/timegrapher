@@ -241,9 +241,12 @@ beat: from 30 on, don't say that the watch still ran at the end; `wind_s`, a pla
 plan's full wind to its first beat heard, left out at 0 (the power reserve
 is `wind_s + run_s`); `wind_h`, the hours after winding the test began at, left
 out at full wind (with it, `run_s` is how long the watch was heard, not its power
-reserve: don't call it one); the silences of 30 s or more; `times`, `sound`: every
+reserve: don't call it one); the silences of 30 s or more that the watch didn't run on through; `times`, `sound`: every
 time is in seconds of the take's own sound; `hours[]`, each
-measured as `session` measures a stretch). Without a FOLDER the test
+measured as `session` measures a stretch; one with `start_s` is a whole round of
+the stand's positions, or with `mean_of.rounds` 0 a part round with no figure,
+from `start_s` for `span_s` seconds: say its time from those, not from `hour`).
+Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power
 Reserve", holding its own `session.toml` and `power-reserve.json`. The `--json` document

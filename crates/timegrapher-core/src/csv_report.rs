@@ -143,7 +143,9 @@ pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
     let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
     for h in &r.hours {
         out += &line(&[
-            h.hour.to_string(),
+            // Where its row starts: whole, or a round's own (#4637).
+            h.start_s
+                .map_or_else(|| h.hour.to_string(), |s| fixed_text(s / 3600.0, 2)),
             fixed_text(h.span_s, 0),
             num(h.rate_s_per_day, base_digits::RATE),
             num(h.amplitude_deg, base_digits::AMPLITUDE),
@@ -152,7 +154,8 @@ pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
             h.beat_error_source
                 .map_or_else(String::new, |s| s.to_string()),
             h.be_angle().map_or_else(String::new, |a| a.number()),
-            fixed_text(h.read_s, 0),
+            // Empty where its share is a dash.
+            num(h.read_share().map(|_| h.read_s), 0),
         ]);
     }
     if let Some(n) = crate::power_reserve::estimate_note(&r.hours) {

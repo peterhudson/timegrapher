@@ -493,6 +493,43 @@ fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
     let _ = std::fs::remove_dir_all(&outside);
 }
 
+/// A take the session lists that has no session file there to write a pick
+/// in is given as left out, its folder moved away or its file gone. A sound
+/// file it lists that isn't there is no take. Moved to another watch, the
+/// session is filed as before (#4606).
+#[test]
+fn a_pick_says_which_listed_takes_it_could_not_reach() {
+    let dir = scratch("nested-away");
+    let user = UserCalibres::default();
+    let json = r#"{"lift_deg": 52.0, "bph": 18000}"#;
+    let own = "bph = 18000\n\n[[recording]]\nfile = \".\"\n";
+    let [here, away, bare, sound] = ["DU", "DD", "LU", "CU.wav"].map(|n| dir.join(n));
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(&bare).unwrap();
+    // Called as a sound file is, and a folder all the same.
+    std::fs::create_dir_all(&sound).unwrap();
+    take(&here, own, json);
+    take(&sound, own, json);
+    let entries = ["DU", "DD", "LU", "CU.wav", "CD.wav"];
+    let entries = entries.map(|f| format!("[[recording]]\nfile = \"{f}\"\n"));
+    let listed = format!("bph = 18000\n\n{}", entries.concat());
+    std::fs::write(dir.join(MANIFEST), listed).unwrap();
+    let pick = TakePick {
+        bph: Some(Some(21_600)),
+        ..Default::default()
+    };
+    let kept = keep_take_pick(&here, &pick, &user).unwrap();
+    assert_eq!(kept.dirs, [here.clone(), sound.clone(), dir.clone()]);
+    assert_eq!(kept.left_out, [away.clone(), bare.clone()]);
+    for d in &kept.dirs {
+        let text = std::fs::read_to_string(d.join(MANIFEST)).unwrap();
+        assert!(text.contains("bph = 21600"), "{text}");
+    }
+    unname_take(&dir, None, &user).unwrap();
+    assert!(!away.exists() && !bare.join(MANIFEST).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The user's calibre "Mine", co-axial or (with none) a Swiss lever.
 fn mine(co_axial: bool) -> timegrapher_core::calibre_store::CustomCalibre {
     let mut c: timegrapher_core::calibre_store::CustomCalibre =

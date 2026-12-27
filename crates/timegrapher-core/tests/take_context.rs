@@ -279,8 +279,84 @@ fn a_takes_positions_are_listed_in_take_seconds() {
                 .map(|(s, f, t, p, c)| (s + at, f + at, t.map(|t| t + at), p, c)),
         );
     }
+    // The folder's entry, listed last, comes first (#4626).
+    want.rotate_right(1);
     assert_eq!(ctx.listed_positions(&m), want);
     assert_eq!(want.len(), 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An entry for the folder that says no more than its files' position and a
+/// settling is the take's one position, read to its end, from its own
+/// settling or the first file's (#4621). One that says more, or a file in
+/// another position, leaves each entry listed.
+#[test]
+fn a_folder_listed_whole_and_by_file_is_in_one_position_to_its_end() {
+    use timegrapher_core::session::Position;
+    let dir = synthetic_take("whole-and-files");
+    let listed = |whole: &str, files: &str| {
+        let m: Manifest = toml::from_str(&format!(
+            "bph = 28800\n[[recording]]\nfile = '.'\nposition = 'DU'\n{whole}\n{files}"
+        ))
+        .unwrap();
+        let (_, windows) = entry_layout(&dir, &m, None).unwrap();
+        let of = timegrapher_core::take_context::listed_positions;
+        let all: Vec<_> = of(&m, &m.recordings, &windows)
+            .into_iter()
+            .map(|(start, from, to, p, _)| (start, from, to.unwrap(), p))
+            .collect();
+        all
+    };
+    let file = |f: &str, more: &str| format!("[[recording]]\nfile = '{f}.wav'\n{more}\n");
+    let a = file("a", "position = 'DU'");
+    let b = file("b", "position = 'dial up'");
+    assert_eq!(listed("", &a), [(0.0, 20.0, 183.0, Position::CH)]);
+    assert_eq!(
+        listed("", &(a.clone() + &b)),
+        [(0.0, 20.0, 183.0, Position::CH)]
+    );
+    assert_eq!(
+        listed("", &file("a", "")),
+        [(0.0, 20.0, 183.0, Position::CH)]
+    );
+    let late = file("a", "position = 'DU'\nsettle_s = 40");
+    assert_eq!(listed("", &late), [(0.0, 40.0, 183.0, Position::CH)]);
+    assert_eq!(
+        listed("settle_s = 30", &a),
+        [(0.0, 30.0, 183.0, Position::CH)]
+    );
+    let own = (0.0, 20.0, 60.0, Position::CH);
+    for more in ["end_s = 50", "measure_s = 30"] {
+        assert_eq!(listed(more, &a), [(0.0, 20.0, 50.0, Position::CH), own]);
+    }
+    // A folder read from later on, or listed twice, stays listed with them.
+    assert_eq!(
+        listed("start_s = 30", &a),
+        [(30.0, 50.0, 183.0, Position::CH), own]
+    );
+    let again = "[[recording]]\nfile = '.'\nposition = 'DU'\nstart_s = 60\n";
+    assert_eq!(
+        listed("", &(again.to_string() + &a)),
+        [
+            (0.0, 20.0, 183.0, Position::CH),
+            (60.0, 80.0, 183.0, Position::CH),
+            own
+        ]
+    );
+    // A file that names no position still gives its settling.
+    assert_eq!(
+        listed("", &file("a", "settle_s = 40")),
+        [(0.0, 40.0, 183.0, Position::CH)]
+    );
+    let down = file("b", "position = 'DD'");
+    assert_eq!(
+        listed("", &(a + &down)),
+        [
+            (0.0, 20.0, 183.0, Position::CH),
+            own,
+            (60.0, 80.0, 121.0, Position::CB)
+        ]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -556,6 +632,20 @@ fn a_takes_stretches_are_its_entries_windows() {
         "settle_s = 60.0\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n",
     );
     assert!(matches!(none, Err(NoReading::Unsettled { .. })), "{none:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The folder in its first file's position is read to the end too where it
+/// gives its own settling, or spells the position otherwise (#4629).
+#[test]
+fn a_folder_with_its_own_settling_is_one_stretch() {
+    let dir = synthetic_take("own-settling");
+    let read = spans_of(
+        &dir,
+        "[[recording]]\nfile = '.'\nposition = 'dial up'\nsettle_s = 30\n\
+         [[recording]]\nfile = 'a.wav'\nposition = 'DU'\n",
+    );
+    assert_eq!(read.unwrap(), Some((vec![(30.0, 183.0)], Vec::new())));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

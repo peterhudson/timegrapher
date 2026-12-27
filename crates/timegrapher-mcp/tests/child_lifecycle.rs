@@ -31,6 +31,9 @@ if [ "$phase" = record ] && [ -f "$folder/record.pid" ]; then
   printf '%s\n' '{"schema":"timegrapher.test/1","retried":true}'
   exit 0
 fi
+if [ "$mode" = quiet ]; then
+  printf '%s\n' '  10 of 60 s' '  no sound is arriving' 'ALSA lib pcm.c:1:(open) busy' >&2
+fi
 # Written aside and renamed, so a reader never sees the file before its PID.
 printf '%s\n' "$$" > "$folder/$phase.pid.part"
 mv "$folder/$phase.pid.part" "$folder/$phase.pid"
@@ -49,6 +52,11 @@ for /f "usebackq" %%m in ("%~dp0mode") do set "mode=%%m"
 if "%phase%"=="analyze" if not "%mode%"=="principal" goto analyzed
 if "%phase%"=="profile" if "%mode%"=="nonzero" goto failed
 if "%phase%"=="record" if exist "%~dp0record.pid" goto retried
+if "%mode%"=="quiet" (
+  >&2 echo   10 of 60 s
+  >&2 echo   no sound is arriving
+  >&2 echo ALSA lib pcm.c:1:^(open^) busy
+)
 call :blocked >"%~dp0%phase%.pid"
 exit 1
 :blocked
@@ -257,6 +265,26 @@ fn principal_deadline_kills_and_reports_a_tool_error() {
     assert_eq!(result["isError"], true, "{result}");
     assert!(text(&result).contains("deadline"), "{result}");
     assert!(!alive(pid), "deadline response preceded child cleanup");
+}
+/// A command stopped at its deadline says why as far as it had said: a
+/// microphone gone silent, not only that time ran out (#4541).
+#[test]
+fn a_deadline_gives_the_last_line_the_command_said() {
+    let fixture = Fixture::new("quiet");
+    let mut client = Client::new(&fixture, &[(GRACE, "1")]);
+    let folder = fixture.0.join("take");
+    let id = client.begin(
+        "tools/call",
+        json!({"name":"record_position", "arguments":{"folder":folder, "position":"DU", "seconds":1}}),
+    );
+    let pid = fixture.pid("record");
+    let result = client.result(id);
+    assert_eq!(result["isError"], true, "{result}");
+    assert_eq!(
+        text(&result),
+        "execution deadline exceeded; CLI child stopped. It last said: no sound is arriving"
+    );
+    assert!(!alive(pid));
 }
 #[test]
 fn profile_deadlines_preserve_primary_and_never_exceed_remaining_call_budget() {

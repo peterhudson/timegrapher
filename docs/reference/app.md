@@ -914,7 +914,11 @@ that folder's `session.toml` and its other takes' get the pick too, and any of
 them open in another tab is read with it (#4499). Where a tab's sound can't be
 read again for a new beat rate or calibre, it stays as it was read and the
 status bar names it: "DU: still at the old beat rate, as the sound can't be
-read. Open again once the sound is back." (#4565) Where no `session.toml` in its
+read. Open again once the sound is back." (#4565) A take of the session whose
+folder has been moved away, or has lost its `session.toml`, can't get the pick,
+and the status bar names it: "Couldn't save the beat rate to "DU", in the same
+session: its session.toml can't be found, so it will open again without the
+pick." (#4606) Where no `session.toml` in its
 folder lists the recording, none is changed and the status bar says it will open again
 without the pick (#4510); a watch the card sets still keeps it. The table of a
 test kept in it is read again at that lift or beat rate too, "Reading the
@@ -1488,6 +1492,10 @@ positions test:
   while held ends its visit where the hold began. While it runs, the row
   the stand holds the watch in is the one lit and, at each visit, the one
   counting its Settle down.
+- **A take whose session file lists its whole folder and files in it too**
+  is read to its end as one position where they all give the same one, here
+  and in Compare With, and gives those figures in its row in Watches (core
+  `take_context::listed_positions`, #4621, #4629).
 - **The opening stretch,** before the first move, has no Settle cut from
   its start. If the take then moves on and that stretch lasted no longer
   than the Settle, it is the watch being handled: nothing of it is read,
@@ -1543,6 +1551,9 @@ positions test:
   vertical less horizontal for rate and amplitude (DVH), and core's note
   on any row the Beat Error figures leave out
   (`StateIndices::beat_error_note`). The 45° stops are in none of them.
+  Then a line for each condition found in a position's sound, a 45°
+  stop's too, as under a test's table: why a rate or a whole row is
+  blank, for example (core `text_report::conditions`, #4603).
 - The figures are core `session::positions_table`'s: each position's
   stretches read together, the time between them left out as a mask is.
   While listening the table is read again every second, in the
@@ -2252,24 +2263,39 @@ a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
 where the record names a stop position), or, held in one position, "The
 stand held the watch in one position.", and `position` lists every
 position visited.
-Its hours are read over whole rounds (#3430, Norm 263; core
+Its figures are read over whole rounds (#3430, Norm 263; core
 `power_reserve::rounds`), so the positions that happen to fall in an hour
 never move its figures: a round is consecutive whole visits
-(`plan::until::spans`) until every different position has one, it belongs to
-the hour that holds its middle, and the hour's rate, amplitude and beat error
-are each the mean of the positions' means, with that mean's ±. A visit cut
+(`plan::until::spans`) until every different position has one, and its rate,
+amplitude and beat error are each the mean of the positions' means, with that
+mean's ±. A visit cut
 by a pause, a lost turn or the end, or measured for less than its Each
-Position (#3408), drops the round under way. An hour
-with no whole round shows dashes and a Read of 0%, and its line breaks
-there; Read is otherwise how much of the hour the visits read cover. The
-title line ends "· Mean of 6 positions" and the Info panel (with Save as CSV… and Copy) says "Each hour
-is the mean of 6 positions, read over whole rounds. An hour with no whole
-round has no figure.". While it runs an hour is measured again until a
-round has closed past it. The record marks such hours `hours_read`
-`whole_rounds`; a cycled run kept without that mark never has its kept
+Position (#3408), drops the round under way.
+Where one pass of the positions takes an hour or more by the Cycle's settings
+(its visits × (Settle + Each Position), the turns not counted; core
+`rounds::by_round`, #4637), each whole round is a row and a bar of its own over
+the time it covers, "2.1–4.2 h", from the end of the visit before it to the end
+of its last, so rounds that follow each other meet. Time no whole round covers
+(after a pause, or at the run's end) is one row, "6.4–7.8 h · part round", all
+dashes and no bar, its hover "Only part of a round, so no mean of 6 positions.";
+while the run goes on the round under way is that row. The Info panel (with Save
+as CSV… and Copy) says "Each row is one whole round, the mean of 6 positions. A
+part round has no figure.".
+Shorter rounds keep a row an hour: a round belongs to the hour that holds its
+middle, and the panel says "Each hour is the mean of 6 positions, read over whole
+rounds. An hour with no whole round has no figure."; that hour's hover is "No
+whole round falls in this hour.". Either way Read is how much of the row's time
+the visits read cover, and a dash, never 0%, where the row has no figure; the
+line breaks there. A whole round with a position that couldn't be read keeps its
+row, all dashes, its hover "A position couldn't be read, so no mean of 6
+positions.". The title line ends "· Mean of 6 positions". While it runs a row
+is measured again until a round has closed past it. The record marks such hours `hours_read`
+`whole_rounds`; a cycled run kept without that mark, or one of long rounds kept
+by the hour (before #4637), never has its kept
 hours shown: opened, its hours are read again from the take's beats in the
 background and nothing is written into it, the pane saying "The hours kept with this
-run mix its positions, so they are left out." until they come.
+run mix its positions, so they are left out.", or "The hours kept with this run
+don't follow its rounds, so they are left out.", until they come.
 The lift angle or the masks changed after a run ends move its table with the
 cards, and a beat rate or an escapement set for the take just stopped has the
 run read again at it, its length too (#4058); its take's record follows when
@@ -2360,12 +2386,18 @@ after Set Up), each of the last four "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `silent_s` (seconds listened to
 after the last beat; left out where not known), `pauses[]` (`from_s`, `to_s`:
-the silences of 30 s or more inside the run), `times` (below) and
+the silences of 30 s or more inside the run that the watch didn't run on
+through), `times` (below) and
 `hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. `read_at` is the `lift_deg`,
+when not read. In a run turned through positions each also has `mean_of`
+(`positions`, and `rounds`, how many whole rounds it is the mean of: 0 in a part
+round or an hour with none, where `read_s` says nothing). A run shown by round
+(#4637) has a row a round in `hours[]`: `start_s`, true seconds from the first
+beat to where the row starts, `span_s` its length, and `hour` the whole hour it
+starts in, so two rows can share one. `read_at` is the `lift_deg`,
 `escapement` and `masked` stretches (seconds of the take, left out for none)
 the hours were read at: a take moved to a watch with another, or saved with
 other masks in its run since,
@@ -2393,7 +2425,7 @@ nearest one v1.2.1 knows, with their own name beside it (#4368):
 and an hour's caveat `unlock_too_faint` as `"unlock_too_faint": true` in a
 `reading_windows` for the amplitude with `windows_used` 0. `--json` gives all
 four as themselves. A cycled run's also holds `hours_read`, `whole_rounds`: each
-hour is the mean of its positions over whole rounds (above).
+row of `hours` is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so
 (#3735). Files kept before that have no `times`. A cycled run in one ran on
@@ -2561,9 +2593,11 @@ its sound, counted as `timegrapher analyze` counts them, the status bar
 says so once, for the Amplitude and Beat Error it limits, in a chip,
 **3% Clipped**, its hover saying why it matters. Clipping flattens the loudest part of each tick, which
 moves the drop and so the amplitude and the beat error; the rate is
-unaffected. The chip follows the readings: it shows while the beats
+unaffected. Beats cut flat below full scale count too, where the loudest stop at one
+level, up and down alike: a sound card with its microphone boost too high can cut them before
+Input Level turns them down. The chip follows the readings: it shows while the beats
 being averaged clip and goes when they no longer do. The peak meter, in
-Settings under Stations, says "clipping" on any clipped sample at once; the
+Settings under Stations, says "clipping" on any sample at full scale at once; the
 chip counts the beats in the readings. Even a watch driven several times
 past full scale is still read, with the chip, rather than taken for
 silence: when most of the beats found clip, the flattened peaks no
@@ -3780,7 +3814,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   own gain: PipeWire writes it back onto the card whenever something is
   plugged into or out of the computer's sound sockets, even during a
   direct recording (#4519). Without PipeWire, or on a card with no such
-  volume or with two such inputs, it is the card's capture control (`amixer`). The change is made when you let go of the slider.
+  volume, it is the card's capture control (`amixer`). On a card with two
+  inputs, each with a gain of its own, it is that of the one opened (#4529);
+  where PipeWire's list doesn't tell which that is, the card's capture control. The change is made when you let go of the slider.
   On a Mac or Windows the system sets the level: **Open Sound Settings…**
   opens the system's sound input settings (Sound > Input on a Mac, Sound
   on Windows), with the Peak meter here to watch as you change it. The
