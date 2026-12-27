@@ -2334,6 +2334,14 @@ fn two_copies_of_the_app_keep_each_others_settings() {
     }
     let next = opened();
     assert_eq!((next.stations.len(), next.no_beat_stop_min), (2, 17));
+    // Nor does a copy's next save put back what the other changed: what a
+    // save took in from the file is no change of its own (Vernon 421 on
+    // #4555).
+    one.no_beat_stop_min = 23;
+    eframe::App::save(&mut one, &mut Kept(None));
+    eframe::App::save(&mut two, &mut Kept(None));
+    let next = opened();
+    assert_eq!((next.stations.len(), next.no_beat_stop_min), (2, 23));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2473,4 +2481,77 @@ fn a_beat_rate_typed_is_kept_when_a_sheet_opens_over_it() {
     }
     assert_eq!(app.bench.take.bph, Some(21_600));
     assert!(!ctx.wants_keyboard_input(), "typing goes on behind");
+}
+
+/// #4507: a setting another copy saves while this one is starting stays,
+/// where this one changed nothing.
+#[test]
+fn a_setting_saved_while_a_copy_starts_stays() {
+    use crate::settings_file::{open, save};
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-starting-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = dir.join("settings.json");
+    let mut disk = Kept(None);
+    let mut s = Settings {
+        no_beat_stop_min: 10,
+        ..Settings::default()
+    };
+    save(&mut disk, Some(&f), &s).unwrap();
+    let starting = open(None, Some(f.clone()), None);
+    s.no_beat_stop_min = 60;
+    save(&mut disk, Some(&f), &s).unwrap();
+    let mut app = TimegrapherApp::opened(None, starting);
+    eframe::App::save(&mut app, &mut disk);
+    let kept = open(None, Some(f.clone()), None).settings.unwrap();
+    assert_eq!(kept.no_beat_stop_min, 60);
+    // Opened on newer ones than the file's, those are this copy's change.
+    let mut newer = open(None, Some(f.clone()), None);
+    newer.settings.as_mut().unwrap().no_beat_stop_min = 20;
+    let mut app = TimegrapherApp::opened(None, newer);
+    eframe::App::save(&mut app, &mut disk);
+    let kept = open(None, Some(f), None).settings.unwrap();
+    assert_eq!(kept.no_beat_stop_min, 20);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #4506: coming back to the window reads the calibres again: one another
+/// copy renamed meanwhile has its new name. A field being typed in isn't
+/// taken away: they wait for its change.
+#[test]
+fn calibres_changed_in_another_copy_show_on_coming_back() {
+    let dir = std::env::temp_dir().join(format!("otg-cal-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let open = || calibre_ui::Calibres::open(Some(dir.join("calibres.json")));
+    let mut other = open().user;
+    other.put_custom(calibre_ui::custom("Grandad", []));
+    other.save(&dir.join("calibres.json")).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.cal = open();
+    let there = |app: &TimegrapherApp, name: &str| app.cal.find(name).is_some();
+    other.rename_custom("Grandad", "New Name");
+    other.save(&dir.join("calibres.json")).unwrap();
+    let mut frame = |events: Vec<egui::Event>, typing: bool| {
+        let ctx = egui::Context::default();
+        if typing {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("a field")));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            // The field, there while it is typed in.
+            ctx.memory_mut(|m| {
+                m.interested_in_focus(egui::Id::new("a field"), egui::LayerId::background())
+            });
+            app.reread_library_on_focus(ctx);
+        });
+        (there(&app, "Grandad"), there(&app, "New Name"))
+    };
+    let back = vec![egui::Event::WindowFocused(true)];
+    assert_eq!(frame(vec![], false), (true, false));
+    assert_eq!(frame(back.clone(), true), (true, false), "a field typed in");
+    assert_eq!(frame(back, false), (false, true));
+    let _ = std::fs::remove_dir_all(&dir);
 }

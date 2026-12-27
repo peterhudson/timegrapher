@@ -916,7 +916,8 @@ impl TimegrapherApp {
     }
 
     /// `pick` written to the take that keeps it, so it reopens and its row
-    /// reads with it.
+    /// reads with it, and to the other takes of its session, whose tabs
+    /// follow it.
     pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
         let Some(take) = self.keeps_picks() else {
             return;
@@ -927,8 +928,36 @@ impl TimegrapherApp {
             (None, None) => return,
         };
         match kept {
-            Ok(()) => self.scan_library(),
+            Ok(dirs) => {
+                let shown = self.shown_at;
+                for i in (0..self.bench_count()).filter(|&i| i != shown) {
+                    self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
+                }
+                self.scan_library();
+            }
             Err(e) => self.error(format!("Couldn't save the {what} to the take: {e}")),
+        }
+    }
+
+    /// `pick`, made on another tab and written to the session files in
+    /// `dirs`, put on this bench where its take is read from one of them
+    /// (#4499). For another escapement the take is read again once it is on
+    /// show ([`Self::keep_escapement`]).
+    fn follow_pick(&mut self, dirs: &[PathBuf], pick: &library::TakePick) {
+        use timegrapher_core::take_path::shares_marks;
+        let take = self.take_on_show().or_else(|| self.bench.take_not_read());
+        if !take.is_some_and(|t| dirs.iter().any(|d| shares_marks(d, &t))) {
+            return;
+        }
+        if let Some(c) = pick.calibre {
+            self.put_calibre(c.to_string());
+        }
+        if let Some((lift, known)) = pick.lift {
+            self.set_lift(lift);
+            self.bench.take.lift_context = (lift, known);
+        }
+        if let Some(bph) = pick.bph.filter(|&b| b != self.bench.take.bph) {
+            self.bph_changed(bph);
         }
     }
 
@@ -1241,6 +1270,9 @@ impl TimegrapherApp {
             .spawn(move || pending.write());
         match spawned {
             Ok(thread) => {
+                if let (Streamed::No, Some(t)) = (streamed, self.bench.test.reserve.as_mut()) {
+                    t.take_bph = t.read_on.as_ref().map(|on| on.bph);
+                }
                 self.bench.keeping.saving = Some(Saving {
                     thread,
                     dest,
@@ -1758,7 +1790,7 @@ impl TimegrapherApp {
             escapement: self.escapement(),
             masked: self.bench.take.masked.clone(),
         };
-        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let off_sound = timegrapher_core::recorder::sound_gone_at_s(dir).is_some();
         let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
@@ -2305,9 +2337,17 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
-                if m.placed_to_s.is_some() {
-                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
-                    // Not one of its positions known, it is in none.
+                if let Some(to) = m.placed_to_s {
+                    self.add_open_note(timegrapher_core::recorder::SOUND_GONE);
+                    // Nor are the masks after that of what is on the strip.
+                    let masked = self.bench.take.masked.iter().filter(|m| m.0 < to);
+                    self.put_masked(masked.map(|m| (m.0, m.1.min(to))).collect());
+                    self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+                    // Not one of its positions known, it is in none but
+                    // where it is painted.
+                    if out.0.is_empty() {
+                        self.bench.take.pending_ends = (Some(f64::NEG_INFINITY), Vec::new());
+                    }
                     let end = timegrapher_core::take_length::of_files(&files);
                     if let Some(end) = end.filter(|_| out.0.is_empty()) {
                         self.put_masked(vec![(0.0, end)]);
@@ -3393,26 +3433,54 @@ fn note_streamed(dir: &Path, take: &Path) {
     }
 }
 
+/// The take noted in the recording folder `dir` ([`note_streamed`]).
+fn noted_take(dir: &Path) -> Option<PathBuf> {
+    let note = std::fs::read_to_string(dir.join(timegrapher_core::recorder::STREAMED_TO)).ok()?;
+    Some(PathBuf::from(note.trim()))
+}
+
+/// Bring the note in the recording folder `dir` along with the folder the
+/// app moved from `from` to `to`, where the take it names was in it
+/// (#4532). Whether it was. Written whole, so a full disk leaves the old one.
+pub(super) fn note_moved(dir: &Path, from: &Path, to: &Path) -> bool {
+    let Some(take) = noted_take(dir) else {
+        return false;
+    };
+    let Ok(rest) = take.strip_prefix(from) else {
+        return false;
+    };
+    // Joined to nothing, a path would gain a "/" at its end.
+    let now = match rest.as_os_str().is_empty() {
+        true => to.to_path_buf(),
+        false => to.join(rest),
+    };
+    let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
+    if let Err(e) = library::write_atomic(&note, now.to_string_lossy().as_bytes()) {
+        applog::warn(&format!("couldn't note where a take moved to: {e}"));
+    }
+    true
+}
+
 /// The take kept sound in `dir` was recording into as it went, which
 /// holds all of it but its last few seconds. A take moved or deleted
 /// since, another put in its place or not, leaves this the only copy, kept
 /// as sound never saved, and the note goes so a move takes none with it.
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
-    let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
-    let take = PathBuf::from(std::fs::read_to_string(&note).ok()?.trim());
+    let take = noted_take(dir)?;
     if take.is_dir() && !timegrapher_core::recorder::is_another_take(dir, &take) {
         return Some(take);
     }
-    let _ = std::fs::remove_file(&note);
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::recorder::STREAMED_TO));
     None
 }
 
 /// A take opened from the folder `path` of several sound files, with its
 /// session file `m` and that file's `entries` for the folder, laid out by
 /// core (`take_context::entry_layout`): each sound file's place on the
-/// strip, and each entry's window there, one per entry (#1154). None for
-/// a lone file, a folder of one, one core can't lay out, or one with an
-/// entry for the whole folder, which reads over the take whole as before.
+/// strip, those no entry is for too (#4575), and each entry's window there,
+/// one per entry (#1154). None for a lone file, a folder of one, one core
+/// can't lay out, or one with an entry for the whole folder, which reads
+/// over the take whole as before.
 pub(super) fn folder_layout(
     path: &Path,
     m: &Manifest,
@@ -3424,12 +3492,19 @@ pub(super) fn folder_layout(
     if !path.is_dir() || whole {
         return None;
     }
+    // Entries for one file alone would be laid out over that file: one for
+    // the folder has all it holds laid out.
+    let folder = RecordingEntry {
+        file: ".".into(),
+        ..Default::default()
+    };
     let listed = Manifest {
-        recordings: entries.to_vec(),
+        recordings: entries.iter().cloned().chain([folder]).collect(),
         ..m.clone()
     };
-    let (files, windows) =
+    let (files, mut windows) =
         timegrapher_core::take_context::entry_layout(path, &listed, None).ok()?;
+    windows.pop();
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
 }
 

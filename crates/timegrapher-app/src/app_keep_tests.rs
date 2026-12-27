@@ -3681,14 +3681,20 @@ fn kept_says(app: &mut TimegrapherApp, button: Option<&str>) -> String {
 /// 52 s left by a crash in `base`, noted as recording into its take, which
 /// holds all of it: what is left, and the take.
 fn left_with_its_take(app: &TimegrapherApp, base: &Path) -> (PathBuf, PathBuf) {
-    let mut r = Recorder::start(&base.join("unsaved"), app.info("A", 8000, 16)).unwrap();
+    left_in(&base.join("unsaved"), app, &base.join("watch"))
+}
+
+/// [`left_with_its_take`], the sound left in `unsaved` and its take in the
+/// folder `takes`.
+fn left_in(unsaved: &Path, app: &TimegrapherApp, takes: &Path) -> (PathBuf, PathBuf) {
+    let mut r = Recorder::start(unsaved, app.info("A", 8000, 16)).unwrap();
     r.write(&timegrapher_core::capture::Block {
         samples: vec![0.1; 8000 * 52],
         at: std::time::SystemTime::now(),
     })
     .unwrap();
     r.flush().unwrap();
-    let take = r.save_copy(&base.join("watch"), "", None).unwrap();
+    let take = r.save_copy(takes, "", None).unwrap();
     let left = r.dir().to_path_buf();
     let note = timegrapher_core::recorder::STREAMED_TO;
     std::fs::write(left.join(note), take.to_string_lossy().as_bytes()).unwrap();
@@ -3747,6 +3753,188 @@ fn an_unsaved_copy_whose_take_has_gone_is_never_called_a_copy() {
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// A take moved in the app, to another watch or with the whole Watches
+/// folder, is still the one the unsaved sound is a copy of (#4532): in the
+/// notice, in the question, and at the next start, Later pressed or not.
+#[test]
+fn an_unsaved_copy_follows_its_take_moved_in_the_app() {
+    let base = std::env::temp_dir().join(format!("otg-copy-follows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Kermit")).unwrap();
+    lib.add(&library::Watch::new("Other")).unwrap();
+    let takes = lib.find("Kermit").unwrap().dir.join("takes");
+    let other = lib.find("Other").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (left, take) = left_in(&scratch_dir(), &app, &takes);
+    app.use_library(Some(root.clone()));
+    // Other tests leave sound in the same folder: this one's alone.
+    let start = |app: &mut TimegrapherApp| {
+        app.last_run.kept = kept_sounds(&scratch_dir());
+        app.last_run.kept.retain(|k| k.dir == left);
+        assert_eq!(app.last_run.kept.len(), 1);
+    };
+    let is_a_copy = |app: &mut TimegrapherApp, when: &str| {
+        let said = kept_says(app, Some("Delete Copy…"));
+        assert!(
+            said.contains("all but its last few seconds"),
+            "{when}: {said}"
+        );
+        let said = kept_says(app, None);
+        assert!(
+            said.contains("Its take keeps all of it but"),
+            "{when}: {said}"
+        );
+        app.last_run.kept_delete_ask = None;
+    };
+    start(&mut app);
+    app.move_take(&take, &other);
+    assert!(!take.exists(), "{:?}", app.message);
+    is_a_copy(&mut app, "moved to another watch");
+    start(&mut app);
+    is_a_copy(&mut app, "at the next start");
+    // Later, then the whole folder moved.
+    kept_says(&mut app, Some("Later"));
+    assert!(app.last_run.kept.is_empty());
+    let moved = base.join("Moved");
+    app.library = Ok(None);
+    std::fs::rename(&root, &moved).unwrap();
+    app.paths_moved(&root, &moved);
+    start(&mut app);
+    is_a_copy(&mut app, "the Watches folder moved");
+    let now = app.last_run.kept[0].streamed_to.clone().unwrap();
+    assert!(now.starts_with(&moved), "{}", now.display());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&left);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The take deleted in Watches, or its sound removed there: the notice says
+/// so at once. Gone some other way since the start, Open Take opens nothing,
+/// gives no error, and the notice then says so (#4563).
+#[test]
+fn an_unsaved_copy_whose_take_is_deleted_is_offered_as_never_saved() {
+    let in_watches: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        app.answer_take_ask(watches::Ask::Delete {
+            take: take.to_path_buf(),
+            bytes: 0,
+        });
+        assert!(!take.exists(), "{:?}", app.message);
+    };
+    let sound_removed: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        std::fs::write(take.join(MANIFEST), "[[recording]]\nfile = \".\"\n").unwrap();
+        app.start_take_keep(take.to_path_buf());
+        while app.bench.keeping.take_keep.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_take_keep();
+        }
+        let (said, _) = app.message.clone().unwrap();
+        assert!(said.starts_with("Removed the sound"), "{said}");
+    };
+    let elsewhere: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        std::fs::remove_dir_all(take).unwrap();
+        app.message = None;
+        kept_says(app, Some("Open Take"));
+        assert!(app.message.is_none(), "{:?}", app.message);
+    };
+    let never = "Sound from an earlier session wasn't saved";
+    for (case, (lose, words)) in [
+        (in_watches, never),
+        (sound_removed, "the take there lacks 0:52 of its sound"),
+        (elsewhere, never),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base =
+            std::env::temp_dir().join(format!("otg-take-deleted-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Kermit")).unwrap();
+        let takes = lib.find("Kermit").unwrap().dir.join("takes");
+        drop(lib);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (left, take) = left_in(&base.join("unsaved"), &app, &takes);
+        app.use_library(Some(root));
+        app.last_run.kept = kept_sounds(&base.join("unsaved"));
+        let said = kept_says(&mut app, None);
+        assert!(said.contains("Open Take"), "{case}: {said}");
+        // Another's sound offered first is no reason not to look at this one's.
+        let first = case < 2;
+        if first {
+            let other = base.join("other");
+            left_in(&other, &app, &base.join("elsewhere"));
+            app.last_run.kept.splice(0..0, kept_sounds(&other));
+        }
+        lose(&mut app, &take);
+        if first {
+            let other = app.last_run.kept.remove(0);
+            assert!(other.streamed_to.is_some() && other.take_lacks.is_none());
+        }
+        let said = kept_says(&mut app, None);
+        assert!(said.contains(words), "{case}: {said}");
+        assert!(!said.contains("Open Take"), "{case}: {said}");
+        assert!(left.is_dir());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The Watches folder being moved, a take in it is for a moment at neither
+/// place: Open Take and Delete Copy… wait for the move, and the sound is
+/// still known as a copy once it ends and at the next start (Felix 91 on
+/// #4569).
+#[test]
+fn an_unsaved_copys_take_is_not_looked_for_while_it_is_moved() {
+    let base = std::env::temp_dir().join(format!("otg-copy-moving-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, moved) = (base.join("Timegrapher Data"), base.join("Moved"));
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Kermit")).unwrap();
+    let takes = lib.find("Kermit").unwrap().dir.join("takes");
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (left, _) = left_in(&scratch_dir(), &app, &takes);
+    app.use_library(Some(root.clone()));
+    // Other tests leave sound in the same folder: this one's alone.
+    let start = |app: &mut TimegrapherApp| {
+        app.last_run.kept = kept_sounds(&scratch_dir());
+        app.last_run.kept.retain(|k| k.dir == left);
+        assert_eq!(app.last_run.kept.len(), 1);
+    };
+    start(&mut app);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((moved.clone(), rx));
+    // Windows moves no folder with an open file in it, as its lock is.
+    if let Ok(Some(l)) = &mut app.library {
+        l.unlock();
+    }
+    timegrapher_core::recorder::rename_settled(&root, &moved).unwrap();
+    for button in ["Open Take", "Delete Copy…"] {
+        app.message = None;
+        kept_says(&mut app, Some(button));
+        let said = app.message.as_ref().map(|m| m.0.as_str());
+        assert!(said.is_some_and(|m| m.contains("moved")), "{said:?}");
+        assert!(app.last_run.kept_delete_ask.is_none());
+    }
+    app.look_at_their_takes();
+    tx.send(Ok(None)).unwrap();
+    app.poll_library_move(&egui::Context::default());
+    for when in ["moved", "at the next start"] {
+        let said = kept_says(&mut app, None);
+        assert!(said.contains("Open Take"), "{when}: {said}");
+        let now = app.last_run.kept[0].streamed_to.clone().unwrap();
+        assert!(now.starts_with(&moved), "{when}: {}", now.display());
+        start(&mut app);
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&left);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// Another recording in the take's place before the app starts (#4493):
@@ -3921,7 +4109,11 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
         app.last_run.kept.extend(kept_sounds(&own));
     }
     // The first was recording into its take as it went.
-    let take = app.last_run.kept[1].dir.clone();
+    let first = app.last_run.kept[0].dir.clone();
+    let take = base.join("take");
+    unsaved::copy_tree(&first, &take).unwrap();
+    let note = first.join(timegrapher_core::recorder::STREAMED_TO);
+    std::fs::write(note, take.to_string_lossy().as_bytes()).unwrap();
     app.last_run.kept[0].streamed_to = Some(take.clone());
     let kept = app.last_run.kept.clone();
     assert_eq!(kept.len(), 3);

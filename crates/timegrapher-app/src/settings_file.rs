@@ -17,6 +17,8 @@ pub fn path() -> Option<PathBuf> {
 #[derive(Default)]
 pub struct Opened {
     pub settings: Option<Settings>,
+    /// Those in the app's own file as it was read here.
+    pub read: Option<Settings>,
     /// Where to keep them: none where a file that can't be read is still
     /// in the way, so it is never written over.
     pub file: Option<PathBuf>,
@@ -61,6 +63,8 @@ pub fn open(
         o.said = Some(format!("{why}.\n{old}"));
         return o;
     }
+    let whole = read.as_ref().ok().cloned().flatten();
+    o.read = whole.and_then(|w| settings::load_over(None, w));
     let mut said = Vec::new();
     if let Err(why) = &read {
         crate::applog::error(&format!("The settings couldn't be read: {why}"));

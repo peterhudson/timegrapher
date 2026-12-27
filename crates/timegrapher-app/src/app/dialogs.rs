@@ -10,12 +10,15 @@ pub(super) enum UpdateDialog {
 
 /// Why a take just stopped has no run to save yet.
 pub(super) const RUN_WAITS: &str = "The take is being read again at its new beat rate.";
+/// The same, where another beat rate, set since and not saved, is let go.
+const SAVED_RUN_WAITS: &str = "The take is being read again at the beat rate it was saved with.";
 
 impl TimegrapherApp {
     /// The question before throwing away unsaved sound.
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(what) = self.confirm.clone() else {
-            return self.bench.keeping.no_wait = false;
+            self.bench.keeping.no_wait = false;
+            return self.back_to_picked_rate();
         };
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
@@ -24,7 +27,10 @@ impl TimegrapherApp {
         if self.confirm_waits(ctx) {
             return;
         }
-        if !self.confirm_asks(&what) {
+        // Let go already, but for the run just waited for (#4498).
+        let let_go = self.bench.keeping.let_go_bph.is_some();
+        self.back_to_picked_rate();
+        if let_go || !self.confirm_asks(&what) {
             self.confirm = None;
             return self.confirmed(what, ctx);
         }
@@ -53,26 +59,7 @@ impl TimegrapherApp {
             ui.add_space(8.0);
             {
                 let save = self.save_button(masks);
-                let go = match (&fault, &what) {
-                    (Some(_), Confirm::Quit) => "Leave Files and Quit",
-                    (Some(_), _) => "Leave Files and Continue",
-                    (
-                        None,
-                        Confirm::NewSession
-                        | Confirm::NewTake(_)
-                        | Confirm::PageTake(..)
-                        | Confirm::ReserveStart
-                        | Confirm::PickWatch(_)
-                        | Confirm::Open { .. }
-                        | Confirm::OpenRun { .. }
-                        | Confirm::Microphone
-                        | Confirm::QuickListen
-                        | Confirm::CloseToListen(_),
-                    ) => "Don't Save",
-                    (None, Confirm::CloseBench) if !self.bench.take_only => REMOVE_UNSAVED.1,
-                    (None, Confirm::CloseBench) => "Close Without Saving",
-                    (None, Confirm::Quit) => "Quit Without Saving",
-                };
+                let go = self.let_go_button(&what, fault.is_some());
                 // With the files at fault there is nothing to save:
                 // carrying on is the default.
                 let buttons: Vec<DialogButton> = if fault.is_none() {
@@ -114,7 +101,12 @@ impl TimegrapherApp {
                     return; // the folder dialog is open or was cancelled, or saving failed
                 }
             }
-            Some(1) => self.may_let_go(),
+            Some(1) => {
+                self.may_let_go();
+                if self.back_to_saved_rate() {
+                    return; // carried on once its run is saved
+                }
+            }
             Some(_) => {
                 self.confirm = None;
                 self.station_removing = None;
@@ -125,6 +117,30 @@ impl TimegrapherApp {
         }
         self.confirm = None;
         self.confirmed(what, ctx);
+    }
+
+    /// The question's button that carries on without saving.
+    fn let_go_button(&self, what: &Confirm, fault: bool) -> &'static str {
+        match (fault, what) {
+            (true, Confirm::Quit) => "Leave Files and Quit",
+            (true, _) => "Leave Files and Continue",
+            (
+                false,
+                Confirm::NewSession
+                | Confirm::NewTake(_)
+                | Confirm::PageTake(..)
+                | Confirm::ReserveStart
+                | Confirm::PickWatch(_)
+                | Confirm::Open { .. }
+                | Confirm::OpenRun { .. }
+                | Confirm::Microphone
+                | Confirm::QuickListen
+                | Confirm::CloseToListen(_),
+            ) => "Don't Save",
+            (false, Confirm::CloseBench) if !self.bench.take_only => REMOVE_UNSAVED.1,
+            (false, Confirm::CloseBench) => "Close Without Saving",
+            (false, Confirm::Quit) => "Quit Without Saving",
+        }
     }
 
     /// The question's first button: "Save…" where it may ask for a folder.
@@ -402,6 +418,10 @@ impl TimegrapherApp {
     /// set after Stop ([`Self::saved_run_waits`]).
     fn confirm_run_dialog(&mut self, ctx: &egui::Context) {
         let mut choice = None;
+        let (waits, stay) = match self.bench.keeping.let_go_bph {
+            None => (RUN_WAITS, "Stay here; the read carries on"),
+            Some(_) => (SAVED_RUN_WAITS, "Stay here, at the beat rate set since"),
+        };
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.horizontal(|ui| {
@@ -409,9 +429,7 @@ impl TimegrapherApp {
                 ui.label(RichText::new("Reading the Run…").font(theme::semibold(15.0)));
             });
             ui.add_space(4.0);
-            ui.label(format!(
-                "{RUN_WAITS} This carries on once its run is saved."
-            ));
+            ui.label(format!("{waits} This carries on once its run is saved."));
             ui.add_space(8.0);
             let buttons = [
                 DialogButton::new(
@@ -419,7 +437,7 @@ impl TimegrapherApp {
                     "Don't Wait",
                     "Go on without this run in its take",
                 ),
-                DialogButton::new(Role::Cancel, "Cancel", "Stay here; the read carries on"),
+                DialogButton::new(Role::Cancel, "Cancel", stay),
             ];
             choice = theme::dialog_buttons(ui, &buttons);
         });
@@ -1166,8 +1184,16 @@ impl TimegrapherApp {
                 .on_hover_text(format!("Open the take in {}", to.display()))
                 .clicked();
         });
+        // A take being moved is at neither place for a moment: looked at
+        // then, it would be called gone, and its note go with it.
+        if (open || delete) && self.moving_refuses(to) {
+            return;
+        }
         if open {
-            self.open_kept(k, to);
+            // Gone since: the notice says so now, and offers the sound (#4563).
+            if !self.look_at_its_take(&k.dir) {
+                self.open_kept(k, to);
+            }
         } else if delete {
             self.look_at_its_take(&k.dir);
             self.last_run.kept_delete_ask = Some(k.dir.clone());

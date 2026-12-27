@@ -149,6 +149,14 @@ impl TimegrapherApp {
         Some(r.duration_s())
     }
 
+    /// Whether the take just stopped, not read whole, has its readings on
+    /// the clock found for it at Stop.
+    pub(super) fn stopped_clock_read(&self) -> bool {
+        let applied = (self.bench.recording.live_usb.as_ref()).and_then(|u| u.applied.as_ref());
+        self.stopped_unread_s()
+            .is_some_and(|s| applied.is_some_and(|(_, _, at)| *at == Some(s)))
+    }
+
     /// The clock the take just stopped, `length_s` of sound, opens on once
     /// saved, and where it came from: its clock log's, which corrects a card
     /// with no kept correction or lines `usb`, so the figures heard need no

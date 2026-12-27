@@ -5,7 +5,6 @@ use crate::beats::Beat;
 use crate::breaks::Break;
 use crate::clean::Cuts;
 use crate::clock::ClockFit;
-use crate::dsp::median;
 use crate::dsp::percentile;
 use crate::longterm::{self, grid_median, Component, Grid, LongConfig, SeriesReport};
 use crate::stream::BeatLog;
@@ -102,7 +101,9 @@ pub struct LongReport {
     /// ([`timing::rate_over_run`], #2093) and its jitter the take's whole
     /// reading's, the median within 10 s windows (#3643).
     pub overall: Option<TimingFit>,
-    /// Signed beat error from the unlock, median of the amplitude windows, ms.
+    /// Signed beat error from the unlock, median of the amplitude windows, ms;
+    /// none where they are too few or disagree in sign
+    /// ([`crate::session::window_figures`]), and `caveats` say why.
     pub beat_error_unlock_ms: Option<f64>,
     /// The escapement the run was read for (#2313), given only for a
     /// co-axial: its slices give no drop beat error, nor does
@@ -223,6 +224,11 @@ fn analyse_read(
         r.no_watch_jitter_us = whole.jitter_us;
     } else if whole.awaiting {
         r.read_awaiting(&whole.caveats);
+    } else if whole.rate_s_per_day.is_none() && whole.coverage.rate.too_few_for_rate() {
+        r.withhold_rate();
+        let rate = crate::confidence::Figure::Rate;
+        let caveat = crate::measure::Caveat::reading_windows(rate, whole.coverage.rate);
+        crate::measure::add(&mut r.caveats, caveat);
     }
     // About one line through the run, a rate that drifts counts as scatter
     // (Norm 263 on #3638), so the jitter is the whole reading's, where it
@@ -288,6 +294,7 @@ fn analyse_figures(
     // clock already, and its caller counts them ([`crate::joined::pauses_unseen`]).
     let unseen = map.map_or(0, |c| c.unseen(breaks));
     let holes = Cuts::new(map, breaks, &[]);
+    let to_read = Cuts::new(map, &log.listed(breaks), &[]);
     let map = |t: f64| holes.true_time(t);
     let beats = holes.beats(&log.beats);
     // Every listed hole and every pause of more than `clean::GAP_S` between
@@ -364,23 +371,25 @@ fn analyse_figures(
     // that reaches into a break's gap is left out, as Steadiness and every
     // reading leave it (#636).
     let windows = holes.amplitude_windows(&log.amplitude_windows);
+    let middle = |w: &crate::amplitude::AmplitudeWindow| map((w.start_s + w.end_s) / 2.0);
     let (at, av): (Vec<f64>, Vec<f64>) = windows
         .iter()
-        .filter_map(|w| Some((map((w.start_s + w.end_s) / 2.0), w.mean()?)))
-        .unzip();
-    let (ut, uv): (Vec<f64>, Vec<f64>) = windows
-        .iter()
-        .filter_map(|w| Some((map((w.start_s + w.end_s) / 2.0), w.beat_error_unlock_ms?)))
+        .filter_map(|w| Some((middle(w), w.mean()?)))
         .unzip();
     // The 2 s cells the windows are counted against, by their middles, as
     // every reading counts them ([`crate::session::window_cells`]): too few
     // windows give no figure, over the run or in a slice (#3817).
     let cells: Vec<f64> = crate::clean::nominal_windows(0.0, log.duration_s, amp_w, amp_w)
-        .filter(|&(a, b)| holes.clear(map(a), map(b)))
+        .filter(|&(a, b)| to_read.clear(map(a), map(b)))
         .map(|(a, b)| map((a + b) / 2.0))
         .collect();
-    let enough = |windows: usize, cells: usize| !crate::confidence::too_few_windows(windows, cells);
-    let amplitude_given = !av.is_empty() && enough(av.len(), cells.len());
+    // The run's figures and each slice's, by the rules every reading takes
+    // its windows by, the unlock's sign agreement with them (#4511).
+    let figures_of = |wins: &[&crate::amplitude::AmplitudeWindow], cells: usize| {
+        crate::session::floor_figures(crate::session::window_figures(wins, turned), wins, cells)
+    };
+    let figures = figures_of(&windows, cells.len());
+    let amplitude_given = figures.amplitude_deg.is_some();
     let aw: Vec<f64> = at.iter().map(|&t| to_watch(t)).collect();
     let amp_grid = grid_median(&aw, &av, 0.0, astep, (duration / astep).floor() as usize);
 
@@ -410,7 +419,7 @@ fn analyse_figures(
     let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
     let mut s = 0.0;
-    let (mut bi, mut ai, mut ui, mut ci) = (0, 0, 0, 0);
+    let (mut bi, mut wi, mut ci) = (0, 0, 0);
     while s + slice_s <= duration + 1e-9 {
         let e = s + slice_s;
         let b0 = bi;
@@ -428,26 +437,16 @@ fn analyse_figures(
         let w = (whole && timing::rests_on_enough(heard, &stops, slice_s))
             .then(|| timing::fit_pieces(heard, log.bph, &stops))
             .flatten();
-        let mut amps = Vec::new();
-        while ai < at.len() && at[ai] < e {
-            if at[ai] >= s && whole {
-                amps.push(av[ai]);
-            }
-            ai += 1;
-        }
-        let mut unlocks = Vec::new();
-        while ui < ut.len() && ut[ui] < e {
-            if ut[ui] >= s && whole {
-                unlocks.push(uv[ui]);
-            }
-            ui += 1;
+        let w0 = wi;
+        while wi < windows.len() && middle(windows[wi]) < e {
+            wi += 1;
         }
         let c0 = ci;
         while ci < cells.len() && cells[ci] < e {
             ci += 1;
         }
-        let own = ci - c0;
-        let unlock_given = enough(unlocks.len(), own);
+        let own = if whole { &windows[w0..wi] } else { &[] };
+        let read = figures_of(own, ci - c0);
         slices.push(Slice {
             start_s: s,
             end_s: e,
@@ -455,9 +454,8 @@ fn analyse_figures(
             beat_error_ms: log
                 .escapement
                 .drop_beat_error(w.and_then(|f| f.beat_error_ms).map(size)),
-            beat_error_unlock_ms: timing::median_signed(unlocks.into_iter(), turned)
-                .filter(|_| unlock_given),
-            amplitude_deg: (!amps.is_empty() && enough(amps.len(), own)).then(|| median(&mut amps)),
+            beat_error_unlock_ms: read.beat_error_unlock_ms,
+            amplitude_deg: read.amplitude_deg,
         });
         s = e;
     }
@@ -475,14 +473,15 @@ fn analyse_figures(
     let amps: Vec<f64> = slices.iter().filter_map(|s| s.amplitude_deg).collect();
     let listened = duration - holes.breaks().iter().map(|b| b.gap_s).sum::<f64>() - cfg.unread_s;
     let expected = crate::beats::expected_beats(listened, log.bph);
-    let unlock_given = enough(uv.len(), cells.len());
-    let beat_error_unlock_ms =
-        timing::median_signed(uv.into_iter(), turned).filter(|_| unlock_given);
-    // A co-axial's beat error is the unlock's alone, or none, said (#2313).
-    let unlock = beat_error_unlock_ms.map(|_| crate::session::BeatErrorSource::Unlock);
-    let coaxial = log.escapement.beat_error_caveat(
-        unlock,
-        crate::measure::DropWhy::UnlockNotFound,
+    // Where the beat error is from, and why where it isn't the unlock's: a
+    // co-axial's is the unlock's alone, or none, said (#2313).
+    let drop = log
+        .escapement
+        .drop_beat_error(overall.and_then(|f| f.beat_error_ms));
+    let source = crate::session::chosen_beat_error(figures.beat_error_unlock_ms, drop);
+    let beat_error = log.escapement.beat_error_caveat(
+        source.map(|(_, source)| source),
+        figures.drop_why(),
         overall.is_some(),
     );
     LongReport {
@@ -503,17 +502,14 @@ fn analyse_figures(
             .chain(read_on.and_then(ClockFit::sources_disagree).map(Into::into))
             .chain((unseen > 0).then_some(crate::measure::Caveat::PausesUnseen { count: unseen }))
             .chain(log.escapement.amplitude_caveat(amplitude_given))
-            .chain(coaxial)
+            .chain(beat_error)
             .collect(),
         overall,
-        beat_error_unlock_ms,
+        beat_error_unlock_ms: figures.beat_error_unlock_ms,
         escapement: log.escapement,
         rate_p05: percentile(&rates, 0.05),
         rate_p95: percentile(&rates, 0.95),
-        amplitude_deg: {
-            let mut a = av.clone();
-            amplitude_given.then(|| median(&mut a))
-        },
+        amplitude_deg: figures.amplitude_deg,
         amplitude_p05: percentile(&amps, 0.05).filter(|_| amplitude_given),
         amplitude_p95: percentile(&amps, 0.95).filter(|_| amplitude_given),
         slice_s,
@@ -561,12 +557,18 @@ impl LongReport {
     /// it is the fit at the report's beat rate, and the drop beat error
     /// is read from it; [`Self::rate_s_per_day`] gives none.
     fn read_off_standard(&mut self, o: crate::timing::OffStandard) {
+        self.withhold_rate();
+        crate::measure::off_standard_withheld(o, None, &mut self.caveats);
+    }
+
+    /// No rate in s/d in a slice, their spread or a rate cycle's swing;
+    /// over the run its caveat withholds it ([`Self::rate_withheld`]).
+    fn withhold_rate(&mut self) {
         for s in &mut self.slices {
             s.rate_s_per_day = None;
         }
         (self.rate_p05, self.rate_p95) = (None, None);
         self.rate_components.clear();
-        crate::measure::off_standard_withheld(o, None, &mut self.caveats);
     }
 
     /// A run in which the take's whole reading finds no regular beat
@@ -621,7 +623,10 @@ impl LongReport {
         self.caveats.retain(|c| {
             !matches!(
                 c,
-                Caveat::BeatErrorAsSize | Caveat::CoaxialBeatError { .. } | Caveat::CoaxialEstimate
+                Caveat::BeatErrorAsSize
+                    | Caveat::BeatErrorFromDrop { .. }
+                    | Caveat::CoaxialBeatError { .. }
+                    | Caveat::CoaxialEstimate
             )
         });
     }
@@ -655,19 +660,21 @@ impl LongReport {
         crate::measure::no_watch_reason_in(&self.caveats)
     }
 
-    /// Whether the run gives no rate in s/d: no regular beat heard, or a
-    /// lock off every standard rate on Auto ([`Self::judge_lock`]).
+    /// Whether the run gives no rate in s/d: no regular beat heard, a
+    /// lock off every standard rate on Auto ([`Self::judge_lock`]), or
+    /// too few windows read ([`crate::measure::no_rate`]).
     pub fn rate_withheld(&self) -> bool {
         self.awaiting
             || self.no_watch().is_some()
-            || crate::measure::off_standard(&self.caveats).is_some()
+            || crate::measure::no_rate(&self.caveats).is_some()
     }
 
     /// What the report says in its rate's place where it gives none in
     /// s/d, in core's words: no regular beat found, as every surface says
     /// it ([`crate::measure::no_watch_text`], with `bph_set` the beat
     /// rate set) and that there are no readings; or why a lock off every
-    /// standard rate gives no rate (`off_standard_rate`). None where the
+    /// standard rate, or too few windows read, gives no rate
+    /// ([`crate::measure::no_rate`]). None where the
     /// rate is given.
     pub fn no_rate_text(&self, bph_set: Option<u32>) -> Option<String> {
         if let Some(reason) = self.no_watch() {
@@ -677,8 +684,7 @@ impl LongReport {
         if self.awaiting {
             return Some(crate::session::no_readings_yet());
         }
-        crate::measure::off_standard(&self.caveats)
-            .and_then(|o| crate::measure::Caveat::OffStandardRate(o).long(None))
+        crate::measure::no_rate(&self.caveats).and_then(|c| c.long(None))
     }
 
     /// Whether the report gives none of `kind`'s readings: the rate's
@@ -1967,3 +1973,7 @@ mod tests {
 #[cfg(test)]
 #[path = "longrun_verdict_tests.rs"]
 mod verdict_tests;
+
+#[cfg(test)]
+#[path = "longrun_unlock_tests.rs"]
+mod unlock_tests;

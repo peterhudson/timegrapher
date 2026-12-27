@@ -1280,12 +1280,7 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
         measured_utc: "2026-10-20T10:00:00Z".into(),
         source: "measure".into(),
     };
-    // The window reads the whole take in the background, and a slow
-    // machine can draw every frame before it comes: read it first.
-    let rate_hover = |app: &mut TimegrapherApp| {
-        app.whole_take().expect("a whole take");
-        whole_hovers(app).remove(0)
-    };
+    let rate_hover = |app: &mut TimegrapherApp| whole_hovers(app).remove(0);
     // The hover stopped, saved and opened, the same words each time.
     let hover = |base: &Path, audio: &Audio, clock: Option<DeviceClock>| {
         std::fs::create_dir_all(base).unwrap();
@@ -1863,6 +1858,9 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
 /// Beat Error, in `app` drawn whole: the tooltip that names the whole
 /// take, or "" where none does.
 pub(super) fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
+    // The window reads the whole take in the background, and a slow
+    // machine can draw every frame before it comes: read it first.
+    app.whole_take().expect("a whole take");
     let r = app.shown_on_cards().expect("a reading on the cards");
     let figures = [
         readouts::rate_figure(&r),
@@ -2861,4 +2859,63 @@ fn positions_with_no_settling_all_load() {
     );
     assert_eq!(last, Position::CrownDown);
     assert_eq!(session.stretches(), two);
+}
+
+/// At a beat rate only guessed, the whole take gives a rate where `session`
+/// and the cards do, and none where they give none: here a faint watch whose
+/// last seconds, all a mask leaves, are too unsteady for a guess. Locked on
+/// to at that rate, the same beats read (#4502).
+#[test]
+fn a_whole_take_at_a_guessed_rate_reads_as_session_and_the_cards_do() {
+    use timegrapher_core::measure::{no_watch_reason_in, NoWatchReason};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        bph: 21_600,
+        snr_db: 10.0,
+        seed: 4,
+        duration_s: 35.0,
+        ..Default::default()
+    };
+    let steady = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let mut sound = steady.clone();
+    // From 24 s, two beats in four come 50 samples early.
+    for k in 24 * cfg.sample_rate as usize..sound.len() - 50 {
+        let beat = (k as f64 / cfg.sample_rate as f64 * cfg.bph as f64 / 3600.0) as usize;
+        if beat % 4 < 2 {
+            sound[k] = steady[k + 50];
+        }
+    }
+    let stream = timegrapher_core::stream::StreamConfig::default();
+    let mut log = timegrapher_core::stream::analyze_samples(&sound, cfg.sample_rate, &stream);
+    assert!(log.rate_guessed, "listening never locks on");
+    let masked = vec![(0.0, 24.0)];
+    let spans = [(0.0, 35.0)];
+    for (guessed, masks, read) in [
+        (true, Vec::new(), true),
+        (true, masked.clone(), false),
+        (false, masked, true),
+    ] {
+        let what = format!("guessed {guessed}, masked {masks:?}");
+        log.rate_guessed = guessed;
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.live = Some(LiveAnalyzer::from_log(log.clone(), Default::default()));
+        app.put_take_breaks(Some(Vec::new()), None);
+        app.set_masked(masks.clone());
+        app.rebuild_trend();
+        let session =
+            timegrapher_core::session::measure_together(&log, None, &[], &masks, (&spans, &spans))
+                .unwrap();
+        let whole = app.whole_take().expect("whole take").m;
+        let card = app.stopped_reading(app.bench.recording.live.as_ref().unwrap(), 60.0);
+        let why = (!read).then_some(NoWatchReason::RateGuessed);
+        for caveats in [&session.caveats, &whole.caveats, &card.caveats] {
+            assert_eq!(no_watch_reason_in(caveats), why, "{what}: {caveats:?}");
+        }
+        assert_eq!(whole.rate_s_per_day.is_some(), read, "{what}");
+        assert_eq!(card.rate_s_per_day.is_some(), read, "{what}");
+        let figures = |m: &timegrapher_core::session::Measurement| {
+            (m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms)
+        };
+        assert_eq!(figures(&whole), figures(&session), "{what}");
+    }
 }

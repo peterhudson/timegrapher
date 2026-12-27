@@ -547,3 +547,78 @@ fn a_panes_picture_leaves_the_keyboard_on_its_button() {
     assert!(seen > 40);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A note that comes at a card's foot takes the keyboard from no control on
+/// the cards, and Space still stops the listen. 1000 wide, where a note has
+/// no room beside its card's title: Beat Error's, of a watch with one side
+/// silent, and a co-axial's, on Amplitude too (#4547).
+#[test]
+fn a_cards_note_leaves_the_keyboard_on_its_control() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let dir = std::env::temp_dir().join(format!("otg-keyboard-note-{}", std::process::id()));
+    for (calibre, bph, odd_gains, notes) in [
+        ("", 28_800, Some([0.0; 3]), 1),
+        ("Omega 8500", 25_200, None, 2),
+    ] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        (app.setup_sheet, app.setup_tried) = (false, true);
+        if !calibre.is_empty() {
+            app.set_calibre(calibre.into());
+        }
+        app.reset_session(48_000, "notes".into());
+        app.bench.session.listen();
+        let _tx = super::tests::queued_capture(&mut app, &dir);
+        let mut keys = Keys::sized(app, Vec2::new(1000.0, 800.0));
+        let watch = SynthConfig {
+            bph,
+            duration_s: 30.0,
+            odd_gains,
+            ..Default::default()
+        };
+        let sound = generate(&watch, |_| 280.0, |_| 0.0).samples;
+        let (before, after) = sound.split_at(5 * 48_000);
+        let hear = |keys: &mut Keys, sound: &[f32]| {
+            let live = keys.app.bench.recording.live.as_mut().unwrap();
+            for b in sound.chunks(960) {
+                live.push(b);
+            }
+            // The note comes with the read of all of it, not of what a read
+            // in the background had reached.
+            live.read_as_file_now();
+            for _ in 0..3 {
+                keys.frame(vec![]);
+            }
+        };
+        // Every control on the cards, by a lap of Tab.
+        let lap = |keys: &mut Keys| {
+            let mut ids = std::collections::BTreeMap::new();
+            for _ in 0..80 {
+                keys.press(egui::Key::Tab);
+                let Some(id) = keys.ctx.memory(|m| m.focused()) else {
+                    continue;
+                };
+                let at = on(keys).unwrap().0;
+                if (40.0..40.0 + theme::READINGS_CARD_H).contains(&at.center().y) {
+                    ids.insert(format!("{at:?}"), id);
+                }
+            }
+            ids
+        };
+        hear(&mut keys, before);
+        let had = lap(&mut keys);
+        assert!(had.len() > 8, "{calibre}: {had:?}");
+        to_listen(&mut keys);
+        let button = on(&keys).unwrap().0;
+        hear(&mut keys, after);
+        assert_eq!(on(&keys).map(|o| o.0), Some(button), "{calibre}");
+        let has = lap(&mut keys);
+        assert_eq!(has.len(), had.len() + notes, "{calibre}: {has:?}");
+        for (at, id) in had {
+            assert_eq!(has.get(&at), Some(&id), "{calibre}: {at}");
+        }
+        to_listen(&mut keys);
+        keys.press(egui::Key::Space);
+        assert!(!keys.app.running(), "{calibre}: Space stops it");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

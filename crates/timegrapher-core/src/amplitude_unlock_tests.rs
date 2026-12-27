@@ -422,3 +422,182 @@ fn sides_that_straddle_the_short_reach_are_both_read() {
         }
     }
 }
+
+/// A beat that unlocks 10 ms before the drop and has a louder impulse at 7,
+/// with a dip to 0.55 of the unlock between them, and on side `on` a faint
+/// sound `level` high from 12.6 ms up to its unlock (#4527).
+fn faint_first(side: usize, on: usize, level: f32) -> Vec<Sound> {
+    let mut s = vec![sound(10.0, 0.28), (0.0097, 0.007, 0.16), sound(7.0, 0.5)];
+    if side == on {
+        s.insert(0, (0.0126, 0.01, level));
+    }
+    s
+}
+
+/// #4527: a faint sound 2.6 ms before one side's unlock, a ninth to a
+/// fifth as loud, was read as that unlock, so nearly every window was
+/// withheld and the Tick Tock Profile marked it. Both sides show an unlock
+/// 10 ms before the drop and a louder impulse after it, so the unlock is
+/// read.
+#[test]
+fn a_faint_sound_before_an_unlock_with_its_impulse_is_read_past() {
+    for (on, level) in [0, 1]
+        .into_iter()
+        .flat_map(|on| [0.03, 0.045, 0.06].map(|l| (on, l)))
+    {
+        for w in windows(4527, |side, _| faint_first(side, on, level)) {
+            both_read(&w, [10.0; 2]);
+            assert!(w.beat_error_unlock_ms.unwrap().abs() < 0.1, "{w:?}");
+        }
+        let (env, beats) = watch(4527, |side, _| faint_first(side, on, level));
+        let cfg = AmplitudeConfig {
+            lift_deg: LIFT,
+            ..Default::default()
+        };
+        let w = UnlockWindow::SHORT;
+        let unlock = |p: &crate::profile::TickProfile| p.unlock_ms.expect("an unlock");
+        let sides = crate::profile::profiles(&env, FS, &beats, OSC_S, 0.0, 28.0, &cfg, w);
+        for p in sides.iter().flatten() {
+            assert!((unlock(p) + 10.0).abs() < 0.1, "{on}: {p:?}");
+        }
+        // Kept without its sound, and averaged again.
+        let kept = [2.0, 4.0].map(|end_s| crate::analysis_take::StretchProfiles {
+            end_s,
+            sides: sides.clone(),
+            signal: None,
+        });
+        let at = crate::profile::profile_at(&kept, (4.0, 4.0), &[], &[], &beats, OSC_S, &cfg);
+        let crate::profile::ProfileAt::Averaged(sides) = at else {
+            panic!("{at:?}");
+        };
+        for s in sides.iter().map(|s| s.as_ref().expect("a side")) {
+            assert!((unlock(&s.profile) + 10.0).abs() < 0.2, "{on}: {s:?}");
+        }
+    }
+}
+
+/// Whether a side is read past a faint sound on the long templates of
+/// [`watch`]'s beats.
+fn read_past(sounds: impl Fn(usize, usize) -> Vec<Sound>) -> bool {
+    let (env, beats) = watch(4528, sounds);
+    let (cfg, w) = (AmplitudeConfig::default(), UnlockWindow::long(OSC_S));
+    let side = |even| trimmed_template_from(&env, FS, &good_side_times(&beats, even), w.pre_s);
+    let sides = [side(true), side(false)];
+    let t = sides.each_ref().map(Option::as_deref);
+    onset_shares(t, FS, w.origin(FS), &cfg) != [cfg.onset_fraction; 2]
+}
+
+/// Where the evidence for that is short, neither side is given, as before:
+/// one side, either one, has no louder impulse after its unlock; what is read
+/// next on the longer side is not where the other side unlocks.
+#[test]
+fn a_faint_sound_is_not_read_past_without_the_evidence() {
+    let impulse = vec![
+        (0.007, 0.0064, 0.4),
+        (0.0064, 0.0056, 0.342),
+        (0.0056, 0.0050, 0.5),
+    ];
+    for (long, short) in [
+        (faint_first(0, 0, 0.045), vec![sound(10.0, 0.28)]),
+        (
+            vec![(0.0126, 0.01, 0.045), sound(10.0, 0.28)],
+            faint_first(1, 0, 0.045),
+        ),
+        (
+            vec![
+                (0.014, 0.0134, 0.045),
+                (0.0122, 0.0116, 0.1),
+                sound(10.0, 0.28),
+                sound(7.0, 0.5),
+            ],
+            faint_first(1, 0, 0.045),
+        ),
+        // The Tock lost its faint unlock and read its impulse, in two parts
+        // with a dip to 0.85 of the first: what is loud where the Tock reads
+        // is the impulse (Norm 262's ruling, which holds the 0.75).
+        ([vec![sound(10.0, 0.05)], impulse.clone()].concat(), impulse),
+    ] {
+        let sounds = |side: usize, _| [&long, &short][side].clone();
+        windows(4528, sounds).iter().for_each(both_withheld);
+        assert!(!read_past(sounds));
+    }
+}
+
+/// In a chunk read past a faint sound, a window where the other side's unlock
+/// is missing reads that side's impulse, and gives neither side: what the
+/// longer side read there is not faint, so only the chunk tells (#4527).
+#[test]
+fn a_window_without_an_unlock_gives_neither_side_in_a_chunk_read_past_one() {
+    let w = windows(4530, |side, window| {
+        let mut s = faint_first(side, 0, 0.045);
+        if side == 1 && window == 5 {
+            s.drain(..2);
+        }
+        s
+    });
+    for (k, w) in w.iter().enumerate() {
+        match k {
+            5 => both_withheld(w),
+            _ => both_read(w, [10.0; 2]),
+        }
+    }
+}
+
+/// The unlock read past the faint sound is that side's guide too: from a
+/// guide on the faint sound a window's search starts 15.6 ms before the
+/// drop, and a knock there, before the unlock's own search, was read as it.
+#[test]
+fn a_knock_before_a_faint_sound_read_past_is_not_searched() {
+    let w = windows(4532, |side, window| {
+        let mut s = faint_first(side, 0, 0.045);
+        if side == 0 && window == 5 {
+            s.insert(0, (0.0148, 0.0142, 0.1));
+        }
+        s
+    });
+    w.iter().for_each(|w| both_read(w, [10.0; 2]));
+}
+
+/// Only the side with the faint sound is read for a louder one: the other's
+/// unlock may be fainter than that, and is still found.
+#[test]
+fn the_other_sides_faint_unlock_is_read_beside_one_read_past() {
+    let w = windows(4531, |side, _| match side {
+        0 => faint_first(0, 0, 0.045),
+        _ => vec![sound(10.0, 0.065), (0.0097, 0.007, 0.035), sound(7.0, 0.5)],
+    });
+    w.iter().for_each(|w| both_read(w, [10.0; 2]));
+}
+
+/// A template judges no faint sound where its own times can't be trusted:
+/// its first sound is already up where the search starts, or its drop is not
+/// apart from a louder sound just before it.
+#[test]
+fn a_template_without_a_sure_unlock_and_drop_reads_nothing_past() {
+    let start = template_pre_s(OSC_S) - FLOOR_S;
+    let up = (start + 0.0005, start - 0.002, 0.045);
+    let not_apart = [(0.0012, 0.0009, 1.3), (0.0009, 0.0, 0.7)];
+    let beat = |side: usize| faint_first(side, 0, 0.045);
+    assert!(read_past(|side, _| beat(side)));
+    assert!(!read_past(|side, _| match side {
+        0 => [vec![up], faint_first(0, 1, 0.045)].concat(),
+        _ => beat(1),
+    }));
+    for on in [0, 1] {
+        assert!(!read_past(|side, _| {
+            let mut s = beat(side);
+            s.extend(not_apart.iter().filter(|_| side == on));
+            s
+        }));
+    }
+}
+
+/// A co-axial's sides are not judged by each other: its faint sound stays.
+#[test]
+fn a_co_axials_faint_sound_is_not_read_past() {
+    for w in windows_for(Escapement::CoAxial, 4529, |side, _| {
+        faint_first(side, 0, 0.045)
+    }) {
+        both_read(&w, [12.6, 10.0]);
+    }
+}

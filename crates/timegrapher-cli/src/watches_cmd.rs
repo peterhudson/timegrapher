@@ -355,6 +355,7 @@ mod tests {
                 run_s: 5400.0,
                 wind_s: 0.0,
                 ending: timegrapher_core::power_reserve::Ending::Stopped,
+                silent_s: Some(0.0),
                 position: "DU".into(),
             }),
             wind_h: None,
@@ -372,6 +373,7 @@ mod tests {
                 run_s: 5400.0,
                 wind_s: 0.0,
                 ending: timegrapher_core::power_reserve::Ending::Limit,
+                silent_s: Some(0.0),
                 position: "DU".into(),
             }),
             ..t.clone()

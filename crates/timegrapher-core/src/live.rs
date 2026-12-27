@@ -18,7 +18,7 @@ use crate::clean::Cuts;
 use crate::confidence;
 use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
-use crate::profile::{self, Side, TickProfile};
+use crate::profile::{self, TickProfile};
 use crate::timing::{TimingFit, WindowFit};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -965,7 +965,7 @@ impl LiveAnalyzer {
     /// Whether the rate the beats up to `t` are numbered at was only
     /// guessed: an imported log's ([`Self::guessed_bph`]). Listening takes
     /// a rate from its lock alone, so it never reads at a guess.
-    fn only_guessed_at(&self, t: f64) -> bool {
+    pub fn only_guessed_at(&self, t: f64) -> bool {
         self.guessed_bph.is_some() && self.bph.is_none() && self.lock_bph_at(t).is_none()
     }
 
@@ -2398,19 +2398,15 @@ impl LiveAnalyzer {
         let guides = self.profile_guides_at(to);
         let win = self.profile_window_at(to, beat);
         let a = &self.cfg.analysis;
-        let sides = [Side::A, Side::B].map(|side| {
-            let even = side == Side::A;
-            let w: Vec<&[f32]> = self
-                .snippets
+        let snips = [true, false].map(|even| -> Vec<&[f32]> {
+            self.snippets
                 .iter()
-                .filter(|s| s.1 == even && s.2 == win && s.0 >= since)
+                .filter(|s| sided && s.1 == even && s.2 == win && s.0 >= since)
                 .map(|s| s.3.as_slice())
-                .collect();
-            let guide = guides[usize::from(!even)];
-            profile::from_snippets(&w, fs, side, 2.0 * own, &a.amplitude, guide, win)
-                .filter(|_| sided)
+                .collect()
         });
-        self.profiles = profile::sides_alike(sides, guides, &a.amplitude);
+        self.profiles =
+            profile::both_from_snippets(snips, fs, 2.0 * own, &a.amplitude, (guides, win));
     }
 
     /// Readings over the last `average_s` seconds of settled beats.

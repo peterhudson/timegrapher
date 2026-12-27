@@ -304,6 +304,7 @@ fn a_tests_facts_leave_out_its_last_window() {
             run_s: 5400.0,
             wind_s: 0.0,
             ending: crate::power_reserve::Ending::Stopped,
+            silent_s: Some(0.0),
             position: "DU".into(),
         }),
         ..t
@@ -633,7 +634,13 @@ fn a_take_copied_in_without_its_record_is_as_long_as_its_sound() {
     fs::write(dir.join("session.json"), r#"{"duration_s":140.0}"#).unwrap();
     // One whose sound isn't all there has no length to give.
     fs::remove_file(dir.join("session.json")).unwrap();
-    fs::remove_file(dir.join("take.wav")).unwrap();
+    let (wav, flac) = (dir.join("take.wav"), dir.join("take.flac"));
+    crate::flac::encode_wav(&wav, &flac).unwrap();
+    fs::remove_file(wav).unwrap();
+    // Kept as FLAC, it is (#4504).
+    let t = read_take(&dir, 0).unwrap();
+    assert!(!t.incomplete && t.duration_s == Some(135.25), "{t:?}");
+    fs::remove_file(flac).unwrap();
     let t = read_take(&dir, 0).unwrap();
     assert!(t.incomplete && t.duration_s.is_none(), "{t:?}");
     // A folder named as the app names a take gives its start, until a
@@ -1434,6 +1441,7 @@ fn a_takes_facts_read_show_its_own_reading() {
             run_s: 5400.0,
             wind_s: 0.0,
             ending: crate::power_reserve::Ending::ByHand,
+            silent_s: Some(0.0),
             position: "DU".into(),
         }),
         audio: true,
@@ -1449,6 +1457,17 @@ fn a_takes_facts_read_show_its_own_reading() {
             "Dial Up"
         ]
     );
+    for (silent_s, said) in [
+        (None, "Stopped by hand"),
+        (
+            Some(550.0),
+            "Stopped by hand, with no beat heard for the last 9 min 10 s",
+        ),
+    ] {
+        let mut run = run.clone();
+        run.power_reserve.as_mut().unwrap().silent_s = silent_s;
+        assert_eq!(run.facts_read(None, None)[1], said);
+    }
 }
 
 /// A watch's folder copied by hand is a watch of its own (#4260): each

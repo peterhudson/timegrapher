@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use timegrapher_core::be_angle;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::confidence::Figure;
-use timegrapher_core::csv;
 use timegrapher_core::figure_text::{base_digits, figure, fixed_text, true_minus};
 use timegrapher_core::library::length_text;
 use timegrapher_core::position_names::PositionNames;
@@ -63,6 +62,9 @@ pub struct ReadOn {
     pub bph: Option<u32>,
     pub escapement: timegrapher_core::escapement::Escapement,
     pub masked: Vec<(f64, f64)>,
+    /// The clock error its rates are corrected by, ppm fast; none on the
+    /// sound card's own clock.
+    pub clock_ppm: Option<f64>,
 }
 
 impl ReadOn {
@@ -104,7 +106,7 @@ pub struct Test {
     /// What the hours an opened take keeps were read on.
     pub kept_on: Option<ReadOn>,
     /// Sound is gone from the opened take, so they can't be read again
-    /// (core `recorder::off_its_sound`, #4254).
+    /// (core `recorder::sound_gone_at_s`, #4254).
     pub off_sound: bool,
     /// Their hours were left out on opening, to be read again (#4289, #4342).
     pub hours_due: bool,
@@ -112,6 +114,9 @@ pub struct Test {
     pub owed: bool,
     /// So read at another beat rate: a run its take doesn't have.
     pub new_run: bool,
+    /// The beat rate the run in its take was read at, once one was written
+    /// there or none was found to write (#4498).
+    pub take_bph: Option<Option<u32>>,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// What those hours were read at, one for them all (#4344).
@@ -176,6 +181,7 @@ impl Test {
             hours_due: false,
             owed: false,
             new_run: false,
+            take_bph: None,
             so_far: Vec::new(),
             so_far_at: None,
             settled: None,
@@ -299,6 +305,7 @@ impl Test {
             self.keep_sound,
             to_true,
         )?;
+        r.silent_s = self.heard.silent_s(self.now_s);
         if let Some(c) = cycle {
             c.keep(&mut r);
         }
@@ -336,11 +343,18 @@ impl Test {
         (self.results.as_ref()).map_or(&self.heard.pauses, |r| &r.pauses)
     }
 
+    /// The run it keeps if it ends now, in audio seconds: from the first
+    /// beat heard to the last. `None` with no beat heard at its
+    /// beat rate, which is no run.
+    pub fn run_kept_s(&self) -> Option<f64> {
+        Some(self.heard.last_s? - self.heard.first_s?)
+    }
+
     /// Seconds from the first beat heard to now, or to the last beat once
     /// ended, in audio seconds.
     pub fn run_so_far_s(&self) -> f64 {
-        match (self.heard.first_s, self.heard.last_s) {
-            (Some(a), Some(b)) if !self.running() => b - a,
+        match (self.heard.first_s, self.run_kept_s()) {
+            (_, Some(run)) if !self.running() => run,
             (Some(a), _) => (self.now_s - a).max(0.0),
             _ => 0.0,
         }
@@ -459,7 +473,12 @@ pub fn run_down_pane(
 pub(crate) fn run_title(t: &Test) -> String {
     let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
     let over = t.mean_over().filter(|_| !hours.is_empty());
-    let wind_s = t.results.as_ref().map_or(t.wind_s, |r| r.wind_s);
+    // Ended with no run, there is no time to count from the wind.
+    let wind_s = match &t.results {
+        Some(r) => r.wind_s,
+        None if t.running() => t.wind_s,
+        None => 0.0,
+    };
     let line = power_reserve::from_wind(run_words(t), wind_s);
     power_reserve::rounds::titled(line, over)
 }
@@ -483,15 +502,9 @@ fn run_words(t: &Test) -> String {
     }
     match t.results.as_ref() {
         Some(r) => power_reserve::title(r.reserve_s(), r.ending, r.source, restarts),
-        None => {
-            let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
-            power_reserve::title(
-                power_reserve::reserve_s(t.wind_s, t.run_so_far_s()),
-                ending,
-                power_reserve::Source::Test,
-                restarts,
-            )
-        }
+        // Ended with no results: no beat was heard at its beat rate
+        // ([`Test::finish`]).
+        None => power_reserve::no_run_title(t.ending.unwrap_or(Ending::ByHand)),
     }
 }
 
@@ -547,21 +560,10 @@ pub(crate) fn info_lines_in(
             lines.push(c.text(names));
         }
     } else {
-        let sentence = t.results.as_ref().map_or_else(
-            || {
-                let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
-                power_reserve::sentence(
-                    t.run_so_far_s(),
-                    ending,
-                    power_reserve::Source::Test,
-                    position,
-                    None,
-                )
-            },
-            |r| r.sentence(position),
-        );
-        let measured = (t.results.as_ref()).map_or(power_reserve::RUN_MEASURED, |r| r.measured());
-        lines.push(format!("{sentence} {measured}"));
+        lines.push(match &t.results {
+            Some(r) => format!("{} {}", r.sentence(position), r.measured()),
+            None => power_reserve::no_run_sentence(t.ending.unwrap_or(Ending::ByHand)),
+        });
         if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             lines.push(c.text(names));
         }
@@ -598,15 +600,8 @@ pub(crate) fn info_lines_in(
         ));
     }
     lines.extend(hour_key_text(hours));
-    lines.extend(estimate_note(hours).map(String::from));
+    lines.extend(power_reserve::estimate_note(hours).map(String::from));
     lines
-}
-
-/// Core's note that a co-axial's amplitudes are estimates, where any of
-/// `hours` is one's.
-fn estimate_note(hours: &[power_reserve::Hour]) -> Option<&'static str> {
-    let caveats = hours.iter().flat_map(|h| &h.caveats);
-    timegrapher_core::measure::coaxial_estimate_note(caveats)
 }
 
 /// What the beats' pauses are.
@@ -1534,64 +1529,9 @@ pub fn csv_dialog(dir: &std::path::Path) -> rfd::FileDialog {
     d
 }
 
-/// The run as text with `sep` between columns, for Copy and a CSV file:
-/// the run, then the hours. Each field is quoted by core [`csv::field`].
-pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
-    let mut out = String::new();
-    let line = |cells: &[String]| {
-        cells
-            .iter()
-            .map(|c| csv::field(c, sep))
-            .collect::<Vec<_>>()
-            .join(&sep.to_string())
-            + "\n"
-    };
-    out += &line(&["Watch".into(), watch.into()]);
-    if !r.started_utc.is_empty() {
-        out += &line(&["Started (UTC)".into(), r.started_utc.clone()]);
-    }
-    out += &line(&["Position".into(), r.position.clone()]);
-    out += &line(&[r.run_label().into(), r.run_words()]);
-    out += &line(&["Ended".into(), r.ending_text()]);
-    if let Some(w) = r.source.text() {
-        out += &line(&["Read from".into(), w.into()]);
-    }
-    if let Some(w) = r.hours_words() {
-        out += &line(&["Hours".into(), w]);
-    }
-    out += "\n";
-    out += &line(&[
-        "Hour".into(),
-        "Length (s)".into(),
-        "Rate (s/d)".into(),
-        "Amplitude (deg)".into(),
-        "Beat error (ms)".into(),
-        "Beat error from".into(),
-        format!("{} (deg)", be_angle::NAME),
-        "Read (s)".into(),
-    ]);
-    // Core's figure rule, plain: no plus, an ASCII minus, never "-0".
-    let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
-    for h in &r.hours {
-        out += &line(&[
-            h.hour.to_string(),
-            fixed_text(h.span_s, 0),
-            num(h.rate_s_per_day, base_digits::RATE),
-            num(h.amplitude_deg, base_digits::AMPLITUDE),
-            num(h.beat_error_ms.map(f64::abs), base_digits::BEAT_ERROR),
-            // Empty when none is recorded, as for a figure not measured.
-            h.beat_error_source
-                .map_or_else(String::new, |s| s.to_string()),
-            h.be_angle().map_or_else(String::new, |a| a.number()),
-            fixed_text(h.read_s, 0),
-        ]);
-    }
-    if let Some(n) = estimate_note(&r.hours) {
-        out += "\n";
-        out += &line(&[n.into()]);
-    }
-    out
-}
+/// The run as text for Copy and a CSV file: core's one writer, which
+/// `timegrapher session` uses too.
+pub use timegrapher_core::csv_report::power_reserve as results_text;
 
 #[cfg(test)]
 #[path = "reserve_tests.rs"]

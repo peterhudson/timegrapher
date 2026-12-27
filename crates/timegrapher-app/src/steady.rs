@@ -349,8 +349,9 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         // As the file it was read from has it, so the whole take's
         // reading carries core's caveat as session's does (#2536).
         lock_template_kept: live.lock_template_kept(),
-        // Live gives a rate only from its lock: never a guess.
-        rate_guessed: false,
+        // An opened take's, where listening never locked on at its rate:
+        // its readings are judged as `session` judges them (#4502).
+        rate_guessed: live.only_guessed_at(live.duration_s()),
         other_rates: live.log_other_rates().to_vec(),
         sample_rate: live.sample_rate(),
         duration_s: live.duration_s(),

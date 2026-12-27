@@ -10,14 +10,16 @@ use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take;
 
 /// What a take is read on: its session file as it was, the lift on show
-/// with whether it is known, its hours since full wind, and the watch on
+/// with whether it is known, its hours since full wind, the watch on
 /// show, by name and folder: only a take of that watch is read at that
-/// lift. Any of them otherwise, it is read again (#4028, #2915).
+/// lift; and the user's calibres, whose lift another's can be (#4505). Any
+/// of them otherwise, it is read again (#4028, #2915).
 pub(super) type Basis = (
     poise_pane::Stamp,
     (f64, bool),
     Option<f64>,
     (String, Option<PathBuf>),
+    poise_pane::Stamp,
 );
 
 /// The take Compare With is set against.
@@ -169,6 +171,10 @@ pub(super) fn table_of_take(
     // Marks that can't be read are said when the take is opened.
     if timegrapher_core::test_marks::none_measured_in(base, m) == Ok(true) {
         return Ok(guided::FreeTable::default());
+    }
+    // In no position known, its sound would all be read as the first (#4495).
+    if !m.recordings.is_empty() && m.recordings.iter().all(|e| m.sound_gone(e)) {
+        return Err(take::NoReading::SoundGone.to_string());
     }
     let analysis = settings.stream.analysis.clone();
     let (o, log) = timegrapher_core::take_context::TakeContext::open(
@@ -333,19 +339,27 @@ impl TimegrapherApp {
         let lift = (self.bench.take.lift_deg, self.lift_known());
         let watch = self.bench.take.watch.clone();
         let watch = (watch, self.open_watch().map(|e| e.dir.clone()));
-        (poise_pane::stamp(&file), lift, wind_h, watch)
+        let calibres = timegrapher_core::calibre_store::default_path();
+        let calibres = calibres.and_then(|p| poise_pane::stamp(&p));
+        (poise_pane::stamp(&file), lift, wind_h, watch, calibres)
     }
 
     /// Read the take set against again once it would be read on anything
-    /// else: another lift or watch on show, or a mask saved in it (#2915). Not one
-    /// moved or deleted since, nor while a test runs against it.
+    /// else: another lift or watch on show, a mask saved in it (#2915), or a
+    /// calibre changed. One that can't be read then stays followed, so it is
+    /// read once it is mended (#4505). Not one moved or deleted since, nor
+    /// while a test runs against it.
     fn compare_take_again(&mut self) {
-        let changed = self.bench.test.compare_read.as_ref().filter(|of| {
-            let now = self.read_basis(&of.dir);
-            now.0.is_some() && now != of.basis
+        let changed = self.bench.test.compare_read.as_ref().and_then(|of| {
+            let basis = self.read_basis(&of.dir);
+            let read = basis.0.is_some() && basis != of.basis;
+            read.then(|| Of {
+                basis,
+                ..of.clone()
+            })
         });
-        if let Some(of) = changed.cloned().filter(|_| !self.guided_running()) {
-            self.bench.test.compare_read = None;
+        if let Some(of) = changed.filter(|_| !self.guided_running()) {
+            self.bench.test.compare_read = Some(of.clone());
             match of.results {
                 Some(from) => self.compare_with_results(of.dir, from),
                 None => self.read_compare_take(of.dir),

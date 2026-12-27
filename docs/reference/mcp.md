@@ -157,7 +157,7 @@ takes, is refused while the app has the library open.
 Before each take it tells you how to place the watch and waits for you; your
 chat app also asks you to allow each tool call. Every take is added to the
 test, unless the session file changed while it recorded and now gives another
-beat rate or lift; then the take is kept on its own and the tool fails, naming
+calibre, beat rate or lift; then the take is kept on its own and the tool fails, naming
 the take's folder. The check says when no regular beat was found or beats were clipped.
 
 `check_steadiness` preserves the CLI series document's top-level `clock`
@@ -466,7 +466,7 @@ document, about what the numbers alone do not say:
   the readings. A sentence names the positions it is about, unless it is
   about every one. A Power Reserve take's folder leads with its run: how
   long the watch ran, in which position, how the run ended (the watch
-  stopping, stopped by hand, the 80 h limit, a stop the saved sound
+  stopping, stopped by hand, the recording running out, the 80 h limit, a stop the saved sound
   doesn't show, the recording failing, the sound input failing, or the
   stand unable to turn the watch back after Set Up; after
   any of the last four the run is "at least" as long as heard), how many
@@ -477,7 +477,7 @@ document, about what the numbers alone do not say:
   how many of the expected beats were found and clipped (or that no
   regular beat was found, with the timing scatter), and the test the take
   was added to: every take is added, unless the session file changed while it
-  recorded and now gives another beat rate or lift (then the take is kept on its
+  recorded and now gives another calibre, beat rate or lift (then the take is kept on its
   own and the tool fails, naming the take's folder).
 - `check_steadiness`: each series' headline with its number of readings,
   median, SD and reading-to-reading scatter, then the titles of the

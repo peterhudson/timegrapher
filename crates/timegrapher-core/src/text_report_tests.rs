@@ -226,7 +226,10 @@ fn notes_have_no_heading_with_nothing_under_it() {
             ),
         ],
     );
-    assert_eq!(notes(&[], &no_be, &Position::display_label), "");
+    assert_eq!(
+        notes((&[], &[]), &no_be, None, &Position::display_label),
+        ""
+    );
     let unlock = session::sourced_indices(
         None,
         &[(
@@ -239,7 +242,7 @@ fn notes_have_no_heading_with_nothing_under_it() {
         )],
     );
     assert_eq!(
-        notes(&[], &unlock, &Position::display_label),
+        notes((&[], &[]), &unlock, None, &Position::display_label),
         format!("\nNotes\n{}", wrap("Beat Error from the Unlock.", "- "))
     );
 }
@@ -502,6 +505,27 @@ fn an_average_row_comes_with_the_second_position() {
         assert_eq!(row[1], MISSING, "{text}");
         assert_ne!(row[2], MISSING, "{text}");
     }
+}
+
+/// A position whose beats have no run long enough for a rate says so (#4323),
+/// unless its line gives the short stretch.
+#[test]
+fn a_position_with_no_run_for_a_rate_says_so() {
+    let mut m = Measurement {
+        watch_heard: true,
+        beats: 88,
+        beats_fitted: 0,
+        ..at_rate(Position::H9, 0.0).measurement
+    };
+    let said = |m: &Measurement| conditions("Crown Down", None, m);
+    let no_run = "Crown Down: beats were heard, but no run of them lasted 10 s without a mask \
+                  or a break";
+    assert_eq!(said(&m), [no_run]);
+    m.caveats = vec![Caveat::ShortSpan { span_s: 7.0 }];
+    assert_eq!(said(&m), ["Crown Down: 7 s of beats"]);
+    m.caveats.clear();
+    m.beats_fitted = 88;
+    assert!(said(&m).is_empty());
 }
 
 /// A position read at a set rate its watch does not beat at says so in

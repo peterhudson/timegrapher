@@ -890,6 +890,55 @@ fn a_folder_takes_later_files_land_where_they_start() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A folder opened with a FLAC beside the WAV its session file lists: the
+/// next file is read, and its masks show, where its own sound is, a mask
+/// over the FLAC isn't saved, which is said, and stays on show unsaved, and
+/// one brought back lets the rest be saved to their own file (#4575).
+#[test]
+fn a_mask_over_a_file_not_listed_stays_unsaved_and_says_so() {
+    let dir = std::env::temp_dir().join(format!("otg-unlisted-mask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let audio = timegrapher_core::audio::Audio {
+        sample_rate: 8_000,
+        samples: vec![0.0; 480_000],
+    };
+    for f in ["du.wav", "dd.wav"] {
+        timegrapher_core::audio::write_wav(&dir.join(f), &audio).unwrap();
+    }
+    timegrapher_core::flac::encode_wav(&dir.join("du.wav"), &dir.join("du.flac")).unwrap();
+    let text = "bph = 28800\nlift = 52.0\n\n\
+         [[recording]]\nfile = 'du.wav'\nposition = 'DU'\n\n\
+         [[recording]]\nfile = 'dd.wav'\nposition = 'DD'\nmasked = [[5.0, 10.0]]\n";
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&dir, false);
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.bench.take.masked, [(65.0, 70.0)]);
+    // Nothing before the listed file's own settling is read as its own.
+    assert_eq!(app.bench.session.settles(), [(0.0, 80.0)]);
+    app.mask(20.0, 25.0);
+    app.mask(90.0, 95.0);
+    app.save_marks();
+    let (why, bad) = app.message.clone().unwrap();
+    assert!(bad && why.contains("doesn't list du.flac"), "{why}");
+    assert!(app.marks_unsaved());
+    assert_eq!(std::fs::read_to_string(dir.join(MANIFEST)).unwrap(), text);
+    app.set_masked(vec![(65.0, 70.0), (90.0, 95.0)]);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let saved = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let saved: Manifest = toml::from_str(&saved).unwrap();
+    assert!(saved.recordings[0].masked.is_empty());
+    assert_eq!(saved.recordings[1].masked, [[5.0, 10.0], [30.0, 35.0]]);
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Opening a recording puts its watch's settings in place before reading
 /// it. A calibre among them that changes the beat rate doesn't read the
 /// take on show again: that was the take before, whose own calibre read

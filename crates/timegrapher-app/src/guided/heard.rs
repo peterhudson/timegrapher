@@ -1,19 +1,22 @@
 //! A guided test read as it is heard: each position once its beats are
-//! final, and read again once live's template built again times them
-//! anew, so its table reads as the test's end reads it (#2510).
+//! final, and read again with each one after it (#4518) and once live's
+//! template built again times them anew, so its table reads as the test's
+//! end reads it (#2510).
 
 use super::Test;
-use timegrapher_core::analysis::lock_rate_of;
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::stream::BeatLog;
 
 impl Test {
-    /// Read each position measured since the last call, so the pane's
-    /// table fills in as the test goes: one whose beats are final to its
-    /// end, `settled_s` (core's `LiveAnalyzer::settled_s`), so it reads as
-    /// it does once the test ends (#2510). Every position is read on one
-    /// clock: where `clock` is not the one those so far were read on, they
-    /// are read again on it (Norm 263's ruling on #3480).
+    /// Read the positions measured so far once another has been, so the
+    /// pane's table fills in as the test goes: each one whose beats are
+    /// final to its end, `settled_s` (core's `LiveAnalyzer::settled_s`), so
+    /// it reads as it does once the test ends (#2510). Those before the new
+    /// one are read again beside it: one too short for its own ± borrows
+    /// its noise from every stop heard, as at the end (#4518). Every
+    /// position is read on one clock: where `clock` is not the one those so
+    /// far were read on, they are read again on it (Norm 263's ruling on
+    /// #3480).
     pub fn read_new(
         &mut self,
         log: &BeatLog,
@@ -26,19 +29,18 @@ impl Test {
             self.done.clear();
         }
         self.read_ppm = ppm;
-        let mut lock_rate = None;
-        while self.done.len() < self.spans.len() {
-            let i = self.done.len();
-            let (_, from, to) = self.spans[i];
-            if to > settled_s {
-                break;
-            }
-            let lock_rate = *lock_rate.get_or_insert_with(|| lock_rate_of(log));
-            match self.reading(i, (from, to), (log, lock_rate), clock, masked) {
-                Some(r) => self.done.push(r),
-                None => break,
-            }
+        let settled = self.spans.iter().take_while(|s| s.2 <= settled_s).count();
+        if settled > self.done.len() || self.read_beside_given_up() {
+            self.done = self.read_first(settled, log, clock, masked);
+            self.read_beside = self.spans.len();
         }
+    }
+
+    /// Whether the positions read so far were read beside a measurement
+    /// given up since (Measure Again), which one may have borrowed its
+    /// noise from, and are to be read again ([`Self::read_new`], #4518).
+    pub fn read_beside_given_up(&self) -> bool {
+        self.readings.is_none() && !self.done.is_empty() && self.spans.len() < self.read_beside
     }
 
     /// Whether the positions read so far were read before live's template

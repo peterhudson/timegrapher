@@ -192,12 +192,12 @@ fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
     let _ = std::fs::remove_dir_all(&dir);
     let saved = app.positions_saved().expect("its own table").clone();
     let notes = guided::saved_test_table(&saved, Some(&t)).notes;
-    let short = "The sound is under the 10 s needed to judge whether it has a regular beat.";
+    let short = |s: &str| format!("{s} s measured after settling, 10 s needed");
     let half_hour = guided::Kind::Positions.row_label(P::H7h30);
     let (stand, why) = notes.split_last().unwrap();
     assert_eq!(stand, "DD moved");
-    assert_eq!(why[0], format!("Dial Down (DD): {short}"));
-    assert_eq!(why.last(), Some(&format!("{half_hour}: {short}")));
+    assert_eq!(why[0], format!("Dial Down (DD): {}", short("5")));
+    assert_eq!(why.last(), Some(&format!("{half_hour}: {}", short("0"))));
     let silent = &why[1..why.len() - 1];
     let crown_down = |n: &String| n.starts_with("Crown Down (CD, 9H): ");
     assert!(!silent.is_empty(), "{notes:?}");
@@ -209,6 +209,140 @@ fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
     let unread = |r: &(String, f64, guided::FreeCell, _)| r.2 == guided::FreeCell::Short;
     assert!(unread(&t.rows[0]), "{:?}", t.rows[0]);
     assert_eq!(guided::saved_test_table(&saved, Some(&t)).notes, notes);
+}
+
+/// What Copy, Save as CSV… and Save as Text… write of the take on show.
+fn written(app: &TimegrapherApp) -> [String; 2] {
+    let (ctx, kind) = (egui::Context::default(), guided::Kind::Positions);
+    let csv = app.positions_export(&ctx, ',').expect("measured");
+    let about = app.about_shown(&ctx, kind);
+    let text = match app.positions_saved() {
+        Some(s) => guided::saved_report_text(s, &about, true, None),
+        None => {
+            let kept = app.positions_kept(&ctx).expect("read");
+            guided::kept_report_text(&kept, kind, &about, true, None).expect("a report")
+        }
+    };
+    // Its lines wrap.
+    [csv, text.split_whitespace().collect::<Vec<_>>().join(" ")]
+}
+
+/// What an opened test's saved results show under their table is in what is
+/// copied and saved, in the position names chosen; a position left with an
+/// amplitude and no rate says why too (#4323).
+#[test]
+fn an_opened_tests_reasons_are_copied_and_saved() {
+    let stops = [("DU", 28_800), ("DD", 0), ("CD", 28_800), ("CU", 28_800)];
+    let dir = take("copied", &stops, true);
+    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let toml = toml.replace("start_s = 50.0", "masked = [[54.0, 75.0]]\nstart_s = 50.0");
+    // 8 s, then 8.5 s: read, with no run for a rate.
+    let toml = toml.replace("start_s = 75.0", "masked = [[83.0, 91.5]]\nstart_s = 75.0");
+    std::fs::write(dir.join(MANIFEST), toml).unwrap();
+    let kept = |position: &str, rate, amplitude, masked: &[_]| guided::KeptRow {
+        position: position.into(),
+        rate_s_per_day: rate,
+        amplitude_deg: amplitude,
+        masked: masked.to_vec(),
+        ..Default::default()
+    };
+    let results = guided::FullWind {
+        bph: Some(28_800),
+        lift_angle_deg: Some(52.0),
+        positions: vec![
+            kept("DU", Some(5.0), Some(280.0), &[]),
+            kept("DD", None, None, &[]),
+            kept("CD", None, Some(239.0), &[[54.0, 75.0]]),
+            kept("CU", None, Some(280.0), &[[83.0, 91.5]]),
+        ],
+        stops: [P::CH, P::CB, P::H9, P::H3].map(Into::into).to_vec(),
+        ..plan_run::tests::full_wind(0.0)
+    };
+    std::fs::write(dir.join(guided::RESULTS_FILE), results.to_json()).unwrap();
+    // Its results are on show while its take is analysed, and wait for it.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(&dir);
+    assert!(app.bench.recording.batch.is_some() && app.positions_saved().is_some());
+    let waits = "Analysing the saved take: wait for its figures";
+    assert_eq!(app.no_export(true), Some(waits));
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    let t = app.free_table(&ctx).expect("a table");
+    assert_eq!(app.no_export(true), None);
+    // Its sound gone, there is nothing to wait for.
+    std::fs::remove_file(dir.join("take.wav")).unwrap();
+    let mut gone = TimegrapherApp::with_devices(Vec::new(), None);
+    gone.start_batch(&dir);
+    let started = Instant::now();
+    while gone.bench.recording.batch.is_some()
+        || gone.free_table_shown(&ctx).is_none() && gone.free_table_reading()
+    {
+        assert!(started.elapsed().as_secs() < 120, "never read");
+        gone.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(gone.no_export(true), None);
+    let _ = std::fs::remove_dir_all(&dir);
+    let saved = app.positions_saved().expect("its own table").clone();
+    let notes = guided::saved_test_notes(&saved, &t);
+    let short = "Crown Down (CD, 9H): 4 s measured after settling, 10 s needed";
+    assert!(notes.iter().any(|n| n == short), "{notes:?}");
+    let pieces = "Crown Up (CU, 3H): beats were heard, but no run of them lasted 10 s \
+                  without a mask or a break";
+    assert!(notes.iter().any(|n| n == pieces), "{notes:?}");
+    assert!(notes
+        .iter()
+        .any(|n| n.starts_with("Dial Down (DD): No regular beat")));
+    let shown = draw(&mut app, Pane::PositionsTest);
+    for file in written(&app) {
+        for n in &notes {
+            assert!(shown.contains(n), "{n}: {shown}");
+            assert_eq!(file.matches(n.as_str()).count(), 1, "{n}: {file}");
+        }
+        assert!(!file.contains("Dial Up (DU): "), "{file}");
+    }
+    app.position_names = timegrapher_core::position_names::PositionNames::HourDown;
+    for file in written(&app) {
+        assert!(file.contains("3 Down: 4 s measured"), "{file}");
+        assert!(!file.contains("Crown Down"), "{file}");
+    }
+}
+
+/// An opened take's positions with nothing read are named, with why, in
+/// what is copied and saved, as `session` names them in its files: one
+/// under 10 s, one masked whole and one that ended in its Settle. A 45°
+/// stop is, in a Positions Test's; This Take's files are of the six (#4514).
+#[test]
+fn an_opened_takes_files_say_which_positions_were_left_out() {
+    let stops = [
+        ("DU", 28_800),
+        ("DD", 28_800),
+        ("CD", 28_800),
+        ("CU", 28_800),
+        ("7H30", 28_800),
+    ];
+    for test in [true, false] {
+        let dir = take("left", &stops, test);
+        settle(&dir, &[0.0, 18.0, 0.0, 60.0, 18.0]);
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let toml = toml.replace("start_s = 50.0", "masked = [[50.0, 75.0]]\nstart_s = 50.0");
+        std::fs::write(dir.join(MANIFEST), toml).unwrap();
+        let app = reopened(&dir);
+        let _ = app.free_table(&egui::Context::default()).expect("a table");
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in written(&app) {
+            for line in [
+                "Dial Down (DD): 7 s measured after settling, 10 s needed",
+                "Crown Down (CD, 9H): 0 s measured after settling, 10 s needed",
+                "Crown Up (CU, 3H): ended in Settle",
+            ] {
+                assert_eq!(file.matches(line).count(), 1, "{test}, {line}: {file}");
+            }
+            let half = format!("{}: 7 s", guided::Kind::Positions.row_label(P::H7h30));
+            assert_eq!(file.contains(&half), test, "{file}");
+            assert!(!file.contains("Dial Up (DU): "), "{file}");
+        }
+    }
 }
 
 /// `dir`'s session file with each of its entries' Settle set, in turn.
@@ -1353,4 +1487,44 @@ fn a_positions_tests_take_says_not_marked_in_dynamic_poise() {
     let other = not_marked();
     let _ = std::fs::remove_dir_all(&base);
     assert_eq!((own, other), (0, 7));
+}
+
+/// Each position of an opened test starts where it was measured from, on the
+/// clock log a listening writes as on one of whole seconds (#4517). The fit
+/// can put the change of position a billionth of a second into the next one's
+/// first window, and its start was then left out as noise before the watch.
+#[test]
+fn an_opened_tests_positions_start_alike_on_either_clock_log() {
+    let read = |name: &str, log: &str| {
+        let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 28_800)];
+        let dir = take(name, &stops, true);
+        std::fs::write(dir.join("clock.csv"), log).unwrap();
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let toml = toml.replace("settle_s", "clock = \"clock.csv\"\nsettle_s");
+        std::fs::write(dir.join(MANIFEST), toml).unwrap();
+        let app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let t = app.free_table(&egui::Context::default()).expect("a table");
+        let of = |r: &timegrapher_core::session::Reading| {
+            let m = &r.measurement;
+            let lead = |c: &Caveat| matches!(c, Caveat::LeadLeftOut { .. });
+            (m.start_s, m.beats, m.caveats.iter().any(lead))
+        };
+        guided::opened_readings(&t)
+            .iter()
+            .map(of)
+            .collect::<Vec<_>>()
+    };
+    let log = |first: f64| {
+        let line = |t: f64| format!("{:.9},{:.0}\n", 1_797_200_000.0 + t, t * 48_000.0);
+        let lines: String = (0..=7).map(|i| line(first + 10.0 * f64::from(i))).collect();
+        format!("unix_s,frames\n{lines}{}", line(75.0))
+    };
+    let whole = read("clock-whole", &log(0.0));
+    let starts: Vec<(f64, bool)> = whole.iter().map(|r| (r.0, r.2)).collect();
+    assert_eq!(starts, [(0.0, false), (25.0, false), (50.0, false)]);
+    for i in 1..10 {
+        let first = 0.02 * f64::from(i);
+        assert_eq!(read(&format!("clock-{i}"), &log(first)), whole, "{first}");
+    }
 }

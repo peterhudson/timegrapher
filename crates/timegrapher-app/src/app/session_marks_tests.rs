@@ -495,3 +495,166 @@ fn paint_past_where_a_take_stops_being_read_opens_again_as_it_showed() {
     let second = ("DD".to_string(), 20.0, Some(34.0), 5.0, 24.0);
     assert_eq!(saved.last(), Some(&second));
 }
+
+/// Masks on a take of several files, listed as the WAVs they were before
+/// they were kept as FLAC, open again as they were saved, each file's over
+/// its own sound, from the folder and from one file named (#4504).
+#[test]
+fn masks_on_wavs_kept_as_flac_are_saved_and_opened() {
+    let dir = std::env::temp_dir().join(format!("otg-kept-marks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["du", "dd"] {
+        let wav = dir.join(name).with_extension("wav");
+        let sound = timegrapher_core::audio::Audio {
+            samples: vec![0.0; 80_000],
+            sample_rate: 8_000,
+        };
+        timegrapher_core::audio::write_wav(&wav, &sound).unwrap();
+        timegrapher_core::flac::encode_wav(&wav, &wav.with_extension("flac")).unwrap();
+        std::fs::remove_file(&wav).unwrap();
+    }
+    let text = "[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n\n\
+                [[recording]]\nfile = \"dd.wav\"\nposition = \"DD\"\n";
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    let masked = |path: &Path| marks_in(path).map(|m| m.masks);
+
+    save_marks_to_take(&dir, &[[2.0, 3.0], [14.0, 15.0]], None, &[]).unwrap();
+    assert_eq!(masked(&dir), Some(vec![(2.0, 3.0), (14.0, 15.0)]));
+    let dd = dir.join("dd.flac");
+    assert_eq!(masked(&dd), Some(vec![(4.0, 5.0)]), "in its own seconds");
+
+    save_marks_to_take(&dd, &[[6.0, 7.0]], None, &[]).unwrap();
+    assert_eq!(masked(&dir), Some(vec![(2.0, 3.0), (16.0, 17.0)]));
+    let now = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    assert!(now.contains("file = \"du.wav\"") && now.contains("file = \"dd.wav\""));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take of 10 s files, `listed` as WAVs in its session file, each in a
+/// position of its own, the folder holding `there`.
+fn folder_of(tag: &str, listed: &[(&str, &str)], there: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("otg-own-file-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in there {
+        let (wav, flac) = (dir.join(name).with_extension("wav"), dir.join(name));
+        let sound = timegrapher_core::audio::Audio {
+            samples: vec![0.0; 80_000],
+            sample_rate: 8_000,
+        };
+        let had = wav.is_file();
+        timegrapher_core::audio::write_wav(&wav, &sound).unwrap();
+        if flac != wav {
+            timegrapher_core::flac::encode_wav(&wav, &flac).unwrap();
+            if !had {
+                std::fs::remove_file(&wav).unwrap();
+            }
+        }
+    }
+    let text: Vec<String> = (listed.iter())
+        .map(|(f, p)| format!("[[recording]]\nfile = \"{f}\"\nposition = \"{p}\"\n"))
+        .collect();
+    std::fs::write(dir.join(MANIFEST), text.join("\n")).unwrap();
+    dir
+}
+
+/// Each entry's own masks in the session file in `dir`.
+fn own_masks(dir: &Path) -> Vec<Vec<[f64; 2]>> {
+    let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let m: Manifest = toml::from_str(&text).unwrap();
+    m.recordings.into_iter().map(|e| e.masked).collect()
+}
+
+/// A folder read from a FLAC beside the WAV its session file lists: marks
+/// over that FLAC, which may be another recording, are refused with nothing
+/// written, never put on the file after it; marks over that one are its
+/// own, in its own seconds, a WAV or a FLAC (#4575).
+#[test]
+fn marks_over_a_flac_beside_its_listed_wav_go_on_no_other_file() {
+    let listed = [("du.wav", "DU"), ("dd.wav", "DD")];
+    for dd in ["dd.wav", "dd.flac"] {
+        let dir = folder_of(dd, &listed, &["du.wav", "du.flac", dd]);
+        let was = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let painted = [(None, Some(10.0), "CU"), (Some(10.0), None, "DD")]
+            .map(|(a, b, p)| (a, b, p.to_string()));
+        for (masks, painted) in [
+            (vec![[2.0, 3.0], [14.0, 15.0]], None),
+            (vec![[9.0, 11.0]], None),
+            (vec![], Some(painted.to_vec())),
+        ] {
+            let why = save_marks_to_take(&dir, &masks, painted.as_ref(), &[]).unwrap_err();
+            assert!(why.contains("doesn't list du.flac"), "{why}");
+            assert!(why.contains("It lists du.wav, which is there too"), "{why}");
+            assert_eq!(std::fs::read_to_string(dir.join(MANIFEST)).unwrap(), was);
+        }
+        save_marks_to_take(&dir, &[[14.0, 15.0]], None, &[]).unwrap();
+        assert_eq!(own_masks(&dir), [vec![], vec![[4.0, 5.0]]], "{dd}");
+        // Opened, it is over the same sound, as its file is.
+        assert_eq!(marks_in(&dir).unwrap().masks, [(14.0, 15.0)]);
+        let (m, e) = read_manifest(&dir).unwrap().unwrap();
+        let layout = folder_layout(&dir, &m, &e).unwrap();
+        assert_eq!(layout.1[0].offset_s, 10.0);
+        // The FLAC gone, the listed WAV is read, and each file has its own.
+        std::fs::remove_file(dir.join("du.flac")).unwrap();
+        save_marks_to_take(&dir, &[[2.0, 3.0], [14.0, 15.0]], None, &[]).unwrap();
+        assert_eq!(own_masks(&dir), [[[2.0, 3.0]], [[4.0, 5.0]]], "{dd}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A file in the folder that its session file doesn't list keeps no marks:
+/// a mask over it is refused, not lost or put on another file, while masks
+/// over the listed ones are saved, one ending where the next file begins
+/// too (#4575).
+#[test]
+fn marks_over_a_file_not_listed_are_refused() {
+    for listed in [&[("a.wav", "DU")][..], &[("a.wav", "DU"), ("b.wav", "DD")]] {
+        let dir = folder_of("unlisted", listed, &["a.wav", "b.wav", "c.wav"]);
+        let end = 10.0 * listed.len() as f64;
+        let save = |masks: &[[f64; 2]]| save_marks_to_take(&dir, masks, None, &[]);
+        let why = save(&[[1.0, 2.0], [end + 4.0, end + 5.0]]).unwrap_err();
+        let first = ["b.wav", "c.wav"][listed.len() - 1];
+        assert!(why.contains(&format!("doesn't list {first}")), "{why}");
+        assert!(!why.contains("It lists"), "{why}");
+        assert!(own_masks(&dir).iter().all(Vec::is_empty));
+        save(&[[1.0, 2.0], [end - 1.0, end]]).unwrap();
+        assert_eq!(own_masks(&dir)[0][0], [1.0, 2.0]);
+        assert_eq!(own_masks(&dir).last().unwrap().last(), Some(&[9.0, 10.0]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A mask an entry already has past its file's end, over a file not listed,
+/// as earlier versions saved it, blocks no save and is kept as it was, until
+/// it is brought back (#4575).
+#[test]
+fn a_mask_already_past_its_files_end_is_kept_as_it_was() {
+    let listed = [("a.wav", "DU"), ("b.wav", "DD")];
+    for (n, there) in [
+        (1, &["a.wav", "c.wav"][..]),
+        (2, &["a.wav", "b.wav", "c.wav"]),
+    ] {
+        let dir = folder_of("past", &listed[..n], there);
+        // On the last file listed: in it, over its end, and past it.
+        let old = "masked = [[2.0, 3.5], [9.5, 11.7], [14.1, 15.2]]\n";
+        let file = dir.join(MANIFEST);
+        let was = std::fs::read_to_string(&file).unwrap() + old;
+        std::fs::write(&file, &was).unwrap();
+        let save = |masks: &[(f64, f64)]| {
+            let masks: Vec<[f64; 2]> = masks.iter().map(|m| [m.0, m.1]).collect();
+            save_marks_to_take(&dir, &masks, None, &[]).unwrap();
+            own_masks(&dir).pop().unwrap()
+        };
+        let mut shown = marks_in(&dir).unwrap().masks;
+        let kept = save(&shown);
+        assert_eq!(kept, [[2.0, 3.5], [9.5, 11.7], [14.1, 15.2]]);
+        assert_eq!(marks_in(&dir).unwrap().masks, shown);
+        // Another added, and that one's last part brought back.
+        let from = 10.0 * (n - 1) as f64;
+        shown.pop();
+        shown.insert(1, (from + 5.0, from + 6.0));
+        assert_eq!(save(&shown), [[2.0, 3.5], [5.0, 6.0], [9.5, 11.7]]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

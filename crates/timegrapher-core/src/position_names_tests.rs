@@ -435,8 +435,8 @@ fn the_fits_words_name_hours_as_hour_down_does() {
     assert_eq!(
         HourDown.poise_text(&f.text),
         "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way, \
-         fastest at 181 ± 1° (nearest 12 Down). Twice-round terms: cos 2α +25.9 ± \
-         1.0 s/d. Amplitude 180°. Heavy spot hangs lowest in 12 Down (181 ± 1°). The \
+         fastest at 1 ± 1° (nearest 12 Down). Twice-round terms: cos 2α +25.9 ± \
+         1.0 s/d. Amplitude 180°. Heavy spot hangs lowest in 12 Down (1 ± 1°). The \
          heavy spot is from the fit at each position's own amplitude, so it rests on the lift \
          angle."
     );
@@ -452,7 +452,7 @@ fn the_fits_words_name_hours_as_hour_down_does() {
     let (name, value) = above.heavy_spot_row();
     assert_eq!(
         (name.as_str(), HourDown.poise_text(&value).as_str()),
-        ("Heavy spot", "6 Down, 1 ± 1°")
+        ("Heavy spot", "6 Down, 181 ± 1°")
     );
     assert_eq!(
         HourDown.poise_text(&band_fit().heavy_spot_line()),
@@ -472,6 +472,88 @@ fn the_fits_words_name_hours_as_hour_down_does() {
         "Still needed: 0.5 to 1.5 times the trial, 40 ± 10° clockwise from the trial's \
          place, seen from the back. That place hangs lowest in 10:30 Down.",
         "a trial correction's place"
+    );
+}
+
+/// The place on the dial an hour's name gives, whole degrees clockwise
+/// from 12, read from the name alone: "1H30 at the top" and "1:30 Down"
+/// are both 45.
+fn named_deg(name: &str) -> u32 {
+    let hour = name.split(' ').next().unwrap();
+    let mut parts = hour.split([':', 'H']);
+    let h: u32 = parts.next().unwrap().parse().expect(name);
+    (h % 12) * 30 + if parts.next() == Some("30") { 15 } else { 0 }
+}
+
+/// The degrees printed beside an hour are that hour's, at each of the 24
+/// half hours and in each of the four names, in every line of a fit that
+/// prints them (#4515): a watchmaker who follows either comes to the same
+/// place.
+#[test]
+fn the_degrees_are_those_of_the_hour_beside_them() {
+    let mut f = clear_fit(180.0);
+    for half in 0..24 {
+        let deg = f64::from(half) * 15.0;
+        f.wave.peak_deg.value = deg;
+        f.heavy_spot.as_mut().unwrap().peak_deg.value = deg;
+        for n in PositionNames::ALL {
+            let hour = hour_at_top_in(deg, n);
+            let d = named_deg(&hour);
+            let (with, said) = (if n == HourDown { "in" } else { "with" }, |t: &str| {
+                n.poise_text(t)
+            });
+            let words = said(&f.sentence());
+            let fastest = format!("fastest at {d} ± 1° (nearest {hour}).");
+            assert!(words.contains(&fastest), "{fastest}: {words}");
+            let heavy = format!("Heavy spot hangs lowest {with} {hour} ({d} ± 1°).");
+            assert!(words.contains(&heavy), "{heavy}: {words}");
+            assert_eq!(said(&f.heavy_spot_line()), heavy);
+            assert_eq!(said(&f.heavy_spot_row().1), format!("{hour}, {d} ± 1°"));
+        }
+    }
+}
+
+/// In Hour Down 12 Down is 0°, never 360°, from a bearing just under 180°
+/// too, and a figure with no ± turns as well (#4515).
+#[test]
+fn twelve_down_is_0_degrees() {
+    let mut f = clear_fit(180.0);
+    for (deg, shown) in [
+        (179.4, 359),
+        (179.6, 0),
+        (180.0, 0),
+        (180.4, 0),
+        (359.6, 180),
+    ] {
+        f.heavy_spot.as_mut().unwrap().peak_deg.value = deg;
+        let row = HourDown.poise_text(&f.heavy_spot_row().1);
+        assert!(
+            row.ends_with(&format!(" Down, {shown} ± 1°")),
+            "{deg}: {row}"
+        );
+    }
+    f.heavy_spot.as_mut().unwrap().peak_deg = crate::poise::Term {
+        value: 225.0,
+        se: None,
+        no_pm: None,
+    };
+    assert_eq!(
+        HourDown.poise_text(&f.heavy_spot_line()),
+        "Heavy spot hangs lowest in 1:30 Down (45°)."
+    );
+}
+
+/// Only the bearing turns: an amplitude beside an hour, and a trial's
+/// places on the balance, stay as they are (#4515).
+#[test]
+fn other_degrees_stay_as_they_are_in_hour_down() {
+    assert_eq!(
+        HourDown.poise_text(
+            "Fastest near 6H at the top · at 180°. That place hangs lowest with 4H30 at the \
+             top. On the screws at 90° and 135°: 2 and 3 times the trial."
+        ),
+        "Fastest near 12 Down · at 180°. That place hangs lowest in 10:30 Down. On the screws \
+         at 90° and 135°: 2 and 3 times the trial."
     );
 }
 

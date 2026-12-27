@@ -48,7 +48,8 @@ pub(super) struct Keeping {
     pub(super) stream_wait: Option<Instant>,
     /// When a guided test's finished positions were last looked at to be
     /// kept beside its sound, how many there were, and the session file
-    /// written there ([`TimegrapherApp::keep_test_so_far`]).
+    /// written there, empty while it couldn't be
+    /// ([`TimegrapherApp::keep_test_so_far`]).
     pub(super) test_kept: Option<(Instant, usize, String)>,
     /// Why the last save of it failed, as said on the status bar, until one
     /// works ([`TimegrapherApp::save_error`]).
@@ -63,6 +64,9 @@ pub(super) struct Keeping {
     /// Don't Wait was pressed for a run still being read again, while the
     /// question it was pressed in is up (#4087).
     pub(super) no_wait: bool,
+    /// The beat rate picked and let go in the question that is up, while the
+    /// take is back at the one it was saved with for its run (#4498).
+    pub(super) let_go_bph: Option<Option<u32>>,
     /// The recording whose sound the user said may go, by its folder, and
     /// whether its take was known gone then (#3897;
     /// [`TimegrapherApp::may_let_go`]).
@@ -103,6 +107,7 @@ impl Default for Keeping {
             close_after_save: false,
             quit_answered: None,
             no_wait: false,
+            let_go_bph: None,
             let_go: None,
             after_save: Vec::new(),
             no_sound: None,

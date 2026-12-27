@@ -455,6 +455,24 @@ fn open_wild_run(app: &mut TimegrapherApp, tag: &str) {
     }
     last[4].span_s = 1440.0;
     last[4].read_s = 170.0;
+    open_results(app, tag, &r);
+}
+
+/// A 67.4 h run opened in `app`, its last part hour alone read wildly
+/// (#4578).
+fn open_wild_part_hour(app: &mut TimegrapherApp, tag: &str) {
+    let mut r = reserve::finished_run(68).results.unwrap();
+    r.run_s = 67.4 * 3600.0;
+    for hr in &mut r.hours {
+        hr.rate_s_per_day = Some(16.0 - 0.15 * f64::from(hr.hour));
+    }
+    let last = r.hours.last_mut().unwrap();
+    (last.rate_s_per_day, last.span_s, last.read_s) = (Some(-900.0), 1440.0, 1000.0);
+    open_results(app, tag, &r);
+}
+
+/// `r` written to a folder and opened in `app`.
+fn open_results(app: &mut TimegrapherApp, tag: &str, r: &power_reserve::Results) {
     let dir = std::env::temp_dir().join(format!("otg-app-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -554,6 +572,13 @@ fn hide_outliers_counts_and_marks_the_hours_off_the_scale() {
         pass(&mut app);
         click(&mut app);
         assert!(app.bench.panes_view.reserve_hide_outliers, "{w}: greyed");
+        // An ended run's one wild hour its last part hour, charted too:
+        // the switch acts (#4578).
+        app.bench.panes_view.reserve_series = [true; 3];
+        open_wild_part_hour(&mut app, &format!("wild-part-{w}"));
+        pass(&mut app);
+        click(&mut app);
+        assert!(!app.bench.panes_view.reserve_hide_outliers, "{w}: part");
     }
 }
 
@@ -1850,6 +1875,38 @@ fn an_opened_run_says_its_beats_stopped_and_came_back() {
     );
 }
 
+/// An opened test given a wind a day before it began says at once what was
+/// heard and from when, never a power reserve, and one given full wind
+/// says it as before (#4516).
+#[test]
+fn an_opened_run_follows_the_wind_set_on_its_take() {
+    let dir = std::env::temp_dir().join(format!("tg-app-run-wind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let r = reserve::finished_run(3).results.unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    open_with_results(&mut app, &dir, Some(&r.to_json()));
+    let run = |app: &TimegrapherApp| {
+        let t = app.bench.test.reserve.as_ref().expect("a run opened");
+        t.results.as_ref().unwrap().sentence("DU")
+    };
+    for (wind_h, says) in [
+        (Some(24.0), "Ran "),
+        (Some(0.0), "Power reserve "),
+        (Some(24.0), "Ran "),
+        (None, "Power reserve "),
+    ] {
+        app.set_take_wind(&dir, wind_h);
+        let said = run(&app);
+        assert!(said.starts_with(says), "{wind_h:?}: {said}");
+        assert_eq!(
+            said.contains(", from 24 h after winding. "),
+            says == "Ran ",
+            "{said}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a
@@ -2937,10 +2994,9 @@ fn a_power_reserve_test_whose_input_fails_ends_and_keeps_its_take() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A Power Reserve Test running into a take of Reverso's, the watch heard
-/// for 30 s as the listening thread takes it: the app, its folder and the
-/// input's queue.
-fn reserve_heard(
+/// A Power Reserve Test running into a take of Reverso's, nothing heard yet:
+/// the app, its folder and the input's queue.
+fn reserve_begun(
     name: &str,
 ) -> (
     TimegrapherApp,
@@ -2980,7 +3036,19 @@ fn reserve_heard(
         0.0,
     ));
     app.bench.test.reserve_read_s = 0.0;
-    // The watch heard for 30 s, as the listening thread takes it.
+    (app, base, tx)
+}
+
+/// [`reserve_begun`], the watch heard for 30 s as the listening thread
+/// takes it.
+fn reserve_heard(
+    name: &str,
+) -> (
+    TimegrapherApp,
+    PathBuf,
+    std::sync::mpsc::Sender<timegrapher_core::capture::Event>,
+) {
+    let (mut app, base, tx) = reserve_begun(name);
     let cfg = SynthConfig {
         duration_s: 30.0,
         bph: 21_600,
@@ -2993,6 +3061,135 @@ fn reserve_heard(
     }
     assert!(app.reserve_running());
     (app, base, tx)
+}
+
+/// Silence for `s` seconds, as the listening thread takes it.
+fn hear_silence(app: &mut TimegrapherApp, s: usize) {
+    for _ in 0..s {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.push(&[0.0; 48_000]);
+        app.bench.recording.audio_at = Some(Instant::now());
+        app.pump();
+    }
+}
+
+/// What Stop Test's question says.
+fn stop_question(app: &mut TimegrapherApp) -> String {
+    let ctx = super::tests::themed();
+    app.bench.test.stop_test_ask = true;
+    let mut said = String::new();
+    for _ in 0..2 {
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.stop_test_dialog(ctx));
+        said = painted_text(&out);
+    }
+    said
+}
+
+/// Stop Test's question gives the run it keeps, to the last beat heard, not
+/// to now, over three minutes of silence later (#4561).
+#[test]
+fn stop_tests_question_gives_the_run_that_is_kept() {
+    let (mut app, base, tx) = reserve_heard("stop-question");
+    hear_silence(&mut app, 200);
+    let said = stop_question(&mut app);
+    app.stop_test();
+    app.wait_for_save();
+    app.reserve_saved();
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let run_s = t.results.as_ref().unwrap().run_s;
+    assert!((25.0..31.0).contains(&run_s), "{run_s}");
+    let kept = format!(
+        "The run so far, {} from the first beat heard to the last, is kept in Reverso.",
+        power_reserve::run_text(run_s)
+    );
+    assert!(said.contains(&kept), "{kept}: {said}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch heard at another beat rate than its test's has no run, and its
+/// title and Info panel don't say that no beat was heard, nor count from a
+/// plan's wind (Walter 305 and Vernon 412 on #4569).
+#[test]
+fn a_test_at_a_wrong_beat_rate_gives_no_run_and_denies_no_beat() {
+    let (mut app, base, _) = reserve_kept("wrong-rate", |a| a.put_bph(Some(21_600)));
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(!live.beats().is_empty());
+    let t = app.bench.test.reserve.as_mut().unwrap();
+    assert!(t.results.is_none());
+    t.wind_s = 7_200.0;
+    assert_eq!(reserve::run_title(t), "No run \u{b7} Stopped by hand");
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let info = reserve::info_lines_in(t, "", &[], names);
+    assert!(!info[0].contains("no beat was heard"), "{info:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// With no beat heard there is no run: Stop Test's question promises none,
+/// and the ended test's title and Info panel give none (#4561).
+#[test]
+fn a_test_with_no_beat_heard_gives_no_run() {
+    let (mut app, base, tx) = reserve_begun("no-beat");
+    hear_silence(&mut app, 60);
+    let said = stop_question(&mut app);
+    assert!(
+        said.contains("The take so far is kept in Reverso. It has no run yet."),
+        "{said}"
+    );
+    assert!(!said.contains("0 s"), "{said}");
+    app.stop_test();
+    app.wait_for_save();
+    app.reserve_saved();
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    assert!(t.results.is_none());
+    let take = t.saved.as_ref().expect("its take");
+    assert!(!take.join(power_reserve::FILE).exists());
+    assert_eq!(reserve::run_title(t), "No run \u{b7} Stopped by hand");
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let info = reserve::info_lines_in(t, "Reverso", &[], names);
+    assert_eq!(
+        info[0],
+        "No power reserve run: the sound couldn't be read as a watch's. Stopped by hand."
+    );
+    assert!(info[1].starts_with("Kept in Reverso."), "{info:?}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Stop pressed over three minutes after the watch stopped, before the ten
+/// that end a test: the pane's results, its take and the Watches list say
+/// how long no beat was heard, not that the watch still ran (#4513).
+#[test]
+fn a_power_reserve_test_stopped_in_silence_says_how_long_it_was() {
+    let (mut app, base, tx) = reserve_heard("silent-end");
+    for _ in 0..200 {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.push(&[0.0; 48_000]);
+        app.bench.recording.audio_at = Some(Instant::now());
+        app.pump();
+    }
+    assert!(app.reserve_running());
+    app.stop_listening();
+    app.wait_for_save();
+    app.reserve_saved();
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let said = "Stopped by hand, with no beat heard for the last 3 min 20 s";
+    assert_eq!(t.results.as_ref().unwrap().ending_text(), said);
+    let kept = t
+        .saved
+        .as_ref()
+        .expect("its take")
+        .join(power_reserve::FILE);
+    let kept = std::fs::read_to_string(kept).unwrap();
+    let kept = power_reserve::Results::from_json(&kept).unwrap();
+    assert_eq!(kept.ending_text(), said);
+    let row = &app.open_watch().unwrap().takes[0];
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let line = watches::take_line(row, None, None, names);
+    assert!(line.contains(said), "{line}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A Power Reserve Test whose input sends nothing for a while, a stall
@@ -3646,6 +3843,9 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
 #[test]
 fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     let (mut app, base, _, _tx) = analysis_only_heard("ao-rate");
+    // The menu names the rate the background read found: read it first.
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.read_as_file_now();
     let bph = |a: &TimegrapherApp| a.bench.recording.live.as_ref().unwrap().bph();
     assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
     app.change_bph(Some(21_600));
@@ -4630,6 +4830,140 @@ fn a_change_not_saved_keeps_no_run_out_of_its_take() {
             let text = ask(&mut app);
             assert!(text.contains("Quit Without Saving"), "{text}");
         }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #4498: another beat rate picked before the run of the one just saved is
+/// read keeps no run out of the take, picked once the save is written or
+/// before it is, that run read already or not, with a lift angle set too.
+/// The question waits for the run and carries on by itself, and a quit that
+/// can't ask waits as well. The take called back has the rate picked.
+#[test]
+fn a_second_beat_rate_keeps_no_run_out_of_its_take() {
+    let ctx = super::tests::themed();
+    let ask = |app: &mut TimegrapherApp| {
+        let out = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        painted_text(&out)
+    };
+    let run_s = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().map_or(0.0, |r| r.run_s)
+    };
+    // Whether the save ends before the pick, and whether the quit asks.
+    for (written, asks) in [(true, true), (true, false), (false, true), (false, false)] {
+        let name = format!("second-{written}-{asks}");
+        let (mut app, base, take) = reserve_kept(&name, |a| a.put_bph(Some(21_600)));
+        app.change_bph(Some(28_800));
+        app.save_again();
+        if written {
+            app.wait_for_save();
+        } else {
+            frames_until(&mut app, |a| run_s(a) > 55.0);
+            assert!(app.bench.keeping.saving.is_some(), "still being written");
+        }
+        app.change_bph(Some(21_600));
+        if !written {
+            app.set_lift(44.0);
+            app.wait_for_save();
+        }
+        // One quit is at once, the take not read at the rate picked yet.
+        if written || asks {
+            frames_until(&mut app, |a| !a.run_waits() && !a.stop_read_to_come());
+            assert!(run_s(&app) < 50.0, "{name}: at the rate picked");
+        }
+        let lacks = power_reserve::read_in(&take).unwrap();
+        assert!(lacks.is_none_or(|r| r.run_s < 50.0), "{name}");
+        if asks {
+            app.confirm = Some(Confirm::Quit);
+            ask(&mut app);
+            // Called off while it waits: as picked, and asked anew.
+            press_in(&mut app, "Quit Without Saving", |a, ctx| {
+                a.confirm_dialog(ctx)
+            });
+            ask(&mut app);
+            let text = ask(&mut app);
+            assert!(text.contains("the beat rate it was saved with"), "{text}");
+            press_in(&mut app, "Cancel", |a, ctx| a.confirm_dialog(ctx));
+            ask(&mut app);
+            assert_eq!(app.bench.take.bph, Some(21_600), "{name}");
+            frames_until(&mut app, |a| !a.run_waits() && !a.stop_read_to_come());
+            assert!(run_s(&app) < 50.0 && !app.may_close, "{name}");
+
+            app.confirm = Some(Confirm::Quit);
+            ask(&mut app);
+            press_in(&mut app, "Quit Without Saving", |a, ctx| {
+                a.confirm_dialog(ctx)
+            });
+            assert!(!app.may_close, "{name}");
+            frames_until(&mut app, |a| !a.saved_run_waits());
+            ask(&mut app);
+            assert!(app.may_close && app.confirm.is_none(), "{name}");
+            assert_eq!(app.bench.take.bph, Some(21_600), "{name}");
+        }
+        app.bench_exit(asks);
+        assert_eq!(library::manifest_of(&take).unwrap().bph, Some(28_800));
+        let run = run_kept(&take);
+        assert!(run.run_s > 55.0, "{name}: {run:?}");
+        let hour = &run.hours[0];
+        let amplitude = hour.amplitude_deg.expect("an amplitude");
+        assert!((amplitude - 280.0).abs() < 4.0, "{name}: {hour:?}");
+        assert_eq!(hour.bph, Some(28_800), "{name}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #4498: the run found while the save is written, another rate picked
+/// before it ends, and the saved one picked back: its run is waited for and
+/// goes into its take (Vernon 412).
+#[test]
+fn a_saved_beat_rate_picked_back_still_has_its_run_written() {
+    let (mut app, base, take) = reserve_kept("picked-back", |a| a.put_bph(Some(21_600)));
+    app.change_bph(Some(28_800));
+    app.save_again();
+    frames_until(&mut app, |a| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
+    });
+    assert!(app.bench.keeping.saving.is_some(), "still being written");
+    app.change_bph(Some(21_600));
+    app.wait_for_save();
+    app.change_bph(Some(28_800));
+    assert!(app.needs_save_confirmation());
+    frames_until(&mut app, |a| !a.needs_save_confirmation());
+    let run = run_kept(&take);
+    assert!(run.run_s > 55.0, "{run:?}");
+    assert_eq!(run.hours[0].bph, Some(28_800));
+    let amplitude = run.hours[0].amplitude_deg.expect("an amplitude");
+    assert!((amplitude - 280.0).abs() < 4.0, "{amplitude}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4498: a run its take has at the rate saved, or a rate saved that finds
+/// none, leaves nothing to wait for when another rate, tried since, is let go.
+#[test]
+fn a_rate_tried_and_let_go_waits_for_no_run_its_take_has() {
+    for (saved, tried) in [(28_800, 21_600), (18_000, 28_800)] {
+        let name = format!("tried-{saved}");
+        let (mut app, base, take) = reserve_kept(&name, |a| a.put_bph(Some(21_600)));
+        app.change_bph(Some(saved));
+        app.save_again();
+        app.wait_for_save();
+        frames_until(&mut app, |a| !a.saved_run_waits());
+        let kept = power_reserve::read_in(&take).unwrap();
+        let found = kept.as_ref().is_some_and(|r| r.run_s > 55.0);
+        assert_eq!(found, saved == 28_800, "{name}");
+        app.change_bph(Some(tried));
+        app.confirm = Some(Confirm::Quit);
+        let ctx = super::tests::themed();
+        let _ = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        press_in(&mut app, "Quit Without Saving", |a, ctx| {
+            a.confirm_dialog(ctx)
+        });
+        assert!(app.may_close, "{name}");
+        assert_eq!(power_reserve::read_in(&take).unwrap(), kept, "{name}");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

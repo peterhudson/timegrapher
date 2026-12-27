@@ -422,8 +422,7 @@ fn wind_of(m: &session::Manifest, base: &Path, alone: Option<&Path>) -> Option<f
     let from_start = || {
         alone.is_none_or(|file| {
             let of_take = take_path::recordings_in(base).unwrap_or_default();
-            let real = |p: &Path| p.canonicalize().ok();
-            of_take.first().and_then(|f| real(f)) == real(file)
+            of_take.first().is_some_and(|f| take_path::same(f, file))
         })
     };
     (first >= 0.0 && same && from_start()).then_some(first)

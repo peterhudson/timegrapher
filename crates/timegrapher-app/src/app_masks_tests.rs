@@ -1547,6 +1547,90 @@ fn opened_in(root: &Path, take: &Path) -> TimegrapherApp {
     app
 }
 
+/// A lift angle, beat rate or calibre picked on one take of a session is
+/// written to its other takes too, so a tab open on one of those reads with
+/// it, as it does opened again, a mask not saved there kept (#4499). A take
+/// of no such session stays as it was.
+#[test]
+fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
+    let (base, root, take) = take_in_watches("session-pick", 42.0);
+    let [du, dd] = ["DU", "DD"].map(|p| take.join(p));
+    let alone = take.with_file_name("alone");
+    let entry = |file: &str, p: &str| {
+        format!("[[recording]]\nfile = \"{file}\"\nposition = \"{p}\"\nsettle_s = 0.0\n")
+    };
+    let head = "lift = 52.0\nbph = 28800\n";
+    for (dir, p) in [(&du, "DU"), (&dd, "DD"), (&alone, "DU")] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::copy(take.join("take.wav"), dir.join("take.wav")).unwrap();
+        std::fs::write(dir.join(MANIFEST), format!("{head}{}", entry(".", p))).unwrap();
+        let about = r#"{"lift_deg":52.0,"bph":28800}"#;
+        std::fs::write(dir.join("session.json"), about).unwrap();
+    }
+    std::fs::remove_file(take.join("take.wav")).unwrap();
+    let both = entry("DU", "DU") + &entry("DD", "DD");
+    std::fs::write(take.join(MANIFEST), format!("{head}{both}")).unwrap();
+
+    let mut app = opened_in(&root, &du);
+    app.mask(30.0, 34.0);
+    for t in [&alone, &dd] {
+        app.open_take_tab(t.clone());
+        read_whole(&mut app);
+    }
+    let settle = |app: &mut TimegrapherApp| {
+        app.keep_escapement();
+        read_whole(app);
+    };
+    let shown = |app: &TimegrapherApp| {
+        let read = app.bench.recording.live.as_ref().unwrap().config();
+        let read = &read.analysis;
+        (
+            (app.bench.take.calibre.clone(), app.lift_known()),
+            (read.bph, read.amplitude.lift_deg, read.amplitude.escapement),
+            // Worked out again from the old lift's, its last bit can differ.
+            app.card_reading()
+                .and_then(|r| r.amplitude_deg)
+                .map(|a| (a * 1e6).round()),
+        )
+    };
+    type Pick = (&'static str, fn(&mut TimegrapherApp));
+    let picks: [Pick; 5] = [
+        ("lift", |a| a.pick_lift(44.0)),
+        ("beat rate", |a| a.pick_bph(Some(21_600))),
+        ("Auto", |a| a.pick_bph(None)),
+        ("co-axial", |a| a.pick_calibre("Omega 3861".into())),
+        ("a known 52", |a| {
+            let mut all = timegrapher_core::calibres::all().iter();
+            let c = all.find(|c| a.cal.lift(&c.calibre) == Some(DEFAULT_LIFT_DEG));
+            a.pick_calibre(c.unwrap().calibre.clone());
+        }),
+    ];
+    let first = shown(&reopened(&alone));
+    let mut before = first.clone();
+    for (what, pick) in picks {
+        app.tab_pressed(tabs::TabPress::Bench(2));
+        assert_eq!(app.take_on_show(), Some(dd.clone()));
+        pick(&mut app);
+        settle(&mut app);
+        app.tab_pressed(tabs::TabPress::Bench(0));
+        settle(&mut app);
+        assert_eq!(app.take_on_show(), Some(du.clone()));
+        assert!(app.marks_unsaved(), "{what}: its mask kept");
+        let now = shown(&app);
+        assert_ne!(now, before, "{what}");
+        let mut fresh = reopened(&du);
+        settle(&mut fresh);
+        fresh.mask(30.0, 34.0);
+        assert_eq!(now, shown(&fresh), "{what}");
+        before = now;
+    }
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.take_on_show(), Some(alone));
+    assert_eq!(shown(&app), first, "of no session");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn masks_on_disk(take: &Path) -> Vec<[f64; 2]> {
     let (_, entries) = read_manifest(take).unwrap().unwrap();
     entries[0].masked.clone()
@@ -2014,7 +2098,20 @@ fn a_rate_change_while_a_take_opens_keeps_its_positions() {
 /// stays, and the recording is saved beside it.
 #[test]
 fn a_mask_saved_in_an_earlier_copy_stays_when_saved_there_again() {
-    let (mut app, base) = super::tests::save_failure_fixture("back-to-a");
+    mask_in_an_earlier_copy("back-to-a", false);
+}
+
+/// The same with that tab closed before the save, so only the copy's
+/// changed session file tells of the mask (#4567).
+#[test]
+fn a_mask_saved_in_an_earlier_copy_since_closed_stays() {
+    mask_in_an_earlier_copy("back-to-closed-a", true);
+}
+
+/// A recording saved into A, B and A again, with a mask saved in the first
+/// from a tab of its own, `closed` before that last save or not.
+fn mask_in_an_earlier_copy(tag: &str, closed: bool) {
+    let (mut app, base) = super::tests::save_failure_fixture(tag);
     for i in 2..=25 {
         super::tests::append_save_test_second(&mut app, i);
     }
@@ -2035,6 +2132,11 @@ fn a_mask_saved_in_an_earlier_copy_stays_when_saved_there_again() {
     app.mask(10.0, 16.0);
     app.save_marks();
     assert_eq!(masks_on_disk(&first), [[10.0, 16.0]], "{:?}", app.message);
+    if closed {
+        let its = app.shown_at;
+        app.tab_pressed(tabs::TabPress::Close(its));
+        assert_eq!(app.bench_count(), 1, "its tab is closed");
+    }
     app.tab_pressed(tabs::TabPress::Bench(0));
     let beside = save(&mut app, &a);
     assert_eq!(masks_on_disk(&first), [[10.0, 16.0]]);

@@ -1223,6 +1223,7 @@ fn the_pane_holds_no_more_than_it_shows() {
     assert!(texts[0].starts_with("32 s · "), "{texts:?}");
     // Ended with no hours yet: its one line.
     t.stop();
+    t.finish(|s| s);
     let (h, texts) = height(Some(&t), None);
     assert!(h <= 64.0 - 28.0, "{h} {texts:?}");
     assert!(texts[0].starts_with("Ran "), "{texts:?}");

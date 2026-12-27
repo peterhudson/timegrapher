@@ -147,7 +147,6 @@ mod to_open;
 mod watches_pane;
 mod wind;
 
-use crate::settings_together::Seen;
 #[cfg(test)]
 use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
@@ -1693,7 +1692,7 @@ pub struct TimegrapherApp {
     /// The app's own settings file ([`crate::settings_file`]).
     settings_file: Option<PathBuf>,
     /// That file as this copy of the app last read or wrote it.
-    settings_seen: Seen,
+    settings_seen: Option<Settings>,
     /// The Watches folder and the count of stations at the last frame,
     /// and whether Settings was open.
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
@@ -1828,15 +1827,15 @@ impl TimegrapherApp {
         let mut app = Self::new(file, kept.settings);
         app.settings_file = kept.file;
         app.settings_unread = kept.said;
-        app.settings_seen = Seen::opened(app.settings_file.as_deref(), app.settings());
+        app.settings_seen = Some(kept.read.unwrap_or_else(|| app.settings()));
         app
     }
 
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
         // A take in Watches is opened by its name there, however it was given.
-        let library =
-            (saved.as_ref().and_then(|s| s.library.clone())).or_else(library::default_location);
+        let library = (saved.as_ref().and_then(|s| s.library.clone()))
+            .or_else(library_folder::default_library);
         let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
         let mut app = Self::with_devices(Vec::new(), file);
         app.bench.recording.devices_listed = false;
@@ -2047,7 +2046,7 @@ impl TimegrapherApp {
             updates: Default::default(),
             last_run: Default::default(),
             settings_file: None,
-            settings_seen: Default::default(),
+            settings_seen: None,
             settings_were: None,
             settings_unread: None,
             settings_unsaved: None,
@@ -3453,10 +3452,13 @@ impl eframe::App for TimegrapherApp {
         // Read, changed and written under one lock, as another copy of the
         // app may be saving too (#4027).
         let _lock = file.map(|f| timegrapher_core::temp_lock::file("settings", f));
-        let s = file.map_or(ours.clone(), |f| self.settings_seen.with_others(f, &ours));
+        let was = self.settings_seen.as_ref();
+        let s = file.map_or(ours.clone(), |f| {
+            crate::settings_together::with_others(f, was, &ours)
+        });
         self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
         match &self.settings_unsaved {
-            None => self.settings_seen = Seen::saved(file, &s, ours),
+            None => self.settings_seen = Some(ours),
             Some(e) => applog::error(&format!("The settings couldn't be saved: {e}")),
         }
     }
@@ -3565,9 +3567,8 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
     let one = matches!(spans, [s] if s.1.is_infinite());
     spans
         .iter()
-        .enumerate()
-        .map(|(i, &(a, b, p))| {
-            let a = if i == 0 { 0.0 } else { a };
+        .map(|&(a, b, p)| {
+            let a = a.max(0.0);
             let start = settles
                 .iter()
                 .find(|s| (s.0 - a).abs() < 1e-6)

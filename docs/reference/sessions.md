@@ -23,10 +23,12 @@ read, no 45° stop was, or the take is a test of
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
 the Positions Test report sets them against the fullest, with Im and
-Ie. The JSON gives both whole in `text_reports`. A [Complication Test's
+Ie. Its notes, and the CSV's, name each position left out and why, as
+`left_out[]` in the JSON does. The JSON gives both whole in `text_reports`. A [Complication Test's
 take](#a-complication-tests-take) has none of these. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
-#2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
+#2851): `positions-report.csv` and `poise-report.csv`, and for a take with a
+Power Reserve run `power-reserve-report.csv`, the run and its hours, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
 `csv_reports`. In every CSV file, a name
 or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
@@ -294,10 +296,15 @@ stands higher than the drop), those sides give no amplitude
 and the reading carries `drop_not_apart` (`sides`, `windows`, #2641). The app
 reads a take, and listens live, for the escapement this key or the
 calibre gives, and saves the key back with a take that had it. A take of a
-co-axial calibre of the user's own is saved with the key, by the app and by
-`record`, and filed under a watch of one gets it: the calibre can be renamed
-or deleted after (#4263). One saved without it gets it when the app renames
-or deletes that calibre, if it is in the Watches folder. Another calibre
+calibre of the user's own whose escapement the shipped table doesn't give for
+its name is saved with the key, by the app and by `record`, and filed under a
+watch of one gets it: the calibre can be renamed or deleted after (#4263,
+#4497). `record` also saves the key in the take's own folder where the
+session's file sets another escapement than the calibre gives, so the take
+reads the same alone, and refuses a `--calibre` other than the one the
+session's file names, as it refuses another lift angle. A take of a co-axial
+calibre of the user's own saved without the key gets it when the app renames or
+deletes that calibre, if the take is in the Watches folder. Another calibre
 picked over an opened take takes the key's place.
 
 Paths are relative to the session file. Any recording-level `settle_s` or
@@ -395,7 +402,7 @@ Settle`; a left-out entry with both ends gives them, `0–13 s`.
 also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
 take of two or more, any that holds under 10 s after its Settle, less masked
 time (#3006), and any after an hour's file that is gone from the take's
-middle, or in it (#4254), under
+start or middle, or in it (#4254, #4495), under
 "Left out" in its summary and report and in `left_out` in its JSON).
 `regress` counts an entry left out for its given `settle_s` or for under
 10 s as a failed reading. The Watches list reads

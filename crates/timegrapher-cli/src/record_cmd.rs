@@ -146,9 +146,10 @@ struct Report {
     source: String,
     sample_rate: u32,
     check: Check,
-    /// A Power Reserve Test's run, as `power-reserve.json` keeps it.
+    /// A Power Reserve Test's run, as `power-reserve.json` keeps it: null
+    /// where it has none, left out for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
-    power_reserve: Option<power_reserve::Results>,
+    power_reserve: Option<Option<power_reserve::Results>>,
 }
 
 /// The session settings: what the folder's session file says, filled in
@@ -178,8 +179,8 @@ pub(crate) struct Settings {
 impl Settings {
     /// How the take saved with session file `m` is opened, as `session`
     /// opens it: with the calibre's row too ([`take::stream_settings`],
-    /// #2614), and for the take's escapement, which the folder's session
-    /// file can name when the take's own file does not (#2345).
+    /// #2614), and for the escapement it was recorded for (#2345), a
+    /// take with no session file of its own too.
     fn take_stream(
         &self,
         m: &Manifest,
@@ -190,11 +191,15 @@ impl Settings {
         stream
     }
 
-    /// The escapement the take's files keep beside its calibre's name
-    /// ([`Escapement::kept`], #4263), where it is the one it is read for.
+    /// The escapement the take's files keep, each of them read alone too:
+    /// the folder's session file's where its calibre gives another (#4497),
+    /// else its calibre's by [`Escapement::kept`] (#4263).
     fn escapement_kept(&self) -> Option<Escapement> {
-        let row = self.calibre_row.as_ref()?;
-        Escapement::kept(&row.name, row.escapement).filter(|e| *e == self.escapement)
+        let gives = self.calibre_row.as_ref().and_then(|r| r.escapement);
+        if self.escapement != Escapement::setting(None, gives) {
+            return Some(self.escapement);
+        }
+        Escapement::kept(self.calibre.as_deref()?, gives)
     }
 }
 
@@ -336,7 +341,8 @@ fn watch_calibre(name: &str) -> Result<Option<String>, String> {
 }
 
 /// Every take is kept and added to the session, unless the session file
-/// changed while it recorded and now gives another beat rate or lift: then
+/// changed while it recorded and now gives another calibre, beat rate or
+/// lift: then
 /// it is kept on its own and refused (#2407). The report states what was
 /// measured.
 pub fn run(o: &Options) -> Result<(), String> {
@@ -471,29 +477,31 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
         None => dir,
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
-    let reserve = if o.power_reserve {
-        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, [set.bph; 2]));
-        Some(reserve_results(
-            &dir,
-            &started,
-            pos,
-            (&set, test_bph),
-            ending,
-        )?)
-    } else {
-        None
+    let reserve = match ending {
+        Some((ending, test_bph)) => {
+            // The take that keeps its run itself keeps its wind too, or the
+            // run would read as from full wind (#4516).
+            if o.wind_h.is_some() {
+                timegrapher_core::full_wind::set_take_wind_h(&dir, o.wind_h)?;
+            }
+            let settings = (&set, test_bph);
+            let run = reserve_results(&dir, &started, pos, settings, ending)?;
+            Some(run.map(|r| r.begun_at(o.wind_h)))
+        }
+        None => None,
     };
+    let run = reserve.as_ref().and_then(Option::as_ref);
 
     let (check, session_file) = if reserve_take.is_some() {
         // The take is the whole test: it keeps its run itself.
-        write_reserve(&dir, reserve.as_ref())?;
+        write_reserve(&dir, run)?;
         (check(&dir, &set)?, dir.join(MANIFEST))
     } else {
         // The run goes beside the session file once that file lists the
         // take, written while the file is held (#2654); a take it doesn't
         // list keeps its run itself, beside its own session file (#2596).
         let listed = check(&dir, &set).and_then(|c| {
-            let (file, wrote) = add_to_session(o, pos, &set, &dir, &started, &c, reserve.as_ref())?;
+            let (file, wrote) = add_to_session(o, pos, &set, &dir, &started, &c, run)?;
             Ok((c, file, wrote))
         });
         match listed {
@@ -502,7 +510,7 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
                 (c, file)
             }
             Err(why) => {
-                return Err(match write_reserve(&dir, reserve.as_ref()) {
+                return Err(match write_reserve(&dir, run) {
                     Ok(()) => why,
                     Err(e) => format!("{why}\n{e}"),
                 })
@@ -637,6 +645,13 @@ fn resolved(
             file.display()
         )
     };
+    // Another calibre than the file's would be read by its name there, not
+    // as it was recorded (#4497). A label nothing is known by stands.
+    if let (Some(_), Some(a), Some(there)) = (&o.calibre, table, m.calibre.as_deref()) {
+        if take::calibre_named(there, user).is_some_and(|c| c.name != a.name) {
+            return Err(differs("calibre", a.name.clone(), there.to_string()));
+        }
+    }
     // An inherited catalogue fills holes only. A newly supplied flag/calibre
     // still cannot change a session's persisted numeric/context settings.
     let given_bph = o.bph.or(if o.calibre.is_some() { table_bph } else { None });
@@ -766,7 +781,7 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
             station,
             label,
             fs_hz,
-            stop.map(|mut s| s.ended()),
+            stop.map(|mut s| s.ended(asked.seen)),
             asked.seen,
         ));
     }
@@ -854,11 +869,15 @@ impl StopWatch {
         heard.ending(self.live.duration_s(), 0.0)
     }
 
-    /// How the test ended when the recording did (by hand unless the
-    /// watch had stopped or the limit was reached), and the rates it read
-    /// its hours and its runs at: what its results are read at (#2543).
-    fn ended(&mut self) -> TestEnd {
-        let ending = self.ending().unwrap_or(power_reserve::Ending::ByHand);
+    /// How the test ended when the recording did, unless the watch had
+    /// stopped or the limit was reached: by hand if it was `asked` to
+    /// (`--stop-file`), else as its sound ran out (#4513). And the rates it
+    /// read its hours and its runs at: what its results are read at (#2543).
+    fn ended(&mut self, asked: bool) -> TestEnd {
+        let ending = self.ending().unwrap_or(match asked {
+            true => power_reserve::Ending::ByHand,
+            false => power_reserve::Ending::TakeEnded,
+        });
         (ending, [self.bph, self.rate.run_bph()])
     }
 }
@@ -872,14 +891,15 @@ impl StopWatch {
 /// says, as decided while it listened, unless the take read at its own
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
-/// take's escapement ([`Settings::take_stream`], #2345, #2614).
+/// take's escapement ([`Settings::take_stream`], #2345, #2614). None where
+/// there is no run (#4512).
 fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
     (set, [test_bph, run_bph]): (&Settings, [Option<u32>; 2]),
     ending: power_reserve::Ending,
-) -> Result<power_reserve::Results, String> {
+) -> Result<Option<power_reserve::Results>, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
     // its own session file): its beats, clock log and breaks. A take with
     // no session file is read as its sound alone.
@@ -919,7 +939,7 @@ fn reserve_results(
         Some((c, l)) => (c, l),
         None => (&ctx, &own),
     };
-    power_reserve::of_test(
+    Ok(power_reserve::of_test(
         at_rate,
         run_bph,
         &own,
@@ -929,8 +949,7 @@ fn reserve_results(
         started,
         pos.common(),
         true,
-    )
-    .ok_or_else(|| "no beat was heard in the take".to_string())
+    ))
 }
 
 /// Seconds of beats on the live strip: the app's default.
@@ -1156,7 +1175,7 @@ fn live(
                 f.push(&b.samples);
             }
             if let Some(e) = stop.as_mut().and_then(|s| s.push(&b.samples)) {
-                eprintln!("{}", e.text());
+                eprintln!("{}", e.text_after(None));
                 break 'listen;
             }
             let s = station.recorded_s();
@@ -1185,7 +1204,7 @@ fn live(
         station,
         cap.label.clone(),
         fs_hz,
-        stop.map(|mut s| s.ended()),
+        stop.map(|mut s| s.ended(asked.seen)),
         asked.seen,
     ))
 }
@@ -1635,18 +1654,12 @@ fn print_report(r: &Report) {
             );
         }
     }
-    if let Some(p) = &r.power_reserve {
-        println!("{}", reserve_line(p));
+    match &r.power_reserve {
+        Some(Some(p)) => println!("{}", p.line()),
+        Some(None) => println!("{}.", power_reserve::NO_RUN),
+        None => {}
     }
     println!("Added to     {}", r.session_file);
-}
-
-/// The report's line for a Power Reserve Test's run: its run in core's
-/// words ([`power_reserve::run_words`]), "at least" for a run that ended
-/// while the watch still ran, then how it ended.
-fn reserve_line(p: &power_reserve::Results) -> String {
-    let run = p.run_words();
-    format!("Power reserve {run}. {}.", p.ending_text())
 }
 
 /// What `record` says as it starts: the position, the input, the folder,
@@ -2168,6 +2181,7 @@ mod tests {
             (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
+        .unwrap()
         .unwrap();
         let heard_s = r.last_beat_s - r.first_beat_s;
         assert_eq!(r.hours.len(), 1);
@@ -2191,6 +2205,7 @@ mod tests {
             (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
+        .unwrap()
         .unwrap();
         assert!(
             amplitude(&at_40) < amplitude(&r) - 10.0,
@@ -2406,7 +2421,9 @@ mod tests {
                     assert_eq!(stop.push(s), None);
                 }
             }
-            stop.ended()
+            // Its sound ran out, unless a stop was asked for (#4513).
+            assert_eq!(stop.ended(false).0, power_reserve::Ending::TakeEnded);
+            stop.ended(true)
         };
         let by_hand = |rates: [Option<u32>; 2]| (power_reserve::Ending::ByHand, rates);
         let one_side = SynthConfig {
@@ -2466,8 +2483,8 @@ mod tests {
 
     /// #2614: joining a folder whose session file names the calibre, the
     /// take is still opened with that calibre's row, and for the
-    /// escapement the folder's file names, which the take's own file
-    /// does not carry (#2345).
+    /// escapement the folder's file names (#2345), which the take's own
+    /// file keeps, to be read alone (#4497).
     #[test]
     fn a_take_joining_a_session_file_keeps_its_row_and_escapement() {
         let dir = std::env::temp_dir().join(format!("tg-record-row-file-{}", std::process::id()));
@@ -2484,15 +2501,15 @@ mod tests {
             header(&set)
         );
         let m: Manifest = toml::from_str(&text).unwrap();
-        assert_eq!(m.escapement, None);
+        assert_eq!(m.escapement, Some(Escapement::CoAxial));
         let stream = set.take_stream(&m, take::Given::default());
         assert_eq!(stream.analysis.escape_teeth, 20);
         assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
     }
 
     /// A take of a co-axial calibre of the user's own keeps its escapement
-    /// (#4263), unless the folder's file names another; one of a table row
-    /// leaves it to the table.
+    /// (#4263), or the other the folder's file names (#4497); one of a table
+    /// row leaves it to the table.
     #[test]
     fn a_take_of_your_own_co_axial_calibre_keeps_its_escapement() {
         let user: UserCalibres = serde_json::from_value(json!({
@@ -2508,10 +2525,41 @@ mod tests {
             let saved: Manifest = toml::from_str(&header(&set)).unwrap();
             assert_eq!(saved.escapement, kept, "{calibre}");
         }
+        // A label nothing is known by is the name written, so the key goes
+        // with it.
+        let label = toml::from_str("calibre = \"Shop label\"").unwrap();
+        let set = settings_with(&o, Some(label), &user).unwrap();
+        assert_eq!(set.calibre.as_deref(), Some("Shop label"));
+        assert_eq!(set.escapement_kept(), Some(Escapement::CoAxial));
         o.calibre = Some("Mine".into());
         let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
         let set = settings_with(&o, Some(folder), &user).unwrap();
-        assert_eq!(set.escapement_kept(), None);
+        assert_eq!(set.escapement_kept(), Some(Escapement::SwissLever));
+    }
+
+    /// Another calibre than the session file's can't join it, as another
+    /// lift can't: its take would be read by the file's name (#4497). The
+    /// same one by another name can.
+    #[test]
+    fn another_calibre_than_the_sessions_is_refused() {
+        let user = UserCalibres::default();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        for (there, own, given) in [
+            ("Seiko 7S26", "co-axial", "Omega 3861"),
+            ("Omega 3861", "swiss lever", "Seiko 7S26"),
+        ] {
+            let file = || {
+                let text = format!("calibre = \"{there}\"\nescapement = \"{own}\"");
+                Some(toml::from_str::<Manifest>(&text).unwrap())
+            };
+            o.calibre = Some(given.into());
+            let e = settings_with(&o, file(), &user).err().unwrap();
+            let said = format!("says calibre {there}, and this take would be {given}");
+            assert!(e.contains(&said), "{e}");
+            o.calibre = there.split(' ').nth(1).map(Into::into);
+            let set = settings_with(&o, file(), &user).unwrap();
+            assert_eq!(set.escapement_kept().map(|x| x.key()), Some(own));
+        }
     }
 
     fn options(folder: PathBuf) -> Options {
@@ -2619,7 +2667,7 @@ mod tests {
         o.bph = Some(28800);
         o.power_reserve = true;
         // Played back in real time, so the stop comes part way through:
-        // once the live file says 4 s have been heard, however slowly a
+        // once the live file says 12 s have been heard, however slowly a
         // busy machine plays them back (#2549), and never after the
         // recording is done.
         let live_path = base.join("live.json");
@@ -2633,7 +2681,7 @@ mod tests {
                 if d["done"].as_bool() == Some(true) {
                     break;
                 }
-                if d["recorded_s"].as_f64().is_some_and(|s| s >= 4.0) {
+                if d["recorded_s"].as_f64().is_some_and(|s| s >= 12.0) {
                     fs::write(&stop, "").unwrap();
                     break;
                 }
@@ -2656,7 +2704,7 @@ mod tests {
         let files = timegrapher_core::recording_order::recordings_in(&take, &[]).unwrap();
         let info = audio::info(&files[0]).unwrap();
         let secs = info.frames.unwrap() as f64 / f64::from(info.sample_rate);
-        assert!(secs > 3.0 && secs < 20.0, "{secs}");
+        assert!(secs > 11.0 && secs < 30.0, "{secs}");
         // The take is in the session file, as any other is.
         let listed = fs::read_to_string(folder.join(MANIFEST)).unwrap();
         assert_eq!(listed.matches("[[recording]]").count(), 1, "{listed}");
@@ -2904,6 +2952,7 @@ mod tests {
             ending,
         )
         .unwrap()
+        .unwrap()
     }
 
     /// #2502: a live stop that the saved sound contradicts (the watch heard
@@ -2925,13 +2974,14 @@ mod tests {
         // The report's line reads the run "at least" (Hugh 51).
         let mut two_min = r.clone();
         two_min.run_s = 120.0;
+        two_min.silent_s = Some(0.0);
         assert_eq!(
-            reserve_line(&two_min),
+            two_min.line(),
             "Power reserve at least 2 min 00 s. Ended early while the watch still ran."
         );
         two_min.ending = Ending::ByHand;
         assert_eq!(
-            reserve_line(&two_min),
+            two_min.line(),
             "Power reserve 2 min 00 s. Stopped by hand while the watch still ran."
         );
         // Every other ending is written as the live check gave it.

@@ -142,11 +142,20 @@ impl InputId {
         }
     }
 
+    /// Whether its id names a Linux sound card. Another microphone can have
+    /// that id the next time one is plugged in, so it tells no input alone.
+    fn by_card(&self) -> bool {
+        self.id
+            .as_deref()
+            .and_then(crate::capture::card_of)
+            .is_some()
+    }
+
     /// Whether `other` is the same input: by endpoint id when both have
-    /// one, else by name.
+    /// one, a Linux card's with its name too (#4500), else by name.
     pub fn same(&self, other: &InputId) -> bool {
         match (&self.id, &other.id) {
-            (Some(a), Some(b)) => a == b,
+            (Some(a), Some(b)) => a == b && (!self.by_card() || self.name == other.name),
             _ => self.name == other.name,
         }
     }
@@ -520,14 +529,22 @@ impl ClockStore {
         }
     }
 
-    /// The entries kept for the USB port or the endpoint id `which`, with
-    /// or without its `host:` prefix. Two alike timed at different times
+    /// The entry a list names `which` ([`ClockStore::label`]) with more than
+    /// its input's name, else those kept for the USB port or the endpoint id
+    /// `which`, with or without its `host:` prefix. Two alike timed at different times
     /// can have one id, as cards are named in plug order (#4164): it then
     /// means the one with no port, which nothing else names, if there is
-    /// just one (Norm 268 on #4183).
+    /// just one (Norm 268 on #4183). An entry's own name goes before an id
+    /// without its prefix: "default" may be both (Felix 93 and Vernon 420
+    /// on #4548).
     fn by_id(&self, which: &str) -> Vec<&DeviceClock> {
+        let listed = |d: &&DeviceClock| d.device != which && self.label(d) == which;
+        if let Some(d) = self.devices.iter().find(listed) {
+            return vec![d];
+        }
         type Key = fn(&DeviceClock) -> Option<&str>;
-        let bare = |id: &str| id.split_once(':').map_or(id, |(_, rest)| rest) == which;
+        let name = self.devices.iter().any(|d| d.device == which);
+        let bare = |id: &str| !name && id.split_once(':').is_some_and(|(_, rest)| rest == which);
         let whole = |id: &str| id == which;
         let of = |key: Key, is: &dyn Fn(&str) -> bool| {
             let found = self.devices.iter().filter(|d| key(d).is_some_and(is));
@@ -570,14 +587,20 @@ impl ClockStore {
                 format!("no clock correction stored for '{which}'; see `timegrapher clock list`")
             }));
         }
-        let names: Vec<String> = found.iter().map(|d| self.label(d)).collect();
+        let one_port = found.iter().all(|d| d.port == found[0].port);
+        let label = |d: &&DeviceClock| match shared && one_port {
+            // Only the names tell them, and a card's name has a comma.
+            true => format!("'{}'", self.label(d)),
+            false => self.label(d),
+        };
+        let names: Vec<String> = found.iter().map(label).collect();
         let by_name = match found.iter().any(|d| d.id.is_none()) {
             true => {
                 " The one kept by name alone is used once the others of its name are forgotten."
             }
             false => "",
         };
-        let by_port = found.iter().any(|d| self.told_by(d) != d.id.as_deref());
+        let by_port = !one_port && found.iter().any(|d| self.told_by(d) != d.id.as_deref());
         // One id they share doesn't tell them; two makes' names do.
         let id = match (shared, by_port) {
             (true, true) if found.iter().any(|d| d.port.is_none()) => "name or the USB port",
@@ -586,7 +609,12 @@ impl ClockStore {
             (false, true) => "id or the USB port",
             (false, false) => "id",
         };
+        let of_port = |d: &DeviceClock| {
+            let port = d.port.as_deref();
+            port.is_some_and(|p| p == which || p.strip_prefix("alsa:") == Some(which))
+        };
         let of = match shared {
+            true if found.iter().all(|d| of_port(d)) => format!("for the USB port '{which}'"),
             true => format!("with the id '{which}'"),
             false => format!("for inputs named '{which}'"),
         };
@@ -605,9 +633,15 @@ impl ClockStore {
     /// entry of its name from another port is its own, moved; several
     /// can't be told apart. An entry with no port, and an input whose
     /// port isn't known, go by the endpoint id and the name
-    /// ([`Self::by_id_or_name`]).
+    /// ([`Self::by_id_or_name`]), but a Linux card with a twin listed and
+    /// no known port has none: its id may have been the twin's (#4501).
     pub fn for_input(&self, input: &InputId, twin: bool) -> Kept<'_> {
         let Some(port) = &input.port else {
+            // Nor can its card's name say which of the two it is (#4501).
+            let no_port = |d: &&DeviceClock| d.port.is_none() && input.may_be(d);
+            if twin && input.by_card() && self.devices.iter().any(|d| no_port(&d)) {
+                return Kept::Ambiguous;
+            }
             // Which port an entry's twin was in, this input can't say.
             return Self::by_id_or_name(
                 self.devices.iter().filter(|d| !twin || d.port.is_none()),
@@ -683,27 +717,24 @@ impl ClockStore {
     }
 
     /// Add `d`, or replace the entry for its input, `twin` when another
-    /// input listed now has its name. In a known USB port: the entry
+    /// input listed now has its name. Measured on an endpoint: the entry
     /// [`ClockStore::for_input`] would have used, else the one kept for
     /// its endpoint id with no port, so its twin's entry stays though the
-    /// card has its name today (#4164). Without one: the one kept for its
-    /// endpoint id, else one kept by its name alone (which `d`, measured
-    /// on an endpoint, then takes over). An entry kept for another
-    /// endpoint of the same name stays.
+    /// card has its name today (#4164, #4503). With no known USB port, else
+    /// one kept by its name alone, which it then takes over. An entry kept
+    /// for another endpoint of the same name stays.
     pub fn keep(&mut self, d: DeviceClock, twin: bool) {
         let input = d.input();
         let used = match self.for_input(&input, twin) {
-            Kept::One(e) if d.port.is_some() => Some(e.input()),
+            Kept::One(e) if d.id.is_some() => Some(e.input()),
             _ => None,
         };
         let same_id = |e: &DeviceClock| d.id.is_some() && e.id == d.id && input.may_be(e);
+        let by_name = |e: &DeviceClock| d.port.is_none() && e.id.is_none() && e.device == d.device;
         let at = |f: &dyn Fn(&DeviceClock) -> bool| self.devices.iter().position(f);
-        let at = match d.port {
-            Some(_) => {
-                at(&|e| Some(e.input()) == used).or_else(|| at(&|e| e.port.is_none() && same_id(e)))
-            }
-            None => at(&same_id).or_else(|| at(&|e| e.id.is_none() && e.device == d.device)),
-        };
+        let at = at(&|e| Some(e.input()) == used)
+            .or_else(|| at(&|e| e.port.is_none() && same_id(e)))
+            .or_else(|| at(&by_name));
         match at {
             Some(i) => self.devices[i] = d,
             None => self.devices.push(d),
@@ -754,18 +785,16 @@ impl ClockStore {
 
     /// Remove the entry a person names as `which`: the one kept for that
     /// USB port or endpoint id, else the one kept by that name alone, else the one
-    /// kept for an input of that name. Whether there was one; an error
-    /// when several inputs of that name each have one.
+    /// kept for an input of that name, else the one whose id it is without its
+    /// `host:`. Whether there was one; an error
+    /// when `which` names several, and none is removed (#4503).
     pub fn remove(&mut self, which: &str) -> Result<bool, String> {
-        let find = |f: &dyn Fn(&DeviceClock) -> bool| self.devices.iter().position(f);
-        let of_id = |d: &&DeviceClock| d.id.as_deref() == Some(which);
-        if self.devices.iter().filter(of_id).count() > 1 {
+        if !self.by_id(which).is_empty() {
             let d = self.named(which)?.clone();
             return Ok(self.remove_input(&d));
         }
-        let mut at = find(&|d| d.port.as_deref() == Some(which))
-            .or_else(|| find(&|d| of_id(&d)))
-            .or_else(|| find(&|d| d.id.is_none() && d.device == which));
+        let find = |f: &dyn Fn(&DeviceClock) -> bool| self.devices.iter().position(f);
+        let mut at = find(&|d| d.id.is_none() && d.device == which);
         if at.is_none() {
             let ids: Vec<&str> = self
                 .devices
@@ -1275,6 +1304,17 @@ mod tests {
         assert!(!a.same(&input(None, "Other")));
     }
 
+    /// A Linux card's id can be another make's, so its name must agree too
+    /// (#4500); the sound server's id is its own.
+    #[test]
+    fn another_make_with_the_same_card_name_is_another_input() {
+        let a = input(card(0).as_deref(), MIC);
+        assert!(a.same(&alike(1, 0)));
+        assert!(!a.same(&input(card(0).as_deref(), "USB Audio Device")));
+        let server = input(Some("alsa:default"), "Default");
+        assert!(server.same(&input(Some("alsa:default"), "Renamed")));
+    }
+
     /// A stored correction says which input it is for and when it was
     /// measured.
     #[test]
@@ -1458,7 +1498,9 @@ mod tests {
                 port: None,
                 ..other(1)
             };
-            assert_eq!(s.for_input(&no_port, false), Kept::None);
+            for twin in [false, true] {
+                assert_eq!(s.for_input(&no_port, twin), Kept::None);
+            }
             s.keep(timed(&other(1), 3.0), false);
             assert_eq!(s.devices.len(), 2);
             assert_eq!(ppm_of(&s, &alike(1, 0), false), Some(20.0));
@@ -1605,5 +1647,105 @@ mod tests {
         assert!(e.contains("Give the name of the one to use"), "{e}");
         assert_eq!(makes.remove("Another Make"), Ok(true));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A microphone timed with no known port, while its twin is listed,
+    /// takes neither's clock over; timed again, it has one entry still
+    /// (#4503).
+    #[test]
+    fn a_clock_timed_with_no_port_takes_no_twins_clock_over() {
+        let mut s = ClockStore::default();
+        s.keep(timed(&alike(1, 0), 20.0), true);
+        s.keep(timed(&alike(2, 0), -30.0), true);
+        let unknown = input(card(0).as_deref(), MIC);
+        for ppm in [60.0, 61.0] {
+            s.keep(timed(&unknown, ppm), true);
+            let left: Vec<f64> = s.devices.iter().map(|d| d.ppm).collect();
+            assert_eq!(left, [20.0, -30.0, ppm]);
+        }
+        // Alone, it is the one timed before.
+        let mut s = ClockStore::default();
+        s.keep(timed(&alike(1, 0), 20.0), false);
+        s.keep(timed(&unknown, 21.0), false);
+        assert_eq!(s.devices.len(), 1);
+    }
+
+    /// "default" is one entry's name and, without its `alsa:`, another's id:
+    /// it uses, sets and forgets the one of that name, whichever stands
+    /// first. A whole id goes before a name (Felix 93 and Vernon 420 on
+    /// #4548).
+    #[test]
+    fn a_name_is_forgotten_before_an_id_without_its_host() {
+        for name in ["default", "hw:CARD=Device,DEV=0"] {
+            let measured = entry("A Microphone", 7.0).with_id(Some(format!("alsa:{name}")));
+            let both = [entry(name, 3.0), measured.clone()];
+            for order in [[0, 1], [1, 0]] {
+                let mut s = ClockStore {
+                    devices: order.map(|i| both[i].clone()).to_vec(),
+                    ..ClockStore::default()
+                };
+                assert_eq!(s.named(name).map(|d| d.ppm), Ok(3.0), "{name}");
+                assert_eq!(s.set_named(entry(name, 4.0)), Ok(entry(name, 4.0)));
+                assert_eq!(s.remove(name), Ok(true));
+                assert_eq!(s.devices, std::slice::from_ref(&measured), "{name}");
+                assert_eq!(s.remove(name), Ok(true));
+                assert!(s.devices.is_empty(), "{name}");
+                let whole = format!("alsa:{name}");
+                let alone = entry(&whole, 5.0);
+                let both = [alone.clone(), measured.clone()];
+                s.devices = order.map(|i| both[i].clone()).to_vec();
+                assert_eq!(s.named(&whole).map(|d| d.ppm), Ok(7.0), "{whole}");
+                assert_eq!(s.remove(&whole), Ok(true));
+                assert_eq!(s.devices, [alone], "{whole}");
+            }
+        }
+    }
+
+    /// Two makes timed in one USB port, under one card name: the port names
+    /// neither to forget or set, and says the names that do. The name as a
+    /// list gives it does too where a twin has the plain name (#4503).
+    #[test]
+    fn a_port_two_makes_were_timed_in_forgets_neither() {
+        let other = InputId {
+            name: "USB Audio Device".into(),
+            ..alike(1, 0)
+        };
+        let kept = [timed(&alike(1, 0), 20.0), timed(&other, -30.0)];
+        for order in [[0, 1], [1, 0]] {
+            let mut s = ClockStore::default();
+            order.iter().for_each(|&i| s.keep(kept[i].clone(), false));
+            for which in ["alsa:usb:1-1,DEV=0", "usb:1-1,DEV=0"] {
+                let e = s.remove(which).unwrap_err();
+                let names = order.map(|i| format!("'{}'", kept[i].device)).join(", ");
+                let want = format!(
+                    "2 clock corrections are stored for the USB port '{which}': {names}. Give the \
+                     name of the one to use."
+                );
+                assert_eq!(e, want);
+                assert_eq!(s.devices.len(), 2, "{which}");
+            }
+            // The id they share is said as one, with their port kept or not.
+            let mut no_port = s.clone();
+            no_port.devices.iter_mut().for_each(|d| d.port = None);
+            for mut s in [s.clone(), no_port] {
+                let e = s.remove(&card(0).unwrap()).unwrap_err();
+                let of =
+                    "2 clock corrections are stored with the id 'alsa:hw:CARD=Device_0,DEV=0': ";
+                assert!(e.starts_with(of), "{e}");
+                assert!(e.ends_with("Give the name of the one to use."), "{e}");
+            }
+            assert_eq!(s.remove("USB Audio Device"), Ok(true));
+            assert_eq!(s.devices, [kept[0].clone()]);
+        }
+        let mut s = ClockStore::default();
+        s.keep(timed(&alike(2, 1), 7.0), true);
+        kept.iter().for_each(|d| s.keep(d.clone(), true));
+        assert!(s.remove(MIC).is_err());
+        let e = s.remove("alsa:usb:1-1,DEV=0").unwrap_err();
+        let listed = format!("{MIC} (alsa:usb:1-1,DEV=0)");
+        assert!(e.contains(&listed), "{e}");
+        assert_eq!(s.named(&listed).map(|d| d.ppm), Ok(20.0));
+        assert_eq!(s.remove(&listed), Ok(true));
+        assert_eq!(s.devices, [timed(&alike(2, 1), 7.0), kept[1].clone()]);
     }
 }

@@ -557,3 +557,71 @@ fn a_mask_saved_since_is_out_of_a_runs_hours() {
     assert_eq!(run("[[50.0, 80.0]]", Some("[]")), (None, none));
     assert_eq!(run("[]", Some("[[50.0, 80.0]]")), (None, mid));
 }
+
+/// A run whose hours were read with no clock known, before its take's clock
+/// log was read, gives them on that clock, as its reading is, on `session`
+/// and the run-down alike; nothing is written into it. With no clock log, or
+/// with sound gone so they can't be read again, the file's stand (#4534).
+#[test]
+fn hours_read_with_no_clock_are_put_on_the_takes() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-hours-clock-{}", std::process::id())));
+    for (clock, gone) in [(true, false), (false, false), (true, true)] {
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let files = ["audio-001.wav", "audio-002.wav"];
+        for name in files {
+            let wav = dir.0.join(name).to_str().unwrap().to_string();
+            tg(&["synth", &wav, "--duration=60", "--rate=5"]);
+        }
+        let paused = serde_json::json!([{"segment": files[1], "frame": 2_880_000}]);
+        let about = serde_json::json!({"sample_rate": 48_000, "segments": files, "breaks": paused});
+        std::fs::write(dir.0.join("session.json"), about.to_string()).unwrap();
+        // The card runs 100 ppm fast: +5.0 s/d is +13.6 on true time.
+        let line = |k: u32| {
+            let at = 1.79e9 + f64::from(k) * 5.0 * (1.0 - 1e-4);
+            format!("{at:.6},{}\n", k * 240_000)
+        };
+        let log: String = (0..24).map(line).collect();
+        std::fs::write(dir.0.join("clock.csv"), format!("unix_s,frames\n{log}")).unwrap();
+        let session = format!(
+            "bph = 28800\nlift = 52\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n\
+             settle_s = 0\n{}",
+            if clock { "clock = \"clock.csv\"\n" } else { "" }
+        );
+        std::fs::write(dir.0.join("session.toml"), session).unwrap();
+        let heard = Heard {
+            first_s: Some(0.1),
+            last_s: Some(119.0),
+            one_side: false,
+            pauses: Vec::new(),
+            lost: Vec::new(),
+        };
+        let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
+        let unknown = timegrapher_core::measure::Caveat::ClockUnknown;
+        kept["hours"] = serde_json::json!([{ "hour": 0, "span_s": 118.9, "rate_s_per_day": 5.0,
+            "amplitude_deg": 279.6, "beat_error_ms": 0.1, "read_s": 110.0,
+            "caveats": [unknown] }]);
+        kept["read_at"] = serde_json::json!({ "lift_deg": 52.0, "escapement": "swiss lever" });
+        let text = kept.to_string();
+        std::fs::write(dir.0.join(FILE), &text).unwrap();
+        if gone {
+            std::fs::remove_file(dir.0.join(files[0])).unwrap();
+        }
+        let doc = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+        let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let hour = &doc["power_reserve"]["hours"][0];
+        let rate = hour["rate_s_per_day"].as_f64().expect("a rate");
+        let name = format!("clock {clock}, gone {gone}: {hour}");
+        if clock && !gone {
+            let reading = doc["readings"][0]["measurement"]["rate_s_per_day"].as_f64();
+            assert!((rate - reading.unwrap()).abs() < 0.1, "{name} {reading:?}");
+            assert!((rate - 13.64).abs() < 0.1, "{name}");
+        } else {
+            assert_eq!(rate, 5.0, "{name}");
+        }
+        let step = timegrapher_core::plan::run_down::open(0, &dir.0).unwrap();
+        assert_eq!(step.hours[0].rate_s_per_day, Some(rate), "{name}");
+        assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
+    }
+}

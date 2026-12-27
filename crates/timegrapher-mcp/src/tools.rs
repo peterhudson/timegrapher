@@ -199,8 +199,8 @@ pub const TOOLS: &[ToolSpec] = &[
             next to the recordings, with the plain-text Positions Test and Dynamic \
             Poise reports the app saves (positions-report.txt, poise-report.txt), also \
             given whole in `text_reports` (`file`, `text`), and the same tables as the \
-            app's Save as CSV… writes them (positions-report.csv, poise-report.csv), \
-            given in `csv_reports` (`file`, `text`), each figure's standard error in a \
+            app's Save as CSV… writes them (positions-report.csv, poise-report.csv, \
+            power-reserve-report.csv), given in `csv_reports` (`file`, `text`), each figure's standard error in a \
             column of its own. The report may name the vertical positions by the \
             hour at the top, with the crown at 3 o'clock: crown up is 3H, crown down 9H, \
             crown left 6H and crown right 12H. Five or more upright positions, as the \
@@ -583,7 +583,7 @@ pub const TOOLS: &[ToolSpec] = &[
             folder (the result's `session_file` is in it) as `folder` for the next position. \
             Recording into the library is refused while the app has it open. Every take is \
             added to the folder's session.toml, ready for run_session, unless that file \
-            changed while the take recorded and now gives another beat rate or lift (then \
+            changed while the take recorded and now gives another calibre, beat rate or lift (then \
             the take is kept on its own and the call fails, naming the take's folder); the check states the facts about its \
             sound (`watch_heard` and the timing scatter, and the beats clipped). This \
             uses the microphone: before every call, tell the person which position to put the \

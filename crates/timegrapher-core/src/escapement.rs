@@ -46,10 +46,12 @@ impl Escapement {
     /// The escapement a take of the calibre `name`, which gives
     /// `calibre`, keeps in its session file beside the name, as it keeps
     /// its lift angle: that of a calibre of the user's own, which can be
-    /// renamed or deleted after the take is made (#4263). None for a table
-    /// row, whose name is always found, and for a Swiss lever.
+    /// renamed or deleted after the take is made (#4263), where the shipped
+    /// table doesn't give the same for `name`: one of the user's can have a
+    /// name the table has too (#4497). None where the table gives it.
     pub fn kept(name: &str, calibre: Option<Self>) -> Option<Self> {
-        calibre.filter(|_| crate::calibres::find(name).is_none())
+        let shipped = crate::calibres::find(name).and_then(|c| c.escapement.as_ref()?.read_for());
+        (calibre != shipped).then(|| calibre.unwrap_or_default())
     }
 
     /// Its name in a session file's `escapement`.
@@ -158,6 +160,24 @@ mod tests {
             SwissLever
         );
         assert_eq!(Escapement::setting(Some(CoAxial), None), CoAxial);
+    }
+
+    /// Kept wherever the name alone, looked up in the shipped table, would
+    /// give another (#4497), and only there.
+    #[test]
+    fn an_escapement_the_table_does_not_give_is_kept() {
+        use Escapement::*;
+        for (name, calibre, kept) in [
+            ("Mine", Some(CoAxial), Some(CoAxial)),
+            ("Mine", None, None),
+            ("", None, None),
+            ("Seiko 7S26", Some(CoAxial), Some(CoAxial)),
+            ("Seiko 7S26", None, None),
+            ("Omega 3861", Some(CoAxial), None),
+            ("Omega 3861", None, Some(SwissLever)),
+        ] {
+            assert_eq!(Escapement::kept(name, calibre), kept, "{name} {calibre:?}");
+        }
     }
 
     #[test]

@@ -184,19 +184,17 @@ impl TimegrapherApp {
             None => String::new(),
         };
         let (title, body) = if self.reserve_running() {
-            let run = self
-                .bench
-                .test
-                .reserve
-                .as_ref()
-                .map_or(0.0, |t| t.run_so_far_s());
+            let run = (self.bench.test.reserve.as_ref()).and_then(|t| t.run_kept_s());
             (
                 "Stop the Power Reserve Test?".to_string(),
-                format!(
-                    "The run so far, {} from the first beat heard, is kept{kept}. Its run time \
-                     then says it was stopped by hand.",
-                    power_reserve::run_text(run)
-                ),
+                match run {
+                    Some(run) => format!(
+                        "The run so far, {} from the first beat heard to the last, is kept{kept}. \
+                         Its run time then says it was stopped by hand.",
+                        power_reserve::run_text(run)
+                    ),
+                    None => format!("The take so far is kept{kept}. It has no run yet."),
+                },
             )
         } else {
             let test = self.bench.test.guided.as_ref();
@@ -256,8 +254,8 @@ impl TimegrapherApp {
         let live = self.bench.recording.live.as_ref();
         let settled = live.map_or(0.0, |l| l.settled_s());
         let switch = live.and_then(|l| l.template_switch_s());
-        let another_clock = test.read_on_another_clock(ppm);
-        if test.needs_reading() || test.read_after(switch) || another_clock {
+        let again = test.read_on_another_clock(ppm) || test.read_beside_given_up();
+        if test.needs_reading() || test.read_after(switch) || again {
             if let Some(log) = self.guided_log() {
                 let clock = self.reading_clock(log.duration_s);
                 if let Some(test) = self.bench.test.guided.as_mut() {
@@ -354,7 +352,26 @@ impl TimegrapherApp {
             bph: self.bench.take.bph.or_else(|| self.guided_bph()),
             lift_angle_deg: self.bench.take.lift_deg,
             names: self.position_names,
+            unread: Vec::new(),
         }
+    }
+
+    /// [`Self::guided_about`] with why each position of the `kind` table on
+    /// show has no figures, for what is saved and copied with no test on
+    /// the Bench: the lines under an opened test's table, or those of the
+    /// positions an opened take's left out (#4323). A test on the Bench has
+    /// its own.
+    pub(super) fn about_shown(&self, ctx: &egui::Context, kind: guided::Kind) -> guided::About {
+        let mut about = self.guided_about();
+        let table = (self.free_table_shown(ctx)).filter(|_| self.bench.test.guided.is_none());
+        if let Some(t) = table {
+            let saved = self.positions_saved();
+            about.unread = match saved.filter(|_| kind == guided::Kind::Positions) {
+                Some(s) => guided::saved_test_notes(s, &t),
+                None => guided::left_out_lines(&self.marked_unread(&t), kind, self.opened_test()),
+            };
+        }
+        about
     }
 
     /// The beat rate the guided test on the Bench reads its positions at
@@ -880,6 +897,10 @@ impl TimegrapherApp {
         let kept = self.positions_kept(ui.ctx());
         let saved = self.positions_saved().cloned();
         let measured = self.positions_measured(ui.ctx());
+        if saved.is_some() {
+            // Starts the read of its reasons, which the buttons wait for.
+            let _ = self.free_table_shown(ui.ctx());
+        }
         let nothing = self.no_export(measured);
         theme::bar_gap(ui);
         let about = self.guided_about();
@@ -908,7 +929,7 @@ impl TimegrapherApp {
             nothing,
         ) {
             self.save_test_text(
-                &about,
+                &self.about_shown(ui.ctx(), guided::Kind::Positions),
                 guided::Kind::Positions,
                 saved.as_ref(),
                 kept.as_deref(),
@@ -961,7 +982,11 @@ impl TimegrapherApp {
         if !measured {
             return Some("Nothing measured yet");
         }
-        test.is_some_and(guided::Test::reads_saved)
+        // An opened test's reasons are read from its take, once that is
+        // analysed.
+        let opening = self.bench.session.state() == session::State::Analysing;
+        let notes = self.positions_saved().is_some() && (opening || self.free_table_reading());
+        (notes || test.is_some_and(guided::Test::reads_saved))
             .then_some("Analysing the saved take: wait for its figures")
     }
 
@@ -970,7 +995,7 @@ impl TimegrapherApp {
     /// (#1706), or an opened take's This Take (#1660). Copy takes it as
     /// it is; None when nothing is measured.
     pub(super) fn positions_export(&self, ctx: &egui::Context, sep: char) -> Option<String> {
-        let about = self.guided_about();
+        let about = self.about_shown(ctx, guided::Kind::Positions);
         if let Some(t) = self.positions_test() {
             return Some(guided::export_text(t, &about, sep));
         }
