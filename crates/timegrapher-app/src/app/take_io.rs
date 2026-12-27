@@ -928,7 +928,9 @@ impl TimegrapherApp {
             (Some(why), _) => Err(why),
             (None, Some(dir)) => read_manifest(&take).and_then(|m| match m {
                 Some(_) => library::keep_take_pick(dir, &pick, &self.cal.user),
-                None => Err("no session.toml lists it, so the pick is for now only.".into()),
+                None => {
+                    Err("no session.toml lists it, so it will open again without the pick.".into())
+                }
             }),
             (None, None) => return,
         };

@@ -2323,11 +2323,11 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
 }
 
 /// A recording in the Watches folder that no session file lists can't keep
-/// a pick: each one is said to be for now only, also once the sound is read
-/// again for it, and the session file of the take beside it, which isn't
+/// a pick: each one is said not to be, also once the sound is read again
+/// for it, and the session file of the take beside it, which isn't
 /// its own, stays as it was (#4510).
 #[test]
-fn a_pick_on_a_recording_no_session_file_lists_is_for_now_only() {
+fn a_pick_on_a_recording_no_session_file_lists_is_said_not_to_be_kept() {
     let json = r#"{"watch": "", "lift_deg": 48.0, "bph": 18000}"#;
     let other = "lift = 50.0\n\n[[recording]]\nfile = \"other.wav\"\nposition = \"DU\"\n";
     for (name, record, listed) in [
@@ -2362,19 +2362,18 @@ fn a_pick_on_a_recording_no_session_file_lists_is_for_now_only() {
             (t.bph, t.calibre.clone(), t.lift_deg)
         };
         let was = open(&mut app);
-        let picks: [(&str, fn(&mut TimegrapherApp)); 3] = [
-            ("lift angle", |a| a.pick_lift(44.0)),
-            ("beat rate", |a| a.pick_bph(Some(28_800))),
-            ("calibre", |a| a.pick_calibre("Unitas 6497-2".into())),
-        ];
-        for (what, pick) in picks {
+        for what in ["lift angle", "beat rate", "calibre"] {
             app.message = None;
-            pick(&mut app);
+            match what {
+                "lift angle" => app.pick_lift(44.0),
+                "beat rate" => app.pick_bph(Some(28_800)),
+                _ => app.pick_calibre("Unitas 6497-2".into()),
+            }
             settle(&mut app);
             let said = app.message.as_ref().map_or("", |(m, _)| m);
             let want = format!(
-                "Couldn't save the {what} to the take: no session.toml lists it, so the pick \
-                 is for now only."
+                "Couldn't save the {what} to the take: no session.toml lists it, so it will \
+                 open again without the pick."
             );
             assert!(said.starts_with(&want), "{name}: {said}");
         }
@@ -2384,6 +2383,34 @@ fn a_pick_on_a_recording_no_session_file_lists_is_for_now_only() {
         assert_eq!(open(&mut app), was, "{name}");
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// The same in a watch whose calibre isn't set: the watch keeps the lift
+/// picked, and the message speaks of the take alone, which opens again
+/// without it (Vernon 418 on #4595).
+#[test]
+fn a_lift_the_watch_keeps_is_said_not_to_be_kept_in_an_unlisted_take() {
+    let (mut app, base) = two("pick-unlisted-watch");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+    app.scan_library();
+    let open = |app: &mut TimegrapherApp| {
+        app.new_session();
+        app.open_recording(&take, false);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        app.bench.take.lift_deg
+    };
+    assert_eq!(open(&mut app), DEFAULT_LIFT_DEG);
+    app.pick_lift(47.0);
+    let said = app.message.as_ref().map_or("", |(m, _)| m);
+    assert!(said.ends_with("so it will open again without the pick."));
+    assert_eq!(record(&app, &pepsi).lift, Some(47.0));
+    assert_eq!(open(&mut app), DEFAULT_LIFT_DEG);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A take opened from the Watches folder keeps a beat rate, Auto and a
