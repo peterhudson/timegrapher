@@ -10,7 +10,8 @@
 //! alone), so a lone click in a quiet room is not taken for the watch.
 //! The run ends at the last beat heard before [`STOP_AFTER_S`] with none;
 //! beats that come back sooner join the run, and each such silence of
-//! [`PAUSE_S`] or more is listed as a stop on the way. Run time is the
+//! [`PAUSE_S`] or more is listed as a stop on the way, but for one the
+//! watch ran on through ([`ran_on`]). Run time is the
 //! true time from the first beat heard to the last, through the take's
 //! clock correction.
 
@@ -19,6 +20,7 @@ use crate::steadiness::SeriesKind;
 use serde::{Deserialize, Serialize};
 
 pub mod cycle;
+mod ran_on;
 pub mod rounds;
 mod times;
 pub use times::Times;
@@ -31,7 +33,8 @@ pub const SCHEMA: &str = "power-reserve/1";
 pub const STOP_AFTER_S: f64 = 600.0;
 /// The longest a test runs, seconds, for a watch that never seems to stop.
 pub const LIMIT_S: f64 = 80.0 * 3600.0;
-/// Seconds without a beat heard, inside the run, listed as a stop.
+/// Seconds without a beat heard, inside the run, listed as a stop, unless
+/// the watch ran on through them ([`ran_on`]).
 pub const PAUSE_S: f64 = 30.0;
 /// Good beats in a row for them to count as the watch.
 pub const RUN_BEATS: usize = 8;
@@ -326,7 +329,8 @@ pub struct Heard {
     pub last_s: Option<f64>,
     /// Whether the last run is one side's alone, two beats apart (#4134).
     pub one_side: bool,
-    /// Silences of [`PAUSE_S`] or more inside the run.
+    /// Silences of [`PAUSE_S`] or more inside the run, less those the watch
+    /// ran on through ([`ran_on`]).
     pub pauses: Vec<Pause>,
     /// Each stretch not listened to, start and end, audio seconds, oldest
     /// first, so no silence (Norm 262 on #3729): the clock with no sound in
@@ -610,6 +614,7 @@ impl Hearing {
         let mut out = self.clone();
         out.read(&beats[to..]);
         close(out.run, out.one_side, &mut out.closed);
+        (out.closed.pauses).retain(|p| !ran_on::ran_on(beats, p, beat_s));
         out
     }
 
