@@ -871,7 +871,8 @@ deleted; `add-photos` adds every file given or, where one can't be
 copied, none), `left` (`null`, or what was left behind where the change was
 made but part of the original couldn't be deleted, or a take never saved
 couldn't be given its session file, or the original of a take moved from
-another disk wasn't the same as its copy and so was kept, or, for `move-take`, that the take
+another disk wasn't the same as its copy, or changed while it was copied
+(a note or a mask in it edited), and so was kept, or, for `move-take`, that the take
 moved but its session file couldn't be given the watch's settings; also on stderr), `settings_changed` (for `move-take`, whether
 what the take is read with changed, so a reading of it should be made
 again; `null` for the other changes and where the settings couldn't be
