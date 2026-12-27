@@ -1631,15 +1631,12 @@ fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A pick that needs the sound read again, on one take of a session while
-/// the sound of others is away: the status bar names their tabs, which stay
-/// whole at the old one, and doesn't ask for the pick again. Opened again
-/// with the sound back, they show the new one (#4565).
-#[test]
-fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
-    let (base, root, take) = take_in_watches("session-unread", 30.0);
+/// A session of three takes of 30 s in Unsorted Takes, as `timegrapher
+/// record` makes them, at 28,800 bph and 52°: the scratch folder, the
+/// Watches folder and the takes'.
+fn session_in_watches(label: &str) -> (PathBuf, PathBuf, [PathBuf; 3]) {
     let names = ["DU", "LU", "DD"];
-    let [du, lu, dd] = names.map(|p| take.join(p));
+    let (base, root, take) = take_in_watches(label, 30.0);
     let mut session = "lift = 52.0\nbph = 28800\n".to_string();
     for p in names {
         let dir = take.join(p);
@@ -1656,7 +1653,16 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
     }
     std::fs::remove_file(take.join("take.wav")).unwrap();
     std::fs::write(take.join(MANIFEST), session).unwrap();
+    (base, root, names.map(|p| take.join(p)))
+}
 
+/// A pick that needs the sound read again, on one take of a session while
+/// the sound of others is away: the status bar names their tabs, which stay
+/// whole at the old one, and doesn't ask for the pick again. Opened again
+/// with the sound back, they show the new one (#4565).
+#[test]
+fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
+    let (base, root, [du, lu, dd]) = session_in_watches("session-unread");
     let mut app = opened_in(&root, &du);
     for t in [&lu, &dd] {
         app.open_take_tab(t.clone());
@@ -1730,7 +1736,8 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
         old(&app);
     }
     // Opened again with the sound back, from any tab, each is read again.
-    let opens: [(_, _, usize, fn(&mut TimegrapherApp, PathBuf)); 2] = [
+    type Open = fn(&mut TimegrapherApp, PathBuf);
+    let opens: [(_, _, _, Open); 2] = [
         (&du, du_away, 0, |a, t| {
             a.take_action(Some(watches::TakeAction::Open(t)))
         }),
