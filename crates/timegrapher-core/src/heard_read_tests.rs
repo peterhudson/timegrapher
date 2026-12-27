@@ -510,3 +510,16 @@ fn noise_heard_before_the_watch_is_unheard_however_long() {
     let runs = [(0.0, 300.0), (300.0, 700.0)];
     assert_eq!(heard_from(&log, &runs), heard);
 }
+
+/// A stretch masked soon after a run's start is no noise before the watch:
+/// the seconds heard before it stay (#4623).
+#[test]
+fn a_mask_near_the_start_of_a_run_is_no_lead() {
+    let mut log = watch(300.0);
+    let mask = (14.0, 60.0);
+    log.beats.retain(|b| b.time < mask.0 || b.time > mask.1);
+    let whole = [(0.0, 300.0)];
+    let of = |masked: &[(f64, f64)]| leads(&log, None, &[], masked, &whole);
+    assert_eq!(of(&[mask]), vec![]);
+    assert_eq!(of(&[]).len(), 1, "without it the gap reads as noise");
+}

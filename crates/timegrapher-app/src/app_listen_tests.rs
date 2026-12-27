@@ -728,6 +728,111 @@ fn takes_of(app: &TimegrapherApp, name: &str) -> PathBuf {
     }
 }
 
+/// The take folders in `dir`, none where it isn't there.
+fn takes_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).map_or(Vec::new(), |d| d.flatten().map(|e| e.path()).collect())
+}
+
+/// A Quick Listen saved in a folder, stopped, then kept in a watch: the
+/// take is in that watch, listed, its sound whole, and later saves go into
+/// it there, while the folder's copy stays as it was saved (#4667). Asked
+/// for while the folder's save is still written, and tried again after a
+/// save into the watch that failed, it is the same.
+#[test]
+fn a_quick_listen_saved_in_a_folder_then_kept_in_a_watch_is_in_the_watch() {
+    for (tag, waits, fails) in [
+        ("folder-kept", true, false),
+        ("folder-kept-at-once", false, false),
+        ("folder-kept-again", true, true),
+    ] {
+        let (mut app, base, _capture) = listening(tag);
+        let bravo = add_watch(&mut app, "Bravo");
+        let takes = takes_of(&app, "Bravo");
+        app.stop_listening();
+        let folder = base.join("Elsewhere");
+        app.save_into(&folder);
+        if waits {
+            app.wait_for_save();
+        }
+        if fails {
+            let _ = std::fs::remove_dir_all(&takes);
+            std::fs::write(&takes, "in the way").unwrap();
+        }
+        app.keep_in_watch(&bravo);
+        app.wait_for_save();
+        app.run_after_save();
+        app.wait_for_save();
+        if fails {
+            assert!(app.message.as_ref().is_some_and(|m| m.1), "{tag}: said");
+            std::fs::remove_file(&takes).unwrap();
+            app.save_again();
+            app.wait_for_save();
+        }
+        let copies = takes_in(&folder);
+        assert_eq!(copies.len(), 1, "{tag}: {copies:?}");
+        let (m, _) = read_manifest(&copies[0]).unwrap().expect("a session file");
+        assert!(
+            m.watch.is_none_or(|w| w.is_empty()),
+            "{tag}: left as it was"
+        );
+        let kept = takes_in(&takes);
+        assert_eq!(kept.len(), 1, "{tag}: {kept:?}");
+        let (m, _) = read_manifest(&kept[0]).unwrap().expect("a session file");
+        assert_eq!(m.watch.as_deref(), Some("Bravo"), "{tag}");
+        assert_eq!(app.bench.session.saved_to(), Some(kept[0].as_path()));
+        assert_eq!(app.open_watch().unwrap().takes.len(), 1, "{tag}: its row");
+        for take in [&copies[0], &kept[0]] {
+            let sound = recordings_in(take).unwrap();
+            let heard = timegrapher_core::audio::load(&sound[0]).unwrap();
+            assert_eq!(heard.samples.len(), 3 * 48000, "{tag}");
+        }
+        app.save_again();
+        app.wait_for_save();
+        assert_eq!(takes_in(&takes), kept, "{tag}: Save Again");
+        // Save As elsewhere, once it is the watch's: Save Again goes there.
+        let other = base.join("Other");
+        app.save_into(&other);
+        app.wait_for_save();
+        app.save_again();
+        app.wait_for_save();
+        let at = app.bench.session.saved_to().unwrap();
+        assert!(at.starts_with(&other), "{tag}: {}", at.display());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The same kept while it is still heard: its sound goes into the watch
+/// from then, all of it, not into the folder it was saved in (#4667).
+#[test]
+fn a_quick_listen_saved_in_a_folder_and_kept_as_it_is_heard_records_into_the_watch() {
+    let (mut app, base, _capture) = listening("folder-heard");
+    let bravo = add_watch(&mut app, "Bravo");
+    let takes = takes_of(&app, "Bravo");
+    let folder = base.join("Elsewhere");
+    app.save_into(&folder);
+    app.wait_for_save();
+    app.keep_in_watch(&bravo);
+    assert_eq!(app.kept_place(), "Bravo");
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(6, 3)).unwrap();
+    app.stream_tick();
+    app.wait_for_save();
+    let seconds = |dir: &Path| {
+        let sound = recordings_in(&takes_in(dir)[0]).unwrap();
+        let heard = timegrapher_core::audio::load(&sound[0]).unwrap();
+        heard.samples.len() / 48000
+    };
+    assert_eq!(takes_in(&takes).len(), 1, "{:?}", app.message);
+    assert_eq!((seconds(&takes), seconds(&folder)), (9, 3));
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(2, 9)).unwrap();
+    app.stop_listening();
+    app.wait_for_save();
+    assert_eq!(takes_in(&takes).len(), 1);
+    assert_eq!((seconds(&takes), seconds(&folder)), (11, 3));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn held_save(name: &str) -> HeldSave {
     let (mut app, base, capture) = listening(name);
     app.save_again();

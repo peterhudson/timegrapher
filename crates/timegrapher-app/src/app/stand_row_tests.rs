@@ -28,7 +28,7 @@ pub(in crate::app) fn two_found() -> Found {
     Found {
         stands: vec![found(1, false), found(2, true)],
         notes: vec!["No servo answers on /dev/ttyACM0.".into()],
-        faults: Vec::new(),
+        ..Found::default()
     }
 }
 

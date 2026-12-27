@@ -491,7 +491,9 @@ with the watch's calibre, lift angle and beat rate (a beat rate heard
 that differs from the watch's is kept as heard; a take kept in a watch
 without a calibre, by an older app, opens with the watch's),
 **Save in a Folder…** saves it into a folder chosen, and **Save…** in the
-File menu saves it into Unsorted, named as a watch's takes are. Once
+File menu saves it into Unsorted, named as a watch's takes are. One saved
+in a folder and then kept in a watch is copied into the watch, and the
+folder's copy stays as it was saved (#4667). Once
 kept, while it is heard the take records into its folder as it goes, and
 so does a watch's own take: every 5 s of sound is added to the take with
 no Save Again, so a crash or a power cut costs only seconds. Meanwhile the
@@ -3588,14 +3590,21 @@ Average Over) stays on the readings' cards, beside what it sets.
 
 **Pairing stands.** The pairing screen (#3220) pairs each servo stand with
 the microphone on it. The app lists the ports every 2 s, opening none, and
-opens the screen for a stand no station keeps, or a kept pair it can't
-tell from a twin's, once at each launch and once each time a controller is
-plugged in. **Find
+opens the screen for each controller no station keeps, and for a kept pair
+whose microphone may be a twin's, until it is closed once. That holds across
+starts (`stands_asked` in the settings; a board with no serial number is
+known by its USB port), but a microphone's name found in another USB port is
+asked about again. The pair stays in doubt on its station's card. For a
+kept stand whose board may be a twin's it opens at each launch, and each
+time a controller is plugged in, until the pair is checked. **Find
 Stands**, in Settings › Stations, opens it at any time. It then opens each
 controller and asks which servos answer, off the screen's thread, and
 moves nothing. Its title says "Looking for stands…", "Stand to pair",
-"2 stands to pair", "Every stand plugged in is paired" or "No stand
-found", with why for each controller that gave no stand.
+"2 stands to pair", "Every stand plugged in is paired", "Couldn't look for
+every stand" (a controller's port couldn't be opened) or "No stand found",
+with why for each controller that gave no stand. Closing it once it has
+looked doesn't count for a controller whose port couldn't be opened: that
+one is asked about again at the next start.
 
 Each stand has a tile with its drawing and its state. With one stand and
 one free microphone the two are paired on the tile at once, with no move.
@@ -3625,7 +3634,7 @@ timing a watch it offers **Stop and Find**.
 "1 of 2 paired" counts at the foot. **Pair Only** keeps each stand heard
 with its station, and a microphone no station has gets a new one. **Pair
 and Set Up** then runs Set Up for each new pair in turn. **Not Now**
-closes the screen until the next launch or the next stand plugged in. The
+closes the screen. The
 E-STOP ends Find Pairs: "The E-STOP stopped Find Pairs."
 
 **Set Up a stand.** Set Up… on a station's Stand row (#3030; every

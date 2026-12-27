@@ -1912,6 +1912,195 @@ mod plot_cache_tests {
         assert!(app.heard_in_position() > 0.0);
     }
 
+    /// 60 s listened to of beats scattered as noise's are, all of whose
+    /// readings are said to hear a watch, and `watch_s` more to listen to, of
+    /// a watch at +5 s/d.
+    fn noise_heard(watch_s: f64) -> (TimegrapherApp, Vec<f32>) {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let cfg = SynthConfig {
+            duration_s: 60.0 + watch_s,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        let scatter = |t: f64| {
+            if t < 60.0 {
+                8000.0 * (40.0 * t).sin()
+            } else {
+                0.0
+            }
+        };
+        let mut noise = generate(&cfg, |_| 280.0, scatter).samples;
+        let watch = noise.split_off(60 * 48_000);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.take.bph = Some(28_800);
+        app.set_average(10.0);
+        app.reset_session(48_000, "syn".into());
+        let live = app.bench.recording.live.as_mut().unwrap();
+        super::super::tests::hear_all(live, &noise);
+        app.refresh_trend();
+        for p in &mut app.bench.results.trend {
+            p.heard = true;
+        }
+        (app, watch)
+    }
+
+    /// `more` listened to, its readings added to the run as listening adds
+    /// them.
+    fn listen_on(app: &mut TimegrapherApp, more: &[f32]) {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        let from = live.duration_s();
+        super::super::tests::hear_all(live, more);
+        let new = live.trend_from(from + 0.5, 10.0);
+        app.bench.results.trend.extend(new);
+    }
+
+    /// Noise that passes for a watch before the watch is put on counts no
+    /// longer once the watch is known, though it was asked about before,
+    /// and what was read of it is let go (#4623).
+    #[test]
+    fn noise_before_the_watch_goes_once_the_watch_is_heard() {
+        let (mut app, watch) = noise_heard(90.0);
+        app.update_dist_readings(None);
+        assert!(heard_now(&mut app) > 50.0, "no watch yet to tell it by");
+        assert!(app.bench.results.leads.is_some(), "asked");
+        assert!(app.bench.results.dist_readings.is_some());
+        listen_on(&mut app, &watch);
+        app.settle_chance(None);
+        assert!(app.bench.results.dist_readings.is_none(), "let go");
+        app.update_dist_readings(None);
+        let runs = app.heard_runs().read;
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert!((55.0..=72.0).contains(&runs[0].0), "{runs:?}");
+        let rates = app.hist_values(SeriesKind::Rate, false, &theme::DARK).0;
+        assert!((4..=9).contains(&rates.len()), "{rates:?}");
+        assert!(rates.iter().all(|r| (r - 5.0).abs() < 5.0), "{rates:?}");
+    }
+
+    /// The window reads where the watch starts in the background: until it
+    /// has a take's first answer nothing counts where the take is first
+    /// heard after its start, and the last stands while it is read again
+    /// (#4623).
+    #[test]
+    fn the_window_shows_no_noise_before_the_watch_meanwhile() {
+        let ctx = super::super::tests::themed();
+        let (mut app, watch) = noise_heard(200.0);
+        listen_on(&mut app, &watch);
+        for p in &mut app.bench.results.trend {
+            p.heard &= p.t > 30.0;
+        }
+        let started = std::time::Instant::now();
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.lead_job.is_some(), "not asked");
+        assert_eq!(app.heard_in_position(), 0.0);
+        while app.heard_in_position() == 0.0 {
+            assert!(started.elapsed().as_secs() < 60, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.settle_chance(Some(&ctx));
+        }
+        let from = app.heard_runs().read[0].0;
+        assert!((55.0..=72.0).contains(&from), "{from}");
+        let again = app.bench.results.trend.clone();
+        app.put_trend(again);
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.lead_job.is_some(), "read again");
+        assert_eq!(app.heard_runs().read[0].0, from, "the last answer stands");
+        app.bench.take.rev.new_take();
+        app.put_trend(app.bench.results.trend.clone());
+        app.settle_chance(Some(&ctx));
+        assert_eq!(app.heard_in_position(), 0.0, "but not for another take");
+        for p in &mut app.bench.results.trend {
+            p.heard = true;
+        }
+        app.bench.take.rev.new_take();
+        app.settle_chance(Some(&ctx));
+        let from = app.heard_runs().read[0].0;
+        assert_eq!(from, 0.0, "nor for one heard from its start");
+    }
+
+    /// A watch heard from the start keeps its first seconds beside a mask:
+    /// the masked ones are left out where the watch's start is read, not
+    /// taken for ones it is missing in (#4623).
+    #[test]
+    fn a_mask_near_the_start_leaves_the_seconds_before_it() {
+        let mut app = super::super::tests::synthetic(300.0, 5.0);
+        app.set_masked(vec![(14.0, 60.0)]);
+        app.refresh_trend();
+        app.settle_chance(None);
+        assert!(app.bench.results.leads.is_some(), "asked");
+        let runs = app.heard_runs().read;
+        assert_eq!(runs[0].0, 0.0, "{runs:?}");
+        assert!(heard_now(&mut app) > 230.0, "{runs:?}");
+    }
+
+    /// Where noise that passes for a watch runs on into the watch, the
+    /// stretch heard never starts anew: it is read again once twice as
+    /// long, and not before (#4623).
+    #[test]
+    fn noise_that_runs_on_into_the_watch_is_read_again_at_twice_its_length() {
+        let ctx = super::super::tests::themed();
+        let (mut app, watch) = noise_heard(90.0);
+        app.settle_chance(None);
+        let asked = app.bench.results.leads.as_ref().unwrap().0.stretch;
+        let (start, end) = asked.unwrap();
+        assert!(start == 0.0 && end > 50.0, "{asked:?}");
+        let (first, rest) = watch.split_at(30 * 48_000);
+        for (more, again) in [(first, false), (rest, true)] {
+            listen_on(&mut app, more);
+            for p in &mut app.bench.results.trend {
+                p.heard = true;
+            }
+            app.settle_chance(Some(&ctx));
+            assert_eq!(app.bench.results.lead_job.is_some(), again);
+            assert_eq!(app.heard_runs().read[0].0, 0.0);
+        }
+        app.settle_chance(None);
+        while app.bench.results.lead_job.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.settle_chance(None);
+        }
+        let from = app.heard_runs().read[0].0;
+        // The first reading to end in the watch reaches 10 s back.
+        assert!((50.0..=62.0).contains(&from), "{from}");
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.lead_job.is_none(), "the answer stands");
+    }
+
+    /// The readings kept without the noise follow the run's as listening
+    /// adds one, and puts one in the place of the last, and the noise as it
+    /// is read anew (#4623).
+    #[test]
+    fn the_readings_without_the_noise_follow_the_run_and_the_noise() {
+        let (mut app, watch) = noise_heard(90.0);
+        listen_on(&mut app, &watch);
+        app.settle_chance(None);
+        let (mut asked, leads) = app.bench.results.leads.clone().unwrap();
+        assert_eq!(leads.len(), 1, "{leads:?}");
+        let follow = |app: &mut TimegrapherApp| {
+            let mut want = app.bench.results.trend.clone();
+            timegrapher_core::heard_read::unhear(&mut want, &leads);
+            app.settle_chance(None);
+            app.bench.results.unled.as_ref().unwrap().1 == want
+        };
+        let last = *app.bench.results.trend.last().unwrap();
+        let added = [
+            (0, 0.5, false),
+            (2, -0.2, true),
+            (3, -1.2, true),
+            (1, 0.0, true),
+        ];
+        for (gone, later, heard) in added {
+            let trend = &mut app.bench.results.trend;
+            trend.truncate(trend.len() - gone);
+            let t = last.t + later;
+            trend.push(TrendPoint { t, heard, ..last });
+            assert!(follow(&mut app), "{gone} gone, one added at {t}");
+        }
+        asked.starts.clear();
+        app.bench.results.leads = Some((asked, vec![(0.0, 20.0)]));
+        app.bench.results.unled = None;
+        assert!(follow(&mut app), "the noise read anew");
+    }
+
     /// The Amplitude plot is worked out again when listening brings a
     /// new 2 s window, and for a break listening adds, a move or a
     /// settling, none of which moves the take's [`Revision`] (#2171).

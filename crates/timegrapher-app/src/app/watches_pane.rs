@@ -716,6 +716,7 @@ impl TimegrapherApp {
                 if back || *written != Ok(false) {
                     a.read_moved_again(to, w, filed);
                 }
+                a.moved_test_wind(to);
             });
         }
     }

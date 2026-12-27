@@ -64,6 +64,14 @@ pub(super) struct Results {
     /// way.
     pub(super) watch_in_whole: std::cell::RefCell<Option<(WholeAsked, bool)>>,
     pub(super) watch_job: std::cell::RefCell<Option<take_reads::Job<WholeAsked, bool>>>,
+    /// The noise before the watch in each run read, start and end, as last
+    /// read and what it was asked on (`TimegrapherApp::settle_lead`); and
+    /// the same under way.
+    pub(super) leads: Option<(LeadAsked, Vec<(f64, f64)>)>,
+    pub(super) lead_job: Option<take_reads::Job<LeadAsked, Vec<(f64, f64)>>>,
+    /// [`Self::trend`] with none heard in [`Self::leads`], and the
+    /// [`Self::trend_run`] it is of; none where there is no such noise.
+    pub(super) unled: Option<(u64, Vec<TrendPoint>)>,
     /// The end of the read as a file the run was last read again on, in a
     /// take's first minute.
     pub(super) trend_read_to: Option<f64>,
@@ -123,6 +131,9 @@ impl Default for Results {
             chance_of: None,
             watch_in_whole: Default::default(),
             watch_job: Default::default(),
+            leads: None,
+            lead_job: None,
+            unled: None,
             trend_read_to: None,
             sparks: Default::default(),
             whole_take: Default::default(),
@@ -165,6 +176,33 @@ impl WholeAsked {
     }
 }
 
+/// What the noise before the watch was asked on.
+#[derive(Debug, Clone)]
+pub(super) struct LeadAsked {
+    /// The take, and the run of its readings, as [`WholeAsked`]'s.
+    pub(super) opens: u64,
+    pub(super) run: u64,
+    /// Where each run read starts.
+    pub(super) starts: Vec<f64>,
+    /// The last stretch the readings hear a watch in; none when none does.
+    pub(super) stretch: Option<(f64, f64)>,
+}
+
+impl LeadAsked {
+    /// Whether the answer to this stands for `now`: not once a watch is
+    /// heard anew, as it is put on, nor once it is heard twice as long,
+    /// since one is known by its first 20 s. So a watch heard on and on is
+    /// asked about ever less often.
+    pub(super) fn stands(&self, now: &Self) -> bool {
+        let same = self.run == now.run && self.starts == now.starts;
+        let near = self
+            .stretch
+            .zip(now.stretch)
+            .is_some_and(|(was, is)| was.0 == is.0 && is.1 - is.0 < 2.0 * (was.1 - was.0));
+        same && near
+    }
+}
+
 /// The steadiness run in the background: the [`Revision`] it reads, and
 /// where its answer comes.
 pub(super) struct SteadyJob {
@@ -201,6 +239,14 @@ pub(super) struct SteadyParked {
 }
 
 impl Results {
+    /// Let go of what was read of the stretches a watch is heard in, as
+    /// other stretches count now.
+    pub(super) fn let_go_heard(&mut self) {
+        (self.dist_readings, self.dist_job) = (None, None);
+        (self.steady, self.steady_job) = (None, None);
+        (self.steady_parked, self.bg.isochronism) = (None, None);
+    }
+
     /// Let go of the readings and sounds past `t` seconds, and of a run
     /// being read.
     pub(super) fn let_go_past(&mut self, t: f64) {

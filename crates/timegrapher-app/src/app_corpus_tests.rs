@@ -457,6 +457,67 @@ fn the_empty_stands_distributions_give_no_figure() {
     }
 }
 
+/// 240 s of the empty stand, in which readings pass for a watch by chance,
+/// then a watch at +5 s/d, opened as one file (#4623): Distributions counts
+/// none of the noise in its readings, its 2 s rates or its 2 s windows, nor
+/// does Steadiness. Its 2 s rates ran from -10,834 to +19,943 s/d. Needs
+/// only `TIMEGRAPHER_CORPUS`.
+#[test]
+fn noise_heard_before_a_watch_is_in_no_pane() {
+    use timegrapher_core::audio::{load, write_wav};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        eprintln!("SKIP: set TIMEGRAPHER_CORPUS to put the empty stand before a watch");
+        return;
+    };
+    let stand = root.join("takes/ym42_DU_65h_excerpt_emptystand");
+    let mut audio = load(&stand.join("take_part01-001.flac")).unwrap();
+    let fs = audio.sample_rate as usize;
+    audio.samples = audio.samples[360 * fs..600 * fs].to_vec();
+    let cfg = SynthConfig {
+        sample_rate: audio.sample_rate,
+        rate_s_per_day: 5.0,
+        snr_db: 24.0,
+        duration_s: 600.0,
+        ..Default::default()
+    };
+    audio
+        .samples
+        .extend(generate(&cfg, |_| 280.0, |_| 0.0).samples);
+    let dir = std::env::temp_dir().join(format!("tg-lead-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("lead.wav");
+    write_wav(&wav, &audio).unwrap();
+    let ctx = super::tests::themed();
+    let mut app = opened(&wav);
+    let trend = &app.bench.results.trend;
+    assert!(trend.iter().any(|p| p.heard && p.t < 235.0), "none passes");
+    let started = Instant::now();
+    loop {
+        app.update_steady(&ctx);
+        app.update_dist_readings(Some(&ctx));
+        app.refresh_rate_2s();
+        let first = app.heard_runs().read.first().map(|r| r.0);
+        assert!(first.is_none_or(|t| t > 235.0), "noise from {first:?} s");
+        let results = &app.bench.results;
+        if first.is_some() && results.dist_readings.is_some() && results.steady_job.is_none() {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < OPEN_LIMIT_S, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for short in [true, false] {
+        let rates = app.hist_values(SeriesKind::Rate, short, &theme::DARK).0;
+        assert!(rates.len() >= 50, "{} rates, short: {short}", rates.len());
+        assert!(rates.iter().all(|r| (r - 5.0).abs() < 3.0), "{rates:?}");
+    }
+    assert!(app.position_windows().iter().all(|w| w.start_s > 235.0));
+    assert!((595.0..=605.0).contains(&app.heard_in_position()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A watch that stops, heard live (#3375): the guide clip's first 30 s,
 /// then the empty stand, fed as listening feeds it, its figures read as a
 /// file. From 30 to 50 s at Average Over 10 s the cards give figures or

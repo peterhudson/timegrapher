@@ -404,14 +404,34 @@ impl TimegrapherApp {
         self.any_bench(|a| {
             a.bench.take.wind.shown = None;
             if a.take_on_show().as_deref() == Some(take) {
-                a.saved_test_wind(take);
-                if let Some(t) = &mut a.bench.test.reserve {
-                    t.results = t.results.take().map(|r| r.begun_at(wind_h));
-                }
+                a.shown_test_wind(take, wind_h);
             }
             None::<()>
         });
         self.scan_library();
+    }
+
+    /// The bench's take, moved to `to`: its test on show has the hours since
+    /// full wind its session file gives it now, as the watch it went to, or
+    /// left, changes them (#4633).
+    pub(super) fn moved_test_wind(&mut self, to: &Path) {
+        let take = self.take_on_show().or_else(|| self.take_held());
+        let Some(take) = take.filter(|t| t.starts_with(to)) else {
+            return;
+        };
+        if let Ok(Some((m, _))) = read_manifest(&take) {
+            self.shown_test_wind(&take, full_wind::take_wind_h(&m));
+        }
+    }
+
+    /// The test on show, of the take in `take`, begun `wind_h` after full
+    /// wind. Hours being read again start from that too.
+    fn shown_test_wind(&mut self, take: &Path, wind_h: Option<f64>) {
+        self.saved_test_wind(take);
+        if let Some(t) = &mut self.bench.test.reserve {
+            t.results = t.results.take().map(|r| r.begun_at(wind_h));
+            self.bench.results.bg.old_hours = None;
+        }
     }
 
     /// The saved results on show, a 24 hour half's from the take in `dir`,

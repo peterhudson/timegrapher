@@ -1123,7 +1123,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
         app.put_take_breaks(Some(breaks.clone()), None);
         let ctx = egui::Context::default();
         let mut last = 0.0;
-        for duration_s in [5000.0, 5060.0, 6800.0, 6860.0] {
+        for duration_s in [5000.0, 5060.0, 5400.0, 6800.0, 6860.0] {
             app.bench.recording.live = Some(LiveAnalyzer::from_log(
                 log(duration_s),
                 LiveConfig::default(),
@@ -1905,6 +1905,95 @@ fn an_opened_run_follows_the_wind_set_on_its_take() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run on show, its take filed under a watch that gives it its wind, says
+/// so as its card and file do, and no longer once it is moved out again,
+/// with its hours being read again meanwhile or not (#4633).
+#[test]
+fn an_opened_run_follows_the_wind_a_move_gives_its_take() {
+    let base = std::env::temp_dir().join(format!("otg-app-run-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut w = library::Watch::new("Pepsi");
+    w.full_wind = Some("2026-10-27T10:48:00Z".into());
+    lib.add(&w).unwrap();
+    let takes = lib.unsorted_dir().unwrap();
+    drop(lib);
+    let ctx = egui::Context::default();
+    let r = reserve::finished_run(3).results.unwrap();
+    for reading in [false, true] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let take = takes.join(format!("run {reading}"));
+        std::fs::create_dir_all(&take).unwrap();
+        let about = r#"{"watch": "", "started_utc": "2026-10-27T14:00:00Z"}"#;
+        std::fs::write(take.join("session.json"), about).unwrap();
+        open_with_results(&mut app, &take, Some(&r.to_json()));
+        let mut at = take;
+        for (id, says, card) in [
+            (w.id.as_str(), "from 3.2 h after winding", Some(3.2)),
+            ("", "Power reserve ", None),
+        ] {
+            if reading {
+                app.old_hours_shown(&ctx);
+                app.set_lift(app.bench.take.lift_deg - 4.0);
+                app.old_hours_shown(&ctx);
+                assert!(app.bench.results.bg.old_hours.is_some());
+            }
+            app.move_take(&at, id);
+            at = PathBuf::from(&app.bench.keeping.opened_path);
+            assert_eq!(app.shown_wind(), Some(card), "{:?}", app.message);
+            let t = Instant::now();
+            while app.old_hours_reader().is_some() {
+                assert!(t.elapsed().as_secs() < 60, "still reading");
+                app.old_hours_shown(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let said = run_shown(&app).sentence("DU");
+            assert!(said.contains(says), "{reading}: {said}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same for a run just ended, its take the session's own, saved with no
+/// wind and never opened (Vernon 412 on #4663).
+#[test]
+fn a_run_just_ended_follows_the_wind_a_move_gives_its_take() {
+    let (mut app, base, _tx) = reserve_listening("moved-held", |a| {
+        a.watches_view.watch_open = None;
+        a.watches_view.unsorted_open = true;
+        a.bench.take.watch.clear();
+    });
+    app.stop_listening();
+    app.save_again();
+    app.wait_for_save();
+    frames_until(&mut app, |a| a.stop_read_waits().is_none());
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    let wound = std::time::SystemTime::now() - std::time::Duration::from_secs(11_520);
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    let mut w = lib.find("Reverso").unwrap().watch.clone();
+    w.full_wind = Some(timegrapher_core::recorder::utc(wound));
+    lib.update(&w).unwrap();
+    assert!(run_shown(&app).sentence("DU").starts_with("Power reserve "));
+    app.move_take(&take, &w.id);
+    let began = std::time::Instant::now();
+    while app.bench.session.saved_to() == Some(&take) {
+        assert!(began.elapsed().as_secs() < 60, "{:?}", app.message);
+        app.poll();
+        app.move_when_read();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(app.take_on_show(), None, "the session's own, not opened");
+    let said = run_shown(&app).sentence("DU");
+    assert!(said.contains("from 3.2 h after winding"), "{said}");
+    app.bench.session.discard_recording();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// While listening, a long take that isn't a test fills the Power Reserve

@@ -1121,8 +1121,9 @@ impl TimegrapherApp {
     }
 
     /// Save Again: the sound so far into the take saved before, with no
-    /// question. The first time, Save… saves into the watch picked in the
-    /// Watches view, else asks where.
+    /// question. The first time, and once a take saved in a folder is kept
+    /// in a watch ([`Self::saved_before_its_watch`]), Save… saves into the
+    /// watch picked in the Watches view, else asks where.
     pub(super) fn save_again(&mut self) {
         self.save_again_as(Streamed::No);
     }
@@ -1142,7 +1143,8 @@ impl TimegrapherApp {
         if let Some(take) = self.kept_without_sound() {
             return self.save_kept_changes(&take);
         }
-        match self.bench.session.saved_to().and_then(|p| p.parent()) {
+        let into = (self.bench.session.saved_to()).filter(|_| !self.saved_before_its_watch());
+        match into.and_then(|p| p.parent()) {
             Some(parent) => {
                 let parent = parent.to_path_buf();
                 self.save_into_as(&parent, streamed);
@@ -1157,6 +1159,26 @@ impl TimegrapherApp {
                 None => self.save_recording(),
             },
         }
+    }
+
+    /// Whether the session was saved as no watch's, in a folder outside the
+    /// watch picked, and is that watch's since ([`Self::keep_in_watch`]):
+    /// its next save goes into the watch, and the folder's copy stays as it
+    /// was (#4667). One in Unsorted Takes is filed instead
+    /// ([`Self::file_take`]).
+    fn saved_before_its_watch(&self) -> bool {
+        let session = &self.bench.session;
+        let (Ok(Some(l)), Some(w), Some(at)) =
+            (&self.library, self.open_watch(), session.saved_to())
+        else {
+            return false;
+        };
+        let theirs = |e: &library::WatchEntry| e.watch.id == w.watch.id;
+        l.read_only.is_none()
+            && self.bench.take.watch == w.watch.name
+            && (session.saved_settings()).is_some_and(|s| s.watch.is_empty())
+            && !l.is_unsorted(at)
+            && !l.owner_of(at).is_some_and(theirs)
     }
 
     /// Save the session as a new take in a watch's `takes`, named by when
@@ -1972,14 +1994,11 @@ impl TimegrapherApp {
     /// A take in a watch whose session file names no calibre (one kept
     /// from Quick Listen by an older app) opens with the watch's details.
     pub(super) fn watch_fills_in(&mut self, take: &Path, m: &Manifest) {
-        if m.calibre.as_deref().is_some_and(|c| !c.is_empty()) {
-            return;
-        }
         let w = match &self.library {
             Ok(Some(l)) => l.watch_of(take).map(|e| e.watch.clone()),
             _ => None,
         };
-        if let Some(w) = w.filter(|w| w.calibre.as_deref().is_some_and(|c| !c.is_empty())) {
+        if let Some(w) = w.filter(|w| library::watch_fills_in(m, w)) {
             self.take_watch_details(&w);
         }
     }

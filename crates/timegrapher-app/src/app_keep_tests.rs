@@ -4326,3 +4326,67 @@ fn an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take saved with no calibre, its settings left out or as the app saves a
+/// Quick Listen's, added to a watch that has one: the card, its file and its
+/// row in Watches are read with that watch's settings at once, as it opens
+/// from there (#4647). One that names its own calibre keeps its own.
+#[test]
+fn a_take_that_names_no_calibre_is_read_as_its_watchs_once_added() {
+    let base = std::env::temp_dir().join(format!("otg-app-add-bare-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    tank.calibre = Some("Own Movement".into());
+    (tank.lift, tank.bph) = (Some(46.0), Some(28_800));
+    lib.add(&tank).unwrap();
+    drop(lib);
+    let cfg = SynthConfig {
+        lift_deg: 46.0,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 250.0, |_| 0.0);
+    let quick = "lift = 52.0\nlift_known = false\n";
+    let named = "calibre = \"Another\"\nlift = 50.0\nbph = 28800\n";
+    for (i, (says, keep_original)) in [("", true), ("", false), (quick, true), (named, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let from = base.join(format!("take {i}"));
+        std::fs::create_dir_all(&from).unwrap();
+        timegrapher_core::audio::write_wav(&from.join("audio-001.wav"), &audio).unwrap();
+        let text = format!("{says}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n");
+        std::fs::write(from.join(MANIFEST), text).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        app.open_recording(&from, false);
+        super::take_tab_tests::read_whole(&mut app);
+        app.start_take_add(from, tank.id.clone(), keep_original);
+        let t = Instant::now();
+        while app.bench.keeping.take_add.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (calibre, lift) = match says == named {
+            true => ("Another", 50.0),
+            false => ("Own Movement", 46.0),
+        };
+        let take = PathBuf::from(&app.bench.keeping.opened_path);
+        assert!(take.starts_with(&root), "{i}: {:?}", app.message);
+        for opened_again in [false, true] {
+            if opened_again {
+                app.open_recording(&take, false);
+            }
+            super::take_tab_tests::read_whole(&mut app);
+            let on = &app.bench.take;
+            let set = (on.calibre.as_str(), on.lift_deg, on.bph);
+            assert_eq!(set, (calibre, lift, Some(28_800)), "{i} {opened_again}");
+            let card = app.whole_take().expect("figures").m.amplitude_deg.unwrap();
+            let row = library::reading(&take).unwrap().amplitude_deg.unwrap();
+            assert!((card - row).abs() < 1.0, "{i} {opened_again}: {card} {row}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

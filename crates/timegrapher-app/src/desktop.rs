@@ -58,7 +58,10 @@ pub fn install() -> std::io::Result<PathBuf> {
 /// KDE reads which theme folders exist only when it starts, so on a first
 /// add its window title bar would find none of them and draw Wayland's
 /// generic icon; it does find the copy straight under `icons`. The old
-/// logo's file, `timegrapher.png`, is removed.
+/// logo's file, `timegrapher.png`, is removed. The entry is moved into
+/// place, never written over: KDE reads its menu's entries again only when
+/// their folder's date changes, so an entry written over kept its old icon
+/// in the menu, blank once that file was gone (#4665).
 fn write_entry(data: &Path, exe: &Path) -> std::io::Result<PathBuf> {
     let icons = data.join("icons");
     let file = format!("{ICON_NAME}.png");
@@ -71,7 +74,9 @@ fn write_entry(data: &Path, exe: &Path) -> std::io::Result<PathBuf> {
     let apps = data.join("applications");
     std::fs::create_dir_all(&apps)?;
     let entry = apps.join("timegrapher.desktop");
-    std::fs::write(&entry, entry_text(&exe.display().to_string(), ICON_NAME))?;
+    let text = entry_text(&exe.display().to_string(), ICON_NAME);
+    timegrapher_core::library::write_atomic(&entry, text.as_bytes())
+        .map_err(std::io::Error::other)?;
     let _ = std::fs::remove_file(icons.join("hicolor/512x512/apps/timegrapher.png"));
     Ok(entry)
 }
@@ -158,6 +163,26 @@ mod tests {
             }
             assert!(!old.exists());
         }
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// Adding again changes the date of the entries' folder, which is all
+    /// KDE looks at before it reads an entry again (#4665).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn adding_again_changes_the_folders_date() {
+        let data = std::env::temp_dir().join(format!("otg-desktop-date-{}", std::process::id()));
+        let exe = Path::new("/opt/timegrapher-app");
+        let entry = write_entry(&data, exe).unwrap();
+        let apps = entry.parent().unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::open(apps)
+            .and_then(|f| f.set_modified(old))
+            .unwrap();
+        write_entry(&data, exe).unwrap();
+        assert!(std::fs::metadata(apps).unwrap().modified().unwrap() > old);
+        // Nothing but the entry is left for a menu to list.
+        assert_eq!(std::fs::read_dir(apps).unwrap().count(), 1);
         std::fs::remove_dir_all(&data).unwrap();
     }
 

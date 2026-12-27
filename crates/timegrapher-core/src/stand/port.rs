@@ -72,6 +72,19 @@ pub(crate) enum ControllerKey {
     Sim(usize),
 }
 
+impl ControllerKey {
+    /// The key as one line of text, another for each key: what the app
+    /// remembers a controller by once it has asked about it.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            ControllerKey::Serial(s) => format!("serial:{s}"),
+            ControllerKey::Port(p) => format!("port:{p}"),
+            ControllerKey::UsbPort(p) => format!("usb:{p}"),
+            ControllerKey::Sim(n) => format!("sim:{n}"),
+        }
+    }
+}
+
 /// A controller found on this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ControllerInfo {
