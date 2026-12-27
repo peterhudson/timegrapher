@@ -1787,6 +1787,11 @@ fn a_tab_named_as_left_behind_is_not_once_a_later_pick_gets_through() {
     std::fs::rename(away, du.join("take.wav")).unwrap();
     app.pick_calibre("ETA 2892-A2".into());
     assert_eq!(app.message, None);
+    // The mark is that take's, not a new one's on its tab.
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert!(app.bench.take.pick_unread);
+    app.new_session();
+    assert!(!app.bench.take.pick_unread);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

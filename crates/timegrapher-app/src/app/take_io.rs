@@ -519,6 +519,7 @@ impl TimegrapherApp {
     /// A new take: nothing of it masked, painted or read from a file yet.
     pub(super) fn no_marks_yet(&mut self) {
         self.put_masked(Vec::new());
+        self.bench.take.pick_unread = false;
         self.bench.take.opened_masks = None;
         self.bench.take.file_marks = None;
         self.bench.take.opened_positions = None;
