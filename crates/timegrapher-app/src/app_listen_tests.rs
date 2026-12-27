@@ -735,10 +735,17 @@ fn takes_in(dir: &Path) -> Vec<PathBuf> {
 
 /// A lift angle picked for a Quick Listen saved in a folder, and not saved
 /// there yet, stays when that folder is added to a watch, and Save Again
-/// keeps it. With none picked the watch's is taken (#4679).
+/// keeps it. With none picked the watch's is taken, also where only the
+/// watch's own beat rate was picked (#4679).
 #[test]
 fn a_lift_picked_after_a_save_stays_when_the_take_is_added_to_a_watch() {
-    for (tag, pick, want) in [("add-picked", Some(49.0), 49.0), ("add-bare", None, 46.0)] {
+    type Pick = fn(&mut TimegrapherApp);
+    let cases: [(&str, Pick, f64); 3] = [
+        ("add-picked", |a| a.pick_lift(49.0), 49.0),
+        ("add-bare", |_| (), 46.0),
+        ("add-rate", |a| a.pick_bph(Some(28_800)), 46.0),
+    ];
+    for (tag, pick, want) in cases {
         let (mut app, base, _capture) = listening(tag);
         let mut tank = library::Watch::new("Tank");
         tank.calibre = Some("Own Movement".into());
@@ -750,12 +757,10 @@ fn a_lift_picked_after_a_save_stays_when_the_take_is_added_to_a_watch() {
         app.stop_listening();
         app.save_into(&base.join("Elsewhere"));
         app.wait_for_save();
-        if let Some(l) = pick {
-            app.pick_lift(l);
-        }
+        pick(&mut app);
         let from = takes_in(&base.join("Elsewhere")).remove(0);
         app.start_take_add(from, tank.id.clone(), false);
-        for save in [false, pick.is_some()] {
+        for save in [false, want == 49.0] {
             if save {
                 app.save_again();
                 app.wait_for_save();
