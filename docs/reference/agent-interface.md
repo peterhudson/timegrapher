@@ -585,7 +585,14 @@ sound file gone from the take's start or middle: `hours` is empty, `read_at` sti
 the text says so.
 A run turned through several positions (its `cycle`) has `hours_read`
 `whole_rounds`: each of its `hours[]` is the mean of its positions over
-whole rounds, null in an hour with none ([app.md](app.md), Power Reserve). One kept before that has its
+whole rounds, null in one with none ([app.md](app.md), Power Reserve). Each has
+`mean_of` (`positions`, `rounds`: the whole rounds it rests on); with `rounds` 0
+`read_s` says nothing. Where one pass of the positions takes an hour or more, each
+of `hours[]` is one whole round, or the part round between or after them
+(`rounds` 0): it starts at `start_s`, true seconds from the first beat, and lasts
+`span_s`; `hour` is only the whole hour it starts in. Without `start_s` a row
+starts at `hour`. A run kept before `hours_read`, or by the hour with such long
+rounds, has its
 hours read again from the take, never written into it; where they can't be,
 `hours` is empty and `hours_read` is left out, and the text says so.
 

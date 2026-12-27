@@ -209,7 +209,7 @@ pub const TOOLS: &[ToolSpec] = &[
             and, where the amplitude allows, the heavy spot, in the app's words. A Power \
             Reserve take's folder (the app's \
             Power Reserve Test) also gives its run in `power_reserve`: how long the watch \
-            ran, how the run ended, the stops on the way and its readings hour by hour. \
+            ran, how the run ended, the stops on the way and its readings by hour or by round. \
             A long take in one position gives its run there too, with \
             `source` \"long_take\": it was not a test, so the wind at its start is not known.",
         command: &["session"],

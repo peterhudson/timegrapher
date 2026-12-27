@@ -362,7 +362,7 @@ fn off_stretches(steps: &[Option<Step>], spans: &Spans) -> Vec<OffStretch> {
             continue;
         };
         match out.last_mut() {
-            Some(o) if o.side == side && o.hours.last().is_some_and(|h| h.0 .1 >= span.0) => {
+            Some(o) if o.side == side && o.hours.last().is_some_and(|h| meets(h.0 .1, span.0)) => {
                 o.hours.push((span, grey));
             }
             _ => out.push(OffStretch {
@@ -410,6 +410,12 @@ fn off_mark(
     ));
 }
 
+/// Whether a span that ends at `end` hours reaches one that begins at `from`:
+/// a round's ends are sums, which may miss by their last bit (#4637).
+fn meets(end: f64, from: f64) -> bool {
+    end >= from - 1e-9
+}
+
 /// The steps as lines: one for each run of hours shown side by side with
 /// the same ink, each hour level across its span and a rise where the next
 /// begins; a run starts from the hour before's level where that hour is
@@ -422,9 +428,8 @@ fn runs(steps: &[Option<Step>], spans: &Spans) -> Vec<(Vec<[f64; 2]>, bool)> {
             prev = None;
             continue;
         };
-        // Joined where the last hour ends as this one begins: a whole
-        // hour's end is the next hour exactly.
-        let joined = prev.filter(|&(_, end)| end >= a);
+        // Joined where the last hour ends as this one begins.
+        let joined = prev.filter(|&(_, end)| meets(end, a));
         match out.last_mut() {
             Some((pts, grey)) if joined.is_some() && *grey == s.grey => {
                 pts.push([a, s.v]);
@@ -659,5 +664,17 @@ mod tests {
         assert_eq!(hour_at(&spans, 1.2), Some(1));
         assert_eq!(hour_at(&spans, 1.5), None);
         assert_eq!(hour_at(&spans, -0.1), None);
+    }
+
+    /// Two rounds that meet are one line, though the sum that ends the first
+    /// misses the second's start by its last bit (#4637).
+    #[test]
+    fn rounds_that_meet_within_a_bit_are_one_line() {
+        let from: f64 = 7567.0 / 3600.0;
+        let spans = [(0.0, f64::from_bits(from.to_bits() - 1)), (from, 4.2)];
+        let r = runs(&[step(14.4, false), step(14.9, false)], &spans);
+        assert_eq!(r.len(), 1, "{r:?}");
+        let gap = [(0.0, 2.0), (from, 4.2)];
+        assert_eq!(runs(&[step(14.4, false), step(14.9, false)], &gap).len(), 2);
     }
 }

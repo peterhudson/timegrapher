@@ -135,7 +135,17 @@ beat rate the test started with. If that is wrong, stop the test, press
 | 10 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step, or an off-scale hour's mark, for its figure. |
 | 11 | The amplitude | The amplitude against the same hours. |
 | 12 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
-| 13 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes and a Read of 0%. |
+| 13 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes. When one round takes an hour or more, each row is one whole round instead (below). |
+
+**Long rounds.** A stand that holds the watch 20 minutes in each of six
+positions takes about two hours for one round. The table then has a row, and
+the charts a step, for each whole round over the time it took: "0.0–2.1 h",
+"2.1–4.2 h" and so on, each the mean of all six positions. Time that isn't a
+whole round, as at the end of the run or after a pause, is a row such as
+"6.4–7.8 h · part round". It shows dashes, because a mean of only some of the
+positions couldn't be compared with the rest. While the test runs, the round
+under way is that row. A run saved by an earlier version is read again this
+way when you open it, and nothing is written into the take.
 
 **BE Angle** is the hour's beat error as an angle of the balance's
 swing: amplitude × π × beat rate / 7200 × beat error. The beat error in
