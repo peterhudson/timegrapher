@@ -918,8 +918,9 @@ fn a_take_moved_on_lets_go_of_the_wind_of_the_watch_it_leaves() {
 
 /// A wind given by hand stays with its take through every move, though it is
 /// just what the watch it leaves gives too: typed before it is filed, or set
-/// on it there (#4509). One a watch gave goes with that watch, wound again
-/// since or not, and leaves nothing behind that takes a later one for it.
+/// on it there, with Set Wind or in its file (#4509). One a watch gave goes
+/// with that watch, wound again since or not, and leaves nothing behind that
+/// takes a later one for it.
 #[test]
 fn a_wind_given_by_hand_stays_though_it_is_the_watchs_too() {
     let root = scratch("same-wind").join("lib");
@@ -938,39 +939,40 @@ fn a_wind_given_by_hand_stays_though_it_is_the_watchs_too() {
     let typed = |h: f64| format!("{entry}wind_h = {h:.1}\n");
     let json = "{\"watch\": \"\", \"started_utc\": \"2026-12-24T12:00:00.000Z\", \
                 \"lift_deg\": 52.0, \"bph\": 28800}";
+    enum Set {
+        No,
+        Wind(f64),
+        InFile(f64),
+    }
+    use Set::*;
     // Each stop: the watch, the wind there, and one set by hand there.
-    type Stop = (&'static str, Option<f64>, Option<f64>);
-    let cases: [(String, &[Stop]); 6] = [
+    type Stop = (&'static str, Option<f64>, Set);
+    let cases: [(String, &[Stop]); 7] = [
+        (typed(2.0), &[("A", Some(2.0), No), ("B", Some(2.0), No)]),
+        (typed(5.0), &[("A", Some(5.0), No), ("B", Some(5.0), No)]),
+        (entry.into(), &[("A", Some(5.0), No), ("B", Some(3.0), No)]),
         (
-            typed(2.0),
-            &[("A", Some(2.0), None), ("B", Some(2.0), None)],
-        ),
-        (
-            typed(5.0),
-            &[("A", Some(5.0), None), ("B", Some(5.0), None)],
+            entry.into(),
+            &[("A", Some(5.0), Wind(5.0)), ("B", Some(5.0), No)],
         ),
         (
             entry.into(),
-            &[("A", Some(5.0), None), ("B", Some(3.0), None)],
-        ),
-        (
-            entry.into(),
-            &[("A", Some(5.0), Some(5.0)), ("B", Some(5.0), None)],
+            &[("A", Some(5.0), InFile(2.0)), ("B", Some(2.0), No)],
         ),
         (
             entry.into(),
             &[
-                ("A", Some(5.0), None),
-                ("No Wind", None, Some(5.0)),
-                ("B", Some(5.0), None),
+                ("A", Some(5.0), No),
+                ("No Wind", None, InFile(5.0)),
+                ("B", Some(5.0), No),
             ],
         ),
         (
             entry.into(),
             &[
-                ("A", Some(5.0), None),
-                ("wound again", None, None),
-                ("B", Some(3.0), None),
+                ("A", Some(5.0), No),
+                ("wound again", None, No),
+                ("B", Some(3.0), No),
             ],
         ),
     ];
@@ -983,9 +985,9 @@ fn a_wind_given_by_hand_stays_though_it_is_the_watchs_too() {
             lib.scan();
             let was = lib.find("A").unwrap().watch.clone();
             let mut from: Option<Watch> = None;
-            for &(name, want, set) in *stops {
+            for (name, want, set) in *stops {
                 let what = format!("{n} {by_unsorted} {name}");
-                if name == "wound again" {
+                if *name == "wound again" {
                     let mut w = was.clone();
                     w.full_wind = Some("2026-12-24T18:00:00.000Z".into());
                     lib.update(&w).unwrap();
@@ -998,9 +1000,16 @@ fn a_wind_given_by_hand_stays_though_it_is_the_watchs_too() {
                 let w = lib.find(name).unwrap().watch.clone();
                 at = lib.move_take(&at, &w.id).unwrap();
                 file_take_under(&at, from.as_ref(), &w, &user).unwrap();
-                assert_eq!(manifest(&at).recordings[0].wind_h, want, "{what}");
-                if set.is_some() {
-                    timegrapher_core::full_wind::set_take_wind_h(&at, set).unwrap();
+                assert_eq!(manifest(&at).recordings[0].wind_h, *want, "{what}");
+                match set {
+                    No => {}
+                    Wind(h) => timegrapher_core::full_wind::set_take_wind_h(&at, Some(*h)).unwrap(),
+                    InFile(h) => {
+                        let file = at.join(MANIFEST);
+                        let text = std::fs::read_to_string(&file).unwrap();
+                        let text = text.replace("wind_h = 5.0\n", "");
+                        std::fs::write(&file, format!("{text}wind_h = {h:.1}\n")).unwrap();
+                    }
                 }
                 from = Some(w);
             }
