@@ -196,7 +196,7 @@ the take's start". Nothing is written into the take.
 stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard".
 The Paper Strip above it shows the whole take, the amplitude line falling
 to the right. Hour by hour, the amplitude falls from 253° in the first hour
-to about 210° at 42 hours, then faster, to 115° in the 56–57 h
+to about 210° at 42 hours, then faster, to 121° in the 56–57 h
 hour: the steady fall and the late drop of a mainspring letting down. The
 last two steps of the amplitude chart are grey; the table's
 last hours, below, say why. The last part hour's beat error, 1.93 ms, is
@@ -218,8 +218,11 @@ keeps on the wrist depends on how far down it is allowed to run.
 The amplitude falls from 179° in the 50–51 h hour to 85° in the last. As
 the beats grow faint, the unlock that the amplitude and the beat error
 are timed from is found in fewer of the hour's windows: the beat error
-is grey from 54 hours, and the amplitude from 58. The rate, timed from
-the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
+is grey from 54 hours, and the amplitude from 58. The dip to 0.16 ms in
+the 56–57 h hour is a misreading, not the watch: for a few minutes the app
+timed one side on a sound before the drop. Without them the hour reads
+0.47 ms. The wide band on the amplitude chart there comes from the same
+minutes. The rate, timed from the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
 −144.1 s/d in the last part hour as the watch stops.
 
 ## What to Look For
