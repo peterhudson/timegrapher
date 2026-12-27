@@ -115,6 +115,8 @@ fn the_results_copy_as_a_table() {
     let mut r = t.finish(|s| s).unwrap().clone();
     r.hours = vec![power_reserve::Hour {
         hour: 0,
+        start_s: None,
+        mean_of: None,
         span_s: 99.8,
         rate_s_per_day: Some(4.25),
         amplitude_deg: Some(281.4),
@@ -889,6 +891,8 @@ fn a_finished_runs_charts_take_the_panes_height() {
         r.hours = (0..3)
             .map(|h| power_reserve::Hour {
                 hour: h,
+                start_s: None,
+                mean_of: None,
                 span_s: 3600.0,
                 rate_s_per_day: Some(6.5),
                 amplitude_deg: Some(281.0),
@@ -998,6 +1002,8 @@ fn a_short_panes_run_scrolls_to_its_last_hour_and_opens_at_its_top() {
             r.hours = (0..hours)
                 .map(|h| power_reserve::Hour {
                     hour: h,
+                    start_s: None,
+                    mean_of: None,
                     span_s: 3600.0,
                     rate_s_per_day: Some(6.5),
                     amplitude_deg: Some(281.0),
@@ -1237,6 +1243,8 @@ fn the_pane_holds_no_more_than_it_shows() {
 fn a_running_test_shows_its_hours_so_far() {
     let hour = |h: u32, span_s: f64| power_reserve::Hour {
         hour: h,
+        start_s: None,
+        mean_of: None,
         span_s,
         rate_s_per_day: Some(6.5),
         amplitude_deg: Some(281.0),
@@ -1312,6 +1320,8 @@ fn a_running_test_shows_its_hours_so_far() {
 fn a_run_without_a_whole_hour_shows_its_table_whole_and_no_chart() {
     let part = |amplitude: Option<f64>, span_s: f64| power_reserve::Hour {
         hour: 0,
+        start_s: None,
+        mean_of: None,
         span_s,
         rate_s_per_day: Some(-165.2),
         amplitude_deg: amplitude,
@@ -1444,6 +1454,8 @@ fn a_short_runs_chart_names_each_hour_once() {
     let mut r = t.finish(|s| s).unwrap().clone();
     r.hours = vec![power_reserve::Hour {
         hour: 0,
+        start_s: None,
+        mean_of: None,
         span_s: 32.0,
         rate_s_per_day: Some(7.0),
         amplitude_deg: Some(281.0),
@@ -1504,6 +1516,8 @@ fn whole_hours(rates: &[f64]) -> Vec<power_reserve::Hour> {
         .zip(rates)
         .map(|(h, &rate)| power_reserve::Hour {
             hour: h,
+            start_s: None,
+            mean_of: None,
             span_s: 3600.0,
             rate_s_per_day: Some(rate),
             amplitude_deg: Some(281.0),
@@ -1661,6 +1675,8 @@ fn the_two_charts_put_each_hour_at_the_same_x() {
     let hours: Vec<_> = (0..9u32)
         .map(|h| power_reserve::Hour {
             hour: h,
+            start_s: None,
+            mean_of: None,
             span_s: if h == 8 { 1800.0 } else { 3600.0 },
             rate_s_per_day: Some(rate[h as usize]),
             amplitude_deg: (h < 8).then(|| 292.0 - 9.0 * f64::from(h)),
@@ -1767,5 +1783,74 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
         lines[1],
         "The stand turned the watch, 1 min in each position after a 20 s settle. The watch \
          stopped in 3 Down."
+    );
+}
+
+/// A run shown by round (#4637): the table names each round's time and the
+/// part round between them, its hover says why it is all dashes, a round
+/// that couldn't be read says so on its Read, and while the run goes on the
+/// charts reach the last whole round, past the part one.
+#[test]
+fn a_run_by_round_names_its_rounds_and_its_part_round() {
+    use power_reserve::rounds::MeanOf;
+    let row = |start_h: f64, span_h: f64, rounds: usize, read: bool| power_reserve::Hour {
+        hour: start_h as u32,
+        start_s: Some(3600.0 * start_h),
+        mean_of: Some(MeanOf {
+            positions: 6,
+            rounds,
+        }),
+        span_s: 3600.0 * span_h,
+        rate_s_per_day: read.then_some(14.4),
+        amplitude_deg: read.then_some(251.0),
+        beat_error_ms: read.then_some(0.16),
+        beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
+        rate_se: None,
+        amplitude_se: None,
+        beat_error_se: None,
+        caveats: Vec::new(),
+        read_s: if read { 7200.0 } else { 0.0 },
+        bph: Some(28_800),
+    };
+    let hours = [
+        row(0.0, 2.1, 1, true),
+        row(2.1, 0.7, 0, false),
+        row(2.8, 2.1, 1, false),
+        row(4.9, 2.1, 1, true),
+        row(7.0, 0.02, 0, false),
+    ];
+    let rows = hour_rows(&hours);
+    let named: Vec<&str> = rows.iter().map(|r| r[0].0.as_str()).collect();
+    let said = [
+        "0.0–2.1 h",
+        "2.1–2.8 h · part round",
+        "2.8–4.9 h",
+        "4.9–7.0 h",
+        "7.0–7.1 h · part round",
+    ];
+    assert_eq!(named, said);
+    let part = "Only part of a round, so no mean of 6 positions.";
+    assert_eq!(rows[1][0].1, Some((part.to_string(), false)));
+    assert_eq!(rows[0][0].1, None);
+    let read: Vec<&str> = rows.iter().map(|r| r[5].0.as_str()).collect();
+    assert_eq!(read, ["95", "–", "–", "95", "–"]);
+    assert_eq!(rows[1][5].1, Some((part.to_string(), false)));
+    let unread = "A round with a position that couldn't be read has no figure.";
+    assert_eq!(rows[2][5].1, Some((unread.to_string(), false)));
+    assert_eq!(axis_words(&hours[1], None), "2.1–2.8 h · part round");
+    assert_eq!(axis_words(&hours[0], None), "0.0–2.1 h · read 95%");
+    assert_eq!(
+        (charted_hours(&hours, true), charted_hours(&hours, false)),
+        (4, 5)
+    );
+    let chart = &reserve_charts(&hours, [true, false, false], false)[0];
+    let drawn: Vec<bool> = chart.steps.iter().map(Option::is_some).collect();
+    assert_eq!(drawn, [true, false, false, true, false]);
+    // Over a run-down's own words, the part round's hover stays.
+    let words: Vec<String> = (0..5).map(|i| format!("row {i}")).collect();
+    let placed = labelled_rows((&hours, Some(&words)));
+    assert_eq!(
+        placed[1][0],
+        ("row 1".to_string(), Some((part.to_string(), false)))
     );
 }

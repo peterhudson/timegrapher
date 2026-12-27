@@ -167,18 +167,19 @@ fn blank(h: &Hour) {
     let figures = [h.rate_s_per_day, h.amplitude_deg, h.beat_error_ms];
     let ses = [h.rate_se, h.amplitude_se, h.beat_error_se];
     assert_eq!((figures, ses), ([None; 3], [None; 3]), "hour {}", h.hour);
-    assert_eq!(h.read_share(), Some(0.0), "hour {}", h.hour);
+    assert_eq!(h.read_share(), None, "hour {}", h.hour);
 }
 
 /// Acceptance 1, the run reported: the part hour read 279.6°.
 #[test]
-fn a_part_hour_with_no_whole_round_has_no_figure() {
+fn a_part_round_has_no_figure() {
     let h = made(slow_run(600.0, 84.0 * 60.0)).hours();
     assert_eq!(h.len(), 2);
     near(&h[0], 260.0, (0.5, 0.2));
     // One round of six 10 min visits, over 66 min.
-    assert_eq!(h[0].read_share(), Some(1.0));
+    assert!((h[0].read_share().unwrap() - 60.0 / 66.0).abs() < 0.001);
     blank(&h[1]);
+    assert_eq!(labels(&h), ["0.0–1.1 h", "1.1–1.4 h · part round"]);
 }
 
 /// Acceptance 2, 5 and 9's other half: the default timings, and the same
@@ -201,21 +202,261 @@ fn the_default_cycle_reads_its_mean_and_never_its_turns() {
     }
 }
 
-/// Acceptance 3: a round of 2 h 6 min leaves hours blank, never 250° or
-/// 280°.
-#[test]
-fn a_round_longer_than_an_hour_leaves_hours_blank() {
-    let h = made(slow_run(1200.0, 9.0 * H)).hours();
-    let read: Vec<u32> = (h.iter().filter(|h| h.amplitude_deg.is_some()))
-        .map(|h| h.hour)
-        .collect();
-    assert_eq!(read, [1, 3, 5, 7]);
-    for h in &h {
-        match h.amplitude_deg {
-            Some(_) => near(h, 260.0, (0.5, 0.3)),
-            None => blank(h),
-        }
+/// Each row's words.
+fn labels(h: &[Hour]) -> Vec<String> {
+    h.iter().map(|h| h.round_label().unwrap()).collect()
+}
+
+/// Each row starts where the one before ends, from the first beat to the
+/// run's end at `end_s`, true seconds.
+fn meet(h: &[Hour], end_s: f64) {
+    let mut at = 0.0;
+    for h in h {
+        assert!(
+            (h.start_s.unwrap() - at).abs() < 1e-9,
+            "{:?} {at}",
+            h.start_s
+        );
+        assert_eq!(h.hour, (at / H) as u32);
+        at += h.span_s;
     }
+    assert!((at - end_s).abs() < 1e-6, "{at} {end_s}");
+}
+
+/// Acceptance 3, as #4637 amends it: a round of 2 h 6 min is a row of its
+/// own over the time it covers, never 250° or 280°, and the rows meet.
+#[test]
+fn a_round_longer_than_an_hour_is_a_row_of_its_own() {
+    let h = made(slow_run(1200.0, 9.0 * H)).hours();
+    let rounds = ["0.0–2.1 h", "2.1–4.2 h", "4.2–6.3 h", "6.3–8.4 h"];
+    assert_eq!(labels(&h)[..4], rounds);
+    assert_eq!(labels(&h)[4..], ["8.4–9.0 h · part round"]);
+    meet(&h, 9.0 * H);
+    for h in &h[..4] {
+        near(h, 260.0, (0.5, 0.3));
+        assert!((h.read_share().unwrap() - 20.0 / 21.0).abs() < 0.001);
+    }
+    blank(&h[4]);
+    let said = h[4].no_mean_words().unwrap();
+    assert_eq!(said, "Only part of a round, so no mean of 6 positions.");
+}
+
+/// #4637's own run, 7 h 46 min with turns of 7 s and the card 50 ppm fast:
+/// its rows meet on true time, and each round's figures are those of the
+/// hour that held its middle, to the bit.
+#[test]
+fn a_rounds_figures_are_those_its_hour_had() {
+    let end_s = 7.0 * H + 46.0 * 60.0;
+    let run = made(Make {
+        times: (20.0, 1200.0, 7.0),
+        end_s,
+        ..default_run()
+    });
+    let clock = crate::clock::ClockFit::fixed(50.0, end_s);
+    let sound = Sound {
+        clock: Some(&clock),
+        ..run.sound()
+    };
+    let by = |by_round| {
+        let rounds = Rounds {
+            by_round,
+            ..run.cycle.rounds(&[]).unwrap()
+        };
+        super::hours(&sound, (0.0, end_s), 0, &rounds)
+    };
+    let (rows, was) = (by(true), by(false));
+    meet(&rows, clock.map(end_s) - clock.map(0.0));
+    assert_eq!((rows.len(), was.len()), (4, 8));
+    let was: Vec<&Hour> = was.iter().filter(|h| !h.no_mean()).collect();
+    assert_eq!(was.iter().map(|h| h.hour).collect::<Vec<_>>(), [1, 3, 5]);
+    for (row, was) in rows.iter().zip(was) {
+        let same = Hour {
+            hour: was.hour,
+            start_s: None,
+            span_s: was.span_s,
+            read_s: was.read_s,
+            ..row.clone()
+        };
+        assert_eq!(&same, was);
+        // Six visits of 20 min, no longer cut to the hour.
+        assert!((row.read_s - 7200.0).abs() < 1.0, "{}", row.read_s);
+    }
+    blank(&rows[3]);
+}
+
+/// A pause in the second round makes a part round of what it spoilt, and
+/// the next round starts with the turn after it.
+#[test]
+fn a_pause_in_a_long_round_is_a_part_round() {
+    let mut run = made(slow_run(1200.0, 8.0 * H));
+    let v = run.cycle.visits()[7].clone();
+    run.pauses.push(Pause {
+        from_s: v.measure_from_s + 10.0,
+        to_s: v.measure_from_s + 50.0,
+    });
+    let h = run.hours();
+    meet(&h, 8.0 * H);
+    let part: Vec<bool> = h.iter().map(Hour::part_round).collect();
+    assert_eq!(part, [false, true, false, false, true]);
+    // Two of the second round's visits, then six after them.
+    assert!((h[1].span_s - 2.0 * 1260.0).abs() < 1e-6);
+    assert!((h[2].span_s - 6.0 * 1260.0).abs() < 1e-6);
+    near(&h[2], 260.0, (0.5, 0.3));
+    // The rows before the last round are settled, and only they.
+    let rounds = run.cycle.rounds(&run.pauses).unwrap();
+    assert_eq!(rounds.settled(&run.sound(), 0.0), 3);
+    let rest = super::hours(&run.sound(), (0.0, run.end_s), 3, &rounds);
+    assert_eq!(rest, h[3..]);
+}
+
+/// A run that ends in a turn or a Settle has no row for it; one that goes
+/// on after a turn failed has one.
+#[test]
+fn a_turn_at_the_end_is_no_part_round() {
+    let round = 6.0 * 1260.0;
+    let run = made(slow_run(1200.0, round + 40.0));
+    let h = run.hours();
+    assert_eq!(h.len(), 1);
+    meet(&h, round);
+    let mut lost = made(slow_run(1200.0, round + 1800.0));
+    let mut cycle = Cycle::start(&SIX.map(|p| Position::parse(p).unwrap()), 60.0, 1200.0, 0.0);
+    let c = cycle.as_mut().unwrap();
+    (1..6).for_each(|k| c.turned(1260.0 * f64::from(k), 1260.0 * f64::from(k)));
+    c.lost(round);
+    c.lost_at(round + 5.0);
+    lost.cycle = cycle.unwrap();
+    let h = lost.hours();
+    assert_eq!(h.len(), 2);
+    assert!(h[1].part_round());
+    meet(&h, round + 1800.0);
+}
+
+/// By round from a pass of an hour, as the list and its times say: a step
+/// to the position held is no visit, and turns aren't counted.
+#[test]
+fn a_pass_of_an_hour_goes_by_round() {
+    let six = &SIX[..];
+    assert!(!by_round(six, 20.0, 579.8));
+    assert!(by_round(six, 20.0, 580.0));
+    // Three visits, as its end meets its start.
+    let left = ["CL", "4H30", "DD", "CL"];
+    assert!(!by_round(&left, 20.0, 1179.0));
+    assert!(by_round(&left, 20.0, 1180.0));
+    assert!(by_round(&["CL", "DU", "CL", "DD"], 20.0, 880.0));
+}
+
+/// A whole round with a visit masked by hand keeps its row, with a dash for
+/// Read and words of its own.
+#[test]
+fn a_whole_round_with_a_visit_unread_keeps_its_row() {
+    let run = made(slow_run(1200.0, 5.0 * H));
+    let v = &run.cycle.visits()[1];
+    let masked = [(v.from_s, v.to_s.unwrap())];
+    let sound = Sound {
+        masked: &masked,
+        ..run.sound()
+    };
+    let rounds = run.cycle.rounds(&[]).unwrap();
+    let h = super::hours(&sound, (0.0, run.end_s), 0, &rounds);
+    assert_eq!(labels(&h), labels(&run.hours()));
+    blank(&h[0]);
+    let said = h[0].no_mean_words().unwrap();
+    assert_eq!(
+        said,
+        "A round with a position that couldn't be read has no figure."
+    );
+    near(&h[1], 260.0, (0.5, 0.3));
+}
+
+/// A long round's run kept before #4637 has its rows cut by the hour: they
+/// are left out and read again. One of short rounds keeps its hours, with a
+/// dash for Read where it had none.
+#[test]
+fn a_run_kept_by_the_hour_is_read_again_by_round() {
+    let old = |run: &Run| {
+        let mut r = run.results();
+        let rounds = Rounds {
+            by_round: false,
+            ..run.cycle.rounds(&[]).unwrap()
+        };
+        let hours = super::hours(&run.sound(), (0.0, run.end_s), 0, &rounds);
+        r.keep_hours(hours);
+        r.hours.iter_mut().for_each(|h| h.mean_of = None);
+        r
+    };
+    let run = made(slow_run(1200.0, 5.0 * H));
+    let mut read = Results::from_json(&old(&run).to_json()).unwrap();
+    assert!(read.hours.is_empty() && read.hours_left_out());
+    assert_eq!(read.hours_words().as_deref(), Some(OLD_ROUNDS));
+    read.read_hours(&run.sound());
+    assert_eq!(read.hours, run.hours());
+    let words = "Each row is one whole round, the mean of 6 positions. A part round has no figure.";
+    assert_eq!(read.hours_words().as_deref(), Some(words));
+    let kept = Results::from_json(&read.to_json()).unwrap();
+    assert_eq!(kept, read);
+    // What Copy and Save as CSV write of them.
+    let csv = crate::csv_report::power_reserve(&kept, "", ',');
+    let starts: Vec<&str> = (csv.lines().skip_while(|l| !l.starts_with("Hour,")).skip(1))
+        .map(|l| l.split(',').next().unwrap())
+        .collect();
+    assert_eq!(starts, ["0.00", "2.10", "4.20"]);
+    assert!(csv.trim_end().ends_with("4.20,2880,,,,,,"), "{csv}");
+
+    let short = made(default_run());
+    let kept = Results::from_json(&old(&short).to_json()).unwrap();
+    assert_eq!(kept.hours.len(), 4);
+    assert!(kept.hours[2].read_share().is_some());
+    blank(&kept.hours[3]);
+    let said = kept.hours[3].no_mean_words().unwrap();
+    assert_eq!(said, "No whole round falls in this hour.");
+}
+
+/// A Cycle step by round and one by hour of one plan are each at their true
+/// hours since the wind.
+#[test]
+fn a_run_down_places_rounds_and_hours_alike() {
+    let take = |step: usize, make: Make, wind_h: f64| {
+        let run = made(make);
+        run_down::Take {
+            step,
+            hours: run.hours(),
+            log: run.log,
+            breaks: Vec::new(),
+            clock: None,
+            visits: Vec::new(),
+            wind_h: Some(wind_h),
+            mean_over: Some(6),
+            first_beat_h: 0.5,
+            reserve_s: None,
+        }
+    };
+    let takes = [
+        take(0, slow_run(1200.0, 5.0 * H), 1.0),
+        take(1, default_run(), 7.0),
+    ];
+    let said: Vec<String> = (run_down::placed_hours(&takes).iter())
+        .map(|p| p.label(Default::default()))
+        .collect();
+    let rows = [
+        "1.5–3.6 h",
+        "3.6–5.7 h",
+        "5.7–6.5 h · part round",
+        "7.5–8.5 h",
+    ];
+    assert_eq!(said[..4], rows);
+}
+
+/// The outliers of a run shown by round are counted in rounds.
+#[test]
+fn rounds_off_the_scale_are_counted_as_rounds() {
+    let h = made(slow_run(1200.0, 9.0 * H)).hours();
+    let mut many: Vec<Hour> = h[..4].iter().cycle().take(12).cloned().collect();
+    many[11].rate_s_per_day = Some(-2590.3);
+    let scale = crate::power_reserve::chart_scale(&many, super::super::SeriesKind::Rate, true);
+    assert_eq!(
+        scale.unwrap().off_words().unwrap(),
+        "Off the scale: 1 round"
+    );
 }
 
 /// Acceptance 4: a real fall of 3° an hour shows as one.

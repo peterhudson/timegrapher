@@ -346,9 +346,10 @@ the timegrapher app draws them:
   any chart or a row of the table rings that position in every chart,
   outlines its row and gives its figures in each chart's title. A
   session with a Power Reserve run adds a Power Reserve pane in the same
-  layout: the table of each hour's rate, amplitude, beat error and Read %,
-  and a chart per measure of the hourly levels as steps, one line broken
-  only where an hour has no figure; a figure read from too few of its
+  layout: the table of each hour's rate, amplitude, beat error and Read %
+  (each whole round's, where a stand's round takes an hour or more, #4637),
+  and a chart per measure of the levels as steps, one line broken
+  only where a row has no figure; a figure read from too few of its
   windows is grey. Hours far off the rest are left off a chart's scale,
   marked at its edge and counted in its title row, as with the app's Hide
   Outliers on; the table gives their figures. The server gives that pane its figures and words in

@@ -167,3 +167,20 @@ test("a run through several positions says what its hours are the mean of", () =
   assert.ok(context.reservePane({ ...reserve, hours_words: words }, "r").includes(words));
   assert.ok(!context.reservePane(reserve, "r").includes("mean of"));
 });
+
+test("a run by round has each row at its own start, in core's words", () => {
+  const hours = [
+    { hour: 0, span_h: 2.1, read: "95", label: "0.0–2.1 h" },
+    { hour: 2.1, span_h: 0.7, read: null, label: "2.1–2.8 h · part round" },
+    { hour: 2.8, span_h: 2.1, read: "95", label: "2.8–4.9 h" },
+  ];
+  const steps = [step(1, "+1.0 s/d"), step(null, null), step(2, "+2.0 s/d")];
+  const rate = { ...reserve.series[0], steps };
+  const markup = context.reservePane({ ...reserve, hours, series: [rate] }, "r");
+  const cells = [...markup.matchAll(/<tr data-pos="h\d"><td>([^<]*)<\/td>/g)].map((m) => m[1]);
+  assert.deepEqual(cells, hours.map((h) => h.label));
+  assert.ok(markup.includes('data-label="2.1–2.8 h · part round"'), markup);
+  // 84.5 points an hour from x 52: to 2.1 h, then from 2.8 h to 4.9 h.
+  const line = markup.match(/<path d="([^"]*)" fill="none"/)[1];
+  assert.match(line, /^M52\.0 [\d.]+ H229\.4 M288\.6 [\d.]+ H466\.0$/);
+});

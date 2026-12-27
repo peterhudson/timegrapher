@@ -569,10 +569,9 @@ pub(crate) fn info_lines_in(
         }
     }
     // What its hours are, where they are of several positions.
-    lines.extend(match (&t.results, t.mean_over()) {
-        (Some(r), _) => r.hours_words(),
-        (None, Some(k)) => Some(power_reserve::rounds::hours_words(k)),
-        (None, None) => None,
+    lines.extend(match &t.results {
+        Some(r) => r.hours_words(),
+        None => t.cycle.as_ref().and_then(|c| c.hours_words()),
     });
     if t.saving {
         lines.push("Saving the take\u{2026}".to_string());
@@ -730,7 +729,7 @@ fn hour_area(
         Some(p) => p.spans[..whole].to_vec(),
         None => hours[..whole]
             .iter()
-            .map(|h| (f64::from(h.hour), f64::from(h.hour) + h.span_s / 3600.0))
+            .map(|h| (h.start_h(), h.start_h() + h.span_s / 3600.0))
             .collect(),
     };
     let labels = placed.map(|p| &p.labels[..]);
@@ -854,10 +853,11 @@ fn axis_words(h: &power_reserve::Hour, label: Option<&str>) -> String {
 }
 
 /// How many of `hours` the charts draw: none before the first whole hour
-/// (app.md, #1961); while the run goes on (`so_far`) its whole hours, as
-/// each is whole; once it has ended, all of them, the last part hour too.
+/// (app.md, #1961); while the run goes on (`so_far`) up to its last whole
+/// one, as each is whole; once it has ended, all of them, the last part hour
+/// too. A round's row is whole with its round (#4637).
 fn charted_hours(hours: &[power_reserve::Hour], so_far: bool) -> usize {
-    let whole = hours.iter().take_while(|h| h.whole()).count();
+    let whole = hours.iter().rposition(|h| h.whole()).map_or(0, |i| i + 1);
     if so_far || whole == 0 {
         whole
     } else {
@@ -971,6 +971,8 @@ pub fn finished_run(hours: u32) -> Test {
         r.hours = (0..hours)
             .map(|h| power_reserve::Hour {
                 hour: h,
+                start_s: None,
+                mean_of: None,
                 span_s: 3600.0,
                 rate_s_per_day: Some(6.5),
                 amplitude_deg: Some(281.0),
@@ -1014,6 +1016,9 @@ fn cell(v: Option<f64>, text: impl Fn(f64) -> String) -> String {
 /// the same form, its end in tenths of an hour, "46–46.4 h", never 46.0 or
 /// the next whole hour (Hugh's ruling on #1086).
 fn hour_label(h: &power_reserve::Hour) -> String {
+    if let Some(label) = h.round_label() {
+        return label;
+    }
     if h.whole() {
         return format!("{}–{} h", h.hour, h.hour + 1);
     }
@@ -1026,8 +1031,14 @@ fn hour_label(h: &power_reserve::Hour) -> String {
 }
 
 /// A part hour's exact length, in its label's hover; whole seconds, as the
-/// run's own words count them.
+/// run's own words count them. A part round's says it is one.
 fn part_hour_hover(h: &power_reserve::Hour) -> Option<(String, bool)> {
+    if h.start_s.is_some() {
+        return h
+            .no_mean_words()
+            .filter(|_| h.part_round())
+            .map(|w| (w, false));
+    }
     (!h.whole()).then(|| {
         (
             format!(
@@ -1060,7 +1071,7 @@ pub fn dim_key(ui: &mut egui::Ui, any_dimmed: bool) {
 /// What a grey amplitude or beat error read from few windows in the Power
 /// Reserve table means.
 pub const THIN_KEY: &str =
-    "Grey amplitudes and beat errors: read from few of the hour's windows; the hover says how many.";
+    "Grey amplitudes and beat errors: read from few of the row's windows; the hover says how many.";
 
 /// The hour's coverage caveat for `figure`, when the figure is shown and
 /// stands on under 60% of its windows (core's caveat, #1429, #1439): the
@@ -1141,14 +1152,14 @@ pub(crate) const HOUR_COLUMNS: [(&str, &str, &str); 6] = [
     (
         "Rate",
         "s/d",
-        "The hour's rate: seconds a day gained (+) or lost (−)",
+        "The row's rate: seconds a day gained (+) or lost (−)",
     ),
-    ("Amplitude", "°", "The hour's amplitude"),
+    ("Amplitude", "°", "The row's amplitude"),
     (
         "Beat Error",
         "ms",
         concat!(
-            "The hour's beat error as a size, from the unlock, or from the drop in an hour \
+            "The row's beat error as a size, from the unlock, or from the drop in a row \
              where the unlock isn't found. ",
             dim_key!()
         ),
@@ -1171,6 +1182,12 @@ struct Title {
 /// Why an hour's Read (%) is a dash: its times can't belong to a real
 /// hour (core `Hour::read_share`).
 const NO_READ_SHARE: &str = "Not shown: this hour's reading time is longer than the hour";
+
+/// The hover of a Read (%) that is a dash; none where it isn't.
+fn no_read_hover(h: &power_reserve::Hour) -> Option<(String, bool)> {
+    let why = || h.no_mean_words().unwrap_or_else(|| NO_READ_SHARE.into());
+    h.read_share().is_none().then(|| (why(), false))
+}
 
 /// A table cell: its text, and the words of its hover with whether it is
 /// dimmed (a beat error's source; why a share is missing).
@@ -1267,8 +1284,9 @@ pub struct Placed {
 fn labelled_rows((hours, labels): Labelled) -> Vec<[Cell; 6]> {
     let mut rows = hour_rows(hours);
     if let Some(labels) = labels {
-        for (row, label) in rows.iter_mut().zip(labels) {
-            row[0] = (label.clone(), None);
+        for ((row, h), label) in rows.iter_mut().zip(hours).zip(labels) {
+            let part = h.part_round().then(|| part_hour_hover(h)).flatten();
+            row[0] = (label.clone(), part);
         }
     }
     rows
@@ -1317,9 +1335,7 @@ fn hour_rows(hours: &[power_reserve::Hour]) -> Vec<[Cell; 6]> {
                 // A dash says why in its hover (Walter's walk of #1084).
                 (
                     cell(h.read_share(), |v| fixed_text(100.0 * v, 0)),
-                    h.read_share()
-                        .is_none()
-                        .then(|| (NO_READ_SHARE.into(), false)),
+                    no_read_hover(h),
                 ),
             ]
         })
@@ -1356,9 +1372,7 @@ fn unread_row(h: &power_reserve::Hour) -> Option<[Cell; 6]> {
         dash(),
         (
             cell(h.read_share(), |v| fixed_text(100.0 * v, 0)),
-            h.read_share()
-                .is_none()
-                .then(|| (NO_READ_SHARE.into(), false)),
+            no_read_hover(h),
         ),
     ])
 }

@@ -429,7 +429,7 @@ pub fn pm_texts(doc: &Value) -> Option<Value> {
 pub const RESERVE_KEY: &str = "timegrapher/reserve";
 
 /// A Power Reserve run's hours as the view's pane draws them (#1729): each
-/// hour's start and length in hours and its Read % (core
+/// hour's, or round's, start and length in hours and its Read % (core
 /// `Hour::read_share`), and for each measure its title, unit, value axis
 /// and each hour's figure as a size for the beat error, its words in
 /// core's figure text and whether core greys it (thin, or a beat error off
@@ -481,7 +481,9 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
         .iter()
         .map(|h| {
             json!({
-                "hour": h.hour,
+                "hour": h.start_h(),
+                // A round's row in core's words (#4637); an hour is its number.
+                "label": h.round_label(),
                 "span_h": h.span_s / 3600.0,
                 "read": h.read_share().map(|r| fixed_text(100.0 * r, 0)),
             })
@@ -1938,6 +1940,8 @@ mod tests {
         use timegrapher_core::power_reserve::{Ending, Hour, Results, SCHEMA};
         let hour = |hour, rate, caveats| Hour {
             hour,
+            start_s: None,
+            mean_of: None,
             span_s: 3600.0,
             rate_s_per_day: rate,
             amplitude_deg: Some(280.0),
@@ -2027,5 +2031,39 @@ mod tests {
         let v = reserve_view(&cycled).expect("a model");
         let words = v["hours_words"].as_str().unwrap();
         assert!(words.contains("mean of 2 positions"), "{words}");
+    }
+
+    /// A run shown by round (#4637): each row at its own start and in core's
+    /// words, a part round with a dash for Read; the text counts its rows.
+    #[test]
+    fn the_reserve_view_places_rounds_at_their_own_start() {
+        let row = |start_s: f64, span_s: f64, rounds: u32| {
+            let read = (rounds > 0).then_some(1.0);
+            json!({ "hour": (start_s / 3600.0) as u32, "start_s": start_s, "span_s": span_s,
+                "mean_of": { "positions": 2, "rounds": rounds },
+                "rate_s_per_day": read.map(|r| 14.4 * r), "amplitude_deg": read.map(|r| 251.0 * r),
+                "beat_error_ms": read.map(|r| 0.16 * r), "read_s": 0.5 * span_s })
+        };
+        let run = json!({ "schema": timegrapher_core::power_reserve::SCHEMA,
+            "started_utc": "2026-12-26T00:00:00Z", "position": "DU DD", "sound_kept": false,
+            "ending": "by_hand", "first_beat_s": 0.0, "last_beat_s": 18000.0,
+            "run_s": 18000.0, "pauses": [], "hours_read": "whole_rounds",
+            "cycle": { "positions": ["DU", "DD"], "settle_s": 20.0, "each_s": 3580.0,
+                "visits": [], "pause_positions": [], "stopped_in": null },
+            "hours": [row(0.0, 7200.0, 1), row(7200.0, 7560.0, 1), row(14760.0, 3240.0, 0)] });
+        let doc = json!({ "schema": "timegrapher.session/5", "power_reserve": run });
+        let v = reserve_view(&doc).expect("a model");
+        let of = |key: &str| -> Vec<Value> {
+            let hours = v["hours"].as_array().unwrap();
+            hours.iter().map(|h| h[key].clone()).collect()
+        };
+        let labels = ["0.0–2.0 h", "2.0–4.1 h", "4.1–5.0 h · part round"];
+        assert_eq!(of("label"), labels.map(Value::from));
+        assert_eq!(of("hour"), [json!(0.0), json!(2.0), json!(4.1)]);
+        assert_eq!(of("read"), [json!("50"), json!("50"), Value::Null]);
+        assert!(v["hours_words"]
+            .as_str()
+            .unwrap()
+            .starts_with("Each row is one whole round"));
     }
 }

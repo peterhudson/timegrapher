@@ -1203,7 +1203,7 @@ function reservePane(r, id) {
   const series = r.series.filter((s) => s.axis);
   let table = `<table class="pane-rows"><thead><tr>${columnHead(r.hours_title, "")}${series.map((s) => columnHead(s.title, s.unit)).join("")}${columnHead(r.read_title, r.read_unit)}</tr></thead><tbody>`;
   r.hours.forEach((h, i) => {
-    table += `<tr data-pos="h${i}"><td>${esc(String(h.hour))}</td>${series.map((s) => {
+    table += `<tr data-pos="h${i}"><td>${esc(h.label || String(h.hour))}</td>${series.map((s) => {
       const st = s.steps[i];
       return `<td${st.grey ? ' class="thin"' : ""}>${esc(st.figure || "–")}</td>`;
     }).join("")}<td>${esc(h.read || "–")}</td></tr>`;
@@ -1275,7 +1275,7 @@ function stepChart(s, hours, id) {
       if (s.steps[i].grey) thin += `<line x1="${x0}" x2="${x1}" y1="${y}" y2="${y}" stroke="var(--text3)" stroke-width="2.5"/>`;
     }
     const mid = (x0 + x1) / 2;
-    hits += `<g class="lane" data-pos="h${i}" data-label="${esc(`${h.hour} h`)}" data-val="${esc(s.steps[i].text || "–")}"><rect class="hit" x="${x0}" y="${T}" width="${Math.max(1, x1 - x0)}" height="${plotH}"/><line class="ring" x1="${mid}" x2="${mid}" y1="${T}" y2="${T + plotH}"/></g>`;
+    hits += `<g class="lane" data-pos="h${i}" data-label="${esc(h.label || `${h.hour} h`)}" data-val="${esc(s.steps[i].text || "–")}"><rect class="hit" x="${x0}" y="${T}" width="${Math.max(1, x1 - x0)}" height="${plotH}"/><line class="ring" x1="${mid}" x2="${mid}" y1="${T}" y2="${T + plotH}"/></g>`;
   });
   // The line and the bands are cut at the plot, a line along its edge whole.
   g += `<defs><clipPath id="${esc(id)}-clip"><rect x="${L}" y="${T - 1}" width="${plotW}" height="${plotH + 2}"/></clipPath></defs>`;

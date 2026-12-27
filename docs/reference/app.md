@@ -2252,24 +2252,38 @@ a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
 where the record names a stop position), or, held in one position, "The
 stand held the watch in one position.", and `position` lists every
 position visited.
-Its hours are read over whole rounds (#3430, Norm 263; core
+Its figures are read over whole rounds (#3430, Norm 263; core
 `power_reserve::rounds`), so the positions that happen to fall in an hour
 never move its figures: a round is consecutive whole visits
-(`plan::until::spans`) until every different position has one, it belongs to
-the hour that holds its middle, and the hour's rate, amplitude and beat error
-are each the mean of the positions' means, with that mean's ±. A visit cut
+(`plan::until::spans`) until every different position has one, and its rate,
+amplitude and beat error are each the mean of the positions' means, with that
+mean's ±. A visit cut
 by a pause, a lost turn or the end, or measured for less than its Each
-Position (#3408), drops the round under way. An hour
-with no whole round shows dashes and a Read of 0%, and its line breaks
-there; Read is otherwise how much of the hour the visits read cover. The
-title line ends "· Mean of 6 positions" and the Info panel (with Save as CSV… and Copy) says "Each hour
-is the mean of 6 positions, read over whole rounds. An hour with no whole
-round has no figure.". While it runs an hour is measured again until a
-round has closed past it. The record marks such hours `hours_read`
-`whole_rounds`; a cycled run kept without that mark never has its kept
+Position (#3408), drops the round under way.
+Where one pass of the positions takes an hour or more by the Cycle's settings
+(its visits × (Settle + Each Position), the turns not counted; core
+`rounds::by_round`, #4637), each whole round is a row and a bar of its own over
+the time it covers, "2.1–4.2 h", from the end of the visit before it to the end
+of its last, so rounds that follow each other meet. Time no whole round covers
+(after a pause, or at the run's end) is one row, "6.4–7.8 h · part round", all
+dashes and no bar, its hover "Only part of a round, so no mean of 6 positions.";
+while the run goes on the round under way is that row. The Info panel (with Save
+as CSV… and Copy) says "Each row is one whole round, the mean of 6 positions. A
+part round has no figure.".
+Shorter rounds keep a row an hour: a round belongs to the hour that holds its
+middle, and the panel says "Each hour is the mean of 6 positions, read over whole
+rounds. An hour with no whole round has no figure."; that hour's hover is "No
+whole round falls in this hour.". Either way Read is how much of the row's time
+the visits read cover, and a dash, never 0%, where the row has no figure; the
+line breaks there. A whole round with a position that couldn't be read keeps its
+row, all dashes. The title line ends "· Mean of 6 positions". While it runs a row
+is measured again until a round has closed past it. The record marks such hours `hours_read`
+`whole_rounds`; a cycled run kept without that mark, or one of long rounds kept
+by the hour (before #4637), never has its kept
 hours shown: opened, its hours are read again from the take's beats in the
 background and nothing is written into it, the pane saying "The hours kept with this
-run mix its positions, so they are left out." until they come.
+run mix its positions, so they are left out.", or "The hours kept with this run
+don't follow its rounds, so they are left out.", until they come.
 The lift angle or the masks changed after a run ends move its table with the
 cards, and a beat rate or an escapement set for the take just stopped has the
 run read again at it, its length too (#4058); its take's record follows when
@@ -2365,7 +2379,12 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. `read_at` is the `lift_deg`,
+when not read. In a run turned through positions each also has `mean_of`
+(`positions`, and `rounds`, how many whole rounds it is the mean of: 0 in a part
+round or an hour with none, where `read_s` says nothing). A run shown by round
+(#4637) has a row a round in `hours[]`: `start_s`, true seconds from the first
+beat to where the row starts, `span_s` its length, and `hour` the whole hour it
+starts in, so two rows can share one. `read_at` is the `lift_deg`,
 `escapement` and `masked` stretches (seconds of the take, left out for none)
 the hours were read at: a take moved to a watch with another, or saved with
 other masks in its run since,
@@ -2393,7 +2412,7 @@ nearest one v1.2.1 knows, with their own name beside it (#4368):
 and an hour's caveat `unlock_too_faint` as `"unlock_too_faint": true` in a
 `reading_windows` for the amplitude with `windows_used` 0. `--json` gives all
 four as themselves. A cycled run's also holds `hours_read`, `whole_rounds`: each
-hour is the mean of its positions over whole rounds (above).
+row of `hours` is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so
 (#3735). Files kept before that have no `times`. A cycled run in one ran on

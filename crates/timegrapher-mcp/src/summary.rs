@@ -314,10 +314,16 @@ fn power_reserve(p: &Value) -> Option<String> {
     }
     let hours = r.hours.len() as u64;
     if hours > 0 {
-        s += &format!(
-            " Measured hour by hour: {} in `hours`.",
-            count(hours, "hour", "hours")
-        );
+        s += &match r.hours[0].start_s {
+            Some(_) => format!(
+                " Measured round by round: {} in `hours`.",
+                count(hours, "row", "rows")
+            ),
+            None => format!(
+                " Measured hour by hour: {} in `hours`.",
+                count(hours, "hour", "hours")
+            ),
+        };
     }
     if let Some(w) = r.hours_words() {
         s += &format!(" {w}");
@@ -1105,6 +1111,14 @@ mod tests {
         turned["power_reserve"]["hours_read"] = json!("whole_rounds");
         let s = lead(&turned).unwrap();
         assert!(s.contains("3 hours in `hours`. Each hour is the mean of 2 positions"));
+        // Rounds of an hour or more, a row each (#4637).
+        turned["power_reserve"]["cycle"]["each_s"] = json!(3580.0);
+        for h in turned["power_reserve"]["hours"].as_array_mut().unwrap() {
+            h["start_s"] = json!(3600.0 * h["hour"].as_f64().unwrap());
+        }
+        let s = lead(&turned).unwrap();
+        let said = "Measured round by round: 3 rows in `hours`. Each row is one whole round";
+        assert!(s.contains(said), "{s}");
         let mut plain = doc.clone();
         plain.as_object_mut().unwrap().remove("power_reserve");
         assert!(lead(&plain).unwrap().starts_with("Readings by position:"));
