@@ -530,7 +530,7 @@ ran),
 `run_s` in true seconds, `wind_s` (a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0; the power reserve
 is `wind_s + run_s`, core `Results::reserve_s`), the silences of 30 s or
-more inside the run, and
+more inside the run that the watch didn't run on through, and
 `hours[]`, each hour measured as `session` measures a stretch, with
 `read_s`, its seconds of whole 10 s readings, and `rate_se`,
 `amplitude_se` and `beat_error_se`, each figure's ±: the standard error in

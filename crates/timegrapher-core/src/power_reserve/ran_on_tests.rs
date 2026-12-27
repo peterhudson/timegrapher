@@ -117,6 +117,24 @@ fn a_stop_after_a_stretch_not_heard_well_is_a_stop() {
     assert_eq!(stops(0.0, ran_s(25.0), 0.0), 0, "15 s with none");
 }
 
+/// The watch's own beat is read after a silence as well as before it: eight
+/// good matches 8% off the beat between two silences don't make the second a
+/// stop.
+#[test]
+fn a_silence_after_a_few_beats_found_elsewhere_is_no_stop() {
+    let elsewhere = (800..808).map(|index| Beat {
+        index,
+        time: 100.0 + (index - 800) as f64 * STEP * 0.92,
+        quality: 1.0,
+    });
+    let mut b = watch(0, 480, 0.0, 1.0);
+    b.extend(watch(480, 800, 0.0, NOT_GOOD));
+    b.extend(elsewhere);
+    b.extend(watch(808, 1128, 0.0, NOT_GOOD));
+    b.extend(watch(1128, 1500, 0.0, 1.0));
+    assert_eq!(heard(&b, STEP).pauses.len(), 0);
+}
+
 /// Poor matches aren't the watch, though they come in step.
 #[test]
 fn poor_matches_in_a_silence_leave_it_a_stop() {

@@ -2351,7 +2351,8 @@ after Set Up), each of the last four "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `silent_s` (seconds listened to
 after the last beat; left out where not known), `pauses[]` (`from_s`, `to_s`:
-the silences of 30 s or more inside the run), `times` (below) and
+the silences of 30 s or more inside the run that the watch didn't run on
+through), `times` (below) and
 `hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
