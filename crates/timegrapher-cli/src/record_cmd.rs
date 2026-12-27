@@ -660,6 +660,17 @@ fn resolved(
             return Err(differs("calibre", a.name.clone(), there.to_string()));
         }
     }
+    // A file with neither a calibre nor an escapement has its takes read as
+    // a Swiss lever's, so a co-axial's can't join it (#4611).
+    let unnamed = m.calibre.as_deref().is_none_or(|c| c.trim().is_empty());
+    if let (true, None, true, Some(a)) = (unnamed, m.escapement, escapement.is_co_axial(), table) {
+        return Err(format!(
+            "{} names no calibre, so this take would not be read there as the {}'s, a co-axial; \
+             name the calibre in the file, or record into another folder",
+            file.display(),
+            a.name
+        ));
+    }
     // An inherited catalogue fills holes only. A newly supplied flag/calibre
     // still cannot change a session's persisted numeric/context settings.
     let given_bph = o.bph.or(if o.calibre.is_some() { table_bph } else { None });
@@ -2581,6 +2592,36 @@ mod tests {
             o.calibre = there.split(' ').nth(1).map(Into::into);
             let set = settings_with(&o, file(), &user).unwrap();
             assert_eq!(set.escapement_kept().map(|x| x.key()), Some(own));
+        }
+    }
+
+    /// A co-axial calibre given for a file that names none can't join it:
+    /// `session` would read the take as a Swiss lever's there (#4611). A
+    /// lever's can, and so can a co-axial's where the file names the
+    /// escapement.
+    #[test]
+    fn a_co_axial_take_is_refused_by_a_file_that_names_no_calibre() {
+        let user = UserCalibres::default();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        let mut read = |given: &str, line: &str| {
+            o.calibre = Some(given.into());
+            let m = toml::from_str(&format!("{line}\nbph = 21600\n")).unwrap();
+            settings_with(&o, Some(m), &user).map(|s| s.escapement)
+        };
+        let why = "names no calibre, so this take would not be read there as the Omega 3861's, \
+                   a co-axial; name the calibre in the file, or record into another folder";
+        for line in ["", "calibre = \" \""] {
+            let e = read("3861", line).unwrap_err();
+            assert!(e.ends_with(why), "{e}");
+        }
+        use Escapement::{CoAxial, SwissLever};
+        for (given, line, escapement) in [
+            ("3861", "calibre = \"Omega 3861\"", CoAxial),
+            ("3861", "escapement = \"co-axial\"", CoAxial),
+            ("3861", "escapement = \"swiss lever\"", SwissLever),
+            ("7S26", "", SwissLever),
+        ] {
+            assert_eq!(read(given, line), Ok(escapement), "{given} into {line:?}");
         }
     }
 

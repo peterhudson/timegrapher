@@ -353,6 +353,22 @@ fn a_take_with_no_calibre_is_kept_from_a_co_axials_session() {
     let _ = fs::remove_dir_all(session.parent().unwrap());
 }
 
+/// The slow take names a co-axial calibre and the quick one none, at one
+/// rate and lift: the session file it writes would have the slow one read
+/// as a Swiss lever's, so the slow one is refused (#4611).
+#[test]
+fn a_co_axial_take_is_kept_from_a_session_that_names_no_calibre() {
+    let plain = ["--bph", "21600", "--lift", "38"];
+    let named = [&plain[..], &["--calibre", "Omega 3861"]].concat();
+    let (slow, quick, session) = race("co-axial", &named, &plain);
+    let err = kept_on_its_own(&slow, &quick, &session);
+    assert!(
+        err.contains("names no calibre, so this take would not be read there as the Omega 3861's"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(session.parent().unwrap());
+}
+
 /// The slow take gives a lift the quick one's file disagrees with: the
 /// same refusal as when they record one after the other.
 #[test]
