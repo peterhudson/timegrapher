@@ -519,6 +519,7 @@ impl TimegrapherApp {
     /// A new take: nothing of it masked, painted or read from a file yet.
     pub(super) fn no_marks_yet(&mut self) {
         self.put_masked(Vec::new());
+        self.bench.take.pick_unread = false;
         self.bench.take.opened_masks = None;
         self.bench.take.file_marks = None;
         self.bench.take.opened_positions = None;
@@ -940,9 +941,12 @@ impl TimegrapherApp {
         match kept {
             Ok(dirs) => {
                 let shown = self.shown_at;
+                let mut unread = Vec::new();
                 for i in (0..self.bench_count()).filter(|&i| i != shown) {
-                    self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
+                    let why = self.with_bench(i, |a| a.follow_pick(&dirs, &pick));
+                    unread.extend(why.flatten().map(|why| (self.tab_name(i), why)));
                 }
+                self.say_not_followed(what, &unread);
                 self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save the {what} to the take: {e}")),
@@ -952,12 +956,21 @@ impl TimegrapherApp {
     /// `pick`, made on another tab and written to the session files in
     /// `dirs`, put on this bench where its take is read from one of them
     /// (#4499). For another escapement the take is read again once it is on
-    /// show ([`Self::keep_escapement`]).
-    fn follow_pick(&mut self, dirs: &[PathBuf], pick: &library::TakePick) {
+    /// show ([`Self::keep_escapement`]). One that needs the sound read again
+    /// while that can't be is not followed, and the answer is why (#4565).
+    fn follow_pick(&mut self, dirs: &[PathBuf], pick: &library::TakePick) -> Option<String> {
         use timegrapher_core::take_path::shares_marks;
-        let take = self.take_on_show().or_else(|| self.bench.take_not_read());
-        if !take.is_some_and(|t| dirs.iter().any(|d| shares_marks(d, &t))) {
-            return;
+        let take = self.take_on_show().or_else(|| self.bench.take_not_read())?;
+        if !dirs.iter().any(|d| shares_marks(d, &take)) {
+            return None;
+        }
+        let rate = pick.bph.is_some_and(|b| b != self.bench.take.bph);
+        let escapement = (pick.calibre).is_some_and(|c| self.calibre_changes_escapement(c));
+        if rate || escapement {
+            if let Err(why) = to_open(&take, self.in_watches(&take)) {
+                self.bench.take.pick_unread = true;
+                return Some(why);
+            }
         }
         if let Some(c) = pick.calibre {
             self.put_calibre(c.to_string());
@@ -969,6 +982,7 @@ impl TimegrapherApp {
         if let Some(bph) = pick.bph.filter(|&b| b != self.bench.take.bph) {
             self.bph_changed(bph);
         }
+        None
     }
 
     /// Why nothing can be saved into the take at `path` for the moment: the
@@ -2425,6 +2439,7 @@ impl TimegrapherApp {
     /// are returned.
     fn clear_for_open(&mut self, carried: bool) -> Option<Vec<(f64, f64)>> {
         if self.bench.take.reread_with.is_none() {
+            self.bench.take.pick_unread = false;
             self.bench.take.carried_positions = None;
             // Nor are its saved positions the next take's, should that
             // one fail while it is read.
