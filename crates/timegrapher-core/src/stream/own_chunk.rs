@@ -175,6 +175,21 @@ mod tests {
         }
     }
 
+    /// Noise read again gives no watch, so however many beats are found in
+    /// it, the chunk stays as read.
+    #[test]
+    fn a_chunk_of_noise_stays_as_read() {
+        let sound = crate::live::guessed_rate_tests::hiss(CHUNK_SOUND_S);
+        let mut st = State::new(FS, &StreamConfig::default());
+        st.bph = 28_800;
+        let env = envelope(&sound, st.fs, &st.cfg.analysis.envelope);
+        let own = first_beats_in(&env, st.fs, Some(st.bph), &st.cfg.analysis).unwrap();
+        assert!(own.template.is_none(), "no watch is heard");
+        let good: Vec<Beat> = own.beats.into_iter().filter(|b| b.is_good()).collect();
+        let k = kept(&good, 6, [0.0; 2]);
+        assert!(same(&st.or_own_read(&env, k.clone()), &k));
+    }
+
     /// A chunk's own read is taken for 5% more of the beats due and not
     /// for less, as where both lose the end of the sound to silence.
     #[test]
@@ -189,5 +204,45 @@ mod tests {
             let read = st.or_own_read(&env, k.clone());
             assert_eq!(same(&read, &k), !taken, "{fewer} fewer");
         }
+    }
+
+    /// A second watch at the same beat rate, louder than the first, which
+    /// fades in the second chunk: every good beat there is the first
+    /// watch's. The kept template alone finds 155 of them and 93 of the
+    /// second's.
+    #[test]
+    fn a_louder_second_watch_does_not_get_a_fading_ones_chunk() {
+        let made = |seed, impulse| {
+            let mut cfg = SynthConfig {
+                duration_s: 100.0,
+                seed,
+                rate_s_per_day: 0.0,
+                beat_error_ms: 0.0,
+                ..Default::default()
+            };
+            cfg.sounds[1].gain = impulse;
+            generate(&cfg, |_| 270.0, |_| 0.0).samples
+        };
+        let (first, second) = (made(1, 0.25), made(2, 0.6));
+        // Halfway between the first's beats, from 65 s.
+        let (by, from) = (3_000, 65 * FS as usize);
+        let x: Vec<f32> = (first.iter().enumerate())
+            .map(|(i, v)| {
+                let t = i as f32 / FS as f32;
+                let fade = 1.0 - 0.5 * ((t - 47.0) / 30.0).clamp(0.0, 1.0);
+                v * fade + if i >= from { second[i - by] } else { 0.0 }
+            })
+            .collect();
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let good: Vec<f64> = (analyze_samples(&x, FS, &cfg).beats.iter())
+            .filter(|b| b.is_good())
+            .map(|b| b.time)
+            .collect();
+        let late = good.iter().filter(|t| (48.0..94.0).contains(*t));
+        let on = |t: &f64| ((t - good[0] + 0.0625).rem_euclid(0.125) - 0.0625).abs() < 0.005;
+        let (own, other): (Vec<f64>, Vec<f64>) = late.partition(|t| on(t));
+        assert!(own.len() > 360, "{} of 368", own.len());
+        assert!(other.is_empty(), "{} of the second's", other.len());
     }
 }
