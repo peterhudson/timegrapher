@@ -185,8 +185,8 @@ root).
 If the person uses the desktop app (`timegrapher-app`), its **Input
 level** slider under the device menu does this for them: for the system
 default input it sets the sound server's volume, for a direct device the
-volume PipeWire keeps for that card (or the card's own control, without
-PipeWire, or on a card with two inputs or no gain of its own there), with a peak meter marked at the −10 dBFS target and the
+volume PipeWire keeps for that input (or the card's own control, without
+PipeWire, or for an input with no gain of its own there), with a peak meter marked at the −10 dBFS target and the
 −6 dBFS limit. Point them to that before any command line.
 
 **macOS**

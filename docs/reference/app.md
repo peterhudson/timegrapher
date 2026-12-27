@@ -3780,7 +3780,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   own gain: PipeWire writes it back onto the card whenever something is
   plugged into or out of the computer's sound sockets, even during a
   direct recording (#4519). Without PipeWire, or on a card with no such
-  volume or with two such inputs, it is the card's capture control (`amixer`). The change is made when you let go of the slider.
+  volume, it is the card's capture control (`amixer`). On a card with two
+  inputs, each with a gain of its own, it is that of the one opened (#4529);
+  where PipeWire's list doesn't tell which that is, the card's capture control. The change is made when you let go of the slider.
   On a Mac or Windows the system sets the level: **Open Sound Settings…**
   opens the system's sound input settings (Sound > Input on a Mac, Sound
   on Windows), with the Peak meter here to watch as you change it. The
