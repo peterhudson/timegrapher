@@ -893,7 +893,8 @@ fn a_folder_takes_later_files_land_where_they_start() {
 /// A folder opened with a FLAC beside the WAV its session file lists: the
 /// next file is read, and its masks show, where its own sound is, a mask
 /// over the FLAC isn't saved, which is said, and stays on show unsaved, and
-/// one brought back lets the rest be saved to their own file (#4575).
+/// one brought back lets the rest be saved to their own file (#4575). Once
+/// open, it says whose position and masks aren't there (#4588).
 #[test]
 fn a_mask_over_a_file_not_listed_stays_unsaved_and_says_so() {
     let dir = std::env::temp_dir().join(format!("otg-unlisted-mask-{}", std::process::id()));
@@ -918,6 +919,8 @@ fn a_mask_over_a_file_not_listed_stays_unsaved_and_says_so() {
         app.poll();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let (said, bad) = app.message.clone().unwrap();
+    assert!(!bad && said.contains("for du.wav aren't used"), "{said}");
     assert_eq!(app.bench.take.masked, [(65.0, 70.0)]);
     // Nothing before the listed file's own settling is read as its own.
     assert_eq!(app.bench.session.settles(), [(0.0, 80.0)]);
@@ -936,6 +939,49 @@ fn a_mask_over_a_file_not_listed_stays_unsaved_and_says_so() {
     assert!(saved.recordings[0].masked.is_empty());
     assert_eq!(saved.recordings[1].masked, [[5.0, 10.0], [30.0, 35.0]]);
     drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A folder listed whole and by its files opens with each entry's masks over
+/// its own sound, and is read whole, to its end, where only its first file
+/// is listed beside it too, as a corpus take is (#4587).
+#[test]
+fn a_folder_listed_whole_and_by_file_opens_with_masks_over_their_own_sound() {
+    let dir = std::env::temp_dir().join(format!("otg-whole-and-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let audio = timegrapher_core::audio::Audio {
+        sample_rate: 100,
+        samples: vec![0.0; 6000],
+    };
+    for f in ["a.wav", "b.wav"] {
+        timegrapher_core::audio::write_wav(&dir.join(f), &audio).unwrap();
+    }
+    let first = "bph = 28800\nlift = 52.0\n\n\
+         [[recording]]\nfile = '.'\nposition = 'DU'\n\n\
+         [[recording]]\nfile = 'a.wav'\nposition = 'DU'\nmasked = [[30.0, 35.0]]\n";
+    let both = format!(
+        "{first}\n[[recording]]\nfile = 'b.wav'\nposition = 'DU'\nmasked = [[5.0, 10.0]]\n"
+    );
+    for (text, masked) in [
+        (first, vec![(30.0, 35.0)]),
+        (&both, vec![(30.0, 35.0), (65.0, 70.0)]),
+    ] {
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.bench.take.masked, masked);
+        let read = app.free_stretches();
+        let to_its_end = Some((20.0, f64::INFINITY));
+        assert_eq!(read.last().map(|s| (s.1, s.2)), to_its_end);
+        // One recording, as its entry for the whole says.
+        assert!(app.bench.take.recordings.is_empty());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

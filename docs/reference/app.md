@@ -2840,11 +2840,14 @@ whole folder), which makes its folder a take that the app and
 `timegrapher session` open as one; opening the file itself then reads it
 too. It is refused, saying why, when the folder holds other recordings, or
 a session file that doesn't list what was opened. In a folder of several
-sound files each mask goes to the file it is over, in that file's seconds.
+sound files each mask goes to the file it is over, in that file's seconds,
+and to an entry for the whole folder too, in the folder's (#4587).
 A mask added over a file the session file doesn't list is refused, naming
 it: so is one over a FLAC read in place of a listed WAV that is still there
-too, as the two may be different recordings (#4575). One the file already
-has there stays as it is until it is brought back. Report a Problem sends
+too, as the two may be different recordings (#4575). Such a folder opens
+without that WAV's position and masks, and says so (#4588). A mask the
+session file already has over a file it doesn't list stays as it is until
+it is brought back. Report a Problem sends
 the masked stretches with its details. While Mask is on, dragging along
 the strip masks instead of sliding the trace. Mask turns off, and nothing
 is masked, when a new take, New Session or another recording starts.
