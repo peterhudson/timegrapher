@@ -1669,7 +1669,7 @@ pub(crate) fn measure_reading_joined(
         (from_t, to_t),
         m.beat_error_source,
     );
-    if m.coverage.rate.too_few_for_rate() {
+    if m.coverage.rate.withholds_rate(&beats) {
         m.withhold_rate();
     }
     // A reading still waiting has no figure for a window count to qualify
