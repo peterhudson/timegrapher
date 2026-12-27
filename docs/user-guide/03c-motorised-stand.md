@@ -59,9 +59,9 @@ The stand reaches Dial Up and Dial Down by rotating first, then tilting.
 
 Plug the controller into the computer and switch on the servos' power.
 The app looks for stands every few seconds, without opening or moving
-one. When a stand no station has is plugged in, it opens the pairing screen:
-once each time the app starts, and once more when you plug in a
-controller.
+one. When a stand no station has is plugged in, it opens the pairing screen.
+Close the screen once, and it stays closed for that stand the next time you
+start the app. **Find Stands** opens it again (below).
 
 **With one stand and one free microphone** there is nothing to find: the
 screen shows the two together already, and nothing moves. Press **Pair
@@ -78,7 +78,7 @@ Only** or **Pair and Set Up** (below).
 | 2 | **Find Pairs** | Turns each stand a few degrees and back, one stand at a time, while every free microphone listens. | So you needn't trace cables or know which port is which. |
 | 3 | A stand's tile | The stand, and where it has got to: "Not paired yet.", "Waiting", "Wiggling…", "Wiggled", then the station and microphone that heard it. | To see which stand is which: watch the one that moves. |
 | 4 | How many are paired | Such as "1 of 2 paired". | |
-| 5 | **Not Now** | Closes the screen until the next launch, or the next stand plugged in. | To time a watch first. |
+| 5 | **Not Now** | Closes the screen. | To time a watch first. |
 
 The pictures on this page are the app's simulated stands, which stand in
 for real ones when there are none to hand.

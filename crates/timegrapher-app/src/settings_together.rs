@@ -8,9 +8,17 @@ use serde_json::Value;
 use std::path::Path;
 
 /// The settings that hold several of their own, each kept for itself: a
-/// pane's switches, a later station's panes and the card in each USB port.
+/// pane's switches, a later station's panes, the card in each USB port and what the
+/// pairing screen was closed for.
 /// Any other is one choice, as a stand is.
-const GROUPS: [&str; 5] = ["strip", "sound", "scope", "panes", CARDS_KEY];
+const GROUPS: [&str; 6] = [
+    "strip",
+    "sound",
+    "scope",
+    "panes",
+    CARDS_KEY,
+    "stands_asked",
+];
 
 /// `ours` as they are to be saved in `file`: over the settings there, which
 /// another copy may have written, those changed in this one since `was`, as

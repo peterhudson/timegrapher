@@ -333,15 +333,16 @@ pub struct Listed {
     /// The port of every controller plugged in: one not there before is a
     /// plug-in.
     pub ports: Vec<String>,
-    /// Whether a controller is plugged in that no stand kept is on.
-    pub unkept: bool,
+    /// The controllers plugged in that no stand kept is on, each by the key
+    /// a stand on it would be kept by, as text: the same at the next start.
+    pub unkept: Vec<String>,
     /// Each stand kept, in the order given.
     pub kept: Vec<Kept>,
 }
 
 /// List the ports and say, for the stands `kept` (each station's, in
-/// order), which are plugged in and sure, and whether a controller no
-/// station keeps is plugged in. Opens no port, so it moves nothing and
+/// order), which are plugged in and sure, and which controllers no station
+/// keeps are plugged in. Opens no port, so it moves nothing and
 /// takes no time worth a thread.
 pub fn listed(kept: &[StandId]) -> Listed {
     listed_in(
@@ -366,7 +367,10 @@ fn listed_in(infos: &[ControllerInfo], kept: &[StandId], linux: bool) -> Listed 
     };
     Listed {
         ports: infos.iter().map(|i| i.port.clone()).collect(),
-        unkept: (infos.iter()).any(|i| !kept.iter().any(|k| i.has(&k.controller))),
+        unkept: (infos.iter())
+            .filter(|i| !kept.iter().any(|k| i.has(&k.controller)))
+            .map(|i| i.key.text())
+            .collect(),
         kept: kept.iter().map(kept_on).collect(),
     }
 }

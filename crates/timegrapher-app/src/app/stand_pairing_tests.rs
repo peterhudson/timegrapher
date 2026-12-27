@@ -77,7 +77,7 @@ fn a_launch_with_every_pair_sure_opens_nothing_and_keeps_them_again() {
     fn sure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Sure; kept.len()],
         }
     }
@@ -109,9 +109,10 @@ static PORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[test]
 fn an_unkept_stand_opens_the_screen_once_until_the_next_plug_in() {
     fn unkept(kept: &[StandId]) -> Listed {
+        let ports = PORTS.lock().unwrap().clone();
         Listed {
-            ports: PORTS.lock().unwrap().clone(),
-            unkept: true,
+            ports: ports.clone(),
+            unkept: ports,
             kept: vec![Kept::Missing; kept.len()],
         }
     }
@@ -119,13 +120,134 @@ fn an_unkept_stand_opens_the_screen_once_until_the_next_plug_in() {
     let mut app = app_with(None, None, unkept, |_| Ok(None));
     tick(&mut app);
     assert!(app.stands.pairing.open, "opened at launch");
-    app.stands.pairing.open = false;
+    app.stands.pairing.close();
     tick(&mut app);
     tick(&mut app);
     assert!(!app.stands.pairing.open, "Not Now holds");
     PORTS.lock().unwrap().push("/dev/ttyACM1".into());
     tick(&mut app);
     assert!(app.stands.pairing.open, "opened on the plug-in");
+}
+
+/// Closed once, the screen stays closed for the same controller at every
+/// later start, and as it is unplugged and plugged in again. Another
+/// controller still opens it.
+#[test]
+fn a_stand_asked_about_is_not_asked_about_at_the_next_start() {
+    fn one(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: vec!["serial:A".into()],
+            kept: vec![Kept::Missing; kept.len()],
+        }
+    }
+    fn two(kept: &[StandId]) -> Listed {
+        let mut l = one(kept);
+        l.ports.push("/dev/ttyACM1".into());
+        l.unkept.push("serial:B".into());
+        l
+    }
+    let start = |settings: Option<Settings>, lister| {
+        let mut app = app_with(None, None, lister, |_| Ok(None));
+        if let Some(s) = settings {
+            let text = serde_json::to_string(&s).unwrap();
+            app.apply_settings(serde_json::from_str(&text).unwrap());
+        }
+        tick(&mut app);
+        app
+    };
+    let mut first = start(None, one);
+    assert!(first.stands.pairing.open, "asked about once");
+    assert!(first.settings().stands_asked.is_empty(), "not closed yet");
+    first.stands.pairing.close();
+    let kept = first.settings();
+    let mut again = start(Some(kept.clone()), one);
+    assert!(!again.stands.pairing.open, "not at the next start");
+    again.stands.pairing.lister = nothing_listed;
+    tick(&mut again);
+    again.stands.pairing.lister = one;
+    tick(&mut again);
+    assert!(!again.stands.pairing.open, "nor plugged in again");
+    let mut other = start(Some(kept), two);
+    assert!(other.stands.pairing.open, "another controller is new");
+    other.stands.pairing.close();
+    let asked = other.settings().stands_asked;
+    assert!(asked.keys().eq(["serial:A", "serial:B"]), "{asked:?}");
+}
+
+/// A stand kept with a microphone that may be its twin's, as beside two
+/// more USB microphones of one make: the screen opens for the Check once.
+/// Closed, it stays closed at later starts, until the microphones have
+/// changed places (#4657).
+#[test]
+fn a_check_of_a_microphone_is_asked_for_once_until_the_twins_change_places() {
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    let id = |n: usize| format!("alsa:hw:CARD={n},DEV=0");
+    let start = |settings: Option<Settings>, port: &str| {
+        let mut app = app_with(Some(&id(1)), Some(sim_stand(1)), sure, |_| Ok(None));
+        app.add_station_on(Some(id(2)));
+        app.stands.pairing.read_mics.push(id(2));
+        if let Some(s) = settings {
+            app.apply_settings(s);
+        }
+        app.devices = [1, 2]
+            .map(|n| InputDevice {
+                id: id(n),
+                ..usb(n)
+            })
+            .into();
+        app.stands.pairing.mic_ports.insert(id(1), port.into());
+        assert!(app.mic_unsure(0));
+        tick(&mut app);
+        app
+    };
+    let (x, y) = ("alsa:usb:1-8,DEV=0", "alsa:usb:1-6,DEV=0");
+    let closed = |mut app: TimegrapherApp| {
+        assert!(app.stands.pairing.open);
+        app.stands.pairing.close();
+        assert!(app.mic_unsure(0), "closing says nothing of the pair");
+        app.settings()
+    };
+    let at_x = closed(start(None, x));
+    assert_eq!(at_x.stations[0].mic, Some(id(1)), "kept as it was read");
+    let again = start(Some(at_x.clone()), x);
+    assert!(!again.stands.pairing.open, "not at the next start");
+    assert!(again.mic_unsure(0), "still said on its card");
+    // Only the last closing counts.
+    let at_y = closed(start(Some(at_x.clone()), y));
+    closed(start(Some(at_y), x));
+    // A port that can't be read is asked about at each start.
+    let unread = closed(start(Some(at_x), &id(1)));
+    closed(start(Some(unread), &id(1)));
+}
+
+/// A kept stand whose board may be a twin's could turn another watch, so
+/// it is asked about at each start until Find has checked it.
+#[test]
+fn a_board_that_may_be_a_twins_is_asked_about_at_each_start() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    let mut first = app_with(None, Some(sim_stand(1)), unsure, |_| Ok(None));
+    tick(&mut first);
+    assert!(first.stands.pairing.open);
+    first.stands.pairing.close();
+    tick(&mut first);
+    assert!(!first.stands.pairing.open, "Not Now holds");
+    let mut again = app_with(None, None, unsure, |_| Ok(None));
+    again.apply_settings(first.settings());
+    tick(&mut again);
+    assert!(again.stands.pairing.open);
 }
 
 /// One free microphone and one stand: paired at once, nothing moved.
@@ -176,7 +298,7 @@ fn an_unsure_pair_shows_check_until_find_hears_it_on_its_station() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into(), "/dev/ttyACM1".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Unsure; kept.len()],
         }
     }
@@ -224,7 +346,7 @@ fn a_check_left_without_its_microphone_takes_none_from_a_new_stand() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into(), "/dev/ttyACM1".into()],
-            unkept: true,
+            unkept: vec!["/dev/ttyACM1".into()],
             kept: vec![Kept::Unsure; kept.len()],
         }
     }
@@ -270,7 +392,7 @@ fn a_check_tile_counts_as_paired_before_find() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Unsure; kept.len()],
         }
     }
@@ -307,7 +429,7 @@ fn a_check_whose_own_microphone_is_left_out_says_so() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Unsure; kept.len()],
         }
     }
@@ -340,7 +462,7 @@ fn a_station_listening_is_not_moved() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Unsure; kept.len()],
         }
     }
@@ -602,7 +724,7 @@ fn every_station_on_a_board_kept_again_moves_with_it() {
         kept[0] = Kept::Sure;
         Listed {
             ports: vec!["/dev/ttyUSB0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept,
         }
     }
@@ -777,7 +899,7 @@ fn a_sure_stand_with_an_unsure_microphone_is_a_check() {
     fn sure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Sure; kept.len()],
         }
     }
@@ -935,7 +1057,7 @@ fn stop_and_find_stops_the_take_then_finds() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Unsure; kept.len()],
         }
     }
@@ -1215,7 +1337,7 @@ fn a_long_station_name_keeps_the_screen_in_the_window() {
     fn unsure(kept: &[StandId]) -> Listed {
         Listed {
             ports: vec!["/dev/ttyACM0".into()],
-            unkept: false,
+            unkept: Vec::new(),
             kept: vec![Kept::Unsure; kept.len()],
         }
     }

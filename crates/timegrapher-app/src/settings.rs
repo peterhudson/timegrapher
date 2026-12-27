@@ -166,6 +166,11 @@ pub struct Settings {
     /// nothing is plugged in there.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mic_cards: BTreeMap<String, String>,
+    /// What the pairing screen has been closed for: a controller no station
+    /// had, or a stand whose microphone may be a twin's, with where that
+    /// was. It doesn't open on its own for them again.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stands_asked: BTreeMap<String, String>,
     /// The field the Watches view's list shows under each name (List
     /// Shows); `None` is the calibre.
     pub watch_list_shows: Option<String>,
@@ -578,6 +583,7 @@ impl Default for Settings {
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
             mic_cards: BTreeMap::new(),
+            stands_asked: BTreeMap::new(),
             watch_list_shows: None,
             after_save_command: String::new(),
             position_names: Default::default(),
@@ -1009,6 +1015,7 @@ mod tests {
             reserve_positions: Some(RunDownPositions::Current),
             stand_details_open: true,
             library: Some("/watches".into()),
+            stands_asked: BTreeMap::from([("serial:A".into(), String::new())]),
             ..Default::default()
         }
     }
@@ -1029,6 +1036,7 @@ mod tests {
             "stand_details_open",
             "stand_details_on_drawing",
             "stand_read_every",
+            "stands_asked",
         ] {
             o.remove(k);
         }

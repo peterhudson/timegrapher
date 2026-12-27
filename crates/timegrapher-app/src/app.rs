@@ -1916,6 +1916,7 @@ impl TimegrapherApp {
             agc_on: self.agc_on.clone(),
             usb_whine_on: self.usb_whine_on.clone(),
             mic_cards: self.stands.pairing.mic_cards.clone(),
+            stands_asked: self.stands.pairing.stands_asked.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
             position_names: self.position_names,
@@ -1962,6 +1963,7 @@ impl TimegrapherApp {
             agc_on,
             usb_whine_on,
             mic_cards,
+            stands_asked,
             watch_list_shows,
             after_save_command,
             position_names: names,
@@ -1970,6 +1972,7 @@ impl TimegrapherApp {
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
         self.usb_whine_on = usb_whine_on;
         self.stands.pairing.mic_cards = mic_cards;
+        self.stands.pairing.stands_asked = stands_asked;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.stands.details_open = stand_details_open;

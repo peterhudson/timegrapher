@@ -327,12 +327,12 @@ fn a_sure_old_key_is_kept_again_by_port_path() {
 }
 
 /// Listing the ports (#3220): each kept stand missing, sure or unsure, and
-/// whether a controller no station keeps is plugged in. Two boards with
+/// which controllers no station keeps are plugged in. Two boards with
 /// no serial number kept by their old port names are both unsure; one
 /// kept by its USB port path beside them is sure; a controller a station
 /// keeps by its old port name is kept, not unkept.
 #[test]
-fn listing_says_which_kept_stands_are_sure_and_whether_one_is_unkept() {
+fn listing_says_which_kept_stands_are_sure_and_which_are_unkept() {
     let both = [
         usb_board("/dev/ttyUSB0", "1-2"),
         usb_board("/dev/ttyUSB1", "1-3"),
@@ -343,7 +343,7 @@ fn listing_says_which_kept_stands_are_sure_and_whether_one_is_unkept() {
     let listed = listed_in(&both, &[a.clone(), b.clone(), gone.clone()], true);
     assert_eq!(listed.ports, ["/dev/ttyUSB0", "/dev/ttyUSB1"]);
     assert_eq!(listed.kept, [Kept::Unsure, Kept::Unsure, Kept::Missing]);
-    assert!(!listed.unkept);
+    assert!(listed.unkept.is_empty());
     // Off Linux a port's name is given by USB port: sure.
     let off = listed_in(&both, &[a.clone(), b.clone()], false);
     assert_eq!(off.kept, [Kept::Sure, Kept::Sure]);
@@ -351,10 +351,10 @@ fn listing_says_which_kept_stands_are_sure_and_whether_one_is_unkept() {
     let by_path = StandId::new(ControllerKey::UsbPort("1-2".into()), 1, 2);
     let listed = listed_in(&both, std::slice::from_ref(&by_path), true);
     assert_eq!(listed.kept, [Kept::Sure]);
-    assert!(listed.unkept);
+    assert_eq!(listed.unkept, ["usb:1-3"]);
     // Nothing kept, nothing plugged in.
     assert_eq!(listed_in(&[], &[], true), Listed::default());
-    assert!(listed_in(&both, &[], true).unkept);
+    assert_eq!(listed_in(&both, &[], true).unkept, ["usb:1-2", "usb:1-3"]);
 }
 
 /// A stand moves to its board's new key with the stand kept again, keeping

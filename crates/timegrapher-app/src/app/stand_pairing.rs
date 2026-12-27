@@ -1,7 +1,9 @@
 //! Pairing stands and microphones (#3220, Hugh 189's spec, the owner's
 //! pick B): the app lists the ports every few seconds, opening none, and
 //! when a stand no station keeps is plugged in, at launch or later, or a
-//! kept pair can't be told from a twin's, the pairing screen opens once.
+//! kept pair can't be told from a twin's, the pairing screen opens. It
+//! opens on its own until it is closed once for that stand, and that is
+//! kept with the settings; for a board that may be a twin's, at each launch.
 //! It shows each such stand as a tile. **Find Pairs** wiggles one stand at
 //! a time while every free microphone listens (`stand_find.rs`); the
 //! microphone that hears it lights up on its tile. **Pair Only** keeps
@@ -45,6 +47,11 @@ pub(crate) struct Pairing {
     /// The screen has opened on its own since the launch or the last
     /// plug-in: it doesn't again until the next (Not Now).
     asked: bool,
+    /// What the open screen asks about ([`TimegrapherApp::to_ask`]).
+    opened_for: BTreeMap<String, String>,
+    /// What it has been closed for
+    /// ([`Settings::stands_asked`](crate::settings::Settings::stands_asked)).
+    pub(super) stands_asked: BTreeMap<String, String>,
     /// The kept stands whose pair is unsure, as the screen opened.
     checks: Vec<StandId>,
     /// One tile for each stand to pair, once the look has found them.
@@ -92,6 +99,8 @@ impl Default for Pairing {
             listed_at: None,
             ports: None,
             asked: false,
+            opened_for: BTreeMap::new(),
+            stands_asked: BTreeMap::new(),
             checks: Vec::new(),
             tiles: Vec::new(),
             stopped: false,
@@ -169,6 +178,13 @@ impl Pairing {
         }
     }
 
+    /// Close the screen: it doesn't open on its own again for what it
+    /// asked about. A pair in doubt stays in doubt.
+    fn close(&mut self) {
+        self.open = false;
+        self.stands_asked.append(&mut self.opened_for);
+    }
+
     /// The tiles heard on a microphone: what Pair keeps.
     fn heard(&self) -> usize {
         (self.tiles.iter())
@@ -185,8 +201,7 @@ impl Pairing {
     }
 }
 
-const NOT_NOW_HINT: &str = "Close this until the next launch or the next stand plugged in. \
-                            Settings › Stations › Find Stands opens it again.";
+const NOT_NOW_HINT: &str = "Close this. Settings › Stations › Find Stands opens it again.";
 const FIND_PAIRS_HINT: &str =
     "Wiggle each stand a few degrees and back, one at a time, while every \
      free microphone listens. A Quick Listen stops first; a watch's take goes on.";
@@ -203,9 +218,10 @@ const HELD: &str = "Held by E-STOP. To find pairs, click Not Now, then All Clear
 
 impl TimegrapherApp {
     /// List the ports every [`LIST_EVERY_S`], and open the pairing screen
-    /// once at launch or after a plug-in when a stand no station keeps is
-    /// plugged in, or a kept pair is unsure. At launch, every sure pair is
-    /// kept by where it is plugged in.
+    /// once at launch or after a plug-in for what it hasn't been closed for
+    /// before ([`Self::to_ask`]), or when a kept stand's board may be a
+    /// twin's. At launch, every sure pair is kept by where it is plugged
+    /// in.
     pub(super) fn pairing_tick(&mut self, ctx: &egui::Context) {
         let every = Duration::from_secs_f64(LIST_EVERY_S);
         let p = &self.stands.pairing;
@@ -232,9 +248,16 @@ impl TimegrapherApp {
         if launch {
             self.keep_sure_pairs(&listed);
         }
-        let checks = self.unsure_pairs(&listed);
-        if !self.stands.pairing.asked && (listed.unkept || !checks.is_empty()) {
-            applog::info("pairing: a stand to pair is plugged in");
+        let p = &self.stands.pairing;
+        let ask = self.to_ask(&listed);
+        let new = ask.iter().any(|(k, v)| p.stands_asked.get(k) != Some(v));
+        // A pair in doubt that nothing kept can answer for.
+        let mut checks = self.unsure_pairs(&listed).into_iter();
+        let doubt = checks.any(|id| !ask.contains_key(&id.detail()));
+        if !p.asked && (new || doubt) {
+            applog::info(&format!(
+                "pairing: a stand to pair or check is plugged in: {ask:?}"
+            ));
             self.stands.pairing.asked = true;
             self.open_pairing();
         }
@@ -298,6 +321,27 @@ impl TimegrapherApp {
             .collect()
     }
 
+    /// What the pairing screen opens for until it is closed once, as the
+    /// settings keep it: each controller no station keeps, and each kept
+    /// stand whose microphone may be a twin's, with that microphone's name
+    /// and USB port, so twins that have changed places are asked about
+    /// again (Norm 268 on #4657). Where the port can't be read it is left
+    /// out, and asked about at each launch.
+    fn to_ask(&self, listed: &Listed) -> BTreeMap<String, String> {
+        let mic = |i: usize| {
+            let mic = self.station_mic(i)?;
+            let port = self.stands.pairing.mic_kept(mic, true);
+            let known = capture::kept_by_port(&port);
+            let stand = self.stations[i].stand.as_ref()?.detail();
+            known.then(|| (stand, format!("{mic} at {port}")))
+        };
+        let doubted = (self.kept_stands(listed))
+            .filter(|&(i, k)| k == Kept::Sure && self.mic_unsure(i))
+            .filter_map(|(i, _)| mic(i));
+        let unkept = listed.unkept.iter().map(|c| (c.clone(), String::new()));
+        unkept.chain(doubted).collect()
+    }
+
     /// At launch, keep each sure pair by where it is plugged in.
     fn keep_sure_pairs(&mut self, listed: &Listed) {
         let sure: Vec<usize> = (self.kept_stands(listed))
@@ -351,8 +395,10 @@ impl TimegrapherApp {
     pub(super) fn open_pairing(&mut self) {
         let listed = self.listed();
         let checks = self.unsure_pairs(&listed);
+        let ask = self.to_ask(&listed);
         let p = &mut self.stands.pairing;
         p.open = true;
+        p.opened_for = ask;
         p.checks = checks;
         p.stopped = false;
         p.tiles.clear();
@@ -551,7 +597,7 @@ impl TimegrapherApp {
             self.mic_sure(i);
             fresh.push(t.id);
         }
-        self.stands.pairing.open = false;
+        self.stands.pairing.close();
         if set_up && !fresh.is_empty() {
             self.open_settings(Tab::Stations);
             self.stands.pairing.set_up_next = fresh;
@@ -629,7 +675,7 @@ impl TimegrapherApp {
             act = Some(Act::NotNow);
         }
         match act {
-            Some(Act::NotNow) => self.stands.pairing.open = false,
+            Some(Act::NotNow) => self.stands.pairing.close(),
             Some(Act::FindPairs(which)) => self.find_pairs(&which),
             Some(Act::StopAndFind(i, k)) => self.stop_and_find(i, k),
             Some(Act::PickByHand) => self.pick_by_hand(),

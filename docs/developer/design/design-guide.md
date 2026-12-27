@@ -383,7 +383,7 @@ Each station is a card, and every setting of that station is on it, so it can be
   - an error: the Bad icon, then the words in text colour (text is never red);
   - a warning: the warning triangle in text colour, then the words.
 - **A level meter** is a neutral grey fill. Its target band is a grey shading, and its value is in text. Clipping is said in the status line, not by colouring the meter.
-- **A sheet the user dismisses with Not Now never comes back by itself.** Not Now means "I'll do this later in Settings", and the sheet's footer says where. The one exception is the pairing screen (#3220): it opens again at the next launch or plug-in while a stand is still unpaired or a kept pair is unsure.
+- **A sheet the user dismisses with Not Now never comes back by itself.** Not Now means "I'll do this later in Settings", and the sheet's footer says where. The one exception is the pairing screen (#3220) for a kept stand whose board may be a twin's, which could turn another watch: it opens again at each launch or plug-in until the pair is checked.
 - **Buttons at the bottom right:**
   - The default (blue) is rightmost, with Cancel or Not Now to its left.
   - A destructive choice sits apart at the far left (section 8).
