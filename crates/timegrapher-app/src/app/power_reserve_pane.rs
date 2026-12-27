@@ -522,8 +522,8 @@ impl TimegrapherApp {
     /// test's rate (else the input's), the clock measured while listening
     /// (else the input's stored correction) and the take's breaks. The
     /// chart's hours and a plan Cycle's visits read the same (Norm 246).
-    /// An opened take, or one just stopped once read whole, is on the clock
-    /// its cards are, never one left from listening (Norm 263 on #4069).
+    /// An opened take, or one just stopped once its clock is read, is on the
+    /// clock its cards are, never one left from listening (Norm 263 on #4069).
     pub(super) fn reserve_inputs(&self) -> Option<ReserveInputs> {
         self.reserve_inputs_of(self.bench.recording.live.as_ref()?)
     }
@@ -532,13 +532,17 @@ impl TimegrapherApp {
     pub(super) fn reserve_inputs_of(&self, live: &LiveAnalyzer) -> Option<ReserveInputs> {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
         let log = steady::hours_log(live, bph.or(live.bph()))?;
-        let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
-        let fit = (self.bench.recording.clock_track.as_ref())
-            .filter(|_| !whole)
-            .and_then(|c| c.fit.clone())
-            .or_else(|| self.reading_clock(log.duration_s));
+        let fit =
+            (self.reserve_heard_clock().cloned()).or_else(|| self.reading_clock(log.duration_s));
         let breaks = self.reading_breaks(&log);
         Some((log, fit, breaks))
+    }
+
+    /// The clock measured while listening, where the run is read on it.
+    pub(super) fn reserve_heard_clock(&self) -> Option<&timegrapher_core::clock::ClockFit> {
+        (self.bench.recording.clock_track.as_ref())
+            .filter(|_| !self.reserve_on_cards_clock())
+            .and_then(|c| c.fit.as_ref())
     }
 
     /// The running test's hours over the audio seconds `run`, from hour
@@ -777,7 +781,7 @@ impl TimegrapherApp {
     pub(super) fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
         if let Some(e) = self.bench.test.reserve.as_ref().and_then(|t| t.ending) {
-            applog::info(&format!("power reserve test ended: {}", e.text()));
+            applog::info(&format!("power reserve test ended: {}", e.short()));
         }
         self.read_reserve();
         self.keep_cycle_results();

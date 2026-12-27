@@ -304,6 +304,7 @@ fn a_tests_facts_leave_out_its_last_window() {
             run_s: 5400.0,
             wind_s: 0.0,
             ending: crate::power_reserve::Ending::Stopped,
+            silent_s: Some(0.0),
             position: "DU".into(),
         }),
         ..t
@@ -1440,6 +1441,7 @@ fn a_takes_facts_read_show_its_own_reading() {
             run_s: 5400.0,
             wind_s: 0.0,
             ending: crate::power_reserve::Ending::ByHand,
+            silent_s: Some(0.0),
             position: "DU".into(),
         }),
         audio: true,
@@ -1455,6 +1457,17 @@ fn a_takes_facts_read_show_its_own_reading() {
             "Dial Up"
         ]
     );
+    for (silent_s, said) in [
+        (None, "Stopped by hand"),
+        (
+            Some(550.0),
+            "Stopped by hand, with no beat heard for the last 9 min 10 s",
+        ),
+    ] {
+        let mut run = run.clone();
+        run.power_reserve.as_mut().unwrap().silent_s = silent_s;
+        assert_eq!(run.facts_read(None, None)[1], said);
+    }
 }
 
 /// A watch's folder copied by hand is a watch of its own (#4260): each

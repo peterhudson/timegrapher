@@ -1092,3 +1092,28 @@ fn a_done_take_with_a_gap_over_180_says_the_gap() {
     assert_eq!(text(&[], true), pending_text());
     assert_eq!(widest_gap_deg(&[]), None);
 }
+
+/// An amplitude change once round that reads 0° isn't named, however sure
+/// it is; one that reads 1° is (Norm 268 on #4516). Its full figures stay
+/// in `amplitude_wave`.
+#[test]
+fn an_amplitude_wave_that_reads_zero_is_not_named() {
+    for (size, named) in [(0.45, false), (0.55, true)] {
+        let amps: Vec<(f64, f64, f64)> = (0..8)
+            .map(|i| f64::from(i) * 45.0)
+            .map(|a| (a, 280.0 + size * a.to_radians().cos(), 0.1))
+            .collect();
+        let f = fit(&stops_at(&amps), None).unwrap();
+        let wave = f.amplitude_wave.expect("every stop has an amplitude");
+        assert!(close(wave.size.value, size, 1e-9));
+        assert!(clear(&wave.size), "{size} is clear of its ±");
+        assert_eq!(!f.caveats.is_empty(), named, "{size}: {:?}", f.caveats);
+        assert_eq!(
+            f.text.contains("Amplitude also changes once round, 1 ± 1°"),
+            named,
+            "{}",
+            f.text
+        );
+        assert!(!f.text.contains("0 ± 1°"), "{}", f.text);
+    }
+}

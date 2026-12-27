@@ -48,7 +48,8 @@ pub(super) struct Keeping {
     pub(super) stream_wait: Option<Instant>,
     /// When a guided test's finished positions were last looked at to be
     /// kept beside its sound, how many there were, and the session file
-    /// written there ([`TimegrapherApp::keep_test_so_far`]).
+    /// written there, empty while it couldn't be
+    /// ([`TimegrapherApp::keep_test_so_far`]).
     pub(super) test_kept: Option<(Instant, usize, String)>,
     /// Why the last save of it failed, as said on the status bar, until one
     /// works ([`TimegrapherApp::save_error`]).

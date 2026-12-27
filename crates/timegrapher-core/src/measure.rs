@@ -531,9 +531,9 @@ impl Wait {
             Wait::NoRun => {
                 let run = crate::figure_text::duration_text(crate::timing::MIN_PIECE_S);
                 format!(
-                    "Beats were heard in the stretch these cards read, but no run of them \
-                     lasted {run} without a mask or a break. A run of {run} there gives the \
-                     figures."
+                    "Beats were heard in the stretch these cards read, but {}. A run of {run} \
+                     there gives the figures.",
+                    no_run_text()
                 )
             }
             Wait::EndedInSettle => "The figures need the watch settled in its position: the \
@@ -634,6 +634,15 @@ pub fn no_watch_said(caveats: &[Caveat], jitter_us: Option<f64>, bph_set: Option
             bph_set,
         ),
     }
+}
+
+/// What beats with no run to fit a rate to lack
+/// ([`crate::session::Measurement::no_run`]), after "beats were heard, but".
+pub fn no_run_text() -> String {
+    format!(
+        "no run of them lasted {} without a mask or a break",
+        crate::figure_text::duration_text(crate::timing::MIN_PIECE_S)
+    )
 }
 
 /// What a reading too short to read needs, said over the strip that draws
@@ -1177,6 +1186,26 @@ pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {
     })
 }
 
+/// Why a watch's reading gives no rate in s/d, where it gives none: off
+/// every standard rate ([`off_standard`]), or read from too few of its
+/// windows ([`confidence::Coverage::too_few_for_rate`], #4525).
+pub fn no_rate(caveats: &[Caveat]) -> Option<Caveat> {
+    let too_few = |c: &&Caveat| match **c {
+        Caveat::ReadingWindows {
+            reading: confidence::Figure::Rate,
+            windows_used,
+            windows_in_span,
+        } => confidence::Coverage {
+            windows_used,
+            windows_in_span,
+        }
+        .too_few_for_rate(),
+        _ => false,
+    };
+    (off_standard(caveats).map(Caveat::OffStandardRate))
+        .or_else(|| caveats.iter().find(too_few).copied())
+}
+
 /// Whether a reader gives none of `kind`'s readings over a take: every
 /// kind's where no regular beat is heard (`heard` false, #2355), and the
 /// rate's too where the take gives no rate in s/d (`rate_given` false: a
@@ -1376,7 +1405,7 @@ pub enum Caveat {
     /// The take's entries name `count` positions, so what goes with the
     /// amplitude across it may go with the position instead (#651).
     Positions { count: usize },
-    /// An hour's file is gone from the middle of the take, so what its
+    /// An hour's file is gone from before the take's last, so what its
     /// positions after that are of isn't known, and they are left out
     /// ([`crate::recorder::keep_placed`], #4254).
     SoundGone,
@@ -1518,6 +1547,18 @@ pub enum Scope {
 }
 
 impl Caveat {
+    /// [`Caveat::ReadingWindows`] of `reading`, read from `coverage`.
+    pub(crate) fn reading_windows(
+        reading: confidence::Figure,
+        coverage: confidence::Coverage,
+    ) -> Self {
+        Caveat::ReadingWindows {
+            reading,
+            windows_used: coverage.windows_used,
+            windows_in_span: coverage.windows_in_span,
+        }
+    }
+
     /// The readings it bears on (Hugh and Norm, #1975). One reading's
     /// caveat is said beside that reading; one that bears on more than
     /// one, or on the take, is said once for the whole take. Clipping
@@ -1756,7 +1797,7 @@ impl Caveat {
                 "The take holds {count} positions, so a rate that changes with the \
                  position can show as one that goes with the amplitude."
             ),
-            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::MIDDLE_GONE),
+            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::SOUND_GONE),
             Caveat::LeadLeftOut { seconds } => format!(
                 "{seconds:.0} s before the watch was heard held no regular beat, and are left \
                  out of the readings."

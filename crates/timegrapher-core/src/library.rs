@@ -76,8 +76,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// `complication_test` (#3652). 14: a take's last part is as long as its
 /// own sound (#4227). 15: USB lines past 100 ppm correct a take
 /// whose clock log agrees with them (#3920). 16: an unlock is read past a
-/// faint sound before it (#4527).
-const CACHE_FORMAT: u32 = 16;
+/// faint sound before it (#4527). 17: a Power Reserve run gained
+/// `silent_s` (#4513).
+const CACHE_FORMAT: u32 = 17;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -865,7 +866,7 @@ impl Take {
             ));
             // A run the watch didn't end says how it ended.
             if r.ending != crate::power_reserve::Ending::Stopped {
-                parts.push(r.ending.text());
+                parts.push(r.ending.text_after(r.silent_s));
             }
         } else if self.is_power_reserve() {
             parts.push("Power Reserve".into());
@@ -2836,7 +2837,11 @@ fn refile(
         }
         // One just given its session file is read with its clock log now.
         let changed = text.is_empty() || read_with(&doc) != was;
-        edits.push((dir, file, text, doc.to_string(), kept, unmark, changed));
+        let mut now = doc.to_string();
+        if text.is_empty() {
+            now = crate::recorder::of_sound_left(dir, now);
+        }
+        edits.push((dir, file, text, now, kept, unmark, changed));
     }
     let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());
     let mut any = false;
@@ -3194,15 +3199,16 @@ fn set_calibre(
 ) {
     use crate::calibre_store::{Catalog, Entry};
     doc.remove("wheels");
-    let custom = match Catalog::new(user).find(name) {
-        Some(Entry::Custom(c)) if !name.is_empty() => Some(c),
+    let entry = Catalog::new(user).find(name);
+    let custom = match entry {
+        Some(Entry::Custom(c)) => Some(c),
         _ => None,
     };
     // The calibre it has, picked again: the take's own escapement stays, as
     // on show.
     let had = doc.get("calibre").and_then(|i| i.as_str());
     if had.unwrap_or_default() != name || !doc.contains_key("escapement") {
-        let gives = custom.and_then(|c| Entry::Custom(c).escapement()?.read_for());
+        let gives = entry.and_then(|e| e.escapement()?.read_for());
         match crate::escapement::Escapement::kept(name, gives) {
             Some(x) => doc["escapement"] = toml_edit::value(x.key()),
             None => {

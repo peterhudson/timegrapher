@@ -109,10 +109,14 @@ pub(super) fn save_marks_to_take(
     // The entries `listed` finds, read from the same text.
     let m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
-    if timegrapher_core::recorder::placed_to_s(&dir, &text, &m).is_some() {
+    // Its positions painted again are of the sound left, and saved as such,
+    // in place of all it lists: never where none is painted after the gap.
+    let to_s = timegrapher_core::recorder::placed_to_s(&dir, &text, &m);
+    let after = |to| (positions.iter().copied().flatten()).any(|p| p.1.is_none_or(|end| end > to));
+    if to_s.is_some_and(|to| !after(to)) {
         return Err(
-            "some of the take's sound is gone from the middle. Put the missing file back in its \
-             folder and open it again."
+            "some of the take's sound is gone. Put the missing file back in its folder and open it \
+             again, or unmask the sound that comes after it and paint its positions."
                 .into(),
         );
     }
@@ -126,7 +130,8 @@ pub(super) fn save_marks_to_take(
             return Err(format!("{} {why}", file.display()));
         }
     }
-    let opened = Listed::of(&m, &entries, layout.as_ref().map(|l| l.1.as_slice()));
+    let windows = layout.as_ref().map(|l| l.1.as_slice());
+    let opened = Listed::of(&m, &entries, windows, to_s);
     let marks = Marks {
         listed: &listed,
         one_file: &one_file,
@@ -150,14 +155,15 @@ pub(super) fn save_marks_to_take(
             capture_label(path)
         ));
     }
-    // With the positions, what was recorded under any painting of them.
+    // With the positions, what was recorded under any painting of them: with
+    // the first hour gone, nobody knows what.
     if positions.is_some() {
+        let known = to_s.is_none_or(|to| to > 0.0);
+        let recorded = if known { recorded } else { &[] };
         set_recorded(&mut doc, &recorded_with(&m, &entries, recorded));
-        let text = timegrapher_core::recorder::of_sound_left(&dir, doc.to_string());
-        write_replacing(&file, &text)?;
-    } else {
-        write_replacing(&file, &doc.to_string())?;
     }
+    let text = timegrapher_core::recorder::of_sound_left(&dir, doc.to_string());
+    write_replacing(&file, &text)?;
     Ok(file)
 }
 
@@ -273,6 +279,15 @@ impl Marks<'_> {
     fn place(&self, t: &mut dyn toml_edit::TableLike, s: &Stretch) {
         if !s.as_it_was {
             place_position(t, &s.at);
+        }
+        if s.of_sound_left {
+            // Its clock log is the whole take's.
+            let ours = ["file", "position", "start_s", "end_s", "settle_s", "clock"];
+            let said = t.iter().map(|(k, _)| k.to_string());
+            let said: Vec<_> = said.filter(|k| !ours.contains(&k.as_str())).collect();
+            for k in said {
+                t.remove(&k);
+            }
         }
         self.set(t);
     }
@@ -430,6 +445,9 @@ struct Listed {
     was: Entries,
     /// What each says besides, as the file lists them.
     said: Vec<String>,
+    /// To where they are of its sound, an hour's file gone from there
+    /// ([`timegrapher_core::recorder::placed_to_s`]).
+    to_s: f64,
 }
 
 /// One entry to write.
@@ -439,10 +457,22 @@ struct Stretch {
     at: (Option<f64>, Option<f64>, String),
     /// It wasn't painted, nor its settling: the entry is written as it was.
     as_it_was: bool,
+    /// It is after an hour that is gone, so no entry says anything of it.
+    of_sound_left: bool,
 }
 
 impl Listed {
-    fn of(m: &Manifest, entries: &[RecordingEntry], layout: Option<&[EntryWindow]>) -> Listed {
+    fn of(
+        m: &Manifest,
+        entries: &[RecordingEntry],
+        layout: Option<&[EntryWindow]>,
+        to_s: Option<f64>,
+    ) -> Listed {
+        // With the first hour gone, not even what has no start is.
+        let to_s = to_s.map_or(f64::INFINITY, |to| match to > 0.0 {
+            true => to,
+            false => f64::NEG_INFINITY,
+        });
         let start = |i: &usize| entries[*i].start_s.unwrap_or(0.0);
         let mut order: Vec<usize> = (0..entries.len()).collect();
         order.sort_by(|a, b| start(a).total_cmp(&start(b)));
@@ -455,6 +485,7 @@ impl Listed {
                 began: shown.0.iter().map(|s| s.0).collect(),
                 was: entries_in(&shown, end),
                 said,
+                to_s,
             }
         } else {
             let began = order.iter().map(start).collect();
@@ -463,6 +494,7 @@ impl Listed {
                 began,
                 was: Vec::new(),
                 said,
+                to_s,
             }
         }
     }
@@ -470,7 +502,8 @@ impl Listed {
     /// The entries to write for `positions` in place of those listed: each
     /// stretch from the entry whose sound it is, cut where it runs on into
     /// one that says something else, so each keeps its own wind, notes,
-    /// clock and reference (#3425).
+    /// clock and reference (#3425). What is after an hour that is gone
+    /// keeps the clock alone: the rest is of other sound (#4495).
     fn stretches(&self, positions: &Entries) -> Vec<Stretch> {
         let mut out: Vec<Stretch> = Vec::new();
         // Where the stretch before ended, and so this one's settling began.
@@ -485,6 +518,7 @@ impl Listed {
                     _ => self.began[k],
                 };
                 let ends = self.began.get(k + 1).copied().unwrap_or(f64::INFINITY);
+                let ends = ends.min(self.to_s);
                 let (x, y) = (a.max(began), b.min(ends));
                 // One that is all settling holds no sound: it is of the
                 // entry it ends in.
@@ -509,8 +543,21 @@ impl Listed {
                         from,
                         at,
                         as_it_was,
+                        of_sound_left: false,
                     }),
                 }
+            }
+            if b > self.to_s {
+                out.push(Stretch {
+                    from: self.order[0],
+                    at: (
+                        Some(self.to_s).filter(|to| *to > a).or(*start),
+                        *end,
+                        code.clone(),
+                    ),
+                    as_it_was: false,
+                    of_sound_left: true,
+                });
             }
         }
         out
@@ -533,9 +580,9 @@ pub(super) fn joins(
     entries: &[RecordingEntry],
     layout: Option<&[EntryWindow]>,
 ) -> Vec<f64> {
-    let l = Listed::of(m, entries, layout);
+    let l = Listed::of(m, entries, layout, m.placed_to_s);
     (1..l.order.len())
-        .filter(|&k| l.said[l.order[k - 1]] != l.said[l.order[k]])
+        .filter(|&k| l.began[k] < l.to_s && l.said[l.order[k - 1]] != l.said[l.order[k]])
         .map(|k| l.began[k])
         .collect()
 }

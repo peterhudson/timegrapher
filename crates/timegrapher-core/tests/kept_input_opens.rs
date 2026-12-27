@@ -55,8 +55,13 @@ fn an_unplugged_input_does_not_open_another_whose_name_starts_with_its() {
         matches!(c.rx.recv_timeout(wait), Ok(capture::Event::Audio(_)))
     };
     assert!(heard());
+    // ALSA's empty input sends its sound at once, and is then refused as
+    // faster than real time: that is the last of it. All of it is taken
+    // before the input is opened again, so what is heard next is new.
+    let refused = |e| matches!(e, capture::Event::Error(_));
+    let mut rest = std::iter::from_fn(|| c.rx.recv_timeout(std::time::Duration::from_secs(5)).ok());
+    assert!(rest.any(refused));
     c.stream.as_ref().unwrap().open_again().unwrap();
-    while c.rx.try_recv().is_ok() {}
     assert!(heard());
     // ALSA reads its inputs afresh once none is open.
     drop(c);

@@ -134,7 +134,7 @@ from its saved positions.
 | 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. Drawn only where the stops go evenly round the dial, as all eight do; elsewhere it isn't the middle of the wave. |
 | 5 | The fitted wave | Once five positions are in, with no gap of more than 180° round the dial between them, the wave the rate makes once round, in grey, with a line to its fastest hour. Until then, the space reads "Fitted once 5 positions are measured". A take opened again with fewer upright positions, such as a Positions Test's four, reads "Needs 5 upright positions to fit; this take has 4". |
 | 3 | The line over the picture | The wave in one line: its size each way with its ±, and its fastest hour, then the amplitudes it was measured at. Where the wave isn't clear of its ± (by 2.49 standard errors), no fastest hour is named. Where it has no ± at all, because each position was measured too briefly, Info says how long each needs. |
-| 4 | The heavy spot | A row over the pictures, under the line over the picture: the hour at the top when it hangs lowest, with its ± in degrees, or **Not stated**. Info gives it too. |
+| 4 | The heavy spot | A row over the pictures, under the line over the picture: the hour at the top when it hangs lowest, and its place in degrees clockwise from 12 with its ±, or **Not stated**. With Position Names set to Hour Down, both are the hour at the bottom. Info gives it too. |
 
 **Measured and inferred.** The wave and its fastest hour are what the
 watch did: a fact, with its ±. The heavy spot is worked out from that

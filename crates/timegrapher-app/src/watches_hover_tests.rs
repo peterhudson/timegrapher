@@ -241,6 +241,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
             run_s: 166_320.0,
             wind_s: 0.0,
             ending: timegrapher_core::power_reserve::Ending::Stopped,
+            silent_s: Some(0.0),
             position: "CL".into(),
         }),
         ..t.clone()
@@ -1427,6 +1428,7 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
             run_s: 110.0,
             wind_s: 0.0,
             ending: timegrapher_core::power_reserve::Ending::Stopped,
+            silent_s: Some(0.0),
             position: "DU DD CU".into(),
         }),
         wind_h: None,

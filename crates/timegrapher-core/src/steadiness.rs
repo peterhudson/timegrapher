@@ -2455,7 +2455,20 @@ pub fn check(
         bph: long.bph,
         breaks: long.breaks.clone(),
         caveats: {
-            let mut caveats = long.caveats.clone();
+            // The run's caveats say where its one beat error is from. The
+            // readings' own source is `selected_be`'s, so where they are
+            // the unlock's, none says otherwise (#4511).
+            use crate::measure::Caveat;
+            let unlock =
+                selected_be.beat_error_source == Some(crate::session::BeatErrorSource::Unlock);
+            let own = |c: &Caveat| match *c {
+                Caveat::BeatErrorFromDrop { .. } => None,
+                Caveat::CoaxialBeatError { .. } if unlock => {
+                    Some(Caveat::CoaxialBeatError { why: None })
+                }
+                c => Some(c),
+            };
+            let mut caveats: Vec<_> = long.caveats.iter().filter_map(own).collect();
             for caveat in selected_be.caveats() {
                 crate::measure::add(&mut caveats, caveat);
             }

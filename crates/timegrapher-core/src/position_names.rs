@@ -384,6 +384,17 @@ pub fn hour_at_top_in(deg: f64, names: PositionNames) -> String {
     }
 }
 
+/// A bearing of whole degrees clockwise from 12 to the hour at the top, as
+/// the words print it beside [`hour_at_top_in`]: in Hour Down to the hour
+/// at the bottom, 0 to 359, so the figure and the hour point to the same
+/// place on the dial (#4515, Hugh's ruling there).
+pub fn bearing_in(deg: u32, names: PositionNames) -> u32 {
+    match names {
+        PositionNames::HourDown => (deg + 180) % 360,
+        _ => deg,
+    }
+}
+
 impl PositionNames {
     /// `text`, a Dynamic Poise line core wrote with Crown's names (the
     /// fit's words, a comparison's, a correction's), in these names: each
@@ -392,17 +403,29 @@ impl PositionNames {
     /// (#2940, Hugh's ruling there). "Heavy spot hangs lowest with 6H at
     /// the top" reads "Heavy spot hangs lowest in 12 Down"; "At 6H the
     /// amplitude" reads "At 12 Down the amplitude"; "Fastest 3H" reads
-    /// "Fastest 9 Down". As it is in the other three.
+    /// "Fastest 9 Down". The degrees printed with an hour at the top turn
+    /// with it ([`bearing_in`]): "(181 ± 1°)" reads "(1 ± 1°)". As it is in
+    /// the other three.
     pub fn poise_text(self, text: &str) -> String {
         let text = self.rename(text);
         if self != PositionNames::HourDown {
             return text;
         }
         const AT_TOP: &str = " at the top";
+        const FASTEST: &str = "fastest at ";
         let mut out = String::with_capacity(text.len());
         let mut rest = text.as_str();
         while let Some((before, deg, after)) = next_hour_code(rest) {
-            out.push_str(before);
+            // "fastest at 181 ± 1° (nearest 6H at the top)".
+            match before.rsplit_once(FASTEST) {
+                Some((lead, b)) if b.ends_with("° (nearest ") => {
+                    out.push_str(lead);
+                    out.push_str(FASTEST);
+                    let after = push_bearing(&mut out, b, self);
+                    out.push_str(after);
+                }
+                _ => out.push_str(before),
+            }
             let (full, after) = match after.strip_prefix(AT_TOP) {
                 Some(a) => (true, a),
                 None => (out.ends_with("At ") || out.ends_with(" at "), after),
@@ -415,9 +438,34 @@ impl PositionNames {
             }
             out.push_str(&hour_at_top_in(deg, self));
             rest = after;
+            // "6H at the top (181 ± 1°)" and "6H at the top, 181 ± 1°".
+            if full && (after.starts_with(" (") || after.starts_with(", ")) {
+                let (lead, bearing) = after.split_at(2);
+                out.push_str(lead);
+                rest = push_bearing(&mut out, bearing, self);
+            }
         }
         out.push_str(rest);
         out
+    }
+}
+
+/// Writes the bearing `text` starts with to `out` as [`bearing_in`] gives
+/// it ("181 ± 1°)." as "1"), and returns the text after its figure. Where
+/// `text` starts with no whole degrees, nothing is written and `text`
+/// comes back.
+fn push_bearing<'a>(out: &mut String, text: &'a str, names: PositionNames) -> &'a str {
+    let digits = |t: &str| t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
+    let (deg, after) = text.split_at(digits(text));
+    let unit = after
+        .strip_prefix(" ± ")
+        .map_or(after, |pm| &pm[digits(pm)..]);
+    match deg.parse() {
+        Ok(deg) if unit.starts_with('°') => {
+            out.push_str(&bearing_in(deg, names).to_string());
+            after
+        }
+        _ => text,
     }
 }
 

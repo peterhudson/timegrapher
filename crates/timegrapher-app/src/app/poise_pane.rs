@@ -339,7 +339,7 @@ impl TimegrapherApp {
              plain-text report to keep, print or send",
             nothing,
         ) {
-            let about = self.guided_about();
+            let about = self.about_shown(ui.ctx(), guided::Kind::Poise);
             self.save_test_text(&about, guided::Kind::Poise, None, kept.as_deref());
         }
         if theme::tool_word_button(
@@ -351,7 +351,7 @@ impl TimegrapherApp {
             false,
             nothing,
         ) {
-            let about = self.guided_about();
+            let about = self.about_shown(ui.ctx(), guided::Kind::Poise);
             let text = match (self.poise_test(), kept) {
                 (Some(t), _) => Some(guided::export_text(t, &about, '\t')),
                 (None, Some(k)) => Some(guided::kept_rows_text(
@@ -2473,7 +2473,9 @@ mod tests {
         };
         let crown = case_texts_in(&case, Names::Crown);
         assert!(
-            crown.iter().any(|t| t.starts_with("4H30 at the top, ")),
+            crown
+                .iter()
+                .any(|t| t.starts_with("4H30 at the top, 135 ± ")),
             "{crown:?}"
         );
         let down = case_texts_in(&case, Names::HourDown);
@@ -2483,12 +2485,12 @@ mod tests {
             .collect();
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(
-            down.iter().any(|t| t.starts_with("10:30 Down, ")),
+            down.iter().any(|t| t.starts_with("10:30 Down, 315 ± ")),
             "the Heavy spot row: {down:?}"
         );
         assert!(
             down.iter()
-                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down")),
+                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down (315 ± ")),
             "Info's note: {down:?}"
         );
     }

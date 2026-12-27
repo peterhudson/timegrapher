@@ -1280,12 +1280,7 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
         measured_utc: "2026-10-20T10:00:00Z".into(),
         source: "measure".into(),
     };
-    // The window reads the whole take in the background, and a slow
-    // machine can draw every frame before it comes: read it first.
-    let rate_hover = |app: &mut TimegrapherApp| {
-        app.whole_take().expect("a whole take");
-        whole_hovers(app).remove(0)
-    };
+    let rate_hover = |app: &mut TimegrapherApp| whole_hovers(app).remove(0);
     // The hover stopped, saved and opened, the same words each time.
     let hover = |base: &Path, audio: &Audio, clock: Option<DeviceClock>| {
         std::fs::create_dir_all(base).unwrap();
@@ -1863,6 +1858,9 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
 /// Beat Error, in `app` drawn whole: the tooltip that names the whole
 /// take, or "" where none does.
 pub(super) fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
+    // The window reads the whole take in the background, and a slow
+    // machine can draw every frame before it comes: read it first.
+    app.whole_take().expect("a whole take");
     let r = app.shown_on_cards().expect("a reading on the cards");
     let figures = [
         readouts::rate_figure(&r),

@@ -513,7 +513,9 @@ impl TimegrapherApp {
         let cut_short = match ending {
             Some(Ending::InputFailed | Ending::RecordingFailed) => Some(self.input_stopped()),
             Some(e @ (Ending::Limit | Ending::StopNotConfirmed)) if !met => {
-                Some(format!("{}\n{}.", plan::words::PLAN_STOPPED, e.text()))
+                let run = t.and_then(|t| t.results.as_ref());
+                let said = run.map_or_else(|| e.text_after(None), |r| r.ending_text());
+                Some(format!("{}\n{said}.", plan::words::PLAN_STOPPED))
             }
             _ => None,
         };

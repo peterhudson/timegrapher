@@ -1961,10 +1961,12 @@ mod tests {
             position: "DU".into(),
             sound_kept: false,
             ending: Ending::Stopped,
+            silent_s: None,
             first_beat_s: 0.0,
             last_beat_s: 10800.0,
             run_s: 10800.0,
             wind_s: 0.0,
+            wind_h: None,
             pauses: vec![],
             hours: vec![
                 hour(0, Some(-1.5), vec![]),
