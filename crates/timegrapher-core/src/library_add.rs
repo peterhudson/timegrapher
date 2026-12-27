@@ -252,7 +252,7 @@ impl Library {
             // size (#4536).
             Some(format!(
                 "The take is in the watch, but {} changed while it was copied, so it was left \
-                 where it is",
+                 where it is: the copy in the watch may not have the change",
                 plan.from.display()
             ))
         } else {
