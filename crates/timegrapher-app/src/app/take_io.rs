@@ -3477,9 +3477,10 @@ pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
 /// A take opened from the folder `path` of several sound files, with its
 /// session file `m` and that file's `entries` for the folder, laid out by
 /// core (`take_context::entry_layout`): each sound file's place on the
-/// strip, and each entry's window there, one per entry (#1154). None for
-/// a lone file, a folder of one, one core can't lay out, or one with an
-/// entry for the whole folder, which reads over the take whole as before.
+/// strip, those no entry is for too (#4575), and each entry's window there,
+/// one per entry (#1154). None for a lone file, a folder of one, one core
+/// can't lay out, or one with an entry for the whole folder, which reads
+/// over the take whole as before.
 pub(super) fn folder_layout(
     path: &Path,
     m: &Manifest,
@@ -3491,12 +3492,19 @@ pub(super) fn folder_layout(
     if !path.is_dir() || whole {
         return None;
     }
+    // Entries for one file alone would be laid out over that file: one for
+    // the folder has all it holds laid out.
+    let folder = RecordingEntry {
+        file: ".".into(),
+        ..Default::default()
+    };
     let listed = Manifest {
-        recordings: entries.to_vec(),
+        recordings: entries.iter().cloned().chain([folder]).collect(),
         ..m.clone()
     };
-    let (files, windows) =
+    let (files, mut windows) =
         timegrapher_core::take_context::entry_layout(path, &listed, None).ok()?;
+    windows.pop();
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
 }
 

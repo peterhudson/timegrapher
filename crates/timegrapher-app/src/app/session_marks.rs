@@ -73,7 +73,8 @@ fn without(spans: &[(f64, f64)], cut: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// code of each stretch, as [`App::opened_entries`] gives them) put one
 /// entry per stretch in place of those entries, each keeping what the
 /// entry it came from said besides ([`Listed::stretches`]). Positions are
-/// refused where the entries list more than one file.
+/// refused where the entries list more than one file. Marks over a file of
+/// the folder that no entry is for are refused too ([`not_kept`]).
 pub(super) fn save_marks_to_take(
     path: &Path,
     masked: &[[f64; 2]],
@@ -124,15 +125,20 @@ pub(super) fn save_marks_to_take(
         .cloned()
         .collect();
     let layout = folder_layout(path, &m, &entries);
+    if let Some(l) = &layout {
+        if let Some(why) = not_kept(&dir, &m, &entries, l, masked, positions.is_some()) {
+            return Err(format!("{} {why}", file.display()));
+        }
+    }
     let windows = layout.as_ref().map(|l| l.1.as_slice());
     let opened = Listed::of(&m, &entries, windows, to_s);
-    let files = layout.map(|l| l.0);
     let marks = Marks {
         listed: &listed,
         one_file: &one_file,
         masked,
         dir: &dir,
-        files: files.as_deref(),
+        layout: layout.as_ref(),
+        entries: &entries,
         opened,
     };
     let changed = match doc.get_mut("recording") {
@@ -161,6 +167,55 @@ pub(super) fn save_marks_to_take(
     Ok(file)
 }
 
+/// Why marks can't be saved in the folder `dir`, laid out as `files` and its
+/// `entries`' windows: positions where no entry is for one of the files, or a
+/// mask added over such a file. It is the sound of none of the entries, so
+/// marks put on them would be over other sound (#4575).
+fn not_kept(
+    dir: &Path,
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    (files, windows): &(Vec<FilePart>, Vec<EntryWindow>),
+    masked: &[[f64; 2]],
+    positions: bool,
+) -> Option<String> {
+    let mine: Vec<(f64, f64)> = masked.iter().map(|m| (m[0], m[1])).collect();
+    let added = without(&mine, &FileMarks::of(entries, Some(windows)).masks);
+    let over = |i: usize| {
+        let mut parts = added.iter().flat_map(|&(a, b)| in_files(files, a, b));
+        parts.any(|(j, _, _)| j == i)
+    };
+    let (_, f) = files
+        .iter()
+        .enumerate()
+        .find(|&(i, _)| !windows.iter().any(|w| w.parts.contains(&i)) && (positions || over(i)))?;
+    let name = capture_label(&f.path);
+    // Listed as the WAV beside it, which may be another recording (#3402).
+    let wav = m.recordings.iter().map(|e| &e.file).find(|w| {
+        let wav = dir.join(w);
+        wav.is_file() && same(&timegrapher_core::flac::kept_name(&wav), &f.path)
+    });
+    Some(match (wav, positions) {
+        (Some(wav), _) => format!(
+            "doesn't list {name}. It lists {wav}, which is there too: move one of the two to \
+             another folder, then open the take again."
+        ),
+        (None, true) => format!("doesn't list {name}, so positions can't be saved there."),
+        (None, false) => format!(
+            "doesn't list {name}, so masks over it can't be saved there. Bring that sound \
+             back into the readings to save the rest."
+        ),
+    })
+}
+
+/// Where on the strip the files are that an entry is for.
+fn listed_parts(files: &[FilePart], windows: &[EntryWindow]) -> Vec<(f64, f64)> {
+    (windows.iter())
+        .flat_map(|w| &files[w.parts.clone()])
+        .map(|f| (f.offset_s, f.offset_s + f.duration_s))
+        .collect()
+}
+
 /// What [`save_marks_to_take`] puts in a session file's entries.
 struct Marks<'a> {
     /// Whether an entry is one for the take's file.
@@ -172,7 +227,8 @@ struct Marks<'a> {
     /// strip when it has several: an entry for one of them keeps the masks
     /// over it, in seconds into it (#1154).
     dir: &'a Path,
-    files: Option<&'a [FilePart]>,
+    layout: Option<&'a (Vec<FilePart>, Vec<EntryWindow>)>,
+    entries: &'a [RecordingEntry],
     /// The entries for the take's file as they were.
     opened: Listed,
 }
@@ -212,23 +268,52 @@ impl Marks<'_> {
     }
 
     /// The masks an entry naming `file` keeps: for one file of a folder
-    /// take, those over it, cut at its ends and in seconds into it; else
-    /// every mask, in the strip's seconds.
+    /// take, those over it, cut at its ends and in seconds into it, with
+    /// those it had [`Self::past_its_end`]; else every mask, in the strip's
+    /// seconds.
     fn masked_in(&self, file: &str) -> Vec<[f64; 2]> {
         let named = self.dir.join(file);
         let at = self
-            .files
-            .and_then(|f| Some((f, f.iter().position(|p| same(&p.path, &named))?)));
-        match at {
-            Some((files, i)) => self
-                .masked
-                .iter()
-                .flat_map(|m| in_files(files, m[0], m[1]))
-                .filter(|&(j, _, _)| j == i)
-                .map(|(_, a, b)| [a, b])
-                .collect(),
-            None => self.masked.to_vec(),
+            .layout
+            .and_then(|(f, w)| Some((f, w, f.iter().position(|p| same(&p.path, &named))?)));
+        let Some((files, windows, i)) = at else {
+            return self.masked.to_vec();
+        };
+        let mut own: Vec<[f64; 2]> = (self.masked.iter())
+            .flat_map(|m| in_files(files, m[0], m[1]))
+            .filter(|&(j, _, _)| j == i)
+            .map(|(_, a, b)| [a, b])
+            .collect();
+        let past = self.past_its_end(file, &files[i], &listed_parts(files, windows));
+        if past.is_empty() {
+            return own;
         }
+        own.extend(past);
+        let own = timegrapher_core::session::masked_spans(&own);
+        own.into_iter().map(|(a, b)| [a, b]).collect()
+    }
+
+    /// What the entries naming `file`, at `at` on the strip, already mask
+    /// past its end where no `listed` file is, and still shows masked: kept
+    /// as it was, never dropped by a save of something else (#4575).
+    fn past_its_end(&self, file: &str, at: &FilePart, listed: &[(f64, f64)]) -> Vec<[f64; 2]> {
+        let (from, to) = (at.offset_s, at.offset_s + at.duration_s);
+        let shown: Vec<(f64, f64)> = self.masked.iter().map(|m| (m[0], m[1])).collect();
+        let mut out = Vec::new();
+        for m in (self.entries.iter().filter(|e| e.file == file)).flat_map(|e| &e.masked) {
+            let was = ((m[0] + from).max(to), m[1] + from);
+            if was.0 >= was.1 {
+                continue;
+            }
+            let brought_back = without(&[was], &shown);
+            for (a, b) in without(&without(&[was], &brought_back), listed) {
+                // Its own ends as the file has them, not rounded again.
+                let a = if a == m[0] + from { m[0] } else { a - from };
+                let b = if b == m[1] + from { m[1] } else { b - from };
+                out.push([a, b]);
+            }
+        }
+        out
     }
 
     /// The marks in `[[recording]]` tables; how many entries they changed.
