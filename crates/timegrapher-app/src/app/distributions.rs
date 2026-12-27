@@ -1963,7 +1963,10 @@ mod plot_cache_tests {
         app.update_dist_readings(None);
         assert!(heard_now(&mut app) > 50.0, "no watch yet to tell it by");
         assert!(app.bench.results.leads.is_some(), "asked");
+        assert!(app.bench.results.dist_readings.is_some());
         listen_on(&mut app, &watch);
+        app.settle_chance(None);
+        assert!(app.bench.results.dist_readings.is_none(), "let go");
         app.update_dist_readings(None);
         let runs = app.heard_runs().read;
         assert_eq!(runs.len(), 1, "{runs:?}");
@@ -2005,6 +2008,13 @@ mod plot_cache_tests {
         app.put_trend(app.bench.results.trend.clone());
         app.settle_chance(Some(&ctx));
         assert_eq!(app.heard_in_position(), 0.0, "but not for another take");
+        for p in &mut app.bench.results.trend {
+            p.heard = true;
+        }
+        app.bench.take.rev.new_take();
+        app.settle_chance(Some(&ctx));
+        let from = app.heard_runs().read[0].0;
+        assert_eq!(from, 0.0, "nor for one heard from its start");
     }
 
     /// The Amplitude plot is worked out again when listening brings a

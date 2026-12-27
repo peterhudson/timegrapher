@@ -488,7 +488,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// Reads the noise before the watch in each of the `runs`.
+    /// Reads the noise before the watch in each of the `runs`. A pause in
+    /// listening is left out as a mask is: its seconds hold no sound, so none
+    /// of the watch is missing there.
     fn lead_reader(
         &self,
         runs: &timegrapher_core::take_context::Stretches<Position>,
@@ -496,8 +498,9 @@ impl TimegrapherApp {
         let log = self.engine_shown().and_then(steady::log_of);
         let breaks = log.as_ref().map(|log| self.breaks_read(log));
         let clock = self.take_rate_clock().cloned();
-        let masked = self.engine_shown().map_or(&[][..], |l| l.masked());
-        let masked = core_session::with_holes(masked, &runs.holes);
+        let masked = (self.engine_shown())
+            .map_or_else(Vec::new, |l| core_session::with_holes(l.masked(), l.lost()));
+        let masked = core_session::with_holes(&masked, &runs.holes);
         let masked = core_session::with_holes(&masked, &self.other_rate());
         let spans = runs.read.clone();
         move || {
