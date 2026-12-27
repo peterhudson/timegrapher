@@ -81,7 +81,7 @@ pub enum IssueCode {
     Silent,
     /// Peak under [`QUIET_PEAK_DBFS`].
     TooQuiet,
-    /// Three or more samples at full scale or in flat tops.
+    /// Three or more samples clipped, as [`clipped_indices`] counts them.
     Clipping,
     /// Peak above [`HOT_PEAK_DBFS`], not clipped.
     Hot,
@@ -203,7 +203,7 @@ const QUIETEST_CEILING: f32 = 0.01;
 
 /// The level that sound cut flat below full scale stops at, up and down
 /// alike, or `None` where nothing shows one. Three samples up and three down
-/// reach the same level, none goes past it, and more of them lie at it than
+/// reach it, none goes more than 1% past it, and more of them lie at it than
 /// in the wider band just below. A watch's own peaks differ up from down,
 /// and thin out towards the loudest; even a steady tone, up and down alike,
 /// has more samples in the band below than at its top.
@@ -221,10 +221,7 @@ fn ceiling(x: &[f32], peak: f32) -> Option<f32> {
     };
     let (up, down) = (third(1.0), third(-1.0));
     let level = up.min(down);
-    if level < QUIETEST_CEILING
-        || up.max(down) > level * (1.0 + CEILING_SPREAD)
-        || peak > level * (1.0 + 2.0 * CEILING_SPREAD)
-    {
+    if level < QUIETEST_CEILING || peak > level * (1.0 + 2.0 * CEILING_SPREAD) {
         return None;
     }
     let from = |share: f32| {

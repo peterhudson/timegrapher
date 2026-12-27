@@ -1415,7 +1415,7 @@ fn cut_before_the_level(drive: f32) -> Audio {
     for v in &mut a.samples {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let hiss = ((state >> 16) as f32 / 32768.0 - 1.0) * 12.0 / 32768.0;
-        *v = (*v * drive).clamp(-1.0, 1.0) * 0.7071 / 2.0 + hiss;
+        *v = (*v * drive).clamp(-1.0, 1.0) * std::f32::consts::FRAC_1_SQRT_2 / 2.0 + hiss;
     }
     a
 }
