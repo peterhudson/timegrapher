@@ -118,7 +118,7 @@ live `doctor` checks again and reports the result under `after`.
 | --- | --- | --- |
 | `silent` | Nothing, or digital silence. | Wrong device; device muted; mic not plugged in; on macOS the terminal hasn't been given microphone permission. |
 | `too_quiet` | Peaks below −30 dBFS. | Raise the mic level; clamp the watch firmly; make sure the case touches the pick-up. |
-| `clipping` | Samples at full scale, or flat-topped peaks below it (clipping in the analogue stage). Amplitude and shape may be off; the rate is not. | Lower the mic level (it suggests about −6 dB and a re-check); turn off any "boost". |
+| `clipping` | Samples at full scale, or flat-topped peaks below it (clipping in the analogue stage). Amplitude and shape may be off; the rate is not. | Lower the mic level (it suggests about −6 dB and a re-check); turn off any "boost". With the peak well below 0 dBFS, the sound was probably cut before the level is set: lower the boost first, as a lower level alone just makes the cut sound quieter. |
 | `hot` | Peaks above −6 dBFS, not yet clipping. | Lower the level a step or two; a fully wound watch at high amplitude is louder. |
 | `agc_suspected` | The background rises by more than 3 dB through the gap between ticks: automatic gain turning down on each tick and back up in the gaps. | Turn off auto gain / AGC / "audio enhancements". |
 | `no_ticks` | No regular beat found (as `analyze` finds it, with no rate or beat error given), or signal below 3×. | Watch stopped? Not touching the mic? Very noisy room? Wrong device? Wrong beat rate (give `--bph`)? |

@@ -1404,6 +1404,46 @@ fn clipping_is_named_in_every_pipeline() {
     );
 }
 
+/// The guide's clip of a real watch, `drive` times louder on one channel of
+/// two, cut flat by the sound card, turned down 3 dB after the cut, and
+/// averaged with the empty channel's hiss, 12 counts either way: the sound of
+/// #4535, whose loudest beats stopped at 11,580 of 32,767.
+fn cut_before_the_level(drive: f32) -> Audio {
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guide-figures/data/quick-listen");
+    let mut a = timegrapher_core::audio::load(&clip.join("take_part01-001.flac")).unwrap();
+    let mut state = 4535u32;
+    for v in &mut a.samples {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let hiss = ((state >> 16) as f32 / 32768.0 - 1.0) * 12.0 / 32768.0;
+        *v = (*v * drive).clamp(-1.0, 1.0) * std::f32::consts::FRAC_1_SQRT_2 / 2.0 + hiss;
+    }
+    a
+}
+
+/// Beats cut flat before the input's level is set stop far below full scale,
+/// under a hiss that leaves hardly two samples there equal. Every pipeline
+/// names them (#4535), and none names the same watch, as loud, uncut.
+#[test]
+fn beats_cut_below_full_scale_are_named_in_every_pipeline() {
+    for (drive, cut) in [(8.0, true), (3.3, false)] {
+        let a = cut_before_the_level(drive);
+        let path = on_disk(&a, "cut-below");
+        let m = whole(&stream(&path, 47.0));
+        std::fs::remove_file(&path).ok();
+        let s = analyze(&a, &AnalysisConfig::default()).summary;
+        let r = pushed(&a, 4800).reading(a.duration());
+        let live = r.clipped_fraction.expect("live reads it");
+        let shares = [s.clipping.beat_fraction, m.clipped_fraction, live];
+        assert_eq!(
+            shares.map(Clipping::noted_fraction),
+            [cut; 3],
+            "{drive}: {shares:?}, peak {:.1} dBFS",
+            s.clipping.peak_dbfs
+        );
+        assert!(cut || shares == [0.0; 3], "{shares:?}");
+    }
+}
+
 #[test]
 fn heavy_clipping_still_reads_live() {
     let a = clipped(5.0);

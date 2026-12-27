@@ -2561,9 +2561,11 @@ its sound, counted as `timegrapher analyze` counts them, the status bar
 says so once, for the Amplitude and Beat Error it limits, in a chip,
 **3% Clipped**, its hover saying why it matters. Clipping flattens the loudest part of each tick, which
 moves the drop and so the amplitude and the beat error; the rate is
-unaffected. The chip follows the readings: it shows while the beats
+unaffected. Beats cut flat below full scale count too, where the loudest stop at one
+level, up and down alike: a sound card with its microphone boost too high can cut them before
+Input Level turns them down. The chip follows the readings: it shows while the beats
 being averaged clip and goes when they no longer do. The peak meter, in
-Settings under Stations, says "clipping" on any clipped sample at once; the
+Settings under Stations, says "clipping" on any sample at full scale at once; the
 chip counts the beats in the readings. Even a watch driven several times
 past full scale is still read, with the chip, rather than taken for
 silence: when most of the beats found clip, the flattened peaks no
