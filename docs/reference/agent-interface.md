@@ -645,7 +645,7 @@ and the sound is read without it.
 | `sample_rate`, `duration_s` | the sound read |
 | `peak_dbfs`, `rms_dbfs` | level relative to full scale |
 | `dc_offset` | mean of the samples relative to full scale |
-| `clipped_samples` | samples at full scale, plus flat tops below it (clipping before the converter) |
+| `clipped_samples` | samples at full scale; where none is, those at a level below it that the sound is cut at, up and down alike, or in flat tops (clipping before the level is set) |
 | `bph`, `beats_expected`, `beats_found` | the beat rate used and the peaks the check found; where `watch_heard` is false no beats of a watch were found, so `beats_found` is 0, `bph` is the rate set or null with none set; `beats_expected` is null wherever no beats are counted, including while the verdict waits (`record/3`) |
 | `tick_level_dbfs`, `noise_level_dbfs`, `tick_to_noise_db` | ticks against the background between them (high-passed at 1.5 kHz); where `watch_heard` is false the tick level is the noise's peaks |
 | `signal_x` | median beat peak over the median envelope, the desktop app's "signal N×"; the median leaves out runs of exact zeros 1 s or longer (digital silence), and the beats in them; null where no beat is found outside those runs, or where the median of the rest is zero (all digital silence, or a muted input); white noise reads about 1.6×, a real empty stand up to about 3.5×, so an empty stand is told by `watch_heard`, not this figure (see [validation.md](../research/validation.md#signal-above-noise-signal_x-what-the-added-noise-tests-showed)) |

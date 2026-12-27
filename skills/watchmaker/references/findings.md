@@ -221,7 +221,7 @@ the program gives for each:
 | Code | Detected | Rule of thumb | Do |
 | --- | --- | --- | --- |
 | `silent` | No signal at all. | Peak below about −80 dBFS. | Wrong input, muted, or unplugged: check `devices`, the system's input and the cable. On macOS, the terminal may lack microphone permission. |
-| `clipping` | Samples at full scale. | 3 or more clipped samples. Clipping flattens the ticks and spoils amplitude and tick shape. | Turn the input level down (and automatic gain off); it suggests about −6 dB and a re-check. Ask first. |
+| `clipping` | Samples at full scale, or cut flat below it. | 3 or more clipped samples. Clipping flattens the ticks and spoils amplitude and tick shape. | Turn the input level down (and automatic gain off); it suggests about −6 dB and a re-check. Ask first. |
 | `hot` | Peaks close to full scale. | Peak above −6 dBFS: tick loudness varies by a few dB through a run and between positions, and a fully wound watch at high amplitude is louder still. | Turn the input down a little (ask first). |
 | `agc_suspected` | The background rises between ticks. | A rise of over 3 dB through the gap: automatic gain turning down on each tick and back up in the gaps. | Turn the input's automatic gain off, so every tick is measured at the same gain (ask first). Levels mean little while it acts. |
 | `no_ticks` | Few beats. | Fewer than half the expected beats, or a signal under 3×. | Is the watch running and clamped firmly against the microphone? Is this the right input? Is the beat rate right (give `--bph`)? |

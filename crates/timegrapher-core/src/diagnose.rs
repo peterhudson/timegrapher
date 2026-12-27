@@ -113,9 +113,7 @@ pub struct SignalCheck {
     pub rms_dbfs: f64,
     /// Mean of the samples relative to full scale.
     pub dc_offset: f64,
-    /// Samples at the clip level, plus samples in flat tops (four or more
-    /// equal samples at the recording's peak), which is how clipping in
-    /// the analogue stage shows up below digital full scale.
+    /// The samples clipped, at full scale or below it ([`clipped_indices`]).
     pub clipped_samples: usize,
     /// Beat rate used, bph (guessed unless given).
     pub bph: u32,
@@ -189,14 +187,67 @@ fn count_clipped(x: &[f32], clip_level: f32) -> usize {
     clipped_indices(x, clip_level).len()
 }
 
-/// The samples that are clipped: at or above `clip_level`, or in a flat top
-/// (four or more equal samples at the recording's peak, which is how
-/// clipping before the converter shows once the level is turned down
-/// after it). In order.
+/// A beat cut flat before the input's level is set, or on one channel of
+/// two that are averaged, stops below full scale, up and down alike
+/// ([`ceiling`]). The hiss that comes after the cut spreads its top by this
+/// share of the level: 60 counts in 11,580 where it was seen (#4535).
+const CEILING_SPREAD: f32 = 0.005;
+
+/// How far below the ceiling samples are counted to compare with those at
+/// it, as a share of the level.
+const BELOW_CEILING: f32 = 0.025;
+
+/// The quietest ceiling told, of full scale: under it, `CEILING_SPREAD` is
+/// hardly more than one step of 16-bit sound.
+const QUIETEST_CEILING: f32 = 0.01;
+
+/// The level that sound cut flat below full scale stops at, up and down
+/// alike, or `None` where nothing shows one. Three samples up and three down
+/// reach the same level, none goes past it, and more of them lie at it than
+/// in the wider band just below. A watch's own peaks differ up from down,
+/// and thin out towards the loudest; even a steady tone, up and down alike,
+/// has more samples in the band below than at its top.
+fn ceiling(x: &[f32], peak: f32) -> Option<f32> {
+    let third = |sign: f32| {
+        let mut top = [0f32; 3];
+        for &v in x {
+            let v = v * sign;
+            if v > top[2] {
+                top[2] = v;
+                top.sort_by(|a, b| b.total_cmp(a));
+            }
+        }
+        top[2]
+    };
+    let (up, down) = (third(1.0), third(-1.0));
+    let level = up.min(down);
+    if level < QUIETEST_CEILING
+        || up.max(down) > level * (1.0 + CEILING_SPREAD)
+        || peak > level * (1.0 + 2.0 * CEILING_SPREAD)
+    {
+        return None;
+    }
+    let from = |share: f32| {
+        x.iter()
+            .filter(|v| v.abs() >= level * (1.0 - share))
+            .count()
+    };
+    let at = from(CEILING_SPREAD);
+    (at >= from(BELOW_CEILING) - at).then_some(level)
+}
+
+/// The samples that are clipped: at or above `clip_level`, or, below it, at
+/// the level the sound is cut at ([`ceiling`]) or in a flat top (four or
+/// more equal samples at the recording's peak): clipping before the
+/// converter, or before the level is turned down after it. In order.
 pub fn clipped_indices(x: &[f32], clip_level: f32) -> Vec<usize> {
     let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let at_least = |l: f32| (0..x.len()).filter(|&i| x[i].abs() >= l).collect();
     if peak >= clip_level {
-        return (0..x.len()).filter(|&i| x[i].abs() >= clip_level).collect();
+        return at_least(clip_level);
+    }
+    if let Some(level) = ceiling(x, peak) {
+        return at_least(level * (1.0 - CEILING_SPREAD));
     }
     let mut out = Vec::new();
     if peak > 0.25 {
@@ -572,6 +623,32 @@ mod tests {
         // A good level, or silence, is told nothing.
         assert_eq!(suggested_gain(peak(-10.0), false, false, false), None);
         assert_eq!(suggested_gain(0.0, true, false, true), None);
+    }
+
+    /// Sound that goes past a level, reaches it one way only, or lies along
+    /// it as a steady tone does, isn't cut there (#4535).
+    #[test]
+    fn only_a_level_both_ways_stop_at_is_a_ceiling() {
+        // Peaks of many sizes, a sample each, up and down in turn.
+        let peaks: Vec<f32> = (0..400)
+            .map(|i| (0.2 + 0.0007 * i as f32) * if i % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
+        let cut = |up: f32, down: f32| -> Vec<f32> {
+            let hiss = |i: usize| 0.0003 * (i as f32 * 1.7).sin();
+            let stop = |(i, v): (usize, &f32)| v.clamp(-down, up) + hiss(i);
+            peaks.iter().enumerate().map(stop).collect()
+        };
+        let clipped = |x: &[f32]| clipped_indices(x, 0.99).len();
+        let both = cut(0.35, 0.35);
+        // The 185 peaks from 0.35 up, and the few within 0.5% under it.
+        assert!((185..=190).contains(&clipped(&both)), "{}", clipped(&both));
+        assert_eq!(clipped(&peaks), 0, "uncut");
+        assert_eq!(clipped(&cut(0.35, 0.38)), 0, "cut at two levels");
+        let mut knock = both;
+        knock[7] = 0.4;
+        assert_eq!(clipped(&knock), 0, "one goes past");
+        let tone: Vec<f32> = (0..48_000).map(|i| 0.35 * (i as f32 * 0.3).sin()).collect();
+        assert_eq!(clipped(&tone), 0, "a steady tone");
     }
 
     /// A flat top is found wherever it is, also in the recording's last
