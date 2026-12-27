@@ -2886,7 +2886,7 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
     };
     let mut l = LiveAnalyzer::new(fs, LiveConfig::default()).with_figures_as_file();
     let mut stops = [10.0, 20.0, 30.0, 46.0].into_iter().peekable();
-    let (mut listening, mut heard_most) = (0, 0);
+    let mut heard_most = 0;
     for (i, c) in a.samples.chunks(block).enumerate() {
         l.push(c);
         let n = (i * block + c.len()).min(a.samples.len());
@@ -2902,23 +2902,23 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         }
         let t = n as f64 / f64::from(fs);
         assert!(l.reads_as_file(), "{t} s");
-        // Fed faster than real time, the first read may still be running.
+        // Fed faster than real time, the first read may still be running,
+        // or the newest be of too little sound to have figures (#4646):
+        // waited for until its sound, saved, has some.
         let waited = Instant::now();
-        while l.read_as_file_to().is_none() {
+        let (to, saved) = loop {
+            if let Some(to) = l.read_as_file_to() {
+                let saved = opened((to * f64::from(fs)).round() as usize);
+                if saved.reading(10.0).beats_used > 0 {
+                    break (to, saved);
+                }
+            }
             assert!(waited.elapsed().as_secs() < 120, "{t} s: never read");
             std::thread::sleep(std::time::Duration::from_millis(5));
             l.push(&[]);
-        }
-        if let Some(to) = l.read_as_file_to() {
-            assert_eq!(l.reading(10.0).time_s, to, "{t} s: states its sound");
-            let m = (to * f64::from(fs)).round() as usize;
-            same(
-                &l,
-                &opened(m),
-                &format!("listening at {t} s, read to {to} s"),
-            );
-            listening += 1;
-        }
+        };
+        assert_eq!(l.reading(10.0).time_s, to, "{t} s: states its sound");
+        same(&l, &saved, &format!("listening at {t} s, read to {to} s"));
         let mut stopped = l.clone();
         let t0 = Instant::now();
         stopped.settle();
@@ -2929,7 +2929,6 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         same(&stopped, &opened(n), &format!("stopped at {t} s"));
     }
     assert_eq!(stops.next(), None, "every stop came before the switch");
-    assert!(listening > 0, "a read finished while listening");
     eprintln!(
         "switch after {:.1} s heard",
         heard_most as f64 / f64::from(fs)
