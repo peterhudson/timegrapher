@@ -677,4 +677,22 @@ mod tests {
         let gap = [(0.0, 2.0), (from, 4.2)];
         assert_eq!(runs(&[step(14.4, false), step(14.9, false)], &gap).len(), 2);
     }
+
+    /// An hour whose length misses 3600 s by its last bits joins the next: the
+    /// hours of a 23 h 40 min run, its first beat at 0.257577 s, as it kept
+    /// them. Its line broke at 19 h.
+    #[test]
+    fn an_hour_short_by_its_last_bits_joins_the_next() {
+        let spans = [
+            (17.0, 17.0 + 3600.0 / 3600.0),
+            (18.0, 18.0 + 3_599.999_999_999_992_7 / 3600.0),
+            (19.0, 19.0 + 3600.0 / 3600.0),
+        ];
+        assert!(spans[1].1 < spans[2].0);
+        let r = runs(
+            &[step(11.8, false), step(11.0, false), step(10.6, false)],
+            &spans,
+        );
+        assert_eq!(r.len(), 1, "{r:?}");
+    }
 }

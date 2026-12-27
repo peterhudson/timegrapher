@@ -797,6 +797,13 @@ impl Hour {
         }
     }
 
+    /// Whether it reached its end, but for the last bits of the sums that
+    /// make its span. A running test's newest hour read in its last second is
+    /// [`Hour::whole`] to the eye, and kept from then on would stay short.
+    pub fn full(&self) -> bool {
+        self.span_s >= 3600.0 - 1e-6
+    }
+
     /// How much of the hour its whole 10 s readings cover, 0 to 1, or
     /// none when its figures can't be an hour's: no length, a negative
     /// read, or more read than the hour and a second's slack. [`hours`]
@@ -4324,6 +4331,9 @@ mod tests {
         assert!(hour(3600.0).whole());
         assert!(hour(3599.4).whole());
         assert!(!hour(3598.0).whole());
+        // The span an hour of a 23 h run was kept with.
+        assert!(hour(3_599.999_999_999_992_7).full());
+        assert!(!hour(3599.4).full());
     }
 
     /// An hour's share read is between none and the whole hour, and an

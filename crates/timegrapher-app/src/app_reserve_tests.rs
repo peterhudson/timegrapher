@@ -1123,7 +1123,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
         app.put_take_breaks(Some(breaks.clone()), None);
         let ctx = egui::Context::default();
         let mut last = 0.0;
-        for duration_s in [5000.0, 5060.0, 6800.0, 6860.0] {
+        for duration_s in [5000.0, 5060.0, 5400.0, 6800.0, 6860.0] {
             app.bench.recording.live = Some(LiveAnalyzer::from_log(
                 log(duration_s),
                 LiveConfig::default(),
