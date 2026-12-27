@@ -48,8 +48,8 @@ pub(crate) struct Pairing {
     inputs_at: Option<Instant>,
     /// The inputs asked for, until they are taken in.
     listing: Option<Listing>,
-    /// The screen has opened and its first listing hasn't ended.
-    opening: bool,
+    /// The ports as the screen opened, until its first listing has ended.
+    opening: Option<Listed>,
     /// The look for stands ended before that listing: its tiles wait.
     look_waits: bool,
     /// When the ports were last listed.
@@ -108,7 +108,7 @@ impl Default for Pairing {
             inputs: || Away::answered(None),
             inputs_at: None,
             listing: None,
-            opening: false,
+            opening: None,
             look_waits: false,
             listed_at: None,
             ports: None,
@@ -414,22 +414,23 @@ impl TimegrapherApp {
 
     /// Open the pairing screen and look for the stands.
     pub(super) fn open_pairing(&mut self) {
+        let listed = self.listed();
+        self.asks_about(&listed);
         let p = &mut self.stands.pairing;
-        (p.open, p.opening, p.look_waits) = (true, true, false);
+        (p.open, p.opening, p.look_waits) = (true, Some(listed), false);
         p.stopped = false;
         p.tiles.clear();
-        self.asks_about();
         self.relist_inputs();
         self.look_for_stands();
     }
 
-    /// Note what the open screen asks about, by the inputs as last listed:
-    /// as it opens, and once its first listing is in, as twins may have
-    /// changed names since.
-    fn asks_about(&mut self) {
-        let listed = self.listed();
-        let checks = self.unsure_pairs(&listed);
-        let ask = self.to_ask(&listed);
+    /// Note what the screen asks about, by the inputs as last listed: as
+    /// it opens, and once its first listing is in, as twins may have
+    /// changed names since. Both by the ports `listed` as it opened: a
+    /// stand plugged in after that isn't on it (Vernon 425 on #4680).
+    fn asks_about(&mut self, listed: &Listed) {
+        let checks = self.unsure_pairs(listed);
+        let ask = self.to_ask(listed);
         let p = &mut self.stands.pairing;
         (p.checks, p.opened_for) = (checks, ask);
     }
@@ -442,7 +443,7 @@ impl TimegrapherApp {
         if !self.stands.pairing.open {
             return;
         }
-        if self.stands.pairing.opening {
+        if self.stands.pairing.opening.is_some() {
             self.stands.pairing.look_waits = true;
             return;
         }
@@ -570,8 +571,8 @@ impl TimegrapherApp {
         if let Ok(Some(devices)) = answer {
             self.inputs_listed(devices);
         }
-        if std::mem::take(&mut self.stands.pairing.opening) {
-            self.asks_about();
+        if let Some(listed) = self.stands.pairing.opening.take() {
+            self.asks_about(&listed);
             if std::mem::take(&mut self.stands.pairing.look_waits) {
                 self.pairing_found();
             }
@@ -581,7 +582,7 @@ impl TimegrapherApp {
     /// The screen has no tiles to show yet: the look for stands, or the
     /// screen's first listing of the inputs, hasn't ended.
     fn pairing_looks(&self) -> bool {
-        self.stands.finding.is_some() || self.stands.pairing.opening
+        self.stands.finding.is_some() || self.stands.pairing.opening.is_some()
     }
 
     /// Pick by Hand: keep the stands heard, then open Settings › Stations

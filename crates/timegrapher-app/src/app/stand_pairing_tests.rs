@@ -474,7 +474,8 @@ fn esc_stops_every_stand_while_the_inputs_dont_answer() {
     app.stands_found(found(1));
     // Due again while it is under way: not begun twice.
     app.stands.pairing.inputs_at = None;
-    assert!(painted(&mut app).contains("Looking for stands…"));
+    let text = painted(&mut app);
+    assert!(text.contains("Looking for stands…") && text.contains("Not Now"));
     assert_eq!(BEGUN.load(SeqCst), 1, "begun twice");
     assert!(app.stands.pairing.tiles.is_empty(), "not paired yet");
     esc(&mut app);
@@ -507,6 +508,69 @@ fn esc_stops_every_stand_while_the_inputs_dont_answer() {
     LET.store(false, SeqCst);
     painted(&mut app);
     assert_eq!(app.devices.len(), 2, "taken in though begun before Find");
+}
+
+/// A second controller plugged in while the screen's first listing of the
+/// inputs is under way: the look began before it, so the screen never shows
+/// it, and closing the screen doesn't count for it.
+#[test]
+fn a_controller_plugged_in_during_the_first_listing_is_asked_about() {
+    fn one(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: vec!["serial:A".into()],
+            kept: vec![Kept::Missing; kept.len()],
+        }
+    }
+    fn two(kept: &[StandId]) -> Listed {
+        let mut l = one(kept);
+        l.ports.push("/dev/ttyACM1".into());
+        l.unkept.push("serial:B".into());
+        l
+    }
+    let mut app = app_with(None, None, one, |_| Ok(None));
+    let (tx, rx) = std::sync::mpsc::channel();
+    tick(&mut app);
+    assert!(app.stands.pairing.open);
+    app.stands.pairing.close();
+    // Opened again with a sound system that takes a while.
+    app.open_pairing();
+    app.stands.pairing.opening = Some(one(&[]));
+    app.stands.pairing.listing = Some(Away::on(rx));
+    app.stands.finding = None;
+    app.stands_found(found(1));
+    app.stands.pairing.lister = two;
+    tx.send(Some(vec![usb(1)])).unwrap();
+    app.take_listing();
+    assert_eq!(app.stands.pairing.tiles.len(), 1, "only the first is shown");
+    app.stands.pairing.close();
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "the second is asked about");
+}
+
+/// At launch the inputs aren't listed yet: the first check lists them, so
+/// a doubted microphone is asked about, never kept as sure.
+#[test]
+fn a_doubted_microphone_is_asked_about_at_launch_before_any_listing() {
+    use crate::app::recording::inputs::PLUGGED_IN;
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    let card = |n: usize| InputDevice {
+        id: format!("alsa:hw:CARD={n},DEV=0"),
+        ..usb(n)
+    };
+    let mut app = app_with(Some(&card(1).id), Some(sim_stand(1)), sure, |_| Ok(None));
+    app.add_station_on(Some(card(2).id));
+    app.bench.recording.devices_listed = false;
+    PLUGGED_IN.set(vec![card(1), card(2)]);
+    tick(&mut app);
+    assert!(app.mic_unsure(0), "not kept as sure");
+    assert!(app.stands.pairing.open);
 }
 
 /// Closed for one controller at one start and for another at the next: both
