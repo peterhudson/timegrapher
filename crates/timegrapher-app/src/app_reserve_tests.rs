@@ -455,6 +455,24 @@ fn open_wild_run(app: &mut TimegrapherApp, tag: &str) {
     }
     last[4].span_s = 1440.0;
     last[4].read_s = 170.0;
+    open_results(app, tag, &r);
+}
+
+/// A 67.4 h run opened in `app`, its last part hour alone read wildly
+/// (#4578).
+fn open_wild_part_hour(app: &mut TimegrapherApp, tag: &str) {
+    let mut r = reserve::finished_run(68).results.unwrap();
+    r.run_s = 67.4 * 3600.0;
+    for hr in &mut r.hours {
+        hr.rate_s_per_day = Some(16.0 - 0.15 * f64::from(hr.hour));
+    }
+    let last = r.hours.last_mut().unwrap();
+    (last.rate_s_per_day, last.span_s, last.read_s) = (Some(-900.0), 1440.0, 1000.0);
+    open_results(app, tag, &r);
+}
+
+/// `r` written to a folder and opened in `app`.
+fn open_results(app: &mut TimegrapherApp, tag: &str, r: &power_reserve::Results) {
     let dir = std::env::temp_dir().join(format!("otg-app-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -554,6 +572,13 @@ fn hide_outliers_counts_and_marks_the_hours_off_the_scale() {
         pass(&mut app);
         click(&mut app);
         assert!(app.bench.panes_view.reserve_hide_outliers, "{w}: greyed");
+        // An ended run's one wild hour its last part hour, charted too:
+        // the switch acts (#4578).
+        app.bench.panes_view.reserve_series = [true; 3];
+        open_wild_part_hour(&mut app, &format!("wild-part-{w}"));
+        pass(&mut app);
+        click(&mut app);
+        assert!(!app.bench.panes_view.reserve_hide_outliers, "{w}: part");
     }
 }
 
@@ -3786,6 +3811,9 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
 #[test]
 fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     let (mut app, base, _, _tx) = analysis_only_heard("ao-rate");
+    // The menu names the rate the background read found: read it first.
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.read_as_file_now();
     let bph = |a: &TimegrapherApp| a.bench.recording.live.as_ref().unwrap().bph();
     assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
     app.change_bph(Some(21_600));
