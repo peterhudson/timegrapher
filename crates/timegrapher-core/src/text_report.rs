@@ -497,8 +497,8 @@ pub fn estimate_note(readings: &[Reading]) -> Option<&'static str> {
 
 /// The conditions found in one position's measurement, as plain facts:
 /// no regular beat, no run of beats long enough for a rate, a rate off
-/// every standard rate on Auto, clipping, a short stretch of beats, how its beat error and sides were read, and what
-/// was left out as another watch's.
+/// every standard rate on Auto, clipping, a short stretch of beats, how its
+/// beat error and sides were read, and what was left out as another watch's.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
     if !m.watch_heard {
