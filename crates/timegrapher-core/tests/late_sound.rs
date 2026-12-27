@@ -11,6 +11,9 @@ use timegrapher_core::stream::{analyze_samples, BeatLog, StreamConfig};
 /// first chunk.
 const LATE_S: f64 = 47.0;
 
+/// Left out after the join, seconds: the watch's phase steps there.
+const JOIN_S: f64 = 3.0;
+
 /// The late chunk reads as the same sound does alone: nearly every beat
 /// found, and its rate. With the first chunk's template alone about a third
 /// were found good, and no rate was read.
@@ -34,8 +37,8 @@ fn a_long_runs_later_hours_keep_their_beats_and_their_rate() {
             m.rate_s_per_day.expect("a rate"),
         )
     };
-    let (found, rate) = late(&run, LATE_S);
-    let (_, own_rate) = late(&alone, 0.0);
+    let (found, rate) = late(&run, LATE_S + JOIN_S);
+    let (_, own_rate) = late(&alone, JOIN_S);
     assert!(found >= 0.98, "{found} of the beats due");
     assert!((rate - own_rate).abs() <= 0.3, "{rate}, alone {own_rate}");
 }
