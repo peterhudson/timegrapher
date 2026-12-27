@@ -585,14 +585,6 @@ fn a_takes_stretches_are_its_entries_windows() {
         }
         assert_eq!(spans(&toml), read(&[(s, 183.0)]), "{files}");
     }
-    // So where it gives its own settling, or spells the position otherwise.
-    assert_eq!(
-        spans(
-            "[[recording]]\nfile = \".\"\nposition = \"dial up\"\nsettle_s = 30\n\
-             [[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n"
-        ),
-        read(&[(30.0, 183.0)])
-    );
     // In another position, or naming more, it is a reading of its own,
     // over the first file's: read whole.
     assert_eq!(
@@ -640,6 +632,20 @@ fn a_takes_stretches_are_its_entries_windows() {
         "settle_s = 60.0\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n",
     );
     assert!(matches!(none, Err(NoReading::Unsettled { .. })), "{none:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The folder in its first file's position is read to the end too where it
+/// gives its own settling, or spells the position otherwise (#4629).
+#[test]
+fn a_folder_with_its_own_settling_is_one_stretch() {
+    let dir = synthetic_take("own-settling");
+    let read = spans_of(
+        &dir,
+        "[[recording]]\nfile = '.'\nposition = 'dial up'\nsettle_s = 30\n\
+         [[recording]]\nfile = 'a.wav'\nposition = 'DU'\n",
+    );
+    assert_eq!(read.unwrap(), Some((vec![(30.0, 183.0)], Vec::new())));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
