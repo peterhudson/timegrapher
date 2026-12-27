@@ -175,6 +175,21 @@ mod tests {
         }
     }
 
+    /// A chunk's own read is held to the kept read's good beats alone.
+    /// Most of its beats here lie on the sound before the drop, off the
+    /// watch's line, and don't keep the others lost.
+    #[test]
+    fn a_chunks_poor_beats_do_not_hold_its_own_read() {
+        let (st, env, own) = chunk(&watch(1));
+        let mut k = own.clone();
+        for (_, b) in k.iter_mut().enumerate().filter(|(i, _)| i % 10 >= 4) {
+            b.time -= 0.0115;
+            b.quality = 0.3;
+            assert!(!b.is_good());
+        }
+        assert!(same(&st.or_own_read(&env, k), &own));
+    }
+
     /// Noise read again gives no watch, so however many beats are found in
     /// it, the chunk stays as read.
     #[test]
