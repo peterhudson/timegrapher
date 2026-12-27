@@ -979,6 +979,8 @@ fn a_folder_listed_whole_and_by_file_opens_with_masks_over_their_own_sound() {
         let read = app.free_stretches();
         let to_its_end = Some((20.0, f64::INFINITY));
         assert_eq!(read.last().map(|s| (s.1, s.2)), to_its_end);
+        // One recording, as its entry for the whole says.
+        assert!(app.bench.take.recordings.is_empty());
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
