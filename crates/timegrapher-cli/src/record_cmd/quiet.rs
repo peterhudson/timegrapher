@@ -69,7 +69,7 @@ impl Quiet {
         }
         let why = stream.open_again().err();
         if let Some(e) = why.as_ref().filter(|_| why != self.why) {
-            eprintln!("  the input didn't open again: {e}");
+            eprintln!("  no sound is arriving, and the input didn't open again: {e}");
         }
         self.why = why;
         self.opened = Some(now);

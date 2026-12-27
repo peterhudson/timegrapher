@@ -258,8 +258,11 @@ rules do not change analysis offsets or spans.
 CLI children have wall-clock execution deadlines. Offline tools allow six hours
 by default, independently of the recording's duration. Acquisition allows the
 requested length (120 seconds for `record_position`, 5 for `check_microphone`
-when omitted) plus 120 seconds for setup and processing; a microphone that
-falls silent is opened again within that time (#4541), and not after it. The optional Tick/Tock
+when omitted) plus 120 seconds for setup and processing. When
+the microphone of `record_position` falls silent, it is opened again and the
+take goes on, but only within that time: still silent then, the call ends
+with the error "execution deadline exceeded" and the last line the command
+said, that no sound is arriving (#4541). The optional Tick/Tock
 profile allows 60 seconds, capped by the original call's remaining budget.
 Configure these limits in the MCP server's environment before starting it:
 
