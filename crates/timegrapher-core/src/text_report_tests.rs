@@ -485,7 +485,8 @@ fn every_report_says_why_a_rate_is_blank() {
         for why in [
             "): No regular beat",
             "): beats were heard, but no run of them lasted 10 s without a mask or a break",
-            "): no rate in s/d, as Auto found no standard rate near the beat (17570 bph heard)",
+            "): no rate in s/d, as the watch was not near a standard rate when Auto locked on \
+             (17570 bph heard here)",
         ] {
             assert_eq!(flat.matches(why).count(), 1, "{why}: {report}");
         }

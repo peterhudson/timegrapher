@@ -178,7 +178,7 @@ fn the_text_reports_give_the_rate_heard_off_every_standard() {
             let csv = doc["csv_reports"][0]["text"].as_str().unwrap();
             assert_eq!(csv_beat_rate(csv), Some(cell), "{name}, {file}");
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let why = "no rate in s/d, as Auto found no standard rate near the beat (17570 bph";
+            let why = "as the watch was not near a standard rate when Auto locked on (17570 bph";
             for said in [&text, csv] {
                 assert_eq!(said.contains(why), name == "off", "{name}, {file}: {said}");
             }

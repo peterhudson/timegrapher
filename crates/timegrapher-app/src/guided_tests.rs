@@ -2605,8 +2605,8 @@ fn the_poise_table_names_its_stops_by_the_hour_and_its_mean_average() {
     assert!(!csv.contains("(CD") && !csv.contains("Mean"), "{csv}");
 }
 
-/// The Dynamic Poise pane's Copy says why a rate is blank, as the pane
-/// does under its table: of a test on the Bench and of an opened take (#4580).
+/// The Dynamic Poise pane's Copy says why a rate is blank, as the
+/// pane's Info does: of a test on the Bench and of an opened take (#4580).
 #[test]
 fn the_poise_copy_says_why_a_rate_is_blank() {
     let mut readings: Vec<Reading> = six_readings()
