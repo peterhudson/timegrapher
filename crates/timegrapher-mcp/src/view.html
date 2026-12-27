@@ -103,6 +103,7 @@ canvas.map { position: absolute; image-rendering: pixelated; cursor: crosshair; 
 .pl-head { font-size: 12.5px; margin: 8px 0 2px; white-space: nowrap; min-height: 1.35em; overflow: hidden; text-overflow: ellipsis; }
 .pl-head .pl-val { font-variant-numeric: tabular-nums; }
 .pl-head .pl-name { color: var(--text); }
+.pl-head .pl-end { float: right; color: var(--text2); margin-left: 8px; }
 .pane-charts svg text { font-size: 12px; }
 .pane-rows th .unit { display: block; font-weight: 400; color: var(--text2); font-size: 11.5px; }
 .icon-seg { display: inline-flex; gap: 4px; margin-bottom: 4px; }
@@ -902,8 +903,8 @@ const LANE_H = 22;
 
 // A pane chart's title row: its name, and on a hover the hovered row's
 // full name and its figure in the series' colour (Hugh, rule 4).
-function plHead(title, color) {
-  return `<div class="pl-head">${title ? `<b>${esc(title)}</b> ` : ""}<span class="pl-name"></span> <span class="pl-val" style="color:${color}"></span></div>`;
+function plHead(title, color, end) {
+  return `<div class="pl-head">${end ? `<span class="pl-end">${esc(end)}</span>` : ""}${title ? `<b>${esc(title)}</b> ` : ""}<span class="pl-name"></span> <span class="pl-val" style="color:${color}"></span></div>`;
 }
 
 // One measure's position line (core `position_line`): the value along the
@@ -1219,7 +1220,9 @@ function reservePane(r, id) {
 // joined to the next by a riser where both were read, one continuous line
 // broken only where an hour has no figure (Norm's chart rules: steps for
 // hourly values, gaps break lines, no bars). A thin hour's level is grey.
-// The units are on the axes.
+// The units are on the axes. The line is cut at the plot's edge where an
+// hour is off the scale (core's `off`), and each stretch of such hours side
+// by side has a bar along that edge and an arrow at its middle (#4520).
 function stepChart(s, hours, id) {
   const [lo, hi, step] = s.axis;
   const end = hours.length ? hours[hours.length - 1].hour + hours[hours.length - 1].span_h : 1;
@@ -1274,9 +1277,31 @@ function stepChart(s, hours, id) {
     const mid = (x0 + x1) / 2;
     hits += `<g class="lane" data-pos="h${i}" data-label="${esc(`${h.hour} h`)}" data-val="${esc(s.steps[i].text || "–")}"><rect class="hit" x="${x0}" y="${T}" width="${Math.max(1, x1 - x0)}" height="${plotH}"/><line class="ring" x1="${mid}" x2="${mid}" y1="${T}" y2="${T + plotH}"/></g>`;
   });
+  // The line and the bands are cut at the plot, a line along its edge whole.
+  g += `<defs><clipPath id="${esc(id)}-clip"><rect x="${L}" y="${T - 1}" width="${plotW}" height="${plotH + 2}"/></clipPath></defs>`;
   const wash = (k, ink) => (bands[k] ? `<path class="band" d="${bands[k]}" fill="${ink}" fill-opacity="${BAND_FILL}"/>` : "");
-  g += `${wash("line", color)}${wash("grey", "var(--text3)")}<path d="${d.trim()}" fill="none" stroke="${color}" stroke-width="2"/>${thin}${hits}`;
-  return `<div class="chart pl" data-pl="${esc(id)}">${plHead(s.title, color)}<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(s.title)}">${g}</svg></div>`;
+  g += `<g clip-path="url(#${esc(id)}-clip)">${wash("line", color)}${wash("grey", "var(--text3)")}<path d="${d.trim()}" fill="none" stroke="${color}" stroke-width="2"/>${thin}</g>${offMarks(s, hours, sx, T, plotH, color)}${hits}`;
+  return `<div class="chart pl" data-pl="${esc(id)}">${plHead(s.title, color, s.off_words)}<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(s.title)}">${g}</svg></div>`;
+}
+
+// The marks of a step chart's hours off the scale: for each stretch of them
+// side by side on one side, a bar along that edge of the plot and one arrow
+// at its middle, pointing out; grey where the hour is grey.
+function offMarks(s, hours, sx, T, plotH, color) {
+  const stretches = [];
+  hours.forEach((h, i) => {
+    const { off, grey } = s.steps[i];
+    if (!off) return;
+    const a = h.hour, b = h.hour + h.span_h, ink = grey ? "var(--text3)" : color;
+    const last = stretches[stretches.length - 1];
+    if (last && last.off === off && last.b >= a - 1e-9) { last.b = b; last.bars.push({ a, b, ink }); } else stretches.push({ off, a, b, bars: [{ a, b, ink }] });
+  });
+  return stretches.map((o) => {
+    const edge = o.off === "above" ? T : T + plotH, inward = o.off === "above" ? 1 : -1;
+    const mid = (o.a + o.b) / 2, m = sx(mid);
+    const bars = o.bars.map((r) => `<rect class="off" x="${sx(r.a).toFixed(1)}" y="${Math.min(edge, edge + 3 * inward)}" width="${(sx(r.b) - sx(r.a)).toFixed(1)}" height="3" fill="${r.ink}"/>`).join("");
+    return `${bars}<path class="off" d="M${(m - 6).toFixed(1)} ${edge + 15 * inward}h12L${m.toFixed(1)} ${edge + 5 * inward}z" fill="${o.bars.find((r) => mid < r.b).ink}"/>`;
+  }).join("");
 }
 
 // The one hover across a pane: the position under the pointer, in a chart

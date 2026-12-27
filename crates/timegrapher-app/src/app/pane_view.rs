@@ -70,6 +70,9 @@ pub(super) struct PaneView {
     pub(super) complication_info: bool,
     /// The readings the Distributions pane draws.
     pub(super) dist_series: [bool; 3],
+    /// Whether the Power Reserve charts leave outlying hours off their
+    /// scale (#4520).
+    pub(super) reserve_hide_outliers: bool,
     /// The charts the Power Reserve, Positions and Complication panes draw (#1729).
     pub(super) reserve_series: [bool; 3],
     pub(super) positions_series: [bool; 3],
@@ -152,6 +155,7 @@ impl Default for PaneView {
             complication_info: false,
             dist_series: RATE_ONLY,
             reserve_series: [true; 3],
+            reserve_hide_outliers: true,
             positions_series: [true; 3],
             complication_series: [true; 3],
             hist_cumulative: false,
@@ -214,6 +218,7 @@ impl PaneView {
             chart_series: self.chart_series,
             dist_series: self.dist_series,
             reserve_series: self.reserve_series,
+            reserve_hide_outliers: self.reserve_hide_outliers,
             positions_series: self.positions_series,
             complication_series: self.complication_series,
             hist_cumulative: self.hist_cumulative,
@@ -256,6 +261,7 @@ impl PaneView {
             chart_series,
             dist_series,
             reserve_series,
+            reserve_hide_outliers,
             positions_series,
             complication_series,
             hist_cumulative,
@@ -294,6 +300,7 @@ impl PaneView {
         // A test pane's charts may all be off: its table and words stand
         // alone (#1852).
         (self.reserve_series, self.positions_series) = (reserve_series, positions_series);
+        self.reserve_hide_outliers = reserve_hide_outliers;
         (self.hist_cumulative, self.reserve_info) = (hist_cumulative, reserve_info);
         (self.positions_info, self.hist_readings) = (positions_info, hist_readings);
         (self.iso_view, self.periods_db, self.fft_timing) = (iso_view, periods_db, fft_timing);

@@ -7,15 +7,24 @@ pub(super) const SETTLE_S: f64 = 10.0;
 
 use timegrapher_core::synth::{generate, SynthConfig};
 
+/// `samples` heard by `live`, a pass at a time, and its figures read of
+/// all of them, as at a stop: no test rests on when a read lands.
+pub(super) fn hear_all(live: &mut LiveAnalyzer, samples: &[f32]) {
+    live.hold_reads_as_file(true);
+    for b in samples.chunks(960) {
+        live.push(b);
+    }
+    live.hold_reads_as_file(false);
+    live.read_as_file_now();
+}
+
 /// `seconds` of digital silence heard and stopped, its charts' readings
 /// read: no watch, as the cards say "No Beats Heard".
 pub(super) fn silent(seconds: usize) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "silence".into());
     let live = app.bench.recording.live.as_mut().expect("live");
-    for _ in 0..seconds * 50 {
-        live.push(&[0.0_f32; 960]);
-    }
+    hear_all(live, &vec![0.0; seconds * 48_000]);
     app.refresh_trend();
     app
 }
@@ -81,15 +90,10 @@ pub(super) fn synthetic_set(
     };
     let audio = generate(&cfg, amp, extra);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     app.poll();
     // The charts read on what the take rests on now, as the frame reads
-    // them: the engine's whole run of readings, read once. A reading asked
-    // for at each pass would read everything heard again as a file each
-    // time until the template is built again (#1987), only to be replaced
-    // here (#2442).
+    // them: the engine's whole run of readings, read once (#2442).
     app.refresh_trend();
     assert_eq!(app.bench.results.trend_key, app.trend_now(), "read once");
     app
@@ -163,9 +167,7 @@ pub(super) fn append_save_test_second(app: &mut TimegrapherApp, at: u64) {
         .unwrap()
         .write(&block)
         .unwrap();
-    for samples in block.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &block.samples);
 }
 
 // Replay supplies a real Capture without opening hardware. Its tiny file

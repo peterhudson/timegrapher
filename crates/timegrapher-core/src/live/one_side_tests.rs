@@ -5,7 +5,7 @@ use crate::synth::{generate, SynthConfig};
 
 /// A watch at `bph`, `to_s` long, with Tock silent from `from_s` to
 /// `back_s`, and only the noise left in its place, seeded by `seed`.
-fn tock_silent(
+pub(super) fn tock_silent(
     bph: u32,
     (snr_db, seed): (f64, u64),
     (from_s, back_s, to_s): (f64, f64, f64),
@@ -53,6 +53,7 @@ fn one_side_alone_is_said_until_the_other_is_back() {
         let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
         for (k, chunk) in samples.chunks(4 * 48_000).enumerate() {
             live.push(chunk);
+            live.read_as_file_now();
             let t = 4.0 * (k + 1) as f64;
             for average_s in [2.0, 20.0, 60.0] {
                 let r = live.reading_at(live.duration_s(), average_s);
@@ -117,6 +118,7 @@ fn listened(samples: &[f32], set: u32, mut check: impl FnMut(&LiveReading, &str)
     let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
     for chunk in samples.chunks(4 * 48_000) {
         live.push(chunk);
+        live.read_as_file_now();
         let t = live.duration_s();
         for average_s in [2.0, 20.0, 60.0].into_iter().filter(|_| t >= 16.0) {
             let r = live.reading_at(t, average_s);
@@ -162,6 +164,107 @@ fn a_watch_at_another_rate_is_never_named_wrong() {
     }
 }
 
+/// A 28,800 watch, Tock silent from the start to 60 s and again from 100 s
+/// to `to_s`.
+fn tock_back_for_40_s(sound: (f64, u64), to_s: f64) -> Vec<f32> {
+    let mut samples = tock_silent(28_800, sound, (0.0, 60.0, to_s));
+    let again = tock_silent(28_800, sound, (100.0, to_s, to_s));
+    samples.truncate(80 * 48_000);
+    samples.extend(&again[80 * 48_000..]);
+    samples
+}
+
+/// The rate guessed at the lock from one side alone, the other silent from
+/// the start: once both are heard it is named no more, nor when a side falls
+/// silent again (#4424).
+#[test]
+fn a_side_back_names_no_other_rate() {
+    for sound in [(20.0, 4), (25.0, 7), (30.0, 1)] {
+        let samples = tock_back_for_40_s(sound, 140.0);
+        let (mut figures, mut one_side) = (0, 0);
+        listened(&samples, 28_800, |r, at| {
+            if r.time_s >= 80.0 {
+                let (heard, reason) = named(r);
+                assert_eq!(heard, None, "{at}");
+                figures += usize::from(r.rate_s_per_day.is_some());
+                one_side += usize::from(reason == Some(NoWatchReason::EverySecondBeat));
+            }
+        });
+        assert!(figures > 0 && one_side > 0, "{figures} {one_side}");
+    }
+}
+
+/// The same sound as a file, read whole, names no other rate either.
+#[test]
+fn a_file_with_a_side_back_names_no_other_rate() {
+    for sound in [(20.0, 4), (25.0, 7), (30.0, 1)] {
+        let audio = crate::audio::Audio {
+            samples: tock_silent(28_800, sound, (0.0, 60.0, 140.0)),
+            sample_rate: 48_000,
+        };
+        let cfg = crate::analysis::AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let s = crate::analysis::analyze(&audio, &cfg).summary;
+        assert!(s.rate_s_per_day.is_some(), "{sound:?}: {s:?}");
+        assert_eq!(s.bph_heard, None, "{sound:?}: {s:?}");
+    }
+}
+
+/// A 14,400 watch in noise, read whole at a set 28,800, keeps its name: the
+/// noise found in the side it leaves empty is not a side heard (Norm 263 on
+/// #4473).
+#[test]
+fn a_file_at_half_the_rate_set_in_noise_stays_named() {
+    for seed in [7, 8, 10, 11, 12] {
+        let watch = SynthConfig {
+            duration_s: 70.0,
+            bph: 14_400,
+            snr_db: 12.0,
+            beat_error_ms: 0.6,
+            seed,
+            ..Default::default()
+        };
+        let cfg = crate::analysis::AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let audio = generate(&watch, |_| 270.0, |_| 0.0);
+        let s = crate::analysis::analyze(&audio, &cfg).summary;
+        assert_eq!(s.bph_heard, Some(14_400), "seed {seed}: {s:?}");
+    }
+}
+
+/// A 14,400 watch at a set 28,800 keeps its name: at 12 dB it is locked on
+/// to at its own rate, both its sides heard, and at 15 dB noise fills the
+/// side it leaves empty (Norm 263 on #4424).
+#[test]
+fn a_watch_at_half_the_rate_set_stays_named() {
+    for (snr_db, seed, locked) in [(12.0, 1, 14_400), (15.0, 3, 28_800)] {
+        let watch = SynthConfig {
+            duration_s: 60.0,
+            bph: 14_400,
+            snr_db,
+            seed,
+            ..Default::default()
+        };
+        let samples = generate(&watch, |_| 280.0, |_| 0.0).samples;
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for chunk in samples.chunks(4 * 48_000) {
+            live.push(chunk);
+            let t = live.duration_s();
+            if t >= 12.0 {
+                let r = live.reading_at(t, 20.0);
+                assert_eq!(live.lock_bph_at(t), Some(locked), "{snr_db} dB at {t} s");
+                assert_eq!(named(&r).0, Some(14_400), "{snr_db} dB at {t} s: {r:?}");
+            }
+        }
+    }
+}
+
 /// A watch at the rate set, one side silent from the start: the rate
 /// guessed at the lock is then made from that one side, and is never named
 /// once every second beat is said (Norm 263 on #4413).
@@ -177,4 +280,33 @@ fn a_side_silent_from_the_start_names_no_other_rate() {
         }
     });
     assert!(said > 0, "never said");
+}
+
+/// A side heard whole beside one in five of the other's beats, as another
+/// rate's fall, skips places: that verdict is kept, no side said alone,
+/// though the whole side comes regularly and no other rate is heard (#4462).
+#[test]
+fn places_skipped_are_not_said_to_be_one_side() {
+    let whole = tock_silent(28_800, (25.0, 7), (0.0, 0.0, 80.0));
+    let mut samples = tock_silent(28_800, (25.0, 7), (40.0, 80.0, 80.0));
+    for (i, s) in samples.iter_mut().enumerate() {
+        // The first beat falls at 0.05 s.
+        let beat = ((i as f64 / 48_000.0 - 0.05) * 8.0).round();
+        if beat % 10.0 == 1.0 {
+            *s = whole[i];
+        }
+    }
+    let mut skipped = 0;
+    listened(&samples, 28_800, |r, at| {
+        let (heard, reason) = named(r);
+        if r.time_s >= 72.0 && at.contains("over 20 s") {
+            assert_eq!(
+                (heard, reason),
+                (None, Some(NoWatchReason::SkipsPlaces)),
+                "{at}"
+            );
+            skipped += 1;
+        }
+    });
+    assert_eq!(skipped, 3);
 }

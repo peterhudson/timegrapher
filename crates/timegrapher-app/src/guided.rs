@@ -96,7 +96,9 @@ pub struct FullWind {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub against: Option<Box<FullWind>>,
     /// The figures are the listening's, not the take's sound as saved:
-    /// that read failed (#1958). Absent when they are the take's.
+    /// that read failed, or never finished (#1958), and they can be from
+    /// before a setting saved beside them, so the take opened again reads
+    /// them again (#4490). Absent when they are the take's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listened: bool,
     /// The stops of a test of positions picked, in order (#3705; typed angles
@@ -309,6 +311,17 @@ pub struct About {
     pub lift_angle_deg: f64,
     /// The names the report gives positions (#1994).
     pub names: crate::app::position::Names,
+    /// Why each position with no figures has none, as the pane's rows name
+    /// them, where a test on the Bench doesn't say it itself.
+    pub unread: Vec<String>,
+}
+
+impl About {
+    /// The lines for what is saved and copied, `own` first, in its names.
+    fn unread_in_names(&self, own: Vec<String>) -> Vec<String> {
+        let all = own.iter().chain(&self.unread);
+        all.map(|l| self.names.rename(l)).collect()
+    }
 }
 
 /// The app's order: the two horizontals, then crown down, left, up, right.
@@ -535,6 +548,9 @@ pub struct Test {
     unused: Vec<(f64, f64, &'static str)>,
     /// Each position's reading as soon as it is measured, in order.
     done: Vec<Reading>,
+    /// How many positions were measured as [`Self::done`] was read
+    /// ([`Self::read_beside_given_up`], #4518).
+    read_beside: usize,
     /// The six readings, once the last position is measured.
     pub readings: Option<Vec<Reading>>,
     /// Seconds of settling and of measuring in each position.
@@ -555,6 +571,9 @@ pub struct Test {
     pub full: Option<(FullWind, f64)>,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
+    /// The positions that read left out, and core's reason for each: shown
+    /// while the figures are that read's ([`Self::unread_lines`]).
+    left_out: WhyUnread,
     /// What it was last read again from is its analysis alone (#2070).
     pub from_kept: bool,
     /// Read from its saved take before its lift or masks changed: it is
@@ -664,6 +683,7 @@ impl Test {
             spans: Vec::new(),
             unused: Vec::new(),
             done: Vec::new(),
+            read_beside: 0,
             readings: None,
             settle_s: SETTLE_S,
             measure_s: MEASURE_S,
@@ -673,6 +693,7 @@ impl Test {
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
+            left_out: WhyUnread::new(),
             from_kept: false,
             saved_read_due: false,
             before_change: false,
@@ -1411,17 +1432,24 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
+        self.readings = Some(self.read_first(self.spans.len(), log, clock, masked));
+        self.before_change = false;
+    }
+
+    /// The readings of the first `n` positions measured, in order.
+    fn read_first(
+        &self,
+        n: usize,
+        log: &BeatLog,
+        clock: Option<&ClockFit>,
+        masked: &[(f64, f64)],
+    ) -> Vec<Reading> {
         let lock_rate = lock_rate_of(log);
-        let readings = self
-            .spans
-            .iter()
-            .enumerate()
+        (self.spans.iter().take(n).enumerate())
             .filter_map(|(i, &(_, from, to))| {
                 self.reading(i, (from, to), (log, lock_rate), clock, masked)
             })
-            .collect();
-        self.readings = Some(readings);
-        self.before_change = false;
+            .collect()
     }
 
     /// Its positions' figures as `timegrapher session` reads the take's
@@ -1438,6 +1466,9 @@ impl Test {
             .filter(|_| saved.len() == self.spans.len())
             .ok_or_else(other)?;
         let read_at = saved.iter().flatten().next().map(|s| s.1);
+        let left_out = (self.spans.iter().zip(&saved))
+            .filter_map(|(s, read)| Some((s.0.core(), read.as_ref().err()?.clone())))
+            .collect();
         let readings = (saved.into_iter().enumerate()).map(|(i, s)| match s {
             Ok((seconds, bph, m)) => self.reading_of(i, seconds, bph, m).ok_or_else(other),
             Err(why) => {
@@ -1449,8 +1480,28 @@ impl Test {
         });
         self.readings = Some(readings.collect::<Result<_, String>>()?);
         self.saved_read = SavedRead::Read;
+        self.left_out = left_out;
         self.before_change = false;
         Ok(())
+    }
+
+    /// Whether its saved take was read with no reading at `p`, whose row
+    /// then has no figures, and core says why.
+    fn is_left_out(&self, p: session::Position) -> bool {
+        self.saved_read == SavedRead::Read && self.left_out.iter().any(|l| l.0 == p)
+    }
+
+    /// A Positions Test's readings whose notes are their own: those of a
+    /// position its saved take left out are [`Self::unread_lines`].
+    fn noted(&self) -> Vec<Reading> {
+        let own = |r: &&Reading| !self.is_left_out(r.position);
+        self.readings_so_far().iter().filter(own).cloned().collect()
+    }
+
+    /// Why its saved take has no reading at a position, a line each.
+    fn unread_lines(&self) -> Vec<String> {
+        let read = (self.left_out.iter()).filter(|l| self.is_left_out(l.0));
+        read.map(|l| left_out_line(self.kind, l)).collect()
     }
 
     /// [`Self::take_saved`] of a take with a reading for every position.
@@ -3105,30 +3156,51 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
 }
 
 /// The table of an opened test's saved results `s`, with the lines under it
-/// that the test's own table had: that a co-axial's amplitudes are estimates
-/// (#4286), then why each position with no figures has none (#4235). Both
-/// are from the take's own table `free`, as the results keep neither.
+/// that the test's own table had ([`saved_test_notes`]).
 pub(crate) fn saved_test_table(s: &FullWind, free: Option<&FreeTable>) -> Table {
     let mut t = kept_table(s);
-    let Some(f) = free else {
-        return t;
-    };
-    let read = opened_readings(f);
-    let short = timegrapher_core::measure::waiting_text();
-    let empty = (t.rows.iter()).filter(|r| r.1.is_none() && r.3.is_none() && r.4.is_none());
-    let why: Vec<String> = empty
-        .flat_map(|(label, ..)| {
-            let row = |r: &&Reading| Kind::Positions.row_label(r.position) == *label;
-            // No reading at all: under 10 s left to read, or none.
-            read.iter().find(row).map_or_else(
-                || vec![format!("{label}: {short}")],
-                |r| text_report::conditions(label, r.bph_set, &r.measurement),
-            )
-        })
-        .collect();
-    let estimate = f.estimate_note.map(String::from);
-    t.notes.splice(0..0, estimate.into_iter().chain(why));
+    if let Some(f) = free {
+        t.notes.splice(0..0, saved_test_notes(s, f));
+    }
     t
+}
+
+/// What an opened test's saved results `s` don't keep, from the take's own
+/// table `f`: that a co-axial's amplitudes are estimates (#4286), then why
+/// each position with no rate has none (#4235, #4323). Under its table, and
+/// in what is saved and copied.
+pub(crate) fn saved_test_notes(s: &FullWind, f: &FreeTable) -> Vec<String> {
+    let read = opened_readings(f);
+    let empty = (kept_figures(s).into_iter()).filter(|k| k.1.is_none());
+    let why = empty.flat_map(|(p, ..)| {
+        if let Some(r) = read.iter().find(|r| r.position == p) {
+            let label = Kind::Positions.row_label(p);
+            return text_report::conditions(&label, r.bph_set, &r.measurement);
+        }
+        vec![left_out_line(Kind::Positions, &(p, f.why_unread(p)))]
+    });
+    let estimate = f.estimate_note.map(String::from);
+    estimate.into_iter().chain(why).collect()
+}
+
+/// Positions with nothing read, and core's reason for each
+/// ([`timegrapher_core::take::NoReading`]).
+pub type WhyUnread = Vec<(session::Position, String)>;
+
+/// The lines for the positions `left` out of an opened take's `kind` table,
+/// those its Copy and files are of (#4514): This Take's are of the six.
+pub(crate) fn left_out_lines(left: &WhyUnread, kind: Kind, opened_test: bool) -> Vec<String> {
+    let of = |p: &session::Position| match kind {
+        Kind::Poise => p.top_deg().is_some(),
+        _ => opened_test || session::Position::ALL.contains(p),
+    };
+    let left = left.iter().filter(|l| of(&l.0));
+    left.map(|l| left_out_line(kind, l)).collect()
+}
+
+/// Core's line for a position left out, named as a `kind` table names it.
+pub(crate) fn left_out_line(kind: Kind, (p, why): &(session::Position, String)) -> String {
+    text_report::left_out_line(&kind.row_label(*p), why)
 }
 
 /// An opened 24 hour half's heading and table, from its saved results.
@@ -3181,7 +3253,7 @@ pub(crate) fn test_table(
     if t.kind == Kind::Complication {
         complication_grid(ui, t, status, live);
     } else {
-        let mut shown = table_in(t.readings_so_far(), t.kind, t.order());
+        let mut shown = test_rows(t);
         shown.notes.extend(t.stand_notes());
         table_grid(ui, (id, t.kind), &shown, status, live);
     }
@@ -3474,6 +3546,17 @@ fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
     t
 }
 
+/// A test's table so far. A position its saved take left out says why in
+/// core's words for that, as the take opened again and `session` do.
+pub(crate) fn test_rows(t: &Test) -> Table {
+    let mut shown = table_in(t.readings_so_far(), t.kind, t.order());
+    if t.kind == Kind::Positions {
+        shown.notes = table_in(&t.noted(), t.kind, t.order()).notes;
+        shown.notes.extend(t.unread_lines());
+    }
+    shown
+}
+
 /// The table of an earlier test's saved results, over the positions it
 /// kept.
 pub fn kept_table(full: &FullWind) -> Table {
@@ -3696,6 +3779,31 @@ pub struct FreeTable {
 }
 
 impl FreeTable {
+    /// Whether `p` has a reading.
+    pub(crate) fn reads(&self, p: session::Position) -> bool {
+        let mut read = self.six.0.iter().chain(&self.upright.0);
+        read.any(|r| r.position == p)
+    }
+
+    /// Core's reason why `p`, marked, has no reading: every stretch in it
+    /// ended in its Settle, or the seconds measured, under 10 s.
+    pub(crate) fn why_unread(&self, p: session::Position) -> String {
+        use timegrapher_core::take::NoReading;
+        let label = position_label(p);
+        let six = self.rows.iter().map(|r| (&r.0, r.1, &r.2));
+        let mut rows = six.chain(self.extra.iter().map(|e| (&e.0, e.2, &e.3)));
+        let measured_s = match rows.find(|r| *r.0 == label) {
+            Some((.., FreeCell::EndedInSettle(..))) => return NoReading::Nothing.to_string(),
+            row => row.map_or(0.0, |r| r.1),
+        };
+        let length_s = measured_s;
+        let short = NoReading::Short {
+            measured_s,
+            length_s,
+        };
+        short.to_string()
+    }
+
     /// Whether it is an opened Positions Test's stopped before any
     /// position was measured: the default, with no row, where every take
     /// read has the six (#3756).
@@ -3888,7 +3996,12 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
             let figures = text_report::figures(readings);
             let order = csv_report::order_of(&figures);
             let list = cores(test.order());
-            csv_report::positions_listed(&head, &figures, readings, earlier, (&order, &list), sep)
+            let head = csv_report::Head {
+                unread: about.unread_in_names(test.unread_lines()),
+                ..head
+            };
+            let noted = test.noted();
+            csv_report::positions_listed(&head, &figures, &noted, earlier, (&order, &list), sep)
         }
     }
 }
@@ -4014,6 +4127,7 @@ fn saved_about(s: &FullWind, about: &About) -> About {
         bph: s.bph.or(about.bph),
         lift_angle_deg: s.lift_angle_deg.unwrap_or(about.lift_angle_deg),
         names: about.names,
+        unread: about.unread.clone(),
     }
 }
 
@@ -4042,6 +4156,7 @@ fn csv_head(about: &About) -> csv_report::Head {
         bph: about.bph,
         lift_angle_deg: Some(about.lift_angle_deg),
         names: about.names,
+        unread: about.unread_in_names(Vec::new()),
         ..Default::default()
     }
 }
@@ -4116,12 +4231,16 @@ pub fn report_text(
                 list.clone()
             };
             let figures = text_report::figures(readings);
+            let header = text_report::Header {
+                unread: about.unread_in_names(test.unread_lines()),
+                ..header
+            };
             Some(text_report::positions_listed(
                 &header,
                 &figures,
                 earlier,
                 (&order, &list),
-                readings,
+                &test.noted(),
             ))
         }
         Kind::Poise => Some(text_report::poise(&header, readings)),
@@ -4183,6 +4302,7 @@ fn report_header(
         settle_s: lengths.map(|l| l.0),
         measure_s: lengths.map(|l| l.1),
         names: about.names,
+        unread: about.unread_in_names(Vec::new()),
     }
 }
 

@@ -147,7 +147,6 @@ mod to_open;
 mod watches_pane;
 mod wind;
 
-use crate::settings_together::Seen;
 #[cfg(test)]
 use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
@@ -742,9 +741,9 @@ fn pane_icon(pane: Pane) -> theme::Icon {
 }
 
 /// The Input Level's hover.
-const LEVEL_HINT: &str = "The microphone's gain. For the system default this is the sound \
-     server's input volume, which it puts back on the microphone each time it opens it; for a \
-     direct device it is the card's capture level. Aim for ticks peaking in the shaded band, \
+const LEVEL_HINT: &str = "The microphone's gain. This is the input volume the sound server \
+     keeps, which it puts back on the microphone by itself; for some direct devices it is the \
+     card's own capture level. Aim for ticks peaking in the shaded band, \
      around -10 dBFS, and never clipping.";
 
 /// The Peak meter's hover.
@@ -1693,7 +1692,7 @@ pub struct TimegrapherApp {
     /// The app's own settings file ([`crate::settings_file`]).
     settings_file: Option<PathBuf>,
     /// That file as this copy of the app last read or wrote it.
-    settings_seen: Seen,
+    settings_seen: Option<Settings>,
     /// The Watches folder and the count of stations at the last frame,
     /// and whether Settings was open.
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
@@ -1815,6 +1814,10 @@ pub struct TimegrapherApp {
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
     shown_at: usize,
+    /// The settings' choices as last set, and as the bench on show had them
+    /// then: looked at each frame and as another bench shows
+    /// ([`Self::choices`]).
+    choices_before: Option<(bench::Choices, bench::Choices)>,
 }
 
 impl TimegrapherApp {
@@ -1824,15 +1827,15 @@ impl TimegrapherApp {
         let mut app = Self::new(file, kept.settings);
         app.settings_file = kept.file;
         app.settings_unread = kept.said;
-        app.settings_seen = Seen::opened(app.settings_file.as_deref(), app.settings());
+        app.settings_seen = Some(kept.read.unwrap_or_else(|| app.settings()));
         app
     }
 
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
         // A take in Watches is opened by its name there, however it was given.
-        let library =
-            (saved.as_ref().and_then(|s| s.library.clone())).or_else(library::default_location);
+        let library = (saved.as_ref().and_then(|s| s.library.clone()))
+            .or_else(library_folder::default_library);
         let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
         let mut app = Self::with_devices(Vec::new(), file);
         app.bench.recording.devices_listed = false;
@@ -1874,20 +1877,20 @@ impl TimegrapherApp {
     /// The views and choices kept from the last time the app ran.
     pub fn settings(&self) -> Settings {
         let (first, stations) = self.stations_written();
+        let set = self.choices();
         Settings {
             device: first.mic,
-            average_s: self.bench.take.average_s,
+            average_s: set.average_s,
             view: self.first_panes(),
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
-            positions_settle_s: self.plan_timings().0,
-            ten_positions: self.own_ten(),
-            reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
-            test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
-                .then(|| self.bench.test.test_positions.clone()),
+            positions_settle_s: set.settle_s,
+            ten_positions: set.ten_positions,
+            reserve_positions: reserve_cycle::kept(&set.reserve_positions),
+            test_positions: Some(set.test_positions).filter(|p| *p != RunDownPositions::CycleSix),
             positions_list: serde_json::Value::Null,
             my_list: serde_json::Value::Null,
-            positions_measure_s: self.plan_timings().1,
+            positions_measure_s: set.measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
             recent_calibres: self.cal.recent.clone(),
@@ -2038,11 +2041,12 @@ impl TimegrapherApp {
             library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
+            choices_before: None,
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
             settings_file: None,
-            settings_seen: Default::default(),
+            settings_seen: None,
             settings_were: None,
             settings_unread: None,
             settings_unsaved: None,
@@ -2689,7 +2693,7 @@ fn value_at(points: &[[f64; 2]], x: f64) -> Option<f64> {
 /// Which point is nearest `x` in points sorted by x: none in a gap in the
 /// line ([`strip::gap_before`]), or further past either end than the step
 /// beside it.
-pub(crate) fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
+fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
     let n = points.len();
     let i = points.partition_point(|p| p[0] < x);
     let step = |j: usize| points[j][0] - points[j - 1][0];
@@ -2703,6 +2707,19 @@ pub(crate) fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
         _ => i,
     };
     Some(near).filter(|&i| points[i][1].is_finite())
+}
+
+/// Which of `items`, each at its time, is nearest `x` and no further from
+/// it than `reach`.
+pub(crate) fn nearest_within<T>(
+    items: impl Iterator<Item = (f64, T)>,
+    x: f64,
+    reach: f64,
+) -> Option<T> {
+    let items = items.map(|(t, item)| ((t - x).abs(), item));
+    let near = items.filter(|(off, _)| *off <= reach);
+    near.min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, item)| item)
 }
 
 /// The position a recording's file or folder name carries, as a word of
@@ -3340,12 +3357,14 @@ impl eframe::App for TimegrapherApp {
     /// Esc is caught here, before egui or any widget reads the input: it
     /// is the E-STOP and nothing else (#3285).
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::fields::click_apart(ctx, raw_input);
         self.let_go_at_esc(ctx, raw_input);
         self.catch_esc(raw_input);
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::frame_built();
+        crate::text_size::keep_to_window(ctx);
         let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
@@ -3389,6 +3408,7 @@ impl eframe::App for TimegrapherApp {
         self.reserve_tick(ctx);
         self.run_down_follow();
         self.no_beat_follow();
+        theme::focus_in_view(ctx);
         self.panels(ctx);
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);
@@ -3414,9 +3434,16 @@ impl eframe::App for TimegrapherApp {
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        // Each frame, so that one set back to what it was counts as set.
+        self.choices_before = Some((self.choices(), self.choices_here()));
         self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
+        theme::keep_focus(ctx);
+        // Never in a pane's picture, which is cut from the window.
+        if self.bench.panes_view.export.is_none() {
+            theme::focus_ring(ctx);
+        }
         self.draw_again(ctx, was_working);
     }
 
@@ -3425,10 +3452,13 @@ impl eframe::App for TimegrapherApp {
         // Read, changed and written under one lock, as another copy of the
         // app may be saving too (#4027).
         let _lock = file.map(|f| timegrapher_core::temp_lock::file("settings", f));
-        let s = file.map_or(ours.clone(), |f| self.settings_seen.with_others(f, &ours));
+        let was = self.settings_seen.as_ref();
+        let s = file.map_or(ours.clone(), |f| {
+            crate::settings_together::with_others(f, was, &ours)
+        });
         self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
         match &self.settings_unsaved {
-            None => self.settings_seen = Seen::saved(file, &s, ours),
+            None => self.settings_seen = Some(ours),
             Some(e) => applog::error(&format!("The settings couldn't be saved: {e}")),
         }
     }
@@ -3537,9 +3567,8 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
     let one = matches!(spans, [s] if s.1.is_infinite());
     spans
         .iter()
-        .enumerate()
-        .map(|(i, &(a, b, p))| {
-            let a = if i == 0 { 0.0 } else { a };
+        .map(|&(a, b, p)| {
+            let a = a.max(0.0);
             let start = settles
                 .iter()
                 .find(|s| (s.0 - a).abs() < 1e-6)
@@ -3614,6 +3643,10 @@ fn drop_within<T: Send + 'static>(v: T, wait: Duration) -> bool {
 mod tests;
 
 #[cfg(test)]
+#[path = "app_text_size_tests.rs"]
+mod text_size_tests;
+
+#[cfg(test)]
 #[path = "app_layout_tests.rs"]
 mod layout_tests;
 
@@ -3636,6 +3669,10 @@ mod iso_positions_tests;
 #[cfg(test)]
 #[path = "app_lift_tests.rs"]
 mod lift_tests;
+
+#[cfg(test)]
+#[path = "app_typed_fields_tests.rs"]
+mod typed_fields_tests;
 
 #[cfg(test)]
 #[path = "app_typed_rate_tests.rs"]
@@ -3783,3 +3820,7 @@ mod settings_tests;
 #[cfg(test)]
 #[path = "app_fit_tests.rs"]
 mod fit_tests;
+
+#[cfg(test)]
+#[path = "app_keyboard_tests.rs"]
+mod keyboard_tests;

@@ -13,6 +13,7 @@ use crate::strength::{self, Grid};
 use crate::theme;
 use eframe::egui;
 use timegrapher_core::chart_scale::axis_number;
+use timegrapher_core::power_reserve::OffSide;
 use timegrapher_core::steadiness::SeriesKind;
 
 /// One hour's figure as drawn: its value, its words for the hover (its
@@ -25,6 +26,8 @@ pub struct Step {
     /// Its ± band, low and high, from core (a beat error's floored at 0).
     pub band: Option<(f64, f64)>,
     pub grey: bool,
+    /// The side of the chart's scale it lies off, from core (#4520).
+    pub off: Option<OffSide>,
 }
 
 /// One chart: its measure, a step for each hour (none where the hour's
@@ -36,9 +39,12 @@ pub struct Chart {
     /// A sign written on its ticks: a rate.
     pub signed: bool,
     /// Its value axis, [lo, hi, step], core's for the run
-    /// ([`timegrapher_core::power_reserve::chart_axis`]): its ticks fall
+    /// ([`timegrapher_core::power_reserve::chart_scale`]): its ticks fall
     /// on each step, and zero, where it lies inside, is drawn across.
     pub axis: Option<[f64; 3]>,
+    /// How many of its hours are off that scale, in core's words, for its
+    /// title row; none when none are.
+    pub off_words: Option<String>,
 }
 
 /// The hours' spans, `[from, to)` in hours since the run began, one for
@@ -322,7 +328,86 @@ fn one(
         .response
         .hover_pos()
         .and_then(|pos| hour_at(spans, resp.transform.value_from_position(pos).x));
-    (*resp.transform.frame(), at)
+    let frame = *resp.transform.frame();
+    for s in off_stretches(&c.steps, spans) {
+        let x = |h: f64| {
+            let at = egui_plot::PlotPoint::new(h, 0.0);
+            resp.transform.position_from_point(&at).x
+        };
+        off_mark(ui.painter(), frame, s.side, &s.hours, x, |grey| {
+            if grey {
+                pal.text_tertiary
+            } else {
+                colour
+            }
+        });
+    }
+    (frame, at)
+}
+
+/// Hours side by side off the scale on one side, each with its span and
+/// whether it is grey.
+#[derive(Debug, PartialEq)]
+struct OffStretch {
+    side: OffSide,
+    hours: Vec<((f64, f64), bool)>,
+}
+
+/// The stretches of hours off the scale: one for each run of hours side
+/// by side, as [`runs`] joins them, off it on the same side.
+fn off_stretches(steps: &[Option<Step>], spans: &Spans) -> Vec<OffStretch> {
+    let mut out: Vec<OffStretch> = Vec::new();
+    for (s, &span) in steps.iter().zip(spans) {
+        let Some((side, grey)) = s.as_ref().and_then(|s| Some((s.off?, s.grey))) else {
+            continue;
+        };
+        match out.last_mut() {
+            Some(o) if o.side == side && o.hours.last().is_some_and(|h| h.0 .1 >= span.0) => {
+                o.hours.push((span, grey));
+            }
+            _ => out.push(OffStretch {
+                side,
+                hours: vec![(span, grey)],
+            }),
+        }
+    }
+    out
+}
+
+/// One stretch off the scale, marked at `frame`'s edge on its `side`: a
+/// bar across its hours and one arrow at its middle, pointing out, each in
+/// the `ink` of the hour it stands on (#4520). `x` places an hour.
+fn off_mark(
+    painter: &egui::Painter,
+    frame: egui::Rect,
+    side: OffSide,
+    hours: &[((f64, f64), bool)],
+    x: impl Fn(f64) -> f32,
+    ink: impl Fn(bool) -> egui::Color32,
+) {
+    // The edge, and the way in from it.
+    let (edge, inward) = match side {
+        OffSide::Above => (frame.top(), 1.0),
+        OffSide::Below => (frame.bottom(), -1.0),
+    };
+    for &((a, b), grey) in hours {
+        let bar = egui::Rect::from_two_pos(
+            egui::pos2(x(a), edge),
+            egui::pos2(x(b), edge + 3.0 * inward),
+        );
+        painter.rect_filled(bar, 0.0, ink(grey));
+    }
+    let (Some(first), Some(last)) = (hours.first(), hours.last()) else {
+        return;
+    };
+    let middle = (first.0 .0 + last.0 .1) / 2.0;
+    let grey = hours.iter().find(|h| middle < h.0 .1).is_some_and(|h| h.1);
+    let at = |dx: f32, dy: f32| egui::pos2(x(middle) + dx, edge + dy * inward);
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(0.0, 5.0), at(6.0, 15.0), at(-6.0, 15.0)],
+        ink(grey),
+        egui::Stroke::NONE,
+    ));
 }
 
 /// The steps as lines: one for each run of hours shown side by side with
@@ -361,7 +446,8 @@ fn runs(steps: &[Option<Step>], spans: &Spans) -> Vec<(Vec<[f64; 2]>, bool)> {
 }
 
 /// A chart's title row in `band`: its name alone over the plot's left
-/// edge, and its value at the hovered hour after it in its colour.
+/// edge, its value at the hovered hour after it in its colour, and how
+/// many hours are off its scale at the right end.
 fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hover: Option<usize>) {
     let pal = theme::pal(ui);
     let painter = ui.painter().with_clip_rect(band);
@@ -374,6 +460,7 @@ fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hove
         font.clone(),
         pal.text_secondary,
     );
+    let mut end = name.right();
     if let Some(h) = hover {
         let words = match c.steps.get(h).cloned().flatten() {
             // Degrees close up to the figure, as everywhere: "328°".
@@ -385,13 +472,18 @@ fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hove
             Some(s) if !s.grey => series_colour(c.kind, pal),
             _ => pal.text_secondary,
         };
-        painter.text(
-            egui::pos2(name.right() + 8.0, y),
-            egui::Align2::LEFT_CENTER,
-            words,
-            font,
-            ink,
-        );
+        let at = egui::pos2(end + 8.0, y);
+        let drawn = painter.text(at, egui::Align2::LEFT_CENTER, words, font.clone(), ink);
+        end = drawn.right();
+    }
+    if let Some(off) = &c.off_words {
+        let galley = painter.layout_no_wrap(off.clone(), font, pal.text_secondary);
+        let at = egui::pos2(frame.right() - galley.size().x, y - galley.size().y / 2.0);
+        // Never over the hovered hour's figure: a narrow chart leaves the
+        // count out while a long one shows.
+        if at.x >= end + 8.0 {
+            painter.galley(at, galley, pal.text_secondary);
+        }
     }
 }
 
@@ -473,6 +565,7 @@ mod tests {
             hover: String::new(),
             band: None,
             grey,
+            off: None,
         })
     }
 
@@ -494,6 +587,41 @@ mod tests {
         assert_eq!(r[0].0, vec![[0.0, 1.0], [1.0, 1.0], [1.0, 2.0], [2.0, 2.0]]);
         assert_eq!(r[1].0, vec![[3.0, 3.0], [4.0, 3.0]]);
         assert_eq!(r[2], (vec![[4.0, 3.0], [4.0, 4.0], [4.5, 4.0]], true));
+    }
+
+    /// Hours off the scale side by side on one side are one stretch; an
+    /// hour with no figure, one on the scale or one off the other side
+    /// ends it (#4520).
+    #[test]
+    fn off_hours_side_by_side_are_one_stretch() {
+        let off = |side, grey| {
+            step(9.0, grey).map(|s| Step {
+                off: Some(side),
+                ..s
+            })
+        };
+        let (up, down) = (OffSide::Above, OffSide::Below);
+        let steps = [
+            off(down, false),
+            off(down, true),
+            None,
+            off(down, true),
+            step(1.0, false),
+            off(down, false),
+            off(up, false),
+        ];
+        let spans: Vec<(f64, f64)> = (0..7).map(|h| (f64::from(h), f64::from(h + 1))).collect();
+        let got: Vec<_> = off_stretches(&steps, &spans)
+            .into_iter()
+            .map(|o| (o.side, o.hours.iter().map(|h| (h.0 .0, h.1)).collect()))
+            .collect();
+        let want: Vec<(OffSide, Vec<(f64, bool)>)> = vec![
+            (down, vec![(0.0, false), (1.0, true)]),
+            (down, vec![(3.0, true)]),
+            (down, vec![(5.0, false)]),
+            (up, vec![(6.0, false)]),
+        ];
+        assert_eq!(got, want);
     }
 
     /// The axis keeps its margin before 0 h but ends just past the run,

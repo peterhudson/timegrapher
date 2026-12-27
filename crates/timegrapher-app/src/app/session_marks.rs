@@ -3,6 +3,7 @@
 use super::take_io::{folder_layout, listed_in, manifest_masks, manifest_positions};
 use super::*;
 use timegrapher_core::take_context::{in_files, EntryWindow, FilePart};
+use timegrapher_core::take_path::same;
 
 /// The marks a take's session file holds, to tell a change made by another
 /// copy of the app from one made here (#3999).
@@ -72,7 +73,8 @@ fn without(spans: &[(f64, f64)], cut: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// code of each stretch, as [`App::opened_entries`] gives them) put one
 /// entry per stretch in place of those entries, each keeping what the
 /// entry it came from said besides ([`Listed::stretches`]). Positions are
-/// refused where the entries list more than one file.
+/// refused where the entries list more than one file. Marks over a file of
+/// the folder that no entry is for are refused too ([`not_kept`]).
 pub(super) fn save_marks_to_take(
     path: &Path,
     masked: &[[f64; 2]],
@@ -107,10 +109,14 @@ pub(super) fn save_marks_to_take(
     // The entries `listed` finds, read from the same text.
     let m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
-    if timegrapher_core::recorder::placed_to_s(&dir, &text, &m).is_some() {
+    // Its positions painted again are of the sound left, and saved as such,
+    // in place of all it lists: never where none is painted after the gap.
+    let to_s = timegrapher_core::recorder::placed_to_s(&dir, &text, &m);
+    let after = |to| (positions.iter().copied().flatten()).any(|p| p.1.is_none_or(|end| end > to));
+    if to_s.is_some_and(|to| !after(to)) {
         return Err(
-            "some of the take's sound is gone from the middle. Put the missing file back in its \
-             folder and open it again."
+            "some of the take's sound is gone. Put the missing file back in its folder and open it \
+             again, or unmask the sound that comes after it and paint its positions."
                 .into(),
         );
     }
@@ -119,14 +125,20 @@ pub(super) fn save_marks_to_take(
         .cloned()
         .collect();
     let layout = folder_layout(path, &m, &entries);
-    let opened = Listed::of(&m, &entries, layout.as_ref().map(|l| l.1.as_slice()));
-    let files = layout.map(|l| l.0);
+    if let Some(l) = &layout {
+        if let Some(why) = not_kept(&dir, &m, &entries, l, masked, positions.is_some()) {
+            return Err(format!("{} {why}", file.display()));
+        }
+    }
+    let windows = layout.as_ref().map(|l| l.1.as_slice());
+    let opened = Listed::of(&m, &entries, windows, to_s);
     let marks = Marks {
         listed: &listed,
         one_file: &one_file,
         masked,
         dir: &dir,
-        files: files.as_deref(),
+        layout: layout.as_ref(),
+        entries: &entries,
         opened,
     };
     let changed = match doc.get_mut("recording") {
@@ -143,15 +155,90 @@ pub(super) fn save_marks_to_take(
             capture_label(path)
         ));
     }
-    // With the positions, what was recorded under any painting of them.
+    // With the positions, what was recorded under any painting of them: with
+    // the first hour gone, nobody knows what.
     if positions.is_some() {
+        let known = to_s.is_none_or(|to| to > 0.0);
+        let recorded = if known { recorded } else { &[] };
         set_recorded(&mut doc, &recorded_with(&m, &entries, recorded));
-        let text = timegrapher_core::recorder::of_sound_left(&dir, doc.to_string());
-        write_replacing(&file, &text)?;
-    } else {
-        write_replacing(&file, &doc.to_string())?;
     }
+    let text = timegrapher_core::recorder::of_sound_left(&dir, doc.to_string());
+    write_replacing(&file, &text)?;
     Ok(file)
+}
+
+/// Why marks can't be saved in the folder `dir`, laid out as `files` and its
+/// `entries`' windows: positions where no entry is for one of the files, or a
+/// mask added over such a file. It is the sound of none of the entries, so
+/// marks put on them would be over other sound (#4575).
+fn not_kept(
+    dir: &Path,
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    (files, windows): &(Vec<FilePart>, Vec<EntryWindow>),
+    masked: &[[f64; 2]],
+    positions: bool,
+) -> Option<String> {
+    let mine: Vec<(f64, f64)> = masked.iter().map(|m| (m[0], m[1])).collect();
+    let added = without(&mine, &FileMarks::of(entries, Some(windows)).masks);
+    let over = |i: usize| {
+        let mut parts = added.iter().flat_map(|&(a, b)| in_files(files, a, b));
+        parts.any(|(j, _, _)| j == i)
+    };
+    let (_, f) = files
+        .iter()
+        .enumerate()
+        .find(|&(i, _)| !windows.iter().any(|w| w.parts.contains(&i)) && (positions || over(i)))?;
+    let name = capture_label(&f.path);
+    let mut listed = m.recordings.iter().map(|e| &e.file);
+    let wav = listed.find(|w| read_as(dir, w, &f.path));
+    Some(match (wav, positions) {
+        (Some(wav), _) => format!(
+            "doesn't list {name}. It lists {wav}, which is there too: move one of the two to \
+             another folder, then open the take again."
+        ),
+        (None, true) => format!("doesn't list {name}, so positions can't be saved there."),
+        (None, false) => format!(
+            "doesn't list {name}, so masks over it can't be saved there. Bring that sound \
+             back into the readings to save the rest."
+        ),
+    })
+}
+
+/// Whether the listed `file` is a WAV still in `dir` beside `flac`, the
+/// FLAC of its name read in its place, which may be another recording
+/// (#3402).
+fn read_as(dir: &Path, file: &str, flac: &Path) -> bool {
+    let wav = dir.join(file);
+    timegrapher_core::flac::is_wav(&wav)
+        && wav.is_file()
+        && same(&timegrapher_core::flac::kept_name(&wav), flac)
+}
+
+/// What the folder `path`, of which `files` are read, is opened without:
+/// what its session file says of each WAV whose FLAC is read ([`read_as`],
+/// #4588).
+pub(super) fn not_used(path: &Path, files: &[PathBuf]) -> Option<String> {
+    let mut wavs = timegrapher_core::take_path::listed_order(path).filter(|_| path.is_dir())?;
+    wavs.retain(|w| files.iter().any(|f| read_as(path, w, f)));
+    wavs.sort();
+    wavs.dedup();
+    (!wavs.is_empty()).then(|| {
+        format!(
+            "The position and masks {MANIFEST} has for {} aren't used: a FLAC of the same name \
+             is there too and is read in its place. Move one of the two to another folder, \
+             then open the take again.",
+            wavs.join(", ")
+        )
+    })
+}
+
+/// Where on the strip the files are that an entry is for.
+fn listed_parts(files: &[FilePart], windows: &[EntryWindow]) -> Vec<(f64, f64)> {
+    (windows.iter())
+        .flat_map(|w| &files[w.parts.clone()])
+        .map(|f| (f.offset_s, f.offset_s + f.duration_s))
+        .collect()
 }
 
 /// What [`save_marks_to_take`] puts in a session file's entries.
@@ -165,7 +252,8 @@ struct Marks<'a> {
     /// strip when it has several: an entry for one of them keeps the masks
     /// over it, in seconds into it (#1154).
     dir: &'a Path,
-    files: Option<&'a [FilePart]>,
+    layout: Option<&'a (Vec<FilePart>, Vec<EntryWindow>)>,
+    entries: &'a [RecordingEntry],
     /// The entries for the take's file as they were.
     opened: Listed,
 }
@@ -192,31 +280,65 @@ impl Marks<'_> {
         if !s.as_it_was {
             place_position(t, &s.at);
         }
+        if s.of_sound_left {
+            // Its clock log is the whole take's.
+            let ours = ["file", "position", "start_s", "end_s", "settle_s", "clock"];
+            let said = t.iter().map(|(k, _)| k.to_string());
+            let said: Vec<_> = said.filter(|k| !ours.contains(&k.as_str())).collect();
+            for k in said {
+                t.remove(&k);
+            }
+        }
         self.set(t);
     }
 
     /// The masks an entry naming `file` keeps: for one file of a folder
-    /// take, those over it, cut at its ends and in seconds into it; else
-    /// every mask, in the strip's seconds.
+    /// take, those over it, cut at its ends and in seconds into it, with
+    /// those it had [`Self::past_its_end`]; else every mask, in the strip's
+    /// seconds.
     fn masked_in(&self, file: &str) -> Vec<[f64; 2]> {
-        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        };
         let named = self.dir.join(file);
         let at = self
-            .files
-            .and_then(|f| Some((f, f.iter().position(|p| same(&p.path, &named))?)));
-        match at {
-            Some((files, i)) => self
-                .masked
-                .iter()
-                .flat_map(|m| in_files(files, m[0], m[1]))
-                .filter(|&(j, _, _)| j == i)
-                .map(|(_, a, b)| [a, b])
-                .collect(),
-            None => self.masked.to_vec(),
+            .layout
+            .and_then(|(f, w)| Some((f, w, f.iter().position(|p| same(&p.path, &named))?)));
+        let Some((files, windows, i)) = at else {
+            return self.masked.to_vec();
+        };
+        let mut own: Vec<[f64; 2]> = (self.masked.iter())
+            .flat_map(|m| in_files(files, m[0], m[1]))
+            .filter(|&(j, _, _)| j == i)
+            .map(|(_, a, b)| [a, b])
+            .collect();
+        let past = self.past_its_end(file, &files[i], &listed_parts(files, windows));
+        if past.is_empty() {
+            return own;
         }
+        own.extend(past);
+        let own = timegrapher_core::session::masked_spans(&own);
+        own.into_iter().map(|(a, b)| [a, b]).collect()
+    }
+
+    /// What the entries naming `file`, at `at` on the strip, already mask
+    /// past its end where no `listed` file is, and still shows masked: kept
+    /// as it was, never dropped by a save of something else (#4575).
+    fn past_its_end(&self, file: &str, at: &FilePart, listed: &[(f64, f64)]) -> Vec<[f64; 2]> {
+        let (from, to) = (at.offset_s, at.offset_s + at.duration_s);
+        let shown: Vec<(f64, f64)> = self.masked.iter().map(|m| (m[0], m[1])).collect();
+        let mut out = Vec::new();
+        for m in (self.entries.iter().filter(|e| e.file == file)).flat_map(|e| &e.masked) {
+            let was = ((m[0] + from).max(to), m[1] + from);
+            if was.0 >= was.1 {
+                continue;
+            }
+            let brought_back = without(&[was], &shown);
+            for (a, b) in without(&without(&[was], &brought_back), listed) {
+                // Its own ends as the file has them, not rounded again.
+                let a = if a == m[0] + from { m[0] } else { a - from };
+                let b = if b == m[1] + from { m[1] } else { b - from };
+                out.push([a, b]);
+            }
+        }
+        out
     }
 
     /// The marks in `[[recording]]` tables; how many entries they changed.
@@ -323,6 +445,9 @@ struct Listed {
     was: Entries,
     /// What each says besides, as the file lists them.
     said: Vec<String>,
+    /// To where they are of its sound, an hour's file gone from there
+    /// ([`timegrapher_core::recorder::placed_to_s`]).
+    to_s: f64,
 }
 
 /// One entry to write.
@@ -332,10 +457,22 @@ struct Stretch {
     at: (Option<f64>, Option<f64>, String),
     /// It wasn't painted, nor its settling: the entry is written as it was.
     as_it_was: bool,
+    /// It is after an hour that is gone, so no entry says anything of it.
+    of_sound_left: bool,
 }
 
 impl Listed {
-    fn of(m: &Manifest, entries: &[RecordingEntry], layout: Option<&[EntryWindow]>) -> Listed {
+    fn of(
+        m: &Manifest,
+        entries: &[RecordingEntry],
+        layout: Option<&[EntryWindow]>,
+        to_s: Option<f64>,
+    ) -> Listed {
+        // With the first hour gone, not even what has no start is.
+        let to_s = to_s.map_or(f64::INFINITY, |to| match to > 0.0 {
+            true => to,
+            false => f64::NEG_INFINITY,
+        });
         let start = |i: &usize| entries[*i].start_s.unwrap_or(0.0);
         let mut order: Vec<usize> = (0..entries.len()).collect();
         order.sort_by(|a, b| start(a).total_cmp(&start(b)));
@@ -348,6 +485,7 @@ impl Listed {
                 began: shown.0.iter().map(|s| s.0).collect(),
                 was: entries_in(&shown, end),
                 said,
+                to_s,
             }
         } else {
             let began = order.iter().map(start).collect();
@@ -356,6 +494,7 @@ impl Listed {
                 began,
                 was: Vec::new(),
                 said,
+                to_s,
             }
         }
     }
@@ -363,7 +502,8 @@ impl Listed {
     /// The entries to write for `positions` in place of those listed: each
     /// stretch from the entry whose sound it is, cut where it runs on into
     /// one that says something else, so each keeps its own wind, notes,
-    /// clock and reference (#3425).
+    /// clock and reference (#3425). What is after an hour that is gone
+    /// keeps the clock alone: the rest is of other sound (#4495).
     fn stretches(&self, positions: &Entries) -> Vec<Stretch> {
         let mut out: Vec<Stretch> = Vec::new();
         // Where the stretch before ended, and so this one's settling began.
@@ -378,6 +518,7 @@ impl Listed {
                     _ => self.began[k],
                 };
                 let ends = self.began.get(k + 1).copied().unwrap_or(f64::INFINITY);
+                let ends = ends.min(self.to_s);
                 let (x, y) = (a.max(began), b.min(ends));
                 // One that is all settling holds no sound: it is of the
                 // entry it ends in.
@@ -402,8 +543,21 @@ impl Listed {
                         from,
                         at,
                         as_it_was,
+                        of_sound_left: false,
                     }),
                 }
+            }
+            if b > self.to_s {
+                out.push(Stretch {
+                    from: self.order[0],
+                    at: (
+                        Some(self.to_s).filter(|to| *to > a).or(*start),
+                        *end,
+                        code.clone(),
+                    ),
+                    as_it_was: false,
+                    of_sound_left: true,
+                });
             }
         }
         out
@@ -426,9 +580,9 @@ pub(super) fn joins(
     entries: &[RecordingEntry],
     layout: Option<&[EntryWindow]>,
 ) -> Vec<f64> {
-    let l = Listed::of(m, entries, layout);
+    let l = Listed::of(m, entries, layout, m.placed_to_s);
     (1..l.order.len())
-        .filter(|&k| l.said[l.order[k - 1]] != l.said[l.order[k]])
+        .filter(|&k| l.began[k] < l.to_s && l.said[l.order[k - 1]] != l.said[l.order[k]])
         .map(|k| l.began[k])
         .collect()
 }

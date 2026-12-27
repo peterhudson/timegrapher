@@ -304,6 +304,7 @@ fn a_tests_facts_leave_out_its_last_window() {
             run_s: 5400.0,
             wind_s: 0.0,
             ending: crate::power_reserve::Ending::Stopped,
+            silent_s: Some(0.0),
             position: "DU".into(),
         }),
         ..t
@@ -633,7 +634,13 @@ fn a_take_copied_in_without_its_record_is_as_long_as_its_sound() {
     fs::write(dir.join("session.json"), r#"{"duration_s":140.0}"#).unwrap();
     // One whose sound isn't all there has no length to give.
     fs::remove_file(dir.join("session.json")).unwrap();
-    fs::remove_file(dir.join("take.wav")).unwrap();
+    let (wav, flac) = (dir.join("take.wav"), dir.join("take.flac"));
+    crate::flac::encode_wav(&wav, &flac).unwrap();
+    fs::remove_file(wav).unwrap();
+    // Kept as FLAC, it is (#4504).
+    let t = read_take(&dir, 0).unwrap();
+    assert!(!t.incomplete && t.duration_s == Some(135.25), "{t:?}");
+    fs::remove_file(flac).unwrap();
     let t = read_take(&dir, 0).unwrap();
     assert!(t.incomplete && t.duration_s.is_none(), "{t:?}");
     // A folder named as the app names a take gives its start, until a
@@ -1434,6 +1441,7 @@ fn a_takes_facts_read_show_its_own_reading() {
             run_s: 5400.0,
             wind_s: 0.0,
             ending: crate::power_reserve::Ending::ByHand,
+            silent_s: Some(0.0),
             position: "DU".into(),
         }),
         audio: true,
@@ -1449,6 +1457,17 @@ fn a_takes_facts_read_show_its_own_reading() {
             "Dial Up"
         ]
     );
+    for (silent_s, said) in [
+        (None, "Stopped by hand"),
+        (
+            Some(550.0),
+            "Stopped by hand, with no beat heard for the last 9 min 10 s",
+        ),
+    ] {
+        let mut run = run.clone();
+        run.power_reserve.as_mut().unwrap().silent_s = silent_s;
+        assert_eq!(run.facts_read(None, None)[1], said);
+    }
 }
 
 /// A watch's folder copied by hand is a watch of its own (#4260): each
@@ -3219,4 +3238,48 @@ fn a_take_held_for_a_moment_is_kept_as_its_analysis() {
     assert!(crate::analysis_take::is_analysis_only(&t) && !kept.exists());
     drop(lib);
     fs::remove_dir_all(&base).unwrap();
+}
+
+/// A take moved in from another disk is looked at again just before its
+/// original goes (#4493): with sound added to it since the copy, or the copy
+/// itself gone, the original stays.
+#[test]
+fn a_moved_takes_original_goes_only_while_its_copy_holds_it() {
+    use std::sync::atomic::AtomicBool;
+    let root = scratch("move-checked");
+    let mut lib = Library::create(&root).unwrap();
+    lib.add(&Watch::new("Pepsi")).unwrap();
+    let id = lib.find("Pepsi").unwrap().watch.id.clone();
+    let outside = scratch("move-checked-outside");
+    let sound = "take_part01-001.flac";
+    take(&outside, &[(sound, "DU")], 1, "2026-10-22T17:00:00Z");
+    // Planned as a copy, as another disk makes a move one.
+    let copied = |lib: &mut Library| {
+        let mut plan = lib.plan_add(&outside, &id, true).unwrap();
+        let to = copy_add(&plan, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        plan.keep_original = false;
+        (plan, to)
+    };
+    let (plan, to) = copied(&mut lib);
+    fs::remove_dir_all(&to).unwrap();
+    let e = lib.finish_add(&plan, Ok(to)).unwrap_err();
+    assert!(e.contains("is no longer there"), "{e}");
+    assert!(outside.join(sound).is_file(), "the only sound");
+
+    let (plan, to) = copied(&mut lib);
+    fs::write(outside.join("take_part01-002.flac"), vec![1u8; 1000]).unwrap();
+    let (at, left) = lib.finish_add(&plan, Ok(to.clone())).unwrap();
+    assert_eq!(at, to);
+    let left = left.expect("said");
+    assert!(left.contains("isn't the same as its copy"), "{left}");
+    assert!(
+        outside.join("take_part01-002.flac").is_file(),
+        "never copied"
+    );
+
+    let (plan, to) = copied(&mut lib);
+    assert_eq!(lib.finish_add(&plan, Ok(to.clone())).unwrap(), (to, None));
+    assert!(!outside.exists());
+    drop(lib);
+    fs::remove_dir_all(&root).unwrap();
 }

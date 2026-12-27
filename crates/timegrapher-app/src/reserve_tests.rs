@@ -1223,6 +1223,7 @@ fn the_pane_holds_no_more_than_it_shows() {
     assert!(texts[0].starts_with("32 s · "), "{texts:?}");
     // Ended with no hours yet: its one line.
     t.stop();
+    t.finish(|s| s);
     let (h, texts) = height(Some(&t), None);
     assert!(h <= 64.0 - 28.0, "{h} {texts:?}");
     assert!(texts[0].starts_with("Ran "), "{texts:?}");
@@ -1489,7 +1490,7 @@ fn charts(ui: &mut egui::Ui, hours: &[power_reserve::Hour], h: f32, hover: Optio
         .iter()
         .map(|h| (f64::from(h.hour), f64::from(h.hour) + h.span_s / 3600.0))
         .collect();
-    let made = reserve_charts(hours, [true; 3]);
+    let made = reserve_charts(hours, [true; 3], true);
     let refs: Vec<&hour_steps::Chart> = made.iter().collect();
     let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), h));
     hour_steps::stack(ui, rect, &refs, &spans, hover, |i| {

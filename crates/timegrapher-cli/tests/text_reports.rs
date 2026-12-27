@@ -215,6 +215,91 @@ fn a_positions_session_writes_its_positions_report() {
     positions_csv_is_the_sessions_own(&dir, &doc, &order);
 }
 
+/// `text`'s lines joined, as the text report wraps them.
+fn unwrapped(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A position left out of the readings is named with why in both files, in
+/// the words of the JSON's `left_out` (#4514): with two states of wind, in
+/// which one, and not where the position has another reading in it. A
+/// Dynamic Poise report names its own too.
+#[test]
+fn a_position_left_out_is_named_in_the_text_and_csv() {
+    let dir = scratch("left-out");
+    watch_wav(&dir.join("long.wav"), 4.0, 270.0, 1);
+    watch_wav_for(&dir.join("short.wav"), 12.0, 4.0, 270.0, 2);
+    let head = "bph = 28800\nlift = 52\nlift_known = true\n\n";
+    let files = |doc: &Value, name: &str| -> [String; 2] {
+        let csv = csv_report(&dir, doc, &format!("{name}.csv")).expect("a CSV");
+        [
+            unwrapped(report(doc, &format!("{name}.txt")).expect("a report")),
+            csv.to_string(),
+        ]
+    };
+    let why = "7 s measured after settling, 10 s needed";
+    let one = format!(
+        "{head}{}{}{}{}",
+        entry("long.wav", "DU", 0.0),
+        entry("long.wav", "DD", 0.0),
+        entry("short.wav", "DD", 0.0),
+        entry("short.wav", "CD", 0.0),
+    );
+    let doc = session(&dir, &one);
+    assert_eq!(doc["left_out"][1]["why"], why);
+    let left_out = doc["left_out"].as_array().unwrap();
+    assert!(left_out.iter().all(|l| l.get("wind_h").is_none()), "{doc}");
+    for file in files(&doc, "positions-report") {
+        let line = format!("Crown Down (CD, 9H): {why}");
+        assert_eq!(file.matches(&line).count(), 1, "{file}");
+        assert_eq!(file.matches(why).count(), 1, "{file}");
+    }
+    let named = session_with(&dir, &one, &["--position-names", "hour-down"]);
+    for file in files(&named, "positions-report") {
+        assert!(file.contains(&format!("3 Down: {why}")), "{file}");
+    }
+
+    let two = format!(
+        "{head}{}{}{}{}",
+        entry("long.wav", "DU", 0.0),
+        entry("short.wav", "CD", 0.0),
+        entry("long.wav", "CD", 24.0),
+        entry("short.wav", "DU", 24.0),
+    );
+    for file in files(&session(&dir, &two), "positions-report") {
+        for at in [
+            "Crown Down (CD, 9H), at full wind",
+            "Dial Up (DU), 24 h after winding",
+        ] {
+            assert!(file.contains(&format!("{at}: {why}")), "{at}: {file}");
+        }
+    }
+
+    // Not Dial Up, which a Dynamic Poise Test is not of.
+    let poise = format!(
+        "{head}{}{}{}",
+        entry("long.wav", "7H30", 0.0),
+        entry("short.wav", "CD", 0.0),
+        entry("short.wav", "DU", 0.0),
+    );
+    for file in files(&session(&dir, &poise), "poise-report") {
+        assert!(file.contains(&format!("(CD, 9H): {why}")), "{file}");
+        assert_eq!(file.matches(why).count(), 1, "{file}");
+    }
+
+    // 8 s, then 9 s: read, with no run for a rate.
+    let pieces = entry("long.wav", "CD", 0.0).replace(
+        "settle_s = 5",
+        "settle_s = 0\nend_s = 25.0\nmasked = [[8.0, 16.0]]",
+    );
+    let doc = session(&dir, &one.replace(&entry("short.wav", "CD", 0.0), &pieces));
+    for file in files(&doc, "positions-report") {
+        let line = "(CD, 9H): beats were heard, but no run of them lasted 10 s without a mask \
+                    or a break";
+        assert_eq!(file.matches(line).count(), 1, "{file}");
+    }
+}
+
 /// The Positions Test's CSV beside its text report (#2851): the watch
 /// and how it was read, the rows in the pane's order, each rate and its
 /// standard error the reading's own at the table's place, the Average the

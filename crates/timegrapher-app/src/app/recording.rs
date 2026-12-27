@@ -3,18 +3,20 @@
 //! the gaps, stalls and faults seen while listening.
 
 use super::*;
+use crate::away::Away;
 
 pub(super) mod hearing;
 pub(super) mod inputs;
 pub(super) mod opening;
 
+type OpeningAgain = Away<Result<(), String>>;
+
 /// Where the sound comes from and what is listening to it.
 pub(super) struct Recording {
     pub(super) input: Input,
     /// Whether the inputs were listed on this bench, its own microphone
-    /// checked against them. Listing the inputs asks each one what it
-    /// supports, which briefly opens it and can disturb another program
-    /// recording from it, so the app lists them only when the
+    /// checked against them. Asking the sound system can take seconds, so
+    /// the app lists them only when the
     /// microphone menu opens, Rescan or Add Station is pressed, listening
     /// starts, or a station's card opens one whose name may be another's now.
     pub(super) devices_listed: bool,
@@ -39,6 +41,9 @@ pub(super) struct Recording {
     /// The USB lines of the sound heard here, read as it comes (#1721).
     pub(super) live_usb: Option<live_usb::LiveUsb>,
     pub(super) capture: Option<Capture>,
+    /// The capture's stream being opened again after a silence, and when
+    /// that began ([`TimegrapherApp::open_silent_again`]).
+    pub(super) again: Option<(Instant, Option<OpeningAgain>)>,
     /// The input being opened for Listen, off the frame (#2698).
     pub(super) opening_input: Option<opening::Opening>,
     pub(super) live: Option<LiveAnalyzer>,
@@ -146,6 +151,7 @@ impl Default for Recording {
             check_pending: false,
             live_usb: None,
             capture: None,
+            again: None,
             opening_input: None,
             live: None,
             take_no: 0,
@@ -243,7 +249,7 @@ impl TimegrapherApp {
     /// core looks up as it opens it, so its twin with its name never
     /// opens instead. The inputs are listed again first if a card has
     /// moved since, or if this one is only known by its name, so its card
-    /// can say so; else they aren't, as listing opens each for a moment.
+    /// can say so; else they aren't, as the sound system can take a while.
     pub(super) fn mic_to_open(&mut self, i: usize) -> Option<String> {
         let mut mics = (0..self.stations.len()).filter_map(|j| self.station_mic(j));
         let moved = mics.any(|m| self.stands.pairing.mic_moved(m));
@@ -368,7 +374,8 @@ impl TimegrapherApp {
     fn name_paused(&mut self) {
         let menu = capture::choices(&self.devices);
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
-            if let Some(heard) = &mut b.recording.clock_track {
+            let heard = b.recording.clock_track.as_mut();
+            if let Some(heard) = heard.filter(|h| !h.replaced(&self.devices)) {
                 if let Some(c) = menu.iter().find(|c| Some(&c.id) == heard.id.as_ref()) {
                     heard.shown.clone_from(&c.label);
                 }
@@ -409,6 +416,37 @@ impl TimegrapherApp {
             self.bench.recording.device = Some(own);
             self.bench.recording.unplugged = None;
         }
+    }
+
+    /// Open the bench's input again, gone silent though nothing says why,
+    /// for the take to go on with (#4530): at once, then every
+    /// [`capture::OPEN_AGAIN_EVERY_S`] while none comes. Off the frame, as the sound
+    /// system can take a while; what is lost is a break by core's gap rule,
+    /// as after a sleep.
+    pub(super) fn open_silent_again(&mut self) {
+        let n = self.bench.station + 1;
+        let rec = &mut self.bench.recording;
+        if let Some((began, away)) = &mut rec.again {
+            if let Some(answer) = away.as_ref().and_then(Away::answer) {
+                *away = None;
+                match answer.and_then(|r| r) {
+                    Ok(()) => {
+                        applog::info(&format!("Station {n}: the silent input was opened again"))
+                    }
+                    Err(e) => applog::warn(&format!(
+                        "Station {n}: the silent input didn't open again: {e}"
+                    )),
+                }
+            }
+            if away.is_some() || began.elapsed().as_secs_f64() < capture::OPEN_AGAIN_EVERY_S {
+                return;
+            }
+        }
+        let Some(stream) = rec.capture.as_ref().and_then(|c| c.stream.clone()) else {
+            return;
+        };
+        let away = Away::run("open input again", move || stream.open_again());
+        rec.again = Some((Instant::now(), Some(away)));
     }
 
     /// The input didn't open: why, kept for its row in Settings, and said.

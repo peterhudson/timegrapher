@@ -141,3 +141,19 @@ fn a_jump_across_missing_windows_is_not_where_the_watch_starts() {
     assert_eq!(watch_lead_s(&w, BPH, &[77.0]), Some(77.0));
     assert_eq!(watch_lead_s(&w, BPH, &[60.0, 77.0]), Some(77.0));
 }
+
+/// A jump at the start of the watch's first window is not in it, nor is
+/// one a clock's rounding puts 1e-9 s after that start (#4517); one 1e-6 s
+/// after it is. So with a lead: the same jump at the window before the
+/// watch's first is not where the watch starts.
+#[test]
+fn a_jump_a_hair_past_a_windows_start_is_at_its_start() {
+    let first = windows(&run(70.0, 0.0001));
+    let after = |s: f64| watch_lead_s(&first, BPH, &[70.0 + s]);
+    assert_eq!([after(0.0), after(1e-9)], [None; 2]);
+    assert_eq!(after(1e-6), Some(70.0 + 1e-6));
+    let led = lead(&[(35.0, 0.02), (40.0, 0.02), (45.0, 0.02)], 50.0);
+    let before = |s: f64| watch_lead_s(&led, BPH, &[45.0 + s]);
+    assert_eq!([before(0.0), before(1e-9)], [Some(50.0); 2]);
+    assert_eq!(before(1e-6), Some(45.0 + 1e-6));
+}

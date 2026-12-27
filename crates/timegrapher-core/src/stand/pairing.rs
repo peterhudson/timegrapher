@@ -308,8 +308,7 @@ pub(crate) fn told_apart_on(
 pub const LIST_EVERY_S: f64 = 2.0;
 
 /// How often the app lists the sound inputs to see that the microphone a
-/// waiting plan needs is plugged in (#4245), seconds. On Linux that opens
-/// each for a moment, so they are few in a day's wait.
+/// waiting plan needs is plugged in (#4245), seconds.
 pub const MIC_LIST_EVERY_S: f64 = 300.0;
 
 /// And once it is gone, so that is no longer said soon after it is plugged in

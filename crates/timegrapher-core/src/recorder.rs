@@ -57,9 +57,9 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{
-    gone_before_s, hours_gone, keep_placed, mend_positions, mend_stopped, middle_gone_at_s,
-    of_sound_left, off_its_sound, placed_to_s, sound_not_in, sound_on_disk_s, NotIn, MIDDLE_GONE,
-    OF_SOUND_LEFT, SO_FAR,
+    gone_before_s, hours_gone, is_another_take, keep_placed, mend_positions, mend_stopped,
+    of_sound_left, placed_to_s, sound_gone_at_s, sound_not_in, sound_on_disk_s, NotIn,
+    OF_SOUND_LEFT, SOUND_GONE, SO_FAR,
 };
 pub use recorded::{
     auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
@@ -176,6 +176,9 @@ struct SessionFile<'a> {
     /// See [`Recorder::set_settle_s`].
     #[serde(skip_serializing_if = "Option::is_none")]
     settle_s: Option<f64>,
+    /// See [`Recorder::set_wind_h_from_watch`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wind_h_from_watch: Option<f64>,
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -341,13 +344,15 @@ pub struct Recorder {
     stand_notes: Vec<StandNote>,
     /// See [`Recorder::set_settle_s`].
     settle_s: Option<f64>,
+    /// See [`Recorder::set_wind_h_from_watch`].
+    wind_h_from_watch: Option<f64>,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
-    /// Each copy saved, by the folder it is in (resolved) and its name: a
-    /// save into one of those folders updates that copy, and into any
-    /// other is a new copy there, never into a take of the same name (#2401).
-    copies: Vec<(PathBuf, std::ffi::OsString)>,
+    /// Each copy saved, the last one last: a save into the folder of one
+    /// updates that copy, and into any other is a new copy there, never into
+    /// a take of the same name (#2401).
+    copies: Vec<claim::CopyAt>,
     /// A folder made for a copy not yet saved ([`Recorder::claim_first_copy`]).
     claimed: Option<PathBuf>,
     /// The hour still being written as the last save left it in the copy,
@@ -513,6 +518,7 @@ impl Recorder {
             notes: Vec::new(),
             stand_notes: Vec::new(),
             settle_s: None,
+            wind_h_from_watch: None,
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -882,6 +888,13 @@ impl Recorder {
         self.settle_s = Some(s);
     }
 
+    /// The take's hours since full wind, where they are those of the watch
+    /// it was given, none where its own, as every `session.json` written
+    /// from now on says ([`crate::full_wind::mark_from_watch`]).
+    pub fn set_wind_h_from_watch(&mut self, wind_h: Option<f64>) {
+        self.wind_h_from_watch = wind_h;
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre). What the take had before it was given a watch
     /// stays what its copies say it was recorded with
@@ -980,6 +993,7 @@ impl Recorder {
             breaks: &breaks,
             stand_notes: &self.stand_notes,
             settle_s: self.settle_s,
+            wind_h_from_watch: self.wind_h_from_watch,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)

@@ -55,5 +55,20 @@ fn a_take_has_the_clock_of_the_port_it_was_made_in() {
         take::stored_correction(&file).unwrap().map(|d| d.ppm)
     };
     assert_eq!([beside(port(1)), beside(None)], [Some(20.0), None]);
+    // A clock kept before there were ports is no one's of two alike, whether
+    // the take says its port or not (#4501); one with no twin has it.
+    let mut old = ClockStore::default();
+    old.set(DeviceClock {
+        port: None,
+        ..store.devices[0].clone()
+    });
+    old.save_to(&config.join("clocks.json")).unwrap();
+    for p in [port(1), None] {
+        assert_eq!(corrected(card(2), p), None);
+    }
+    let alone = serde_json::json!({"device": "USB Mic", "device_id": card(2)});
+    fs::write(root.join("session.json"), alone.to_string()).unwrap();
+    let kept = take::stored_correction(&root.join("001.wav")).unwrap();
+    assert_eq!(kept.map(|d| d.ppm), Some(20.0));
     let _ = fs::remove_dir_all(&root);
 }

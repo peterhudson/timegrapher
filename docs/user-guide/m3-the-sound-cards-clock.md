@@ -118,18 +118,23 @@ has, in this order:
 - **A busy computer** delivers sound less evenly, so Quartz Correction's
   offer can come later.
 - **The computer's own error.** The USB lines are timed by the computer's
-  crystal, which internet time doesn't correct. Where internet time isn't
-  keeping the computer's clock, the clock log and Quartz Correction carry
-  the same error. They then agree with the lines, all are wrong together,
-  and the app can't tell. Two such computers were measured: a Windows PC
-  ran 11 to 12 ppm fast, so rates corrected on it read 1.0 s/d low, and a
-  tablet about 54 ppm fast, 4.7 s/d low. Watches compared on one computer
-  still compare, but their rates are not true ones.
-- **What to do about it:** turn on the computer's automatic time setting,
-  and check that it has synchronised lately; on that tablet the setting
-  was on. A clock log can then show that the crystal is off, by the
-  disagreement under [What It Helps Find](#what-it-helps-find). The rate
-  still goes on the USB lines.
+  crystal, which internet time doesn't correct. The clock log and Quartz
+  Correction go by the computer's clock. That is better only where the
+  computer corrects its clock's speed, not just the time it shows. Where it
+  doesn't, they agree with the lines, all are wrong together, and the app
+  can't tell. Two such computers were measured: a Windows PC ran 11 to
+  12 ppm fast, so rates corrected on it read 1.0 s/d low, and a tablet about
+  54 ppm fast, 4.7 s/d low. Watches compared on one computer still compare,
+  but their rates are not true ones.
+- **Automatic time may not be enough.** It was on for both. The Windows PC
+  set its clock right about once a day, by up to 2.5 s, and ran as fast as
+  before in between. Turn it on all the same: a computer that does correct
+  its clock's speed needs it. A clock log can then show that the crystal is
+  off, by the disagreement under
+  [What It Helps Find](#what-it-helps-find). The rate still goes on the USB
+  lines.
+- **The ± of a clock timing** says how closely the card was timed against
+  the computer's clock, not how true that clock is.
 
 ---
 

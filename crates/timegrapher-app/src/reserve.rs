@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use timegrapher_core::be_angle;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::confidence::Figure;
-use timegrapher_core::csv;
 use timegrapher_core::figure_text::{base_digits, figure, fixed_text, true_minus};
 use timegrapher_core::library::length_text;
 use timegrapher_core::position_names::PositionNames;
@@ -63,6 +62,9 @@ pub struct ReadOn {
     pub bph: Option<u32>,
     pub escapement: timegrapher_core::escapement::Escapement,
     pub masked: Vec<(f64, f64)>,
+    /// The clock error its rates are corrected by, ppm fast; none on the
+    /// sound card's own clock.
+    pub clock_ppm: Option<f64>,
 }
 
 impl ReadOn {
@@ -104,7 +106,7 @@ pub struct Test {
     /// What the hours an opened take keeps were read on.
     pub kept_on: Option<ReadOn>,
     /// Sound is gone from the opened take, so they can't be read again
-    /// (core `recorder::off_its_sound`, #4254).
+    /// (core `recorder::sound_gone_at_s`, #4254).
     pub off_sound: bool,
     /// Their hours were left out on opening, to be read again (#4289, #4342).
     pub hours_due: bool,
@@ -112,6 +114,9 @@ pub struct Test {
     pub owed: bool,
     /// So read at another beat rate: a run its take doesn't have.
     pub new_run: bool,
+    /// The beat rate the run in its take was read at, once one was written
+    /// there or none was found to write (#4498).
+    pub take_bph: Option<Option<u32>>,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// What those hours were read at, one for them all (#4344).
@@ -176,6 +181,7 @@ impl Test {
             hours_due: false,
             owed: false,
             new_run: false,
+            take_bph: None,
             so_far: Vec::new(),
             so_far_at: None,
             settled: None,
@@ -299,6 +305,7 @@ impl Test {
             self.keep_sound,
             to_true,
         )?;
+        r.silent_s = self.heard.silent_s(self.now_s);
         if let Some(c) = cycle {
             c.keep(&mut r);
         }
@@ -336,11 +343,18 @@ impl Test {
         (self.results.as_ref()).map_or(&self.heard.pauses, |r| &r.pauses)
     }
 
+    /// The run it keeps if it ends now, in audio seconds: from the first
+    /// beat heard to the last. `None` with no beat heard at its
+    /// beat rate, which is no run.
+    pub fn run_kept_s(&self) -> Option<f64> {
+        Some(self.heard.last_s? - self.heard.first_s?)
+    }
+
     /// Seconds from the first beat heard to now, or to the last beat once
     /// ended, in audio seconds.
     pub fn run_so_far_s(&self) -> f64 {
-        match (self.heard.first_s, self.heard.last_s) {
-            (Some(a), Some(b)) if !self.running() => b - a,
+        match (self.heard.first_s, self.run_kept_s()) {
+            (_, Some(run)) if !self.running() => run,
             (Some(a), _) => (self.now_s - a).max(0.0),
             _ => 0.0,
         }
@@ -364,18 +378,19 @@ pub fn pane(
     (info, shown): (bool, [bool; 3]),
 ) {
     let set_up = set_up_words(card, None);
-    pane_first(ui, test, free, watch, (ready, &set_up), (info, shown));
+    pane_first(ui, test, free, watch, (ready, &set_up), (info, shown, true));
 }
 
 /// [`pane`], `set_up` the line before a run: [`set_up_words`], or why the
-/// run set up can't start.
+/// run set up can't start; `hide` whether the charts leave outlying hours
+/// off their scale (#4520).
 pub fn pane_first(
     ui: &mut egui::Ui,
     test: Option<&Test>,
     free: Option<(u64, u64)>,
     watch: &str,
     (ready, set_up): (bool, &str),
-    (info, shown): (bool, [bool; 3]),
+    (info, shown, hide): (bool, [bool; 3], bool),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let Some(t) = test else {
@@ -416,7 +431,7 @@ pub fn pane_first(
         },
         |ui| {
             if !hours.is_empty() {
-                hour_area(ui, hours, t.running(), shown, None);
+                hour_area(ui, hours, t.running(), (shown, hide), None);
             } else if let Some(words) = t.results.as_ref().and_then(Results::left_out_words) {
                 let words = RichText::new(words);
                 ui.add(egui::Label::new(words.color(pal.text_secondary)).wrap());
@@ -428,14 +443,15 @@ pub fn pane_first(
 /// The pane on a plan run's takes read as one run-down (#3272, Hugh
 /// 199): its caption from core (or, while it is read, core's reading
 /// line alone), the steps it doesn't read, then each take's hours placed at their hours since the
-/// wind, the gaps between takes left as gaps.
+/// wind, the gaps between takes left as gaps. `charts` are those shown,
+/// and whether they leave outlying hours off their scale.
 pub fn run_down_pane(
     ui: &mut egui::Ui,
     caption: &str,
     unread: &[String],
     hours: &[power_reserve::Hour],
     placed: Option<&Placed>,
-    shown: [bool; 3],
+    charts: ([bool; 3], bool),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let pal = theme::pal(ui);
@@ -444,7 +460,7 @@ pub fn run_down_pane(
         ui.add(egui::Label::new(theme::caption(l).color(pal.text_secondary)).wrap());
     }
     if let (false, Some(placed)) = (hours.is_empty(), placed) {
-        hour_area(ui, hours, false, shown, Some(placed));
+        hour_area(ui, hours, false, charts, Some(placed));
     }
 }
 
@@ -457,7 +473,12 @@ pub fn run_down_pane(
 pub(crate) fn run_title(t: &Test) -> String {
     let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
     let over = t.mean_over().filter(|_| !hours.is_empty());
-    let wind_s = t.results.as_ref().map_or(t.wind_s, |r| r.wind_s);
+    // Ended with no run, there is no time to count from the wind.
+    let wind_s = match &t.results {
+        Some(r) => r.wind_s,
+        None if t.running() => t.wind_s,
+        None => 0.0,
+    };
     let line = power_reserve::from_wind(run_words(t), wind_s);
     power_reserve::rounds::titled(line, over)
 }
@@ -481,15 +502,9 @@ fn run_words(t: &Test) -> String {
     }
     match t.results.as_ref() {
         Some(r) => power_reserve::title(r.reserve_s(), r.ending, r.source, restarts),
-        None => {
-            let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
-            power_reserve::title(
-                power_reserve::reserve_s(t.wind_s, t.run_so_far_s()),
-                ending,
-                power_reserve::Source::Test,
-                restarts,
-            )
-        }
+        // Ended with no results: no beat was heard at its beat rate
+        // ([`Test::finish`]).
+        None => power_reserve::no_run_title(t.ending.unwrap_or(Ending::ByHand)),
     }
 }
 
@@ -545,21 +560,10 @@ pub(crate) fn info_lines_in(
             lines.push(c.text(names));
         }
     } else {
-        let sentence = t.results.as_ref().map_or_else(
-            || {
-                let ending = t.ending.unwrap_or(power_reserve::Ending::ByHand);
-                power_reserve::sentence(
-                    t.run_so_far_s(),
-                    ending,
-                    power_reserve::Source::Test,
-                    position,
-                    None,
-                )
-            },
-            |r| r.sentence(position),
-        );
-        let measured = (t.results.as_ref()).map_or(power_reserve::RUN_MEASURED, |r| r.measured());
-        lines.push(format!("{sentence} {measured}"));
+        lines.push(match &t.results {
+            Some(r) => format!("{} {}", r.sentence(position), r.measured()),
+            None => power_reserve::no_run_sentence(t.ending.unwrap_or(Ending::ByHand)),
+        });
         if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             lines.push(c.text(names));
         }
@@ -596,15 +600,8 @@ pub(crate) fn info_lines_in(
         ));
     }
     lines.extend(hour_key_text(hours));
-    lines.extend(estimate_note(hours).map(String::from));
+    lines.extend(power_reserve::estimate_note(hours).map(String::from));
     lines
-}
-
-/// Core's note that a co-axial's amplitudes are estimates, where any of
-/// `hours` is one's.
-fn estimate_note(hours: &[power_reserve::Hour]) -> Option<&'static str> {
-    let caveats = hours.iter().flat_map(|h| &h.caveats);
-    timegrapher_core::measure::coaxial_estimate_note(caveats)
 }
 
 /// What the beats' pauses are.
@@ -717,16 +714,17 @@ fn kept_words(name: &str, alone: Option<bool>) -> String {
 /// The hour charts and table, taking the rest of the pane and scrolling
 /// in it, their bar drawn at rest, from the top each time the pane is
 /// shown; `so_far` while the run goes on, its newest hour still filling.
+/// The charts `shown` leave outlying hours off their scale with `hide`.
 fn hour_area(
     ui: &mut egui::Ui,
     hours: &[power_reserve::Hour],
     so_far: bool,
-    shown: [bool; 3],
+    (shown, hide): ([bool; 3], bool),
     placed: Option<&Placed>,
 ) {
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let whole = charted_hours(hours, so_far);
-    let charts = reserve_charts(&hours[..whole], shown);
+    let charts = reserve_charts(&hours[..whole], shown, hide);
     let charts: Vec<&hour_steps::Chart> = charts.iter().collect();
     let spans: Vec<(f64, f64)> = match placed {
         Some(p) => p.spans[..whole].to_vec(),
@@ -884,11 +882,18 @@ fn charted_kinds(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<SeriesK
 
 /// The Power Reserve charts `shown` of rate, amplitude and beat error,
 /// each hour's figure and ± as its table row gives it, grey where its cell
-/// is (#1729); a kind with no figure has none ([`charted_kinds`]).
-fn reserve_charts(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<hour_steps::Chart> {
+/// is (#1729); a kind with no figure has none ([`charted_kinds`]). With
+/// `hide`, outlying hours are left off the scale (core
+/// [`power_reserve::chart_scale`], #4520).
+fn reserve_charts(
+    hours: &[power_reserve::Hour],
+    shown: [bool; 3],
+    hide: bool,
+) -> Vec<hour_steps::Chart> {
     use hour_steps::{Chart, Step};
-    let step = |k: SeriesKind, h: &power_reserve::Hour| -> Option<Step> {
+    let step = |k: SeriesKind, h: &power_reserve::Hour, off| -> Option<Step> {
         Some(Step {
+            off,
             v: h.value(k)?,
             hover: h.hover_text(k)?,
             band: h.band(k),
@@ -897,14 +902,29 @@ fn reserve_charts(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<hour_s
     };
     charted_kinds(hours, shown)
         .into_iter()
-        .map(|kind| Chart {
-            kind,
-            steps: hours.iter().map(|h| step(kind, h)).collect(),
-            unit: timegrapher_core::position_line::unit_of(kind),
-            signed: kind == SeriesKind::Rate,
-            axis: power_reserve::chart_axis(hours, kind),
+        .filter_map(|kind| {
+            let scale = power_reserve::chart_scale(hours, kind, hide)?;
+            let steps = hours.iter().zip(&scale.off);
+            Some(Chart {
+                kind,
+                steps: steps.map(|(h, &off)| step(kind, h, off)).collect(),
+                unit: timegrapher_core::position_line::unit_of(kind),
+                signed: kind == SeriesKind::Rate,
+                off_words: scale.off_words(),
+                axis: Some(scale.axis),
+            })
         })
         .collect()
+}
+
+/// Whether any chart drawn of `hours`, of those `shown`, has an hour far
+/// off the rest, for Hide Outliers to act on
+/// ([`power_reserve::has_outliers`]).
+pub fn has_outliers(hours: &[power_reserve::Hour], so_far: bool, shown: [bool; 3]) -> bool {
+    let charted = &hours[..charted_hours(hours, so_far)];
+    charted_kinds(charted, shown)
+        .into_iter()
+        .any(|kind| power_reserve::has_outliers(charted, kind))
 }
 
 /// The least height the pane's run needs under its toolbar once it has
@@ -1509,64 +1529,9 @@ pub fn csv_dialog(dir: &std::path::Path) -> rfd::FileDialog {
     d
 }
 
-/// The run as text with `sep` between columns, for Copy and a CSV file:
-/// the run, then the hours. Each field is quoted by core [`csv::field`].
-pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
-    let mut out = String::new();
-    let line = |cells: &[String]| {
-        cells
-            .iter()
-            .map(|c| csv::field(c, sep))
-            .collect::<Vec<_>>()
-            .join(&sep.to_string())
-            + "\n"
-    };
-    out += &line(&["Watch".into(), watch.into()]);
-    if !r.started_utc.is_empty() {
-        out += &line(&["Started (UTC)".into(), r.started_utc.clone()]);
-    }
-    out += &line(&["Position".into(), r.position.clone()]);
-    out += &line(&[r.run_label().into(), r.run_words()]);
-    out += &line(&["Ended".into(), r.ending_text()]);
-    if let Some(w) = r.source.text() {
-        out += &line(&["Read from".into(), w.into()]);
-    }
-    if let Some(w) = r.hours_words() {
-        out += &line(&["Hours".into(), w]);
-    }
-    out += "\n";
-    out += &line(&[
-        "Hour".into(),
-        "Length (s)".into(),
-        "Rate (s/d)".into(),
-        "Amplitude (deg)".into(),
-        "Beat error (ms)".into(),
-        "Beat error from".into(),
-        format!("{} (deg)", be_angle::NAME),
-        "Read (s)".into(),
-    ]);
-    // Core's figure rule, plain: no plus, an ASCII minus, never "-0".
-    let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
-    for h in &r.hours {
-        out += &line(&[
-            h.hour.to_string(),
-            fixed_text(h.span_s, 0),
-            num(h.rate_s_per_day, base_digits::RATE),
-            num(h.amplitude_deg, base_digits::AMPLITUDE),
-            num(h.beat_error_ms.map(f64::abs), base_digits::BEAT_ERROR),
-            // Empty when none is recorded, as for a figure not measured.
-            h.beat_error_source
-                .map_or_else(String::new, |s| s.to_string()),
-            h.be_angle().map_or_else(String::new, |a| a.number()),
-            fixed_text(h.read_s, 0),
-        ]);
-    }
-    if let Some(n) = estimate_note(&r.hours) {
-        out += "\n";
-        out += &line(&[n.into()]);
-    }
-    out
-}
+/// The run as text for Copy and a CSV file: core's one writer, which
+/// `timegrapher session` uses too.
+pub use timegrapher_core::csv_report::power_reserve as results_text;
 
 #[cfg(test)]
 #[path = "reserve_tests.rs"]

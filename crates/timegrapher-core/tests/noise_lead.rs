@@ -662,3 +662,47 @@ fn a_clean_start_before_a_long_loss_of_sound_is_read() {
         }
     }
 }
+
+/// A Dynamic Poise stop opened again weighs what it did live (#4517): six
+/// stops of 60 s, a jump listed where each begins, on a clock log fitted about
+/// a billionth of a second late there. With that jump counted as in the
+/// stop's first window, its start was left out as noise.
+#[test]
+fn a_stop_the_clock_puts_a_hair_late_weighs_as_it_did_live() {
+    use timegrapher_core::session::{self, Position};
+    use timegrapher_core::{clock::ClockFit, poise, stream};
+    let stop = |rate_s_per_day: f64| {
+        let cfg = SynthConfig {
+            duration_s: 60.0,
+            rate_s_per_day,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 270.0, |_| 0.0)
+    };
+    let heard = [4.0, -3.0, 6.0, 1.0, -2.0, 5.0].map(stop);
+    let samples = heard.each_ref().map(|a| &a.samples[..]).concat();
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    let mut log = stream::analyze_samples(&samples, heard[0].sample_rate, &cfg);
+    let stops = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0].map(|s| (s, s + 60.0));
+    log.jumps = stops[1..].iter().map(|s| s.0).collect();
+    let lines = (0..=360).map(|i| (f64::from(i), f64::from(i) * (1.0 + 1e-11)));
+    let clock = ClockFit::new(&lines.collect::<Vec<_>>()).unwrap();
+    for (span, at) in stops
+        .into_iter()
+        .zip(["12H", "3H", "6H", "9H", "1H30", "7H30"])
+    {
+        let late_s = clock.map(span.0) - clock.map(0.0) - span.0;
+        assert!(
+            span.0 == 0.0 || (1e-10..5e-9).contains(&late_s),
+            "{late_s:e}"
+        );
+        let live = session::measure_reading(&log, None, &[], &[], span, &stops);
+        let opened = session::measure_from_lead(&log, Some(&clock), &[], &[], span, &stops, span.0);
+        assert_eq!(lead_left_out(&opened.caveats), None, "{at}");
+        assert_eq!(opened.beats, live.beats, "{at}");
+        let se = |m| poise::point(Position::parse(at)?, m)?.rate_se;
+        let (live, opened) = (se(&live).expect(at), se(&opened).expect(at));
+        assert!((live - opened).abs() < 1e-6 * live, "{at}: {live} {opened}");
+    }
+}

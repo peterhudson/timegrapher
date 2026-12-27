@@ -18,7 +18,7 @@ use crate::clean::Cuts;
 use crate::confidence;
 use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
-use crate::profile::{self, Side, TickProfile};
+use crate::profile::{self, TickProfile};
 use crate::timing::{TimingFit, WindowFit};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -288,6 +288,13 @@ pub struct LiveReading {
     /// `beats_used`. Not saved.
     #[serde(skip)]
     pub no_run: bool,
+    /// Whether this waits for its verdict ([`LiveReading::listening`]) over
+    /// good beats that no fit reads, as one side's alone at half the beat
+    /// rate set: beats all the same ([`Self::no_beat`], #4439). So too where
+    /// the whole take's read fits none: under 10 s heard no run of 10 s can
+    /// be, masked or not (Norm 263 on #4466). Not saved.
+    #[serde(skip)]
+    pub unfitted: bool,
 }
 
 /// Whether a stretch holds no beat at all: no beat rate found, or none
@@ -302,12 +309,15 @@ impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
     /// after a mask (Norm 260 on #3363), and so does one side heard alone,
-    /// which no fit reads (#4355). One read as no watch at a rate
+    /// which no fit reads (#4355), under 10 s of it too
+    /// ([`Self::unfitted`]). One read as no watch at a rate
     /// only guessed gives no beat rate, but its beats were found, and its
     /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
         let reason = measure::no_watch_reason_in(&self.caveats);
-        let unfitted = self.finding_beat || reason == Some(measure::NoWatchReason::EverySecondBeat);
+        let unfitted = self.unfitted
+            || self.finding_beat
+            || reason == Some(measure::NoWatchReason::EverySecondBeat);
         no_beat(
             self.bph.or(reason.map(|_| 0)),
             usize::from(unfitted).max(self.beats_used),
@@ -446,7 +456,7 @@ impl LiveReading {
                 span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
-                no_run: whole.no_run(),
+                unfitted: self.unfitted || whole.no_run(),
                 ..self
             };
         }
@@ -955,7 +965,7 @@ impl LiveAnalyzer {
     /// Whether the rate the beats up to `t` are numbered at was only
     /// guessed: an imported log's ([`Self::guessed_bph`]). Listening takes
     /// a rate from its lock alone, so it never reads at a guess.
-    fn only_guessed_at(&self, t: f64) -> bool {
+    pub fn only_guessed_at(&self, t: f64) -> bool {
         self.guessed_bph.is_some() && self.bph.is_none() && self.lock_bph_at(t).is_none()
     }
 
@@ -1572,37 +1582,27 @@ impl LiveAnalyzer {
     /// microphone's 100 ms blocks and a file's 20 ms ones find the same
     /// first template and read the same beats (#1720).
     ///
-    /// While the figures are read as a file, a feed faster than real time
-    /// starts no read in the background: once more than
-    /// [`READ_LAG_CAP_S`] behind, the figures are read of everything heard
-    /// when they are asked for (#1987).
-    pub fn push(&mut self, samples: &[f32]) -> bool {
-        self.push_fed(samples, true)
-    }
-
-    /// [`Self::push`] whose figures never wait for a read as a file: for a
-    /// feed that must not stall, such as the app's, whose figures then
-    /// trail a sped-up replay until the template is built again or it
-    /// stops.
-    pub fn push_without_waiting(&mut self, samples: &[f32]) -> bool {
-        self.push_fed(samples, false)
-    }
-
-    fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+    /// While the figures are read as a file, they never hold a push up:
+    /// each read of everything heard runs in the background, so the strip
+    /// never trails the watch, and the figures trail it by two reads at
+    /// most, about 1.2 s for the most heard before the template is built
+    /// again. A feed faster than real time leaves them further behind,
+    /// until then or a stop ([`Self::read_as_file_now`], #1987).
+    pub fn push(&mut self, raw: &[f32]) -> bool {
         self.newest = Default::default();
         let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
         if let Some(f) = &mut self.whine_finder {
             f.push(raw);
         }
         let samples = filtered.as_deref().unwrap_or(raw);
-        self.push_heard(samples, raw, wait)
+        self.push_heard(samples, raw)
     }
 
     /// [`Self::push`] for `samples` as the beats are read from them,
     /// already through the filter where it is on, and `raw`, the same
     /// samples as they came (`samples` itself when it is off): a copy of
     /// an analyzer that filters is fed this way.
-    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32], wait: bool) -> bool {
+    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32]) -> bool {
         self.push_held(samples, raw);
         let mut ran = false;
         let (mut rest, mut rest_raw) = (samples, raw);
@@ -1615,7 +1615,7 @@ impl LiveAnalyzer {
         }
         // Read as a file, the sound as it came: the read filters it as
         // a saved take's does, and judges its clipping on it.
-        ran | self.as_file_after_push(raw, wait)
+        ran | self.as_file_after_push(raw)
     }
 
     /// [`Self::push`] for a part of a block that reaches no further than
@@ -1826,14 +1826,8 @@ impl LiveAnalyzer {
             return true;
         };
         let mut anchor_t = local[anchor].time + off;
-        let (mut numbered, mut count_off) = beats::number_after(
-            local,
-            off,
-            anchor,
-            &self.beats,
-            self.breaks.last().copied(),
-            beat,
-        );
+        let (mut numbered, mut count_off) =
+            beats::number_after(local, off, anchor, &self.beats, beat);
         if by_timing {
             // Only the beats the rate's fit keeps: a peak or a run of them
             // off the watch's beat (the window's template slid on to the
@@ -2252,6 +2246,7 @@ impl LiveAnalyzer {
             self.clipped.drain(..gone);
         }
         self.count_places();
+        self.judge_guess();
     }
 
     /// Amplitude on a grid of windows that have settled by `to`. `env`
@@ -2403,19 +2398,15 @@ impl LiveAnalyzer {
         let guides = self.profile_guides_at(to);
         let win = self.profile_window_at(to, beat);
         let a = &self.cfg.analysis;
-        let sides = [Side::A, Side::B].map(|side| {
-            let even = side == Side::A;
-            let w: Vec<&[f32]> = self
-                .snippets
+        let snips = [true, false].map(|even| -> Vec<&[f32]> {
+            self.snippets
                 .iter()
-                .filter(|s| s.1 == even && s.2 == win && s.0 >= since)
+                .filter(|s| sided && s.1 == even && s.2 == win && s.0 >= since)
                 .map(|s| s.3.as_slice())
-                .collect();
-            let guide = guides[usize::from(!even)];
-            profile::from_snippets(&w, fs, side, 2.0 * own, &a.amplitude, guide, win)
-                .filter(|_| sided)
+                .collect()
         });
-        self.profiles = profile::sides_alike(sides, guides, &a.amplitude);
+        self.profiles =
+            profile::both_from_snippets(snips, fs, 2.0 * own, &a.amplitude, (guides, win));
     }
 
     /// Readings over the last `average_s` seconds of settled beats.
@@ -2638,6 +2629,11 @@ impl Stretch {
     /// The fraction of the run's beats that clipped; none with no beats.
     fn clipped_fraction(&self) -> Option<f64> {
         (self.hi > self.lo).then(|| self.clipped_beats as f64 / (self.hi - self.lo) as f64)
+    }
+
+    /// Whether the run holds a good beat, of the take's `beats`.
+    fn holds_good(&self, beats: &[Beat]) -> bool {
+        beats[self.lo..self.hi].iter().any(Beat::is_good)
     }
 }
 
@@ -3032,7 +3028,7 @@ fn judged_s(fitted: bool, end_s: f64, judged_from: f64, heard_since: f64, holes:
 }
 
 mod as_file;
-pub use as_file::{AS_FILE_MAX_S, READ_LAG_CAP_S};
+pub use as_file::AS_FILE_MAX_S;
 mod held;
 mod kept_trend;
 mod locks;

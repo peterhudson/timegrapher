@@ -168,8 +168,10 @@ PipeWire and PulseAudio sit on top of ALSA, and on most desktops one of
 them is running. For a USB microphone with a hardware capture control,
 their source volume *is* that control: PipeWire (WirePlumber) and
 PulseAudio drive the ALSA level from it, and WirePlumber writes its saved
-volume back to the card whenever the microphone is opened. So a level set
-with `amixer` lasts only until the next recording; a saved 100% comes
+volume back to the card whenever the microphone is opened, and whenever
+headphones or a microphone are plugged into or out of a built-in sound
+card, even during a recording. So a level set
+with `amixer` lasts only until then; a saved 100% comes
 back as full gain (16/16 on the C-Media). Make the change that lasts in
 the sound server instead: find the source with `wpctl status` and set it
 with `wpctl set-volume <id> 60%` (PipeWire), or
@@ -183,7 +185,8 @@ root).
 If the person uses the desktop app (`timegrapher-app`), its **Input
 level** slider under the device menu does this for them: for the system
 default input it sets the sound server's volume, for a direct device the
-card's control, with a peak meter marked at the −10 dBFS target and the
+volume PipeWire keeps for that card (or the card's own control, without
+PipeWire, or on a card with two inputs or no gain of its own there), with a peak meter marked at the −10 dBFS target and the
 −6 dBFS limit. Point them to that before any command line.
 
 **macOS**

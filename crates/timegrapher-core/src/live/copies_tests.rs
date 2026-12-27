@@ -64,7 +64,7 @@ fn a_change_reaches_the_read_as_a_file() {
     let (_, sound) = steady_live(13.0, 0.0);
     let (first, more) = sound.split_at(12 * FS as usize);
     let mut read = LiveAnalyzer::new(FS, LiveConfig::default()).with_figures_as_file();
-    read.push_without_waiting(first);
+    read.push(first);
     read.read_as_file_now();
     for (name, change, has) in CHANGES {
         // Beats are dropped as they are taken, never from one read whole.
@@ -74,7 +74,7 @@ fn a_change_reaches_the_read_as_a_file() {
         let mut l = read.clone();
         change(&mut l);
         assert!(l.figures().is_some_and(has), "{name}: on show");
-        l.push_without_waiting(more);
+        l.push(more);
         l.read_as_file_now();
         let next = l.figures().expect("read again");
         assert_eq!(next.duration_s(), 13.0);

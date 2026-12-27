@@ -2,7 +2,7 @@
 //! Norm 149 on #2223): a rate typed is read by core, refused never
 //! clamped, and read at as a rate picked is.
 
-use super::tests::themed;
+use super::tests::{hear_all, themed};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -68,10 +68,7 @@ fn heard_typed(sound: u32, typed: &str, seconds: f64) -> TimegrapherApp {
         |_| 280.0,
         |_| 0.0,
     );
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     app
 }
@@ -338,10 +335,7 @@ fn heard_on_auto(seconds: f64) -> TimegrapherApp {
         |_| 280.0,
         |_| 0.0,
     );
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     app
 }
@@ -423,10 +417,7 @@ fn heard_found(bph: u32) -> TimegrapherApp {
         |_| 280.0,
         |_| 0.0,
     );
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     app
 }

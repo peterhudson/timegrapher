@@ -475,6 +475,60 @@ fn a_beat_rate_put_right_after_a_test_fills_its_rows() {
     }
 }
 
+/// A setting changed after a test's take is saved, Save Again, then Quit
+/// before the test is read again: opened again, the take's table is of the
+/// settings saved, whichever was changed (#4490).
+#[test]
+fn a_save_and_quit_before_a_test_is_read_again_leaves_no_old_figures() {
+    use timegrapher_core::session::Position as P;
+    type Change = fn(&mut TimegrapherApp);
+    let changes: [(&str, Change); 4] = [
+        ("save-quit-rate", |a| a.pick_bph(Some(21_600))),
+        ("save-quit-lift", |a| a.pick_lift(44.0)),
+        ("save-quit-mask", |a| a.set_masked(vec![(20.0, 40.0)])),
+        ("save-quit-calibre", |a| {
+            a.pick_calibre("Omega 9900".into());
+            a.keep_escapement();
+        }),
+    ];
+    let shows_old = |what: &str, change: Change| {
+        let base = base(what);
+        let test = guided::Test::of_positions(&[P::CH, P::CB, P::H6]);
+        let mut app = guided_stopped_at(&base, test, Some(28_800));
+        app.save_into(&base.join("full"));
+        app.wait_for_save();
+        landed(&mut app);
+        assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let was = results_again::kept(&dir).unwrap();
+        change(&mut app);
+        app.save_again();
+        app.wait_for_save();
+        assert!(!app.needs_save_confirmation(), "{what}: Quit asks nothing");
+        app.bench_exit(false);
+        drop(app);
+        let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+        opened.open_recording(&dir, false);
+        let t = std::time::Instant::now();
+        while opened.results_reading() || opened.bench.recording.batch.is_some() {
+            assert!(t.elapsed().as_secs() < 120, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            opened.poll();
+        }
+        let shown = opened.positions_saved().expect("its table").clone();
+        let fresh = results_again::read_own(&dir, None).unwrap();
+        assert_ne!(fresh.positions, was.positions, "{what}");
+        let _ = std::fs::remove_dir_all(&base);
+        shown != fresh || shown.listened
+    };
+    let old = std::thread::scope(|s| {
+        let reads = changes.map(|(what, change)| (what, s.spawn(move || shows_old(what, change))));
+        let reads = reads.map(|(what, read)| read.join().unwrap().then_some(what));
+        reads.into_iter().flatten().collect::<Vec<_>>()
+    });
+    assert_eq!(old, [""; 0], "old figures under the settings saved");
+}
+
 /// A lift changed after a test kept by Save Analysis Only reads its rows
 /// again from that analysis, as its folder would be read on the new lift,
 /// and writes nothing into it (#4166).
@@ -974,6 +1028,204 @@ fn a_take_kept_with_no_sound_is_on_the_cards_clock_at_stop() {
     app.bench_frame(true);
     let _ = std::fs::remove_dir_all(&base);
     assert!(rate_and_clock(&app).1.is_none(), "live's again");
+}
+
+/// Hold back the end of the ended test's save until what this gives is let
+/// go: with sound, its results land then, as the save took them.
+fn held_save(app: &mut TimegrapherApp) -> std::sync::mpsc::Sender<()> {
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let Some(s) = app.bench.keeping.saving.as_mut() else {
+        app.hold_kept_write(held);
+        return go;
+    };
+    let file = s.dest.join(timegrapher_core::power_reserve::FILE);
+    let none = std::thread::spawn(|| Err(std::io::ErrorKind::Other.into()));
+    let write = std::mem::replace(&mut s.thread, none);
+    s.thread = std::thread::spawn(move || {
+        let done = write.join().unwrap();
+        let took = std::fs::read(&file).unwrap();
+        let _ = held.recv();
+        std::fs::write(&file, took).unwrap();
+        done
+    });
+    go
+}
+
+/// A Power Reserve Test stopped, too short to time its card while listening
+/// or timed otherwise then: its hours go on the clock its take's cards are
+/// on, and into its take, read whole or, kept as its analysis, from its clock
+/// log alone (#4534). A lift angle changed then moves no rate, nor
+/// does listening on. A take kept with its hours as they were heard opens
+/// with them on its card's clock, its file left as it is.
+#[test]
+fn a_short_runs_hours_are_on_the_cards_clock_after_stop() {
+    use timegrapher_core::power_reserve::{read_in, FILE};
+    fn table(app: &TimegrapherApp) -> f64 {
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        let hours = &t.results.as_ref().expect("a run").hours;
+        hours[0].rate_s_per_day.expect("a rate")
+    }
+    #[track_caller]
+    fn on_true_time(app: &mut TimegrapherApp, what: &str) {
+        let t = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        while (table(app) - 13.65).abs() > 0.1 {
+            assert!(t.elapsed().as_secs() < 120, "{what}: {}", table(app));
+            app.bench_frame(true);
+            app.old_hours_shown(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let card = rate_and_clock(app).0;
+        assert!((card - table(app)).abs() < 0.1, "{what}: {card}");
+    }
+    for sound in [true, false] {
+        let base = base("short-run");
+        let mut app = kept_session(&base, |_| {});
+        let root = base.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Pepsi")).unwrap();
+        let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+        drop(lib);
+        app.use_library(Some(root));
+        app.pick_watch(&pepsi);
+        let tx = super::tests::queued_capture(&mut app, &base);
+        app.bench.test.reserve_keep_sound = sound;
+        app.begin_reserve();
+        if !sound {
+            // As over 20 minutes in, by a clock still 50 ppm short.
+            let fit = timegrapher_core::take::clock(None, 0, 0, None, Some(50.0), 120.0);
+            app.bench.recording.clock_track = Some(ClockTrack {
+                device: "Mic A".into(),
+                id: None,
+                port: None,
+                shown: "Mic A".into(),
+                tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+                next_s: CLOCK_MEASURE_S,
+                fit: fit.unwrap(),
+            });
+        }
+        hear(&mut app, &tx, 0, 120);
+        app.bench_frame(true);
+        app.reserve_follow();
+        if sound {
+            // Recording into its folder, as it does each few seconds.
+            app.wait_for_save();
+            app.save_again_as(Streamed::Yes);
+            app.wait_for_save();
+            assert!(app.bench.session.saved_to().is_some(), "into its folder");
+        }
+        app.stop_listening();
+        let heard = table(&app);
+        let on = if sound { 5.0 } else { 9.32 };
+        assert!((heard - on).abs() < 0.1, "{heard}");
+        let was = app.bench.test.reserve.as_ref().unwrap().results.clone();
+        // Its take is still being written as they are read again, on what
+        // the save took at Stop.
+        let t = std::time::Instant::now();
+        while !app.saving_asked() && !app.kept_saving_under(&base) {
+            assert!(t.elapsed().as_secs() < 120, "no save");
+            app.pump();
+        }
+        assert_eq!(table(&app), heard, "before the save");
+        let go = held_save(&mut app);
+        on_true_time(&mut app, "stopped");
+        drop(go);
+        let t = std::time::Instant::now();
+        while app.bench.keeping.saving.is_some() || app.bench.session.saved_to().is_none() {
+            assert!(t.elapsed().as_secs() < 120, "never saved");
+            app.pump();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let kept = read_in(&take).unwrap().expect("its run");
+        assert_eq!(kept.hours[0].rate_s_per_day, Some(table(&app)), "kept");
+
+        let rate = table(&app);
+        let ctx = egui::Context::default();
+        app.set_lift(44.0);
+        app.reserve_read_now();
+        assert!((table(&app) - rate).abs() < 0.01, "{rate} {}", table(&app));
+        let length_s = app.bench.recording.live.as_ref().unwrap().duration_s();
+        app.bench.session.resume("test").unwrap();
+        app.bench.session.resumed_at(length_s);
+        app.bench_frame(true);
+        app.old_hours_shown(&ctx);
+        app.reserve_read_now();
+        assert!((table(&app) - rate).abs() < 0.01, "listening on");
+
+        if sound {
+            let text = was.expect("heard").to_json();
+            std::fs::write(take.join(FILE), &text).unwrap();
+            let mut opened = opened_take(&take);
+            on_true_time(&mut opened, "opened");
+            assert_eq!(std::fs::read_to_string(take.join(FILE)).unwrap(), text);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Power Reserve Test's take copied to another folder just after Stop, its
+/// hours read again on its own clock while the copy is written: the take and
+/// the copy both have them (#4586), the take once it can be written to where
+/// it couldn't then.
+#[test]
+fn a_take_copied_just_after_stop_has_the_hours_read_again_in_both() {
+    use timegrapher_core::power_reserve::{read_in, Results, FILE};
+    fn rate(r: Option<&Results>) -> f64 {
+        let hours = &r.expect("a run").hours;
+        hours[0].rate_s_per_day.expect("a rate")
+    }
+    let table = |app: &TimegrapherApp| {
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        rate(t.results.as_ref())
+    };
+    let kept = |take: &Path| rate(read_in(take).unwrap().as_ref());
+    for fails in [false, true] {
+        let base = base("copied-run");
+        let mut app = kept_session(&base, |_| {});
+        let tx = super::tests::queued_capture(&mut app, &base);
+        app.bench.test.reserve_keep_sound = true;
+        app.begin_reserve();
+        hear(&mut app, &tx, 0, 120);
+        app.bench_frame(true);
+        app.reserve_follow();
+        app.stop_listening();
+        app.wait_for_save();
+        app.save_into(&base.join("one"));
+        app.wait_for_save();
+        let one = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let heard = table(&app);
+        assert!((heard - 5.0).abs() < 0.1, "{heard}");
+        app.save_into(&base.join("two"));
+        let go = held_save(&mut app);
+        if fails {
+            // A folder of its name is in the way of the file.
+            std::fs::remove_file(one.join(FILE)).unwrap();
+            std::fs::create_dir_all(one.join(FILE).join("in the way")).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        while (table(&app) - 13.65).abs() > 0.1 {
+            assert!(t.elapsed().as_secs() < 120, "{}", table(&app));
+            app.bench_frame(true);
+            app.old_hours_shown(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if !fails {
+            assert_eq!(kept(&one), table(&app), "its take, at once");
+        }
+        drop(go);
+        app.wait_for_save();
+        let two = app.bench.session.saved_to().expect("saved").to_path_buf();
+        assert_ne!(one, two);
+        assert_eq!(kept(&two), table(&app), "the copy");
+        if fails {
+            std::fs::remove_dir_all(one.join(FILE)).unwrap();
+            assert!(app.reserve_written_now());
+        }
+        assert_eq!(kept(&one), table(&app), "its take");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// A take paused 30 s, not read whole at its Stop: the session's times hold

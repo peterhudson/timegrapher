@@ -3,51 +3,23 @@
 //! wipes the other's. Of two changes to one setting, the last saved wins.
 
 use crate::settings::{self, Settings, Whole, CARDS_KEY, LAYOUT_KEYS};
+use crate::steady::View;
 use serde_json::Value;
 use std::path::Path;
 
-/// What this copy of the app last read from the settings file or saved.
-#[derive(Default)]
-pub struct Seen {
-    /// The file, while it holds this copy's settings and no other's.
-    file: Option<Vec<u8>>,
-    ours: Option<Settings>,
-}
+/// The settings that hold several of their own, each kept for itself: a
+/// pane's switches, a later station's panes and the card in each USB port.
+/// Any other is one choice, as a stand is.
+const GROUPS: [&str; 5] = ["strip", "sound", "scope", "panes", CARDS_KEY];
 
-impl Seen {
-    /// `file` as this copy just wrote it, `whole`, its own being `ours`.
-    pub fn saved(file: Option<&Path>, whole: &Settings, ours: Settings) -> Seen {
-        let alone = value(whole) == value(&ours);
-        Seen {
-            file: file.filter(|_| alone).and_then(|f| std::fs::read(f).ok()),
-            ours: Some(ours),
-        }
-    }
-
-    /// `file` as the app opened, on the settings `ours`. What they have
-    /// that the file didn't, taken from eframe's newer one or mended as
-    /// they were read, counts as changed here.
-    pub fn opened(file: Option<&Path>, ours: Settings) -> Seen {
-        let mut seen = Seen::saved(file, &ours.clone(), ours);
-        let read = seen.file.as_ref();
-        if let Some(read) = read.and_then(|f| serde_json::from_slice(f).ok()) {
-            seen.ours = Some(read);
-        }
-        seen
-    }
-
-    /// `ours` as they are to be saved in `file`: where another copy has
-    /// written it since, its settings with those changed in this one over
-    /// them.
-    pub fn with_others(&self, file: &Path, ours: &Settings) -> Settings {
-        let other = std::fs::read(file).ok();
-        let other = other.filter(|now| self.file.as_ref() != Some(now));
-        let theirs = other.and_then(|now| serde_json::from_slice(&now).ok());
-        match (theirs, &self.ours) {
-            (Some(theirs), Some(was)) => over(theirs, was, ours).unwrap_or_else(|| ours.clone()),
-            _ => ours.clone(),
-        }
-    }
+/// `ours` as they are to be saved in `file`: over the settings there, which
+/// another copy may have written, those changed in this one since `was`, as
+/// this copy last read or saved them.
+pub fn with_others(file: &Path, was: Option<&Settings>, ours: &Settings) -> Settings {
+    let theirs = std::fs::read(file).ok();
+    let theirs = theirs.and_then(|now| serde_json::from_slice(&now).ok());
+    let all = theirs.zip(was).and_then(|(t, was)| over(t, was, ours));
+    all.unwrap_or_else(|| ours.clone())
 }
 
 /// `theirs`, with each setting that differs between `was` and `ours` as
@@ -70,8 +42,8 @@ fn value(s: &impl serde::Serialize) -> Option<Whole> {
 
 /// The setting `ours` with what the other copy changed in it: a list with
 /// an entry for each microphone, calibre or pane is kept entry by entry,
-/// and a row of switches switch by switch. What was changed in both is as
-/// it is here.
+/// and a row of switches switch by switch, but for the maps', of which one
+/// is on. What was changed in both is as it is here.
 fn merged(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Value {
     if was == Some(ours) {
         return theirs.unwrap_or(ours).clone();
@@ -95,7 +67,12 @@ fn merged(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Value {
     let stays = |v: &&Value| of(theirs, v).is_some() || of(was, v).is_none();
     let here = (now.iter().filter(stays)).map(|v| match (v, of(theirs, v), of(was, v)) {
         (Value::Array(o), Some(t), Some(w)) => {
-            Value::from(vec![o[0].clone(), merged(t.get(1), w.get(1), &o[1])])
+            let map = serde_json::from_value(o[0].clone()).is_ok_and(View::is_map);
+            let v = match map && w[1] != o[1] {
+                true => o[1].clone(),
+                false => merged(t.get(1), w.get(1), &o[1]),
+            };
+            Value::from(vec![o[0].clone(), v])
         }
         _ => v.clone(),
     });
@@ -114,18 +91,21 @@ fn key(entry: &Value) -> Option<&str> {
 
 /// `theirs`, with each entry that differs between `was` and `ours` as
 /// `ours` has it ([`merged`]), or out where it has none. The layout is one
-/// choice.
+/// choice, and one of the [`GROUPS`] is kept the same way.
 fn changed_over(mut theirs: Whole, was: &Whole, ours: &Whole) -> Whole {
     let differs = |k: &str| was.get(k) != ours.get(k);
-    let layout = LAYOUT_KEYS.iter().any(|k| differs(k));
+    // A station's own "panes" are a group, not the layout.
+    let layout = ours.contains_key("layout") && LAYOUT_KEYS.iter().any(|k| differs(k));
     for k in was.keys().chain(ours.keys()) {
         let whole = layout && LAYOUT_KEYS.contains(&k.as_str());
         match ours.get(k) {
             Some(v) if whole => theirs.insert(k.clone(), v.clone()),
             Some(v) if differs(k) => {
-                let v = match k == CARDS_KEY {
-                    true => cards_over(theirs.get(k), was.get(k), v),
-                    false => merged(theirs.get(k), was.get(k), v),
+                let group = |v: Option<&Value>| v.and_then(Value::as_object).cloned();
+                let of = |v| group(v).unwrap_or_default();
+                let v = match group(Some(v)).filter(|_| GROUPS.contains(&k.as_str())) {
+                    Some(v) => changed_over(of(theirs.get(k)), &of(was.get(k)), &v).into(),
+                    None => merged(theirs.get(k), was.get(k), v),
                 };
                 theirs.insert(k.clone(), v)
             }
@@ -136,18 +116,11 @@ fn changed_over(mut theirs: Whole, was: &Whole, ours: &Whole) -> Whole {
     theirs
 }
 
-/// The card in each USB port, kept port by port; none is written where no
-/// port has one.
-fn cards_over(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Value {
-    let ports = |v: Option<&Value>| v.and_then(Value::as_object).cloned().unwrap_or_default();
-    changed_over(ports(theirs), &ports(was), &ports(Some(ours))).into()
-}
-
 /// The stations, each with what was changed in it here. One added in
 /// either copy stays, and one put in another's place is taken whole. Where
-/// stations went, or both copies added some, the
-/// two lists can't be matched, and the list of the copy that changed it
-/// last, this one, is kept.
+/// stations went, both copies added some, or each gave one microphone or
+/// stand to another station (#4507), the two lists can't be matched, and the
+/// list of the copy that changed it last, this one, is kept.
 fn stations_over(
     theirs: &[settings::Station],
     was: &[settings::Station],
@@ -166,23 +139,28 @@ fn stations_over(
             (_, Some(w), Some(o)) if another(o, w) => Some(o.clone()),
             (Some(t), Some(w), _) if another(t, w) => Some(t.clone()),
             (Some(t), Some(w), Some(o)) => {
-                let mut merged = changed_over(value(t)?, &value(w)?, &value(o)?);
-                // Its bench's panes, as the first station's in [`over`].
-                if let (Some(t), Some(w), Some(o)) = (&t.panes, &w.panes, &o.panes) {
-                    let panes = changed_over(value(t)?, &value(w)?, &value(o)?);
-                    merged.insert("panes".into(), panes.into());
-                }
+                let merged = changed_over(value(t)?, &value(w)?, &value(o)?);
                 serde_json::from_value(merged.into()).ok()
             }
             (t, _, o) => t.or(o).cloned(),
         }
     };
-    (0..theirs.len().max(here)).map(one).collect()
+    let all: Vec<_> = (0..theirs.len().max(here))
+        .map(one)
+        .collect::<Option<_>>()?;
+    let twice = all.iter().enumerate().any(|(i, s)| {
+        let same = |t: &settings::Station| {
+            (s.mic.is_some() && t.mic == s.mic) || (s.stand.is_some() && t.stand == s.stand)
+        };
+        all[..i].iter().any(same)
+    });
+    Some(if twice { ours.to_vec() } else { all })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scope::Zoom;
     use crate::settings::Station;
     use crate::settings_file::{open, save};
     use std::path::PathBuf;
@@ -201,23 +179,23 @@ mod tests {
     /// One copy of the app: its settings, and the file as it saw it last.
     struct Copy {
         s: Settings,
-        seen: Seen,
+        seen: Settings,
         file: PathBuf,
     }
 
     impl Copy {
         fn opened(file: &Path) -> Copy {
-            let s = open(None, Some(file.into()), None).settings;
-            let s = s.unwrap_or_default();
-            let seen = Seen::opened(Some(file), s.clone());
+            let o = open(None, Some(file.into()), None);
+            let s = o.settings.unwrap_or_default();
+            let seen = o.read.unwrap_or_else(|| s.clone());
             let file = file.into();
             Copy { s, seen, file }
         }
 
         fn save(&mut self) {
-            let whole = self.seen.with_others(&self.file, &self.s);
+            let whole = with_others(&self.file, Some(&self.seen), &self.s);
             save(&mut NoStorage, Some(&self.file), &whole).unwrap();
-            self.seen = Seen::saved(Some(&self.file), &whole, self.s.clone());
+            self.seen = self.s.clone();
         }
     }
 
@@ -357,6 +335,81 @@ mod tests {
         let cards = [("usb:1-1", "C"), ("usb:1-2", "B")];
         assert_eq!(k.mic_cards, cards.map(|(p, c)| (p.into(), c.into())).into());
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// #4507: so are the switches a pane keeps together, but of the maps one
+    /// is on, the last picked.
+    #[test]
+    fn each_switch_of_a_pane_is_kept_and_one_map() {
+        let f = file("nested");
+        let mut a = Copy::opened(&f);
+        a.s.view.steady_shown = vec![(View::Stft, [true, false, false])];
+        a.save();
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        let (strip, sound) = (a.s.view.strip, a.s.view.sound);
+        assert_ne!((a.s.view.scope.zoom, a.s.view.scope.ring), (Zoom::Ms5, 7));
+        a.s.view.strip.horizontal = !strip.horizontal;
+        a.s.view.sound.edges = !sound.edges;
+        a.s.view.scope.zoom = Zoom::Ms5;
+        a.s.view.steady_shown[0].1 = [false, true, false];
+        a.save();
+        b.s.view.strip.clock = !strip.clock;
+        b.s.view.sound.sounds = !sound.sounds;
+        b.s.view.scope.ring = 7;
+        b.s.view.steady_shown[0].1 = [false, false, true];
+        b.save();
+        a.save();
+        let k = kept(&f).view;
+        assert_eq!(
+            (k.strip.horizontal, k.strip.clock),
+            (!strip.horizontal, !strip.clock)
+        );
+        assert_eq!(
+            (k.sound.edges, k.sound.sounds),
+            (!sound.edges, !sound.sounds)
+        );
+        assert_eq!((k.scope.zoom, k.scope.ring), (Zoom::Ms5, 7));
+        assert_eq!(k.steady_shown, [(View::Stft, [false, false, true])]);
+        // One picked in a copy stays when the other turns another pane's
+        // switch (Vernon 421 on #4555).
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.view.steady_shown[0].1 = [false, true, false];
+        a.save();
+        b.s.view.steady_shown.push((View::Periods, [true; 3]));
+        b.save();
+        let shown = kept(&f).view.steady_shown;
+        assert_eq!(shown[0], (View::Stft, [false, true, false]));
+        assert_eq!(shown[1], (View::Periods, [true; 3]));
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// #4507: a microphone or a stand each copy gave to another station is on
+    /// one, the last saved, whose list is kept.
+    #[test]
+    fn one_microphone_or_stand_is_never_on_two_stations() {
+        let on = |i, mic: &str, bus: u8| Station {
+            mic: Some(mic.into()),
+            stand: serde_json::from_value(serde_json::json!({
+                "controller": {"serial": "s"}, "bus_ids": [bus, 9],
+            }))
+            .ok(),
+            ..Station::named(i)
+        };
+        for (first, last) in [(("c", 1), ("c", 2)), (("c", 3), ("d", 3))] {
+            let f = file("twice");
+            let mut a = Copy::opened(&f);
+            a.s.put_stations(vec![on(1, "a", 1), on(2, "b", 2)]);
+            assert!(a.s.stations[0].stand.is_some());
+            a.save();
+            let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+            a.s.put_stations(vec![on(1, first.0, first.1), on(2, "b", 2)]);
+            a.save();
+            b.s.put_stations(vec![on(1, "a", 1), on(2, last.0, last.1)]);
+            b.save();
+            assert_eq!(kept(&f).stations, b.s.stations);
+            assert_eq!(kept(&f).device, Some("a".into()));
+            let _ = std::fs::remove_dir_all(f.parent().unwrap());
+        }
     }
 
     /// The layout is one choice: the last copy to change any of it has it

@@ -429,15 +429,23 @@ impl TakeContext {
     /// the take's end.
     /// None, and the take read whole, when an entry names no position,
     /// when two entries' stretches overlap, or when the one stretch is the
-    /// whole take and holds no hole. An error, the first entry's reason,
-    /// when not one entry has anything to read, as `session` gives it:
-    /// never the whole take, its settling with it (#4010).
+    /// whole take and holds no hole; with an hour gone from before the last
+    /// ([`Manifest::placed_to_s`]), only the last of these. An error, the
+    /// first entry's reason, when not one entry has anything to read, as
+    /// `session` gives it: never the whole take, its settling with it
+    /// (#4010).
     pub fn spans(&self, m: &Manifest) -> Result<Option<Stretches>, NoReading> {
-        if m.recordings.iter().any(|e| e.position.is_none()) {
+        // What is masked after an hour that is gone is other sound, so the
+        // take is never read whole then (#4496).
+        let gone = m.placed_to_s.is_some();
+        if !gone && m.recordings.iter().any(|e| e.position.is_none()) {
             return Ok(None);
         }
         let Some(out) = stretches_of(self.windows_read(m)) else {
-            return Ok(None);
+            return match gone {
+                true => Err(NoReading::SoundGone),
+                false => Ok(None),
+            };
         };
         let total = self.length_s();
         Ok(match out.read.as_slice() {

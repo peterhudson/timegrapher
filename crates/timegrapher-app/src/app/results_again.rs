@@ -8,7 +8,9 @@
 //! `positions-test.json` stays as the test wrote it.
 
 use super::*;
+use timegrapher_core::escapement::Escapement;
 use timegrapher_core::recorder;
+use timegrapher_core::session::BeatErrorSource;
 use timegrapher_core::take::{EntryError, EntrySettings};
 use timegrapher_core::test_marks::TestMarks;
 
@@ -30,15 +32,20 @@ pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
 /// Whether the results kept with the take in `dir` were read at another
 /// lift angle, beat rate or escapement than its session file gives now, or
 /// with other masks, or over other stretches than its test marks say it
-/// measured. Not where a file can't be read, or doesn't say, nor for times
-/// moved with other positions listed ([`lists_same`]): they can't be read
-/// as the test's.
+/// measured; or were never read from the take as it was last saved
+/// ([`guided::FullWind::listened`]), when nothing says what they were read
+/// at (#4490). Not where a file can't be read, or doesn't say, nor for the
+/// last two with other positions listed ([`lists_same`]): they can't be
+/// read as the test's.
 pub(super) fn outdated(dir: &Path) -> bool {
     let (Ok(full), Ok(Some((m, _)))) = (kept(dir), read_manifest(dir)) else {
         return false;
     };
+    let calibre = Some(full.calibre.clone()).filter(|c| !c.is_empty());
     let then = Manifest {
-        calibre: Some(full.calibre.clone()).filter(|c| !c.is_empty()),
+        // The take's own goes with the calibre it was written for (#4491).
+        escapement: m.escapement.filter(|_| calibre == m.calibre),
+        calibre,
         ..m.clone()
     };
     let (Ok(now), Ok(then)) = (library::own_settings(&m), library::own_settings(&then)) else {
@@ -49,10 +56,18 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let bph = matches!((full.bph, now.bph), (Some(then), Some(now)) if then != now);
     let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
     let auto = full.bph.is_some() && recorder::auto_picked(dir);
-    let escapement = then.amplitude.escapement != now.amplitude.escapement;
-    let moved =
-        lists_same(&full, &m) && matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m));
-    lift || bph || auto || masked || escapement || moved
+    let escapement = then.amplitude.escapement != now.amplitude.escapement
+        || a_levers(&full, now.amplitude.escapement);
+    let moved = || matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m));
+    let another_read = lists_same(&full, &m) && (full.listened || moved());
+    lift || bph || auto || masked || escapement || another_read
+}
+
+/// Whether `full` holds a beat error from the drop, which only a lever's
+/// reading gives, where its take is read for `escapement` (#4491).
+fn a_levers(full: &guided::FullWind, escapement: Escapement) -> bool {
+    let mut sources = full.positions.iter().map(|k| k.beat_error_source);
+    escapement.is_co_axial() && sources.any(|s| s == Some(BeatErrorSource::Drop))
 }
 
 /// Whether session file `m` lists the positions the test measured, in order.
@@ -98,6 +113,7 @@ pub(super) fn read_again(
         }
     }
     note_masks(&mut full, m);
+    full.listened = false;
     let now = &settings.stream.analysis;
     full.lift_angle_deg = Some(now.amplitude.lift_deg);
     full.bph = match recorder::auto_picked(dir) {
@@ -113,8 +129,20 @@ pub(super) type At = (f64, Option<Option<u32>>);
 
 /// [`read_again`] on the take's own settings, `at` others where given.
 pub(super) fn read_own(dir: &Path, at: Option<At>) -> Result<guided::FullWind, String> {
+    read_for(dir, at, None)
+}
+
+/// [`read_own`], for `escapement` where given.
+fn read_for(
+    dir: &Path,
+    at: Option<At>,
+    escapement: Option<Escapement>,
+) -> Result<guided::FullWind, String> {
     let (m, _) = read_manifest(dir)?.ok_or("it has no session file")?;
     let mut settings = library::own_settings(&m)?;
+    if let Some(x) = escapement {
+        settings.stream.analysis.amplitude.escapement = x;
+    }
     if let Some((lift, bph)) = at {
         let a = &mut settings.stream.analysis;
         a.amplitude.lift_deg = lift;
@@ -131,12 +159,14 @@ pub(super) fn read_own(dir: &Path, at: Option<At>) -> Result<guided::FullWind, S
 
 impl TimegrapherApp {
     /// Read the results of the take opened from `dir` again for its pane,
-    /// on a thread of their own, `at` a lift angle and beat rate where given.
+    /// on a thread of their own, `at` a lift angle and beat rate where given,
+    /// for the escapement on show then too.
     pub(super) fn read_results_again(&mut self, dir: &Path, at: Option<At>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let base = dir.to_path_buf();
+        let escapement = at.map(|_| self.escapement());
         std::thread::spawn(move || {
-            let _ = tx.send(read_own(&base, at));
+            let _ = tx.send(read_for(&base, at, escapement));
         });
         let dir = dir.to_path_buf();
         self.bench.results.bg.results_as_kept = false;
@@ -170,7 +200,8 @@ impl TimegrapherApp {
     }
 
     /// Whether the opened take's results on show were read at another lift
-    /// angle (#4211) or beat rate (#4225) than the take is on show at.
+    /// angle (#4211) or beat rate (#4225) than the take is on show at, or
+    /// for a lever where it is a co-axial (#4491).
     pub(super) fn results_at_old_settings(&self) -> bool {
         let Some(full) = self.bench.test.guided_saved.as_ref() else {
             return false;
@@ -183,7 +214,7 @@ impl TimegrapherApp {
             (None, Some(_)) => self.bench.results.bg.results_on_auto,
             (None, None) => false,
         };
-        self.take_on_show().is_some() && (lift || bph)
+        self.take_on_show().is_some() && (lift || bph || a_levers(full, self.escapement()))
     }
 
     /// Read them again at those, where they were.
@@ -849,6 +880,104 @@ pub(super) mod tests {
         let read = (of("ETA 2824-2"), of("Omega 8500"));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(read, (false, true));
+    }
+
+    /// A co-axial calibre of the user's own picked for a lever test with the
+    /// same lift angle and beat rate leaves no beat error from the drop in
+    /// its table, opened again too; nor does its escapement put right under
+    /// the name the test was taken with (#4491).
+    #[test]
+    fn a_test_given_a_co_axial_of_ones_own_keeps_no_beat_error_from_the_drop() {
+        use timegrapher_core::calibre_store::{CustomCalibre, UserCalibres};
+        let dir = std::env::temp_dir().join(format!("otg-again-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        finished(&dir);
+        // The drop alone is heard, so a lever's beat error is the drop's.
+        let mut cfg = SynthConfig {
+            bph: 21_600,
+            duration_s: 80.0,
+            beat_error_ms: 0.8,
+            ..Default::default()
+        };
+        (cfg.sounds[0].gain, cfg.sounds[1].gain) = (0.0, 0.0);
+        let audio = generate(&cfg, |_| 250.0, |_| 0.0);
+        timegrapher_core::audio::write_wav(&dir.join("take_part01-001.wav"), &audio).unwrap();
+        let stop = |p| timegrapher_core::session::Position::parse(p).unwrap();
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        let own = "Own Co-Axial";
+        let mut custom: CustomCalibre = toml::from_str(&format!(
+            "name = \"{own}\"\nlift_angle_deg = 46.0\nbph = 21600\n"
+        ))
+        .unwrap();
+        custom.escapement = timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+        let co_axial = custom.escapement.clone();
+        let user = UserCalibres {
+            custom: vec![custom],
+            ..Default::default()
+        };
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            app.keep_escapement();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+                app.keep_escapement();
+            }
+            app.positions_saved().expect("its table").clone()
+        };
+        let sources = |f: &guided::FullWind| -> Vec<_> {
+            f.positions.iter().map(|r| r.beat_error_source).collect()
+        };
+        for calibre in ["ETA 2824-2", own] {
+            let text = session(46.0, &["DU", "DD"]);
+            std::fs::write(&manifest, format!("calibre = \"{calibre}\"\n{text}")).unwrap();
+            let lever = guided::FullWind {
+                calibre: calibre.into(),
+                stops: ["DU", "DD"].map(|p| stop(p).into()).to_vec(),
+                ..read_own(&dir, None).unwrap()
+            };
+            assert_eq!(
+                sources(&lever),
+                [Some(BeatErrorSource::Drop); 2],
+                "{calibre}"
+            );
+            std::fs::write(dir.join(guided::RESULTS_FILE), lever.to_json()).unwrap();
+            assert!(!outdated(&dir), "{calibre}: as the test kept it");
+            // On show, from outside the Watches folder: its file keeps no pick.
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.cal.user = user.clone();
+            app.cal.user.custom[0].escapement = None;
+            app.open_recording(&dir, false);
+            assert_eq!(read(&mut app), lever, "{calibre}");
+            app.cal.user.custom[0].escapement.clone_from(&co_axial);
+            app.pick_calibre(own.into());
+            let picked = read(&mut app);
+            assert_eq!(sources(&picked), [None; 2], "{calibre}: picked");
+            assert!(!outdated(&dir), "{calibre}: its file as it was");
+            drop(app);
+            let pick = library::TakePick {
+                calibre: Some(own),
+                ..Default::default()
+            };
+            library::keep_take_pick(&dir, &pick, &user).unwrap();
+            // Another calibre is told by its name too, where the unlock was heard.
+            let mut heard = lever.clone();
+            for row in &mut heard.positions {
+                row.beat_error_source = Some(BeatErrorSource::Unlock);
+            }
+            let file = dir.join(guided::RESULTS_FILE);
+            std::fs::write(&file, heard.to_json()).unwrap();
+            assert_eq!(outdated(&dir), calibre != own, "{calibre}: by its name");
+            std::fs::write(&file, lever.to_json()).unwrap();
+            assert!(outdated(&dir), "{calibre}: its row reads it again");
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.open_recording(&dir, false);
+            let shown = read(&mut app);
+            assert_eq!(sources(&shown), [None; 2], "{calibre}: opened again");
+            assert!(shown.positions.iter().all(|r| r.rate_s_per_day.is_some()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Compare With sets a full-wind test picked, or loaded from its take's

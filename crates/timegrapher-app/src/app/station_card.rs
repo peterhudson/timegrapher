@@ -605,7 +605,8 @@ impl TimegrapherApp {
 
     /// Station `i`'s microphone as its clock is kept: the input its bench
     /// listens to, as it is timed (the system default's own endpoint,
-    /// say), or last did, until another is picked (#4174); else its
+    /// say), or last did, until another is picked (#4174) or another make
+    /// has its id (#4500); else its
     /// microphone by its id, and its name as the system lists it. One kept
     /// by its USB port goes by the card in it, as clocks do, also before
     /// the inputs are listed (#4141).
@@ -615,7 +616,9 @@ impl TimegrapherApp {
             let rec = &b.recording;
             let listening = rec.capture.as_ref().is_some_and(|c| !c.is_file);
             let same = listening || rec.timed_as.as_deref() == mic;
-            (rec.clock_track.as_ref()).filter(|t| same || t.id.as_deref() == mic)
+            (rec.clock_track.as_ref())
+                .filter(|t| same || t.id.as_deref() == mic)
+                .filter(|t| listening || !t.replaced(&self.devices))
         });
         if let Some(t) = heard {
             return Some(t.input());

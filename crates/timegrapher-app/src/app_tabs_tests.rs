@@ -513,6 +513,11 @@ fn top_row_in(
         };
         shapes = ctx.run(input, |ctx| app.panels(ctx)).shapes;
     }
+    row_of(&shapes)
+}
+
+/// The top row in a frame's `shapes`, as [`top_row`] gives it.
+pub(super) fn row_of(shapes: &[egui::epaint::ClippedShape]) -> (Vec<(String, egui::Rect)>, f32) {
     let text: Vec<(String, egui::Rect)> = shapes
         .iter()
         .filter_map(|c| match &c.shape {
@@ -537,7 +542,7 @@ fn top_row_in(
 }
 
 /// Every control on the top row is inside `wide`, the gear included.
-fn fits(row: &(Vec<(String, egui::Rect)>, f32), wide: f32) {
+pub(super) fn fits(row: &(Vec<(String, egui::Rect)>, f32), wide: f32) {
     let (text, gear) = row;
     let tests = text
         .iter()

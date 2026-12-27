@@ -216,10 +216,11 @@ impl Summary {
     /// Whether the reading gives a rate in s/d: a watch heard
     /// ([`Self::heard_as_watch`], which gives [`Self::rate`] a rate), not
     /// off every standard rate on Auto (`off_standard_rate`,
-    /// [`Self::read_off_standard`]), as the headline's `rate_s_per_day`
+    /// [`Self::read_off_standard`]) nor read from too few of its windows
+    /// ([`crate::measure::no_rate`]), as the headline's `rate_s_per_day`
     /// (#2404).
     pub fn gives_rate(&self) -> bool {
-        self.heard_as_watch() && crate::measure::off_standard(&self.caveats).is_none()
+        self.heard_as_watch() && crate::measure::no_rate(&self.caveats).is_none()
     }
 
     /// Whether a watch is heard: its verdict says so and is not still
@@ -311,10 +312,30 @@ impl Summary {
         let Some(o) = crate::timing::OffStandard::reading(self.bph, rate, se) else {
             return;
         };
+        self.withhold_rate();
+        crate::measure::off_standard_withheld(o, self.confidence.as_mut(), &mut self.caveats);
+    }
+
+    /// A watch's reading whose rate was read from too few of its windows
+    /// (`rate`) gives none, and the caveat says why, as a take's reading
+    /// does (#4525). `overall` stays, as off every standard rate.
+    fn withhold_rate_if_too_few(&mut self, rate: crate::confidence::Coverage) {
+        if self.heard_as_watch() && rate.too_few_for_rate() {
+            self.withhold_rate();
+            let figure = crate::confidence::Figure::Rate;
+            let caveat = crate::measure::Caveat::reading_windows(figure, rate);
+            crate::measure::add(&mut self.caveats, caveat);
+        }
+    }
+
+    /// Give no rate in s/d, its spread or its ±.
+    fn withhold_rate(&mut self) {
         self.rate_s_per_day = None;
         self.rate_corrected_s_per_day = None;
         (self.rate_p05, self.rate_p95) = (None, None);
-        crate::measure::off_standard_withheld(o, self.confidence.as_mut(), &mut self.caveats);
+        if let Some(c) = self.confidence.as_mut() {
+            c.rate.se = None;
+        }
     }
 
     /// The sound card's clock is known from elsewhere (a stored or given
@@ -632,8 +653,7 @@ fn analyze_read(
     // Under 10 s the beats' averaged sound says whether a watch is heard.
     let beat_sound = log.beat_sound((from_s, audio.duration()), &[], &[], &cfg.amplitude);
     let at = (bph, log.rate_guessed);
-    let beats = log.beats;
-    let amplitude_windows = log.amplitude_windows;
+    let (beats, amplitude_windows) = (log.beats, log.amplitude_windows);
     let fits = fit_take(
         &beats,
         &amplitude_windows,
@@ -654,6 +674,9 @@ fn analyze_read(
     };
     let heard = hear(audio, &beats, at, &fits, (from_s, &others), beat_sound);
     let watch_heard = heard.no_watch.is_none();
+    let (at, run) = ((cfg.bph, bph), (&beats[..], from_s));
+    let one_sides = crate::set_rate::from_one_side(Some(guessed), at, run, &mut 0);
+    let guessed = Some(guessed).filter(|_| !one_sides);
     let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
     let f = &fits.figures;
@@ -719,6 +742,7 @@ fn analyze_read(
     summary.withhold_while_awaiting();
     summary.no_watch_but_others(!others.is_empty());
     settle_beat_error(&mut summary, fits.figures.drop_why());
+    summary.withhold_rate_if_too_few(fits.rate);
     Analysis {
         summary,
         beats,
@@ -882,14 +906,15 @@ fn hear(
 
 /// The beat rate heard that the rate set disagrees with
 /// ([`crate::set_rate::disagrees_with`], Norm on #2326): judged at the rate
-/// set, `bph`, against the rate `guessed` from the sound and the lock's
+/// set, `bph`, against the rate `guessed` from the sound (none where it was
+/// one side's alone, [`crate::set_rate::from_one_side`]) and the lock's
 /// rate `lock_rate` ([`crate::timing::lock_rate`]), only where a watch is
 /// heard, the rate measured first where the beats hold every place
 /// (Norm 142 on #2904); naming the beat rate heard over the whole take
 /// on the clock its rate is read on (its USB lines' where they apply).
 fn set_rate_heard(
     cfg: &AnalysisConfig,
-    (bph, guessed): (u32, u32),
+    (bph, guessed): (u32, Option<u32>),
     fits: &Fits,
     heard: &Heard,
     lock_rate: Option<f64>,
@@ -911,7 +936,7 @@ fn set_rate_heard(
         cfg.bph,
         verdict,
         heard.every_place,
-        Some(guessed),
+        guessed,
         lock_rate,
         measured,
     )
@@ -1004,6 +1029,8 @@ struct Fits {
     jitter_us: Option<f64>,
     /// Those whose rate is a figure ([`crate::clean::counted`]).
     rate_windows: Vec<WindowFit>,
+    /// Those, of the windows there were to read.
+    rate: crate::confidence::Coverage,
     /// Whether a whole rate window fits from `from_s` on, clear of the
     /// jumps ([`crate::session::holds_scatter_window`]), so regularity is
     /// judged (#1688).
@@ -1060,7 +1087,10 @@ fn fit_take(
     // Too few windows give no window figure, as in `session` (#1429): the
     // figures' own windows (none before `from_s`, which the lead's
     // `keep_from` left out) against the cells from `from_s` on.
-    let cells = crate::session::window_cells(&holes, duration, part, from_s, duration);
+    // No break is listed here, so a window a jump cuts was there to read
+    // (#4525).
+    let to_read = crate::clean::Cuts::new(None, &[], others);
+    let cells = crate::session::window_cells(&to_read, duration, part, from_s, duration);
     let figures = crate::session::floor_figures(figures, &clear.iter().collect::<Vec<_>>(), cells);
     let rate_windows = holes.windows(
         beats,
@@ -1078,6 +1108,11 @@ fn fit_take(
         cfg.rate_window_s,
         cfg.rate_window_s / 2.0,
     );
+    let jitter_us = crate::session::scatter_jitter_us(&rate_windows);
+    let rate_windows = crate::clean::counted(rate_windows, beats);
+    let grid = (cfg.rate_window_s, cfg.rate_window_s / 2.0);
+    let used = rate_windows.len();
+    let rate = crate::session::rate_coverage(&to_read, beats, used, (from_s, duration), grid);
     Fits {
         clear,
         cells,
@@ -1085,8 +1120,9 @@ fn fit_take(
         turned,
         figures,
         residuals,
-        jitter_us: crate::session::scatter_jitter_us(&rate_windows),
-        rate_windows: crate::clean::counted(rate_windows, beats),
+        jitter_us,
+        rate_windows,
+        rate,
         holds_window,
     }
 }

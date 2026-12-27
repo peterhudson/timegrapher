@@ -191,6 +191,12 @@ impl Bench {
                 "{what}: never; {:?}",
                 self.app.message
             );
+            // The test's input sends nothing meanwhile, and a slow machine
+            // can wait here for over the 3 s after which one has failed
+            // (#4482). A test of a silent input clears this time first.
+            if let Some(at) = &mut self.app.bench.recording.audio_at {
+                *at = Instant::now();
+            }
             self.app.poll();
             self.app.plan_tick_at(now);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -2922,6 +2928,9 @@ fn a_step_runs_with_its_own_settle_and_each_position() {
     let read = |a: &TimegrapherApp| (a.bench.session.settle_len(), a.bench.test.guided_measure_s);
     assert_eq!(read(&b.app), (5.0, 20.0));
     assert_eq!(b.app.plan_timings(), (30.0, 90.0));
+    let kept = b.app.settings();
+    let kept = (kept.positions_settle_s, kept.positions_measure_s);
+    assert_eq!(kept, (30.0, 90.0), "saved during the step");
     b.end_test(0, T0 + 600.0);
     assert_eq!(read(&b.app), (30.0, 90.0));
     assert_eq!(b.app.plan_timings(), (30.0, 90.0));
@@ -5788,7 +5797,7 @@ fn a_plan_stopped_before_any_sound_leaves_no_take() {
         });
         b.app.message = None;
         // A run-down says it waits for sound, and that it carries on.
-        b.app.reserve_waits_out(4.0);
+        b.app.waits_out(4.0);
         b.app.stop_plan_at(T0 + 1.0);
         b.until(T0 + 1.0, "stopped", |a| {
             a.bench

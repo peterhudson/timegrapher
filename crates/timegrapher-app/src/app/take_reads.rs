@@ -375,10 +375,10 @@ impl TimegrapherApp {
     }
 
     /// What the beat rate heard is listened for in, for the whole reading
-    /// `w` of `key`: where it hears no watch at a rate set and names no
-    /// other watch's. None where no sound is kept.
+    /// `w` of `key`: where it hears no watch at a rate set, unless core says
+    /// not to ask (`take::no_other_rate_asked`). None where no sound is kept.
     fn other_rate_key(&self, key: &WholeKey, w: &WholeTake) -> Option<OtherRateKey> {
-        if w.m.watch_heard || timegrapher_core::take::names_other_rate(&w.m) {
+        if w.m.watch_heard || timegrapher_core::take::no_other_rate_asked(&w.m) {
             return None;
         }
         let (files, live) = match (self.stopped_take(), &self.bench.session.recorder) {
@@ -609,6 +609,22 @@ impl TimegrapherApp {
             .collect();
         guided::mark_ended_in_settle(&mut t, &ended, self.settle_shown());
         t
+    }
+
+    /// The positions of the take's table `t` marked with no reading, and
+    /// core's reason for each.
+    pub(super) fn marked_unread(&self, t: &guided::FreeTable) -> guided::WhyUnread {
+        let (stretches, _) = self.as_read(self.free_stretches()).unwrap_or_default();
+        let marked = stretches.into_iter().map(|s| (s.0, None));
+        let settled = Some(timegrapher_core::take::ENDED_IN_SETTLE.to_string());
+        let ended = (self.rows_ended_in_settle().into_iter()).map(|e| (e.2, settled.clone()));
+        let mut out = guided::WhyUnread::new();
+        for (p, why) in marked.chain(ended) {
+            if !t.reads(p) && !out.iter().any(|l| l.0 == p) {
+                out.push((p, why.unwrap_or_else(|| t.why_unread(p))));
+            }
+        }
+        out
     }
 
     /// The take's marks beyond the table `t` on show, for This Take and

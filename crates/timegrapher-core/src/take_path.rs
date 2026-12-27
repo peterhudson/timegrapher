@@ -103,13 +103,19 @@ fn is_kept(p: &Path, kept: &Path) -> bool {
         }
 }
 
-/// Whether `a` and `b` are one file or folder on disk.
-fn same(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+/// Whether `a` and `b` are one file or folder on disk, a WAV that is gone
+/// being the FLAC it was kept as ([`crate::audio::kept_path`], #4504). One
+/// still there is itself, whatever a FLAC beside it holds.
+pub fn same(a: &Path, b: &Path) -> bool {
+    let at = |p: &Path| {
+        let kept = crate::audio::kept_path(p);
+        kept.as_deref().unwrap_or(p).canonicalize()
+    };
+    matches!((at(a), at(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Whether a session file in `dir` whose entry names `file` lists `path`:
-/// the same file or folder, or the whole folder when `path` is the only
+/// the [`same`] file or folder, or the whole folder when `path` is the only
 /// recording in it, as a take saved for a lone file lists it.
 pub fn lists(dir: &Path, file: &str, path: &Path) -> bool {
     let named = dir.join(file);
@@ -178,5 +184,27 @@ mod tests {
         // One gone from the disk is still the one it was.
         assert!(shares(&base.join("gone"), &base.join("gone")));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A WAV listed whose sound is now a FLAC lists that FLAC, by either
+    /// name and as the folder; one still beside a FLAC of its name is
+    /// itself alone (#4504).
+    #[test]
+    fn a_wav_kept_as_flac_is_still_listed() {
+        let dir = std::env::temp_dir().join(format!("otg-lists-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (wav, flac) = (dir.join("du.wav"), dir.join("du.flac"));
+        std::fs::write(&flac, "").unwrap();
+        for path in [&flac, &wav, &dir] {
+            assert!(lists(&dir, "du.wav", path), "{path:?}");
+            assert!(lists(&dir, ".", path), "{path:?} of the folder");
+            assert!(!lists(&dir, "dd.wav", path), "{path:?} is not dd");
+        }
+        assert!(lists(&dir, "du.flac", &wav));
+        std::fs::write(&wav, "").unwrap();
+        assert!(lists(&dir, "du.wav", &wav) && lists(&dir, "du.flac", &flac));
+        assert!(!lists(&dir, "du.wav", &flac) && !lists(&dir, "du.flac", &wav));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

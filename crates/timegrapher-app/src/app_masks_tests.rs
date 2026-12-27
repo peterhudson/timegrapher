@@ -1011,6 +1011,72 @@ fn no_line_or_figure_crosses_a_mask_that_leaves_two_readings() {
     }
 }
 
+/// A reading left alone by a mask is drawn as a dot, and the pointer on the
+/// dot reads it on every chart, not only at its very time, which a mouse
+/// hardly hits; in the rest of the mask it reads nothing (#4453).
+#[test]
+fn the_pointer_on_a_reading_left_alone_reads_it() {
+    let mut app = synthetic(180.0, 12.0);
+    app.set_average(30.0);
+    app.bench.panes_view.chart_series = [true; 3];
+    app.set_masked(vec![(28.5, 180.0)]);
+    app.refresh_trend();
+    let ctx = themed();
+    let mut pass = |at: Option<egui::Pos2>| {
+        let mut out = egui::FullOutput::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280.0, 700.0),
+                )),
+                events: vec![at.map_or(egui::Event::PointerGone, egui::Event::PointerMoved)],
+                ..Default::default()
+            };
+            out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.charts_pane(ui));
+            });
+        }
+        out
+    };
+    let figures = |out: &egui::FullOutput| {
+        let text = painted_text(out);
+        [" s/d", "°", " ms"].map(|unit| text.lines().filter(|l| l.ends_with(unit)).count())
+    };
+    let away = pass(None);
+    // Larger ones are the key's marks.
+    let dot = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Circle(d) if (2.0..2.9).contains(&d.radius) => Some(d.center),
+        _ => None,
+    };
+    let dots: Vec<_> = away.shapes.iter().filter_map(dot).collect();
+    assert_eq!(dots.len(), 3, "a dot on each chart");
+    let none = figures(&away);
+    let mut read = |at| {
+        let now = figures(&pass(Some(at)));
+        [0, 1, 2].map(|k| now[k] - none[k] > 0)
+    };
+    for dot in dots {
+        for off in [-2.0, -1.0, 0.0, 1.0, 2.0] {
+            assert_eq!(read(dot + Vec2::new(off, 0.0)), [true; 3], "{off} from it");
+        }
+        for off in [-8.0, -5.0, 5.0, 8.0, 400.0] {
+            assert_eq!(read(dot + Vec2::new(off, 0.0)), [false; 3], "{off} from it");
+        }
+    }
+}
+
+/// Of two dots the pointer is on, the nearer is read; a line's own readings
+/// are no dots.
+#[test]
+fn the_nearer_of_two_dots_is_read() {
+    let line = vec![[4.0, 1.0], [4.5, 1.0]];
+    let runs = vec![vec![[1.0, 1.0]], vec![[2.0, 1.0]], line];
+    assert_eq!(charts::dot_at(&runs, 1.4, 1.0), Some(1.0));
+    assert_eq!(charts::dot_at(&runs, 1.6, 1.0), Some(2.0));
+    assert_eq!(charts::dot_at(&runs, 3.8, 1.0), None);
+}
+
 /// A long take's charts worked out again keep a reading every 20 s or
 /// so, and those read live since come every half second: the line runs
 /// on through both, and the value under the pointer is found in both,
@@ -1481,6 +1547,255 @@ fn opened_in(root: &Path, take: &Path) -> TimegrapherApp {
     app
 }
 
+/// A lift angle, beat rate or calibre picked on one take of a session is
+/// written to its other takes too, so a tab open on one of those reads with
+/// it, as it does opened again, a mask not saved there kept (#4499). A take
+/// of no such session stays as it was.
+#[test]
+fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
+    let (base, root, take) = take_in_watches("session-pick", 42.0);
+    let [du, dd] = ["DU", "DD"].map(|p| take.join(p));
+    let alone = take.with_file_name("alone");
+    let entry = |file: &str, p: &str| {
+        format!("[[recording]]\nfile = \"{file}\"\nposition = \"{p}\"\nsettle_s = 0.0\n")
+    };
+    let head = "lift = 52.0\nbph = 28800\n";
+    for (dir, p) in [(&du, "DU"), (&dd, "DD"), (&alone, "DU")] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::copy(take.join("take.wav"), dir.join("take.wav")).unwrap();
+        std::fs::write(dir.join(MANIFEST), format!("{head}{}", entry(".", p))).unwrap();
+        let about = r#"{"lift_deg":52.0,"bph":28800}"#;
+        std::fs::write(dir.join("session.json"), about).unwrap();
+    }
+    std::fs::remove_file(take.join("take.wav")).unwrap();
+    let both = entry("DU", "DU") + &entry("DD", "DD");
+    std::fs::write(take.join(MANIFEST), format!("{head}{both}")).unwrap();
+
+    let mut app = opened_in(&root, &du);
+    app.mask(30.0, 34.0);
+    for t in [&alone, &dd] {
+        app.open_take_tab(t.clone());
+        read_whole(&mut app);
+    }
+    let settle = |app: &mut TimegrapherApp| {
+        app.keep_escapement();
+        read_whole(app);
+    };
+    let shown = |app: &TimegrapherApp| {
+        let read = app.bench.recording.live.as_ref().unwrap().config();
+        let read = &read.analysis;
+        (
+            (app.bench.take.calibre.clone(), app.lift_known()),
+            (read.bph, read.amplitude.lift_deg, read.amplitude.escapement),
+            // Worked out again from the old lift's, its last bit can differ.
+            app.card_reading()
+                .and_then(|r| r.amplitude_deg)
+                .map(|a| (a * 1e6).round()),
+        )
+    };
+    type Pick = (&'static str, fn(&mut TimegrapherApp));
+    let picks: [Pick; 5] = [
+        ("lift", |a| a.pick_lift(44.0)),
+        ("beat rate", |a| a.pick_bph(Some(21_600))),
+        ("Auto", |a| a.pick_bph(None)),
+        ("co-axial", |a| a.pick_calibre("Omega 3861".into())),
+        ("a known 52", |a| {
+            let mut all = timegrapher_core::calibres::all().iter();
+            let c = all.find(|c| a.cal.lift(&c.calibre) == Some(DEFAULT_LIFT_DEG));
+            a.pick_calibre(c.unwrap().calibre.clone());
+        }),
+    ];
+    let first = shown(&reopened(&alone));
+    let mut before = first.clone();
+    for (what, pick) in picks {
+        app.tab_pressed(tabs::TabPress::Bench(2));
+        assert_eq!(app.take_on_show(), Some(dd.clone()));
+        pick(&mut app);
+        settle(&mut app);
+        app.tab_pressed(tabs::TabPress::Bench(0));
+        settle(&mut app);
+        assert_eq!(app.take_on_show(), Some(du.clone()));
+        assert!(app.marks_unsaved(), "{what}: its mask kept");
+        let now = shown(&app);
+        assert_ne!(now, before, "{what}");
+        let mut fresh = reopened(&du);
+        settle(&mut fresh);
+        fresh.mask(30.0, 34.0);
+        assert_eq!(now, shown(&fresh), "{what}");
+        before = now;
+    }
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.take_on_show(), Some(alone));
+    assert_eq!(shown(&app), first, "of no session");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A session of three takes of 30 s in Unsorted Takes, as `timegrapher
+/// record` makes them, at 28,800 bph and 52°: the scratch folder, the
+/// Watches folder and the takes'.
+fn session_in_watches(label: &str) -> (PathBuf, PathBuf, [PathBuf; 3]) {
+    let names = ["DU", "LU", "DD"];
+    let (base, root, take) = take_in_watches(label, 30.0);
+    let mut session = "lift = 52.0\nbph = 28800\n".to_string();
+    for p in names {
+        let dir = take.join(p);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(take.join("take.wav"), dir.join("take.wav")).unwrap();
+        let own = format!("[[recording]]\nfile = \".\"\nposition = \"{p}\"\n");
+        std::fs::write(
+            dir.join(MANIFEST),
+            format!("lift = 52.0\nbph = 28800\n{own}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("session.json"), r#"{"bph":28800}"#).unwrap();
+        session += &own.replace("\".\"", &format!("\"{p}\""));
+    }
+    std::fs::remove_file(take.join("take.wav")).unwrap();
+    std::fs::write(take.join(MANIFEST), session).unwrap();
+    (base, root, names.map(|p| take.join(p)))
+}
+
+/// The sound of `take` moved out of its folder, to where it says.
+fn sound_away(take: &Path) -> PathBuf {
+    let to = take.with_extension("wav-away");
+    std::fs::rename(take.join("take.wav"), &to).unwrap();
+    to
+}
+
+/// The status bar says that `tabs` are still at the old `what`.
+#[track_caller]
+fn says_still_old(app: &TimegrapherApp, tabs: &str, what: &str) {
+    let (said, error) = app.message_here().expect("said");
+    let words = format!(
+        "{tabs}: still at the old {what}, as the sound can't be read. Open again once the \
+         sound is back.\n"
+    );
+    assert!(error && said.starts_with(&words), "{said}");
+}
+
+/// The next frame, and what it reads.
+fn next_frame(app: &mut TimegrapherApp) {
+    app.keep_escapement();
+    read_whole(app);
+}
+
+/// A pick that needs the sound read again, on one take of a session while
+/// the sound of others is away: the status bar names their tabs, which stay
+/// whole at the old one, and doesn't ask for the pick again. Opened again
+/// with the sound back, they show the new one (#4565).
+#[test]
+fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
+    let (base, root, [du, lu, dd]) = session_in_watches("session-unread");
+    let mut app = opened_in(&root, &du);
+    for t in [&lu, &dd] {
+        app.open_take_tab(t.clone());
+        read_whole(&mut app);
+    }
+    let old = |app: &TimegrapherApp| {
+        let t = &app.bench.take;
+        assert_eq!((t.bph, t.calibre.as_str()), (Some(28_800), ""));
+        assert_eq!(t.lift_deg, 52.0);
+        assert!(app
+            .card_reading()
+            .is_some_and(|r| r.rate_s_per_day.is_some()));
+    };
+
+    // One tab's sound away: the tab after it follows, and the words stay.
+    let du_away = sound_away(&du);
+    app.pick_bph(Some(21_600));
+    says_still_old(&app, "Station 1", "beat rate");
+    next_frame(&mut app);
+    says_still_old(&app, "Station 1", "beat rate");
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.bench.take.bph, Some(21_600), "its sound is there");
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    says_still_old(&app, "Station 1", "beat rate");
+    old(&app);
+    std::fs::rename(&du_away, du.join("take.wav")).unwrap();
+    assert_eq!(reopened(&du).bench.take.bph, Some(21_600));
+    let du_away = sound_away(&du);
+    // Back at the old rate, all three agree.
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    app.pick_bph(Some(28_800));
+    assert!(!app
+        .message
+        .clone()
+        .is_some_and(|m| m.0.contains("still at")));
+    next_frame(&mut app);
+
+    // A co-axial's escapement needs the sound too, at the same beat rate.
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    let lu_away = sound_away(&lu);
+    let coaxial = "Omega 2500B";
+    app.pick_calibre(coaxial.into());
+    says_still_old(&app, "Station 1, LU", "calibre");
+    next_frame(&mut app);
+    says_still_old(&app, "Station 1, LU", "calibre");
+    for tab in [0, 1] {
+        app.tab_pressed(tabs::TabPress::Bench(tab));
+        app.message = None;
+        next_frame(&mut app);
+        assert_eq!(app.message, None, "nothing tried on each frame");
+        old(&app);
+    }
+    // Opened again with the sound back, from any tab, each is read again.
+    type Open = fn(&mut TimegrapherApp, PathBuf);
+    let opens: [(_, _, _, Open); 2] = [
+        (&du, du_away, 0, |a, t| {
+            a.take_action(Some(watches::TakeAction::Open(t)))
+        }),
+        (&lu, lu_away, 2, |a, t| a.open_take_tab(t)),
+    ];
+    for (t, from, tab, open) in opens {
+        std::fs::rename(from, t.join("take.wav")).unwrap();
+        app.tab_pressed(tabs::TabPress::Bench(tab));
+        open(&mut app, t.clone());
+        read_whole(&mut app);
+        assert_eq!(app.take_on_show().as_ref(), Some(t));
+        assert_eq!(app.bench.take.calibre, coaxial);
+        assert!(!app.bench.take.pick_unread);
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The escapement a take's own session file gives counts in what a calibre
+/// changes, and the words go once a later pick gets through to that tab,
+/// though the tab in use isn't read again for it (Vernon 412 on #4607).
+#[test]
+fn a_tab_named_as_left_behind_is_not_once_a_later_pick_gets_through() {
+    let (base, root, [du, lu, _]) = session_in_watches("session-own-escapement");
+    let file = du.join(MANIFEST);
+    let own = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("escapement = \"co-axial\"\n{own}")).unwrap();
+    let mut app = opened_in(&root, &du);
+    app.open_take_tab(lu);
+    read_whole(&mut app);
+    let away = sound_away(&du);
+    app.pick_calibre("ETA 2824-2".into());
+    says_still_old(&app, "Station 1", "calibre");
+    next_frame(&mut app);
+    app.pick_calibre("Omega 2500B".into());
+    next_frame(&mut app);
+    app.pick_calibre("ETA 2824-2".into());
+    next_frame(&mut app);
+    says_still_old(&app, "Station 1", "calibre");
+    std::fs::rename(away, du.join("take.wav")).unwrap();
+    app.pick_calibre("ETA 2892-A2".into());
+    assert_eq!(app.message, None);
+    // The mark is that take's, not a new one's on its tab.
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert!(app.bench.take.pick_unread);
+    app.new_session();
+    assert!(!app.bench.take.pick_unread);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn masks_on_disk(take: &Path) -> Vec<[f64; 2]> {
     let (_, entries) = read_manifest(take).unwrap().unwrap();
     entries[0].masked.clone()
@@ -1941,4 +2256,95 @@ fn a_rate_change_while_a_take_opens_keeps_its_positions() {
     app.paint_position(20.0, 30.0);
     assert!(app.marks_unsaved());
     let _ = std::fs::remove_dir_all(&take);
+}
+
+/// A recording saved into A, then into B, goes back into A only while A is
+/// as it left it (#4494): a mask saved there since from the take's own tab
+/// stays, and the recording is saved beside it.
+#[test]
+fn a_mask_saved_in_an_earlier_copy_stays_when_saved_there_again() {
+    mask_in_an_earlier_copy("back-to-a", false);
+}
+
+/// The same with that tab closed before the save, so only the copy's
+/// changed session file tells of the mask (#4567).
+#[test]
+fn a_mask_saved_in_an_earlier_copy_since_closed_stays() {
+    mask_in_an_earlier_copy("back-to-closed-a", true);
+}
+
+/// A recording saved into A, B and A again, with a mask saved in the first
+/// from a tab of its own, `closed` before that last save or not.
+fn mask_in_an_earlier_copy(tag: &str, closed: bool) {
+    let (mut app, base) = super::tests::save_failure_fixture(tag);
+    for i in 2..=25 {
+        super::tests::append_save_test_second(&mut app, i);
+    }
+    app.bench.session.pause(25.0).unwrap().unwrap();
+    let (a, b) = (base.join("A"), base.join("B"));
+    let save = |app: &mut TimegrapherApp, into: &Path| {
+        app.save_into(into);
+        app.wait_for_save();
+        app.bench.session.saved_to().unwrap().to_path_buf()
+    };
+    let first = save(&mut app, &a);
+    let second = save(&mut app, &b);
+    // Nothing changed there since: the same take again.
+    assert_eq!(save(&mut app, &a), first);
+    assert_eq!(save(&mut app, &b), second);
+    app.open_take_tab(first.clone());
+    read_whole(&mut app);
+    app.mask(10.0, 16.0);
+    app.save_marks();
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]], "{:?}", app.message);
+    if closed {
+        let its = app.shown_at;
+        app.tab_pressed(tabs::TabPress::Close(its));
+        assert_eq!(app.bench_count(), 1, "its tab is closed");
+    }
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let beside = save(&mut app, &a);
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]]);
+    assert_eq!(beside.parent(), first.parent());
+    assert_ne!(beside, first);
+    assert!(beside.join("audio-001.wav").is_file() || beside.join("audio-001.flac").is_file());
+    // It goes on into that one.
+    assert_eq!(save(&mut app, &a), beside);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An earlier copy open in a tab of its own is not saved into, though
+/// nothing is marked there yet (Vernon 424 on #4531): a mask made there
+/// after would go with the next Save Again.
+#[test]
+fn an_earlier_copy_open_in_its_own_tab_is_not_saved_into() {
+    let (mut app, base) = super::tests::save_failure_fixture("open-a");
+    for i in 2..=25 {
+        super::tests::append_save_test_second(&mut app, i);
+    }
+    app.bench.session.pause(25.0).unwrap().unwrap();
+    let (a, b) = (base.join("A"), base.join("B"));
+    let save = |app: &mut TimegrapherApp, into: &Path| {
+        app.save_into(into);
+        app.wait_for_save();
+        app.bench.session.saved_to().unwrap().to_path_buf()
+    };
+    let first = save(&mut app, &a);
+    save(&mut app, &b);
+    app.open_take_tab(first.clone());
+    read_whole(&mut app);
+    let its_tab = app.shown_at;
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let beside = save(&mut app, &a);
+    app.tab_pressed(tabs::TabPress::Bench(its_tab));
+    app.mask(10.0, 16.0);
+    app.save_marks();
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]], "{:?}", app.message);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(save(&mut app, &a), beside);
+    assert_eq!(masks_on_disk(&first), [[10.0, 16.0]]);
+    assert_ne!(beside, first);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -5,6 +5,7 @@
 
 use super::tests::{painted_text, queued_capture, themed};
 use super::*;
+use timegrapher_core::calibre_store::{CustomCalibre, UserCalibres};
 
 /// Two inputs, a and b, a Watches folder holding Pepsi and Seiko, the
 /// first station on a with its tab on show and Unsorted Takes picked, a
@@ -1902,7 +1903,7 @@ fn record(app: &TimegrapherApp, id: &str) -> library::Watch {
 }
 
 /// The user's calibre "Mine", 21600 and 48°, in the app.
-fn add_mine(app: &mut TimegrapherApp) -> timegrapher_core::calibre_store::CustomCalibre {
+fn add_mine(app: &mut TimegrapherApp) -> CustomCalibre {
     let mut c = calibre_ui::custom("Mine", []);
     c.set_bph(Some(21_600));
     c.lift_angle_deg = Some(48.0);
@@ -2084,6 +2085,254 @@ fn a_calibres_new_beat_rate_leaves_a_take_whose_read_failed() {
     app.calibre_changed("Mine", &change);
     assert!(app.bench.recording.batch.is_none(), "not read again");
     assert_eq!(app.bench.take.bph, was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The calibre "Mine" as another copy of the app saves it to `store`, set by
+/// `set`, with one called "Theirs".
+fn other_copy_saves(store: &Path, set: impl Fn(&mut CustomCalibre)) {
+    let mut c = calibre_ui::custom("Mine", []);
+    set(&mut c);
+    let mut user = UserCalibres::default();
+    user.put_custom(c);
+    user.put_custom(calibre_ui::custom("Theirs", []));
+    user.save(store).unwrap();
+}
+
+/// A calibre's lift angle changed in another copy of the app is followed on
+/// coming back to the window by a take open on any tab, and by sound never
+/// saved, where they are read at the calibre's; one the session file gives,
+/// or one picked by hand, stays (#4592).
+#[test]
+fn a_lift_changed_in_another_copy_is_followed_by_the_takes_read_at_it() {
+    let (mut app, base) = two("lift-elsewhere");
+    let store = base.join("calibres.json");
+    let other_copy = |l: Option<f64>| other_copy_saves(&store, |c| c.lift_angle_deg = l);
+    let ctx = egui::Context::default();
+    let frame = |app: &mut TimegrapherApp, events| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.reread_library_on_focus(ctx));
+    };
+    let back = || vec![egui::Event::WindowFocused(true)];
+    // The lift on show, whether it is known, and the one its beats are read at.
+    let shown = |app: &TimegrapherApp| {
+        let live = app.bench.recording.live.as_ref().expect("read");
+        let read = live.config().analysis.amplitude.lift_deg;
+        (app.bench.take.lift_deg, app.lift_known(), read)
+    };
+    // A take there that names no calibre is read at its watch's.
+    let watches = "Timegrapher Data/Seiko/takes/old one";
+    let seiko = watch_id(&app, "Seiko");
+    let entry = "[[recording]]\nfile = \"a.wav\"\n";
+    // Where the take is, its file's lift, Mine's before, the watch's own, one
+    // picked by hand, and the lift once Mine's is 54, or the default lift.
+    let mine = "calibre = \"Mine\"\n";
+    let unnamed = "lift = 60.0\nlift_known = true\n";
+    let own = &format!("{mine}{unnamed}");
+    let assumed = &format!("{mine}lift = 52.0\nlift_known = false\n");
+    for (at, file, before, of_watch, picked, want) in [
+        (watches, mine, Some(60.0), None, None, 54.0),
+        (watches, unnamed, Some(60.0), None, None, 54.0),
+        (watches, "", None, Some(58.0), None, 54.0),
+        (watches, own, Some(60.0), None, None, 60.0),
+        (watches, assumed, None, None, None, 54.0),
+        (watches, assumed, None, None, None, DEFAULT_LIFT_DEG),
+        (watches, mine, None, None, Some(58.0), 58.0),
+        ("elsewhere", mine, None, None, Some(58.0), 58.0),
+    ] {
+        let case = format!("{at}, {file:?}, {before:?}, {of_watch:?}, {picked:?}");
+        other_copy(before);
+        app.cal = calibre_ui::Calibres::open(Some(store.clone()));
+        edit(&mut app, &seiko, |w| {
+            (w.calibre, w.lift) = (Some("Mine".into()), of_watch);
+        });
+        let take = base.join(at);
+        drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+        let text = format!("{file}\n{entry}");
+        std::fs::write(take.join(MANIFEST), text).unwrap();
+        app.scan_library();
+        app.show_station(0);
+        app.new_session();
+        app.bench.recording.input = Input::File;
+        app.open_recording(&take, true);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        if let Some(l) = picked {
+            app.pick_lift(l);
+        }
+        let known = before.or(of_watch).or(picked);
+        let (was, known) = (known.unwrap_or(DEFAULT_LIFT_DEG), known.is_some());
+        assert_eq!(shown(&app), (was, known, was), "{case}");
+        // The take's tab isn't the one on show.
+        app.show_station(1);
+        let given = if want == DEFAULT_LIFT_DEG { want } else { 54.0 };
+        other_copy(Some(given));
+        frame(&mut app, Vec::new());
+        app.show_station(0);
+        assert_eq!(shown(&app), (was, known, was), "not back yet: {case}");
+        app.show_station(1);
+        frame(&mut app, back());
+        app.show_station(0);
+        assert_eq!(shown(&app), (want, true, want), "{case}");
+        // As the take opened again has it, where it was in the folder.
+        if at == watches {
+            app.new_session();
+            app.open_recording(&take, true);
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+            assert_eq!(shown(&app), (want, true, want), "opened again: {case}");
+        }
+    }
+    // Sound never saved, the change taken in by one made here meanwhile.
+    app.new_session();
+    app.bench.recording.input = Input::Microphone;
+    app.set_calibre("Mine".into());
+    app.reset_session(48_000, "test".into());
+    assert_eq!(shown(&app), (54.0, true, 54.0));
+    other_copy(Some(50.0));
+    app.cal.take_in_other_copies();
+    frame(&mut app, Vec::new());
+    assert_eq!(shown(&app), (50.0, true, 50.0));
+    // Heard here and saved, its session file has the lift: that stays.
+    heard_and_stopped(&mut app, &base, 12.0);
+    app.keep_in_watch(&seiko);
+    while app.bench.keeping.saving.is_some() || !app.bench.keeping.after_save.is_empty() {
+        app.wait_for_save();
+        app.run_after_save();
+    }
+    assert!(app.take_held().is_some());
+    other_copy(Some(54.0));
+    frame(&mut app, back());
+    assert_eq!(app.bench.take.lift_deg, 50.0);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take whose read failed keeps the lift its session file gives (#4592).
+#[test]
+fn a_lift_changed_in_another_copy_leaves_a_take_whose_read_failed() {
+    let (mut app, base) = two("lift-failed");
+    let store = base.join("calibres.json");
+    let other_copy = |l| other_copy_saves(&store, |c| c.lift_angle_deg = Some(l));
+    other_copy(60.0);
+    app.cal = calibre_ui::Calibres::open(Some(store.clone()));
+    let take = base.join("Timegrapher Data/Seiko/takes/old one");
+    drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+    let text = "calibre = \"Mine\"\nlift = 60.0\nlift_known = true\n\n\
+                [[recording]]\nfile = \"a.wav\"\n";
+    std::fs::write(take.join(MANIFEST), text).unwrap();
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    assert!(app.bench.take_not_read().is_some());
+    other_copy(54.0);
+    app.cal.take_in_other_copies();
+    app.follow_other_copies();
+    assert_eq!(app.cal.lift("Mine"), Some(54.0));
+    assert_eq!(app.bench.take.lift_deg, 60.0);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A calibre's beat rate changed in another copy is followed by each tab set
+/// to it with no take, and its wheels by a take open too, whose Steadiness
+/// then names them afresh; a rate picked by hand stays, and a tab of another
+/// calibre is left (#4592).
+#[test]
+fn a_rate_and_wheels_changed_in_another_copy_are_followed() {
+    let (mut app, base) = two("rate-elsewhere");
+    let store = base.join("calibres.json");
+    let other_copy = |bph: Option<u32>, third_s: f64| {
+        other_copy_saves(&store, |c| {
+            let turns = [("third wheel", third_s), ("fourth wheel", 60.0)];
+            c.wheels = calibre_ui::custom("Mine", turns).wheels;
+            c.set_bph(bph);
+        });
+    };
+    other_copy(Some(21_600), 450.0);
+    app.cal = calibre_ui::Calibres::open(Some(store.clone()));
+    app.show_station(0);
+    app.set_calibre("Mine".into());
+    app.show_station(1);
+    app.set_calibre("Mine".into());
+    let changed = |app: &mut TimegrapherApp, bph, third_s| {
+        other_copy(bph, third_s);
+        let of = |app: &mut TimegrapherApp| {
+            [0, 1].map(|i| {
+                app.with_bench(i, |a| (a.bench.take.bph, a.bench.take.rev.settings))
+                    .unwrap()
+            })
+        };
+        let was = of(app);
+        app.cal.take_in_other_copies();
+        app.follow_other_copies();
+        let now = of(app);
+        // The rate on each tab, and whether its readings are due again.
+        [0, 1].map(|i| (now[i].0, now[i].1 != was[i].1))
+    };
+    let both = [(Some(28_800), true); 2];
+    assert_eq!(changed(&mut app, Some(28_800), 450.0), both);
+    // Picked by hand on one tab: a rate, then Auto.
+    app.change_bph(Some(18_000));
+    let one = [(Some(21_600), true), (Some(18_000), true)];
+    assert_eq!(changed(&mut app, Some(21_600), 450.0), one);
+    app.change_bph(None);
+    let auto = [(Some(28_800), true), (None, true)];
+    assert_eq!(changed(&mut app, Some(28_800), 450.0), auto);
+    // None given, then one: the tab left on Auto takes it.
+    app.set_calibre("Theirs".into());
+    changed(&mut app, None, 450.0);
+    app.show_station(0);
+    app.change_bph(None);
+    let given = [(Some(19_800), true), (None, false)];
+    assert_eq!(changed(&mut app, Some(19_800), 450.0), given);
+    // A take keeps the rate it is read at, and takes the wheels.
+    app.reset_session(48_000, "test".into());
+    assert_eq!(changed(&mut app, Some(21_600), 450.0), given);
+    assert_eq!(changed(&mut app, Some(21_600), 480.0), given);
+    let wheels = app.calibre_wheels().unwrap();
+    assert!(wheels.iter().any(|w| w.period_s == 480.0));
+    let same = [(Some(19_800), false), (None, false)];
+    assert_eq!(changed(&mut app, Some(21_600), 480.0), same);
+    // Tooth counts alone: no wheel's turn changes, but a pinion's line is new.
+    let mut user = UserCalibres::load(&store).unwrap();
+    user.set_count("Mine", "third wheel", Some(75), None);
+    user.set_count("Mine", "fourth wheel", None, Some(8));
+    user.save(&store).unwrap();
+    app.show_station(0);
+    let turns = |app: &TimegrapherApp| format!("{:?}", app.calibre_wheels());
+    let (was, meshes) = (app.bench.take.rev.settings, app.calibre_meshes());
+    let turned = turns(&app);
+    app.cal.take_in_other_copies();
+    app.follow_other_copies();
+    assert_eq!(turns(&app), turned);
+    assert_ne!(app.calibre_meshes(), meshes);
+    assert_ne!(app.bench.take.rev.settings, was);
+    // A watch's own rate gives way to its calibre's, as when it is picked.
+    changed(&mut app, None, 480.0);
+    app.show_station(1);
+    let seiko = watch_id(&app, "Seiko");
+    edit(&mut app, &seiko, |w| {
+        (w.calibre, w.bph) = (Some("Mine".into()), Some(18_000));
+    });
+    app.list_pick(seiko.clone());
+    let watch = record(&app, &seiko);
+    app.apply_watch(&watch);
+    assert_eq!(app.bench.take.bph, Some(18_000));
+    assert_eq!(
+        changed(&mut app, Some(21_600), 480.0)[1],
+        (Some(21_600), true)
+    );
+    // One out of range is set aside: the tab stays on Auto.
+    edit(&mut app, &seiko, |w| w.bph = None);
+    changed(&mut app, None, 480.0);
+    app.change_bph(None);
+    assert_eq!(changed(&mut app, Some(8_000), 480.0)[1].0, None);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -2319,6 +2568,121 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
     assert!(file().contains("lift = 47.0"), "{}", file());
     let grew = (file().len() - was.len()) as u64;
     assert_eq!(bytes(&app), before + grew);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A recording in the Watches folder that no session file lists can't keep
+/// a pick: each one is said not to be, also once the sound is read again
+/// for it, and the session file of the take beside it, which isn't
+/// its own, stays as it was (#4510).
+#[test]
+fn a_pick_on_a_recording_no_session_file_lists_is_said_not_to_be_kept() {
+    let json = r#"{"watch": "", "lift_deg": 48.0, "bph": 18000}"#;
+    let other = "lift = 50.0\n\n[[recording]]\nfile = \"other.wav\"\nposition = \"DU\"\n";
+    for (name, record, listed) in [
+        ("bare", None, None),
+        ("recorded", Some(json), None),
+        ("beside", None, Some(other)),
+    ] {
+        let (mut app, base) = two(&format!("pick-unlisted-{name}"));
+        let take = base.join("Timegrapher Data/Unsorted/takes/old one");
+        drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+        if let Some(json) = record {
+            std::fs::write(take.join("session.json"), json).unwrap();
+        }
+        let mut path = take.clone();
+        if let Some(toml) = listed {
+            std::fs::copy(take.join("one.wav"), take.join("other.wav")).unwrap();
+            std::fs::write(take.join("session.toml"), toml).unwrap();
+            path = take.join("one.wav");
+        }
+        app.scan_library();
+        let settle = |app: &mut TimegrapherApp| {
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+        };
+        let open = |app: &mut TimegrapherApp| {
+            app.new_session();
+            app.open_recording(&path, false);
+            settle(app);
+            assert_eq!(app.take_on_show(), Some(path.clone()), "{name}");
+            let t = &app.bench.take;
+            (t.bph, t.calibre.clone(), t.lift_deg)
+        };
+        let was = open(&mut app);
+        for what in ["lift angle", "beat rate", "calibre"] {
+            app.message = None;
+            match what {
+                "lift angle" => app.pick_lift(44.0),
+                "beat rate" => app.pick_bph(Some(28_800)),
+                _ => app.pick_calibre("Unitas 6497-2".into()),
+            }
+            settle(&mut app);
+            let said = app.message.as_ref().map_or("", |(m, _)| m);
+            let want = format!(
+                "Couldn't save the {what} to the take: no session.toml in its folder lists it, \
+                 so it will open again without the pick."
+            );
+            assert!(said.starts_with(&want), "{name}: {said}");
+        }
+        assert_eq!(app.bench.take.lift_deg, 44.0, "{name}: on show meanwhile");
+        let now = std::fs::read_to_string(take.join("session.toml")).ok();
+        assert_eq!(now.as_deref(), listed, "{name}");
+        assert_eq!(open(&mut app), was, "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A take whose sound goes while it is open says so of a lift picked, never
+/// that its session file doesn't list it (Felix 93 on #4595).
+#[test]
+fn a_lift_picked_with_the_sound_gone_says_the_sound_cant_be_read() {
+    let (mut app, base) = two("pick-sound-gone");
+    let take = base.join("Timegrapher Data/Unsorted/takes/old one");
+    drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+    let toml = "lift = 50.0\n\n[[recording]]\nfile = \"one.wav\"\nposition = \"DU\"\n";
+    std::fs::write(take.join("session.toml"), toml).unwrap();
+    app.scan_library();
+    app.open_recording(&take, false);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    std::fs::remove_file(take.join("one.wav")).unwrap();
+    app.pick_lift(44.0);
+    let said = app.message.as_ref().map_or("", |(m, _)| m);
+    let want = "Couldn't save the lift angle to the take: its sound can't be read. ";
+    assert!(said.starts_with(want), "{said}");
+    let now = std::fs::read_to_string(take.join("session.toml")).unwrap();
+    assert_eq!(now, toml);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A recording no session file lists, in a watch whose calibre isn't set:
+/// the watch keeps the lift picked, and the message speaks of the take
+/// alone, which opens again without it (Vernon 418 on #4595).
+#[test]
+fn a_lift_the_watch_keeps_is_said_not_to_be_kept_in_an_unlisted_take() {
+    let (mut app, base) = two("pick-unlisted-watch");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+    app.scan_library();
+    let open = |app: &mut TimegrapherApp| {
+        app.new_session();
+        app.open_recording(&take, false);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        app.bench.take.lift_deg
+    };
+    assert_eq!(open(&mut app), DEFAULT_LIFT_DEG);
+    app.pick_lift(47.0);
+    let said = app.message.as_ref().map_or("", |(m, _)| m);
+    assert!(said.ends_with("so it will open again without the pick."));
+    assert_eq!(record(&app, &pepsi).lift, Some(47.0));
+    assert_eq!(open(&mut app), DEFAULT_LIFT_DEG);
     let _ = std::fs::remove_dir_all(&base);
 }
 

@@ -422,8 +422,7 @@ fn wind_of(m: &session::Manifest, base: &Path, alone: Option<&Path>) -> Option<f
     let from_start = || {
         alone.is_none_or(|file| {
             let of_take = take_path::recordings_in(base).unwrap_or_default();
-            let real = |p: &Path| p.canonicalize().ok();
-            of_take.first().and_then(|f| real(f)) == real(file)
+            of_take.first().is_some_and(|f| take_path::same(f, file))
         })
     };
     (first >= 0.0 && same && from_start()).then_some(first)
@@ -1347,7 +1346,7 @@ fn print_summary(
         ),
         (Some(c), None) => println!(
             "Clock        {}; corrected from {} entries, {} ms rms{}",
-            clock::card_error_words(c.ppm, Some(c.ppm_sd), "NTP time"),
+            clock::card_error_words(c.ppm, Some(c.ppm_sd), "the computer's clock"),
             c.points,
             fixed_text(c.residual_ms, 1),
             if c.tracks_drift { ", drift followed" } else { "" }

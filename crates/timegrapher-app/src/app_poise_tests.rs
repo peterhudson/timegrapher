@@ -361,11 +361,14 @@ fn listened_each(
             second += 1;
             let r = app.bench.session.recorder.as_mut().unwrap();
             r.write(&block).unwrap();
-            let live = app.bench.recording.live.as_mut().unwrap();
-            for b in s.chunks(960) {
-                live.push(b);
-            }
+            app.bench.recording.live.as_mut().unwrap().push(s);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     }
     (app, base)
 }
@@ -1335,6 +1338,7 @@ fn save_as_text_writes_the_poise_tests_report(mut app: TimegrapherApp, base: &st
         settle_s: Some(t.settle_s),
         measure_s: Some(t.measure_s),
         names: Default::default(),
+        unread: Vec::new(),
     };
     assert!(!about.calibre.contains('°'), "{}", about.calibre);
     let text = press_save_as_text(app, &base.join("poise.txt"));
@@ -1375,6 +1379,7 @@ fn save_as_text_writes_an_opened_poise_takes_report(app: TimegrapherApp, base: &
         settle_s: None,
         measure_s: None,
         names: Default::default(),
+        unread: Vec::new(),
     };
     let text = press_save_as_text(app, &base.join("kept.txt"));
     assert_eq!(text, timegrapher_core::text_report::poise(&header, &kept));
@@ -2654,4 +2659,116 @@ fn a_mask_near_its_end_never_says_no_beats(app: &mut TimegrapherApp) {
             assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
         }
     }
+}
+
+/// `test` run live, stop after stop, on a watch whose rate turns once
+/// round over eight stops: its app, listening, once `n` stops are read.
+/// `each_read` is given the app on the pass each stop is first read.
+fn heard_stop_by_stop(
+    base: &Path,
+    test: guided::Test,
+    n: usize,
+    mut each_read: impl FnMut(&mut TimegrapherApp, usize),
+) -> (TimegrapherApp, std::sync::mpsc::Sender<Event>) {
+    let _ = std::fs::remove_dir_all(base);
+    let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
+    app.bench.session.listen();
+    let tx = queued_capture(&mut app, base);
+    // The time from one stop's start to the next's: two seconds to be
+    // read and turned in.
+    let each = test.settle_s + test.measure_s + 2.0;
+    let cfg = SynthConfig {
+        duration_s: each * n as f64,
+        ..Default::default()
+    };
+    let rate = |t: f64| 10.0 * ((t / each).floor() * 45.0).to_radians().cos() + (t / 7.0).sin();
+    let audio = generate(&cfg, |_| 280.0, rate);
+    app.bench.test.guided = Some(test);
+    let ctx = egui::Context::default();
+    let mut read = 0;
+    for half_second in audio.samples.chunks(24_000) {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for block in half_second.chunks(960) {
+            live.push(block);
+        }
+        let now = live.duration_s();
+        app.guided_tick(&ctx);
+        let so_far = |app: &TimegrapherApp| {
+            let t = app.bench.test.guided.as_ref().unwrap();
+            t.readings_so_far().len()
+        };
+        if so_far(&app) > read {
+            read = so_far(&app);
+            each_read(&mut app, read);
+        }
+        if read == n {
+            break;
+        }
+        let t = app.bench.test.guided.as_mut().unwrap();
+        if now >= each * read as f64 && t.step < read {
+            t.advance(now);
+        }
+    }
+    assert_eq!(read, n, "every stop read");
+    (app, tx)
+}
+
+/// While a guided test runs, its table reads as Stop would leave it on the
+/// same sound: the first stops have the ± they borrow from those after
+/// them, so the Dynamic Poise Test names its heavy spot at stop seven and
+/// asks for no longer measurements (#4518). The Positions Test's ± too.
+#[test]
+fn a_running_test_reads_as_stop_would_leave_it() {
+    let poise = guided::Test::poise().timed(5.0, 60.0);
+    let positions = guided::Test::new().timed(5.0, 60.0);
+    for (name, test, n) in [("poise", poise, 7), ("positions", positions, 5)] {
+        let base = std::env::temp_dir().join(format!("tg-app-4518-{name}-{}", std::process::id()));
+        let (mut app, tx) = heard_stop_by_stop(&base, test, n, |_, _| {});
+        let about = app.guided_about();
+        let says = |app: &TimegrapherApp| {
+            let t = app.bench.test.guided.as_ref().unwrap();
+            let read = t.readings_so_far().iter();
+            let read: Vec<String> = read.map(|r| format!("{:?}", r.measurement)).collect();
+            (read, guided::export_text(t, &about, '\t'))
+        };
+        let running = says(&app);
+        if name == "poise" {
+            let t = app.poise_test().unwrap();
+            for r in t.readings_so_far() {
+                let se = r.measurement.confidence.unwrap().rate.se;
+                assert!(se.is_some(), "{} has its ±", r.label);
+            }
+            assert!(!running.1.contains("not stated"), "{}", running.1);
+            assert!(!running.1.contains("would give"), "{}", running.1);
+        }
+        app.stop_test();
+        let t = app.bench.test.guided.as_ref().unwrap();
+        assert!(t.readings.is_some(), "stopped");
+        assert_eq!(running, says(&app), "{name}");
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Measure Again gives a stop up: those before it, which may have
+/// borrowed their noise from it, are read again without it on the next
+/// pass, as Stop would read them then (#4518).
+#[test]
+fn a_stop_measured_again_lends_no_noise_to_those_before_it() {
+    let base = std::env::temp_dir().join(format!("tg-app-4518-again-{}", std::process::id()));
+    let rate_values = |app: &TimegrapherApp| -> Vec<usize> {
+        let read = app.poise_test().unwrap().readings_so_far().iter();
+        read.map(|r| r.measurement.confidence.unwrap().rate_pool_values)
+            .collect()
+    };
+    let mut held = Vec::new();
+    let test = guided::Test::poise().timed(5.0, 20.0);
+    let (mut app, tx) = heard_stop_by_stop(&base, test, 4, |app, _| held.push(rate_values(app)));
+    let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.bench.test.guided.as_mut().unwrap().redo(now);
+    app.guided_tick(&egui::Context::default());
+    assert_ne!(held[2], held[3][..3], "the fourth lent its readings");
+    assert_eq!(rate_values(&app), held[2], "and no more once given up");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
 }

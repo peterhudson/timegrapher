@@ -8,7 +8,7 @@
 //! numbers on screen.
 
 use crate::amplitude::{
-    edges_guided, later_sound, side_deg, sides_agree, AmplitudeConfig, UnlockWindow,
+    edges_guided, later_sound, onset_shares, side_deg, sides_agree, AmplitudeConfig, UnlockWindow,
     SIDES_UNLOCK_AGREE_SHARE,
 };
 use crate::beats::{Beat, POST_S, TEMPLATE_TRIM};
@@ -160,8 +160,9 @@ pub fn profiles(
     cfg: &AmplitudeConfig,
     w: UnlockWindow,
 ) -> [Option<TickProfile>; 2] {
-    [Side::A, Side::B]
-        .map(|side| profile(env, fs, beats, side, osc_period_s, (from_s, to_s), cfg, w))
+    let span = (from_s, to_s);
+    let snips = [Side::A, Side::B].map(|side| side_snippets(env, fs, beats, side, span, w));
+    both_from_snippets(snips, fs, osc_period_s, cfg, ([None; 2], w))
 }
 
 /// Profiles of both sides from raw audio and beats found in it. `beats`
@@ -178,12 +179,27 @@ pub fn profiles_from_audio(
 ) -> [Option<TickProfile>; 2] {
     let env = envelope(x, fs, &cfg.envelope);
     let to = x.len() as f64 / fs;
-    let [a, b] = guides;
-    let sides = [(Side::A, a), (Side::B, b)].map(|(side, guide)| {
-        let snips = side_snippets(&env, fs, beats, side, (0.0, to), w);
-        from_snippets(&snips, fs, side, osc_period_s, &cfg.amplitude, guide, w)
-    });
-    sides_alike(sides, guides, &cfg.amplitude)
+    let snips = [Side::A, Side::B].map(|side| side_snippets(&env, fs, beats, side, (0.0, to), w));
+    both_from_snippets(snips, fs, osc_period_s, &cfg.amplitude, (guides, w))
+}
+
+/// Both sides' profiles from their beat windows `snips` (Tick's and Tock's),
+/// each as [`from_snippets`] makes one, but read together: a faint sound
+/// before one side's unlock isn't marked as it ([`onset_shares`], #4527),
+/// nor is a side read on another wrong sound ([`sides_alike`]).
+pub(crate) fn both_from_snippets(
+    snips: [Vec<&[f32]>; 2],
+    fs: f64,
+    osc_period_s: f64,
+    cfg: &AmplitudeConfig,
+    (guides, w): ([Option<f64>; 2], UnlockWindow),
+) -> [Option<TickProfile>; 2] {
+    let [tick, tock] = snips;
+    let sides = [
+        from_beats(&tick, fs, Side::A, w),
+        from_beats(&tock, fs, Side::B, w),
+    ];
+    sides_alike(mark_both(sides, osc_period_s, cfg, guides), guides, cfg)
 }
 
 /// Both sides' profiles of one stretch of sound, with a side read on the
@@ -217,21 +233,6 @@ pub(crate) fn sides_alike(
         sides[k] = sides[k].take().map(TickProfile::without_unlock);
     }
     sides
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn profile(
-    env: &[f32],
-    fs: f64,
-    beats: &[Beat],
-    side: Side,
-    osc_period_s: f64,
-    span: (f64, f64),
-    cfg: &AmplitudeConfig,
-    w: UnlockWindow,
-) -> Option<TickProfile> {
-    let snips = side_snippets(env, fs, beats, side, span, w);
-    from_snippets(&snips, fs, side, osc_period_s, cfg, None, w)
 }
 
 /// The windows of one side's good beats in `[from_s, to_s)`.
@@ -295,6 +296,57 @@ pub fn from_snippets(
     guide_unlock_ms: Option<f64>,
     w: UnlockWindow,
 ) -> Option<TickProfile> {
+    Some(from_beats(snips, fs, side, w)?.marked(osc_period_s, cfg, guide_unlock_ms))
+}
+
+/// A side's profile with no marks yet, and the curve they are measured on:
+/// sampled at `fs`, the beat at sample `origin`.
+struct Unmarked {
+    profile: TickProfile,
+    curve: Vec<f32>,
+    fs: f64,
+    origin: usize,
+}
+
+impl Unmarked {
+    /// The profile with its marks ([`mark`]).
+    fn marked(self, osc_period_s: f64, cfg: &AmplitudeConfig, guide: Option<f64>) -> TickProfile {
+        let mut p = self.profile;
+        let curve = (self.curve.as_slice(), self.fs, self.origin);
+        mark(&mut p, curve, osc_period_s, cfg, guide);
+        p
+    }
+}
+
+/// Both sides (Tick, Tock) marked, with a faint sound before one side's
+/// unlock told from it by the other side ([`onset_shares`], #4527). Two
+/// curves on different time axes are marked each by itself.
+fn mark_both(
+    sides: [Option<Unmarked>; 2],
+    osc_period_s: f64,
+    cfg: &AmplitudeConfig,
+    guides: [Option<f64>; 2],
+) -> [Option<TickProfile>; 2] {
+    let shares = match &sides {
+        [Some(a), Some(b)] if a.fs == b.fs && a.origin == b.origin => {
+            onset_shares([Some(&a.curve), Some(&b.curve)], a.fs, a.origin, cfg)
+        }
+        _ => [cfg.onset_fraction; 2],
+    };
+    let mut k = 0;
+    sides.map(|side| {
+        let cfg = AmplitudeConfig {
+            onset_fraction: shares[k],
+            ..cfg.clone()
+        };
+        let guide = guides[k];
+        k += 1;
+        Some(side?.marked(osc_period_s, &cfg, guide))
+    })
+}
+
+/// A side's typical sound from its beat windows on the template `w`.
+fn from_beats(snips: &[&[f32]], fs: f64, side: Side, w: UnlockWindow) -> Option<Unmarked> {
     let len = template_len(fs, w);
     let snips: Vec<&[f32]> = snips.iter().copied().filter(|w| w.len() == len).collect();
     if snips.len() < PROFILE_MIN_BEATS {
@@ -314,14 +366,10 @@ pub fn from_snippets(
         }
         tmpl.push(mean);
     });
-    let origin = w.origin(fs);
-    let to_ms = |s: f64| (s - origin as f64) / fs * 1000.0;
-    let guide = guide_unlock_ms.map(|ms| origin as f64 + ms / 1000.0 * fs);
-
-    let mut p = TickProfile {
+    let profile = TickProfile {
         side,
         beats: snips.len(),
-        t0_ms: to_ms(0.0),
+        t0_ms: (0.0 - w.origin(fs) as f64) / fs * 1000.0,
         step_ms: stride as f64 / fs * 1000.0,
         median,
         p10,
@@ -336,13 +384,17 @@ pub fn from_snippets(
         sound3_ms: None,
         drop_not_apart: false,
     };
-    mark(&mut p, (&tmpl, fs, origin), osc_period_s, cfg, guide);
-    Some(p)
+    Some(Unmarked {
+        profile,
+        curve: tmpl,
+        fs,
+        origin: w.origin(fs),
+    })
 }
 
 /// Measure a profile's marks on `curve` (sampled at `fs`, the beat at
 /// sample `origin`): the unlock and drop edges amplitude reads
-/// ([`edges_guided`], from `guide` when given), the drop's peak, the
+/// ([`edges_guided`], from `guide_unlock_ms` when given), the drop's peak, the
 /// amplitude when it is plausible, sounds 1 to 3 ([`shape::measure`] on
 /// those same edges), and the noise floor (the median of the first 3 ms).
 /// A sound 1 later than the guide by the amplitude windows' margin is a
@@ -356,8 +408,9 @@ fn mark(
     (curve, fs, origin): (&[f32], f64, usize),
     osc_period_s: f64,
     cfg: &AmplitudeConfig,
-    guide: Option<f64>,
+    guide_unlock_ms: Option<f64>,
 ) {
+    let guide = guide_unlock_ms.map(|ms| origin as f64 + ms / 1000.0 * fs);
     let to_ms = |s: f64| (s - origin as f64) / fs * 1000.0;
     let quiet = ((0.003 * fs) as usize).min(curve.len());
     p.floor = crate::dsp::median_f32(&mut curve[..quiet].to_vec());
@@ -592,7 +645,13 @@ pub fn profile_at(
                 .iter()
                 .filter_map(|p| Some((p.end_s, p.sides[side as usize].as_ref()?)))
                 .collect();
-            averaged(&each, side, osc_period_s, cfg)
+            averaged(&each, side)
+        });
+        let [(a, tick), (b, tock)] = sides.map(Option::unzip);
+        let mut marked = mark_both([tick, tock], osc_period_s, cfg, [None; 2]).into_iter();
+        let sides = [a, b].map(|s| {
+            let profile = marked.next()??;
+            Some(SideAverage { profile, ..s? })
         });
         return ProfileAt::Averaged(Box::new(sides));
     }
@@ -604,15 +663,10 @@ pub fn profile_at(
     }
 }
 
-/// One side's profiles averaged as [`profile_at`] says, or `None` with
-/// none to average. Those not on the latest's time axis are left out and
-/// counted.
-fn averaged(
-    kept: &[(f64, &TickProfile)],
-    side: Side,
-    osc_period_s: f64,
-    cfg: &AmplitudeConfig,
-) -> Option<SideAverage> {
+/// One side's profiles averaged as [`profile_at`] says, its marks still to
+/// be measured, or `None` with none to average. Those not on the latest's
+/// time axis are left out and counted.
+fn averaged(kept: &[(f64, &TickProfile)], side: Side) -> Option<(SideAverage, Unmarked)> {
     let latest = kept.last()?.1;
     let same = |(_, p): &&(f64, &TickProfile)| {
         p.median.len() == latest.median.len()
@@ -643,11 +697,11 @@ fn averaged(
                 .fold(f32::NEG_INFINITY, f32::max)
         })
         .collect();
-    // The marks, measured on the averaged curve at the stride it was kept
-    // at, as `from_snippets` measures them on a template.
+    // The marks are measured on the averaged curve at the stride it was
+    // kept at, as `from_snippets` measures them on a template.
     let fs = 1000.0 / first.step_ms;
     let origin = (-first.t0_ms / first.step_ms).round().max(0.0) as usize;
-    let mut p = TickProfile {
+    let profile = TickProfile {
         side,
         beats,
         t0_ms: first.t0_ms,
@@ -661,19 +715,24 @@ fn averaged(
         sound2_ms: None,
         sound3_ms: None,
         drop_not_apart: false,
-        median: Vec::new(),
+        median: median.clone(),
         p10,
         p90,
     };
-    mark(&mut p, (&median, fs, origin), osc_period_s, cfg, None);
-    p.median = median;
-    Some(SideAverage {
-        profile: p,
+    let unmarked = Unmarked {
+        profile: profile.clone(),
+        curve: median,
+        fs,
+        origin,
+    };
+    let average = SideAverage {
+        profile,
         stretches: each.len(),
         other_window,
         from_s,
         to_s,
-    })
+    };
+    Some((average, unmarked))
 }
 
 #[cfg(test)]

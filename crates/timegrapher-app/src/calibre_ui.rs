@@ -37,6 +37,9 @@ pub struct Calibres {
     /// The file as last read or saved here: a save writes only what has
     /// changed since (#4027).
     kept: UserCalibres,
+    /// The calibres as they were before another copy's changes were taken
+    /// in, until the takes open here have followed them (#4592).
+    pub before_others: Option<UserCalibres>,
     /// Where the user's additions are kept; `None` keeps them in memory
     /// (tests, or no settings folder).
     path: Option<PathBuf>,
@@ -389,6 +392,7 @@ impl Calibres {
         Calibres {
             user: UserCalibres::default(),
             kept: UserCalibres::default(),
+            before_others: None,
             path: None,
             blocked_load: None,
             pending_legacy: Vec::new(),
@@ -416,20 +420,45 @@ impl Calibres {
         }
     }
 
-    /// Take in what another copy of the app has saved since, before a name
-    /// is looked for: it may have taken it (#4027). Only this copy's own
-    /// changes then differ from `kept`. A file that can't be read is said by
+    /// Take in what another copy of the app has saved since, on coming back
+    /// to the window (#4506), and before a name is looked for: it may have
+    /// taken it (#4027). Only this copy's own changes then differ from
+    /// `kept`. A file that can't be read is said by
     /// the save that follows; one that couldn't be as the app opened is left
     /// alone until it starts again, even repaired.
-    fn take_in_other_copies(&mut self) {
+    pub fn take_in_other_copies(&mut self) {
         if self.blocked_load.is_some() {
             return;
         }
         let path = self.path.as_deref().filter(|p| p.exists());
         if let Some(Ok(now)) = path.map(UserCalibres::load) {
-            self.user = self.user.over(&self.kept, now.clone());
+            self.now_with_others(self.user.over(&self.kept, now.clone()));
             self.kept = now;
         }
+    }
+
+    /// The calibres are `all` now, another copy's changes among them: what
+    /// they were before is kept for the takes open here to follow.
+    fn now_with_others(&mut self, all: UserCalibres) {
+        let was = std::mem::replace(&mut self.user, all);
+        if was != self.user {
+            self.before_others.get_or_insert(was);
+        }
+    }
+
+    /// Whether calibre `name`, being changed here, is still there with what
+    /// other copies saved taken in. Where one renamed or deleted it, the
+    /// change isn't kept, and that is said (#4506), unless earlier ones
+    /// still can't be saved, which matters more.
+    fn still_there(&mut self, name: &str) -> bool {
+        let there = |c: &Self| c.user.custom.iter().any(|c| c.name == name);
+        let was = there(self);
+        self.take_in_other_copies();
+        let gone = was && !there(self);
+        if gone && (self.user == self.kept || self.save()) {
+            self.problem = Some(gone_words(name));
+        }
+        !gone
     }
 
     /// True only after a disk save. A failed load is not retried implicitly:
@@ -442,7 +471,8 @@ impl Calibres {
         let Some(p) = &self.path else { return false };
         match self.user.save_over(&self.kept, p) {
             Ok(all) => {
-                (self.kept, self.user) = (all.clone(), all);
+                self.kept = all.clone();
+                self.now_with_others(all);
                 self.pending_legacy.clear();
                 self.problem = None;
                 true
@@ -920,6 +950,9 @@ impl Calibres {
         let counted = teeth_and_leaves(ui, &counts, place, name);
         ui.add_space(12.0);
         if edits.is_empty() && counted.is_empty() {
+            return false;
+        }
+        if !self.still_there(name) {
             return false;
         }
         for (arbor, teeth, leaves) in counted {
@@ -2102,7 +2135,7 @@ impl Calibres {
     /// A custom calibre's name, maker, beat rate and lift angle.
     fn custom_editor(&mut self, ui: &mut egui::Ui, name: &str, place: &str) -> Change {
         let mut change = Change::default();
-        let Some(mut i) = self.user.custom.iter().position(|c| c.name == name) else {
+        let Some(i) = self.user.custom.iter().position(|c| c.name == name) else {
             return change;
         };
         let before = self.user.custom[i].clone();
@@ -2157,22 +2190,28 @@ impl Calibres {
         escapement_row(ui, c, place);
         change.escapement = c.escapement != before.escapement;
         let renamed = typed_name.map_or_else(|| before.name.clone(), |t| t.trim().to_string());
+        if renamed == before.name && self.user.custom[i] == before {
+            return change;
+        }
+        if !self.still_there(&before.name) {
+            return Change::default();
+        }
         if renamed != before.name {
-            self.user.custom[i].name = before.name.clone();
-            self.take_in_other_copies();
             // A name another calibre has, or none, isn't taken.
             let free = !renamed.is_empty()
                 && Catalog::new(&self.user)
                     .find(&renamed)
                     .is_none_or(|e| e.is_custom() && e.name() == before.name);
-            // Its place, which may have moved: none where another copy
-            // deleted it.
-            match (self.user.custom.iter()).position(|c| c.name == before.name) {
-                Some(now) => i = now,
-                None => return change,
-            }
             if free {
                 self.user.rename_custom(&before.name, &renamed);
+                // The fields' ids hold the name: the one Tab has just gone
+                // to keeps the keyboard (#4456).
+                for what in ["custom maker", "custom bph", "custom lift"] {
+                    if ui.memory(|m| m.has_focus(custom_field_id(what, place, &before.name))) {
+                        let id = custom_field_id(what, place, &renamed);
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                }
                 ui.data_mut(|d| d.remove::<String>(taken_id));
                 change.renamed = Some(renamed);
             } else if !renamed.is_empty() {
@@ -2180,10 +2219,9 @@ impl Calibres {
                 ui.ctx().request_repaint();
             }
         }
-        if self.user.custom.get(i) != Some(&before) {
-            let saved = self.save();
-            change.was = (saved && change.renamed.is_some()).then_some(before);
-        }
+        // A name refused changed nothing.
+        let saved = self.user != self.kept && self.save();
+        change.was = (saved && change.renamed.is_some()).then_some(before);
         change
     }
 }
@@ -3061,6 +3099,14 @@ fn name_and_maker_rows(ui: &mut egui::Ui, c: &mut CustomCalibre, place: &str) ->
         c.maker = (!m.trim().is_empty()).then(|| m.trim().to_string());
     }
     typed_name
+}
+
+/// Why a change to the custom calibre `name` wasn't kept.
+fn gone_words(name: &str) -> String {
+    format!(
+        "\"{name}\" was renamed or deleted in another copy of Open Timegrapher, so your change \
+         to it wasn't kept."
+    )
 }
 
 /// Why a custom calibre couldn't take the name `name` typed for it.

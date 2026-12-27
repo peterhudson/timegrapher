@@ -328,6 +328,17 @@ pub fn sound_server() -> Option<&'static str> {
     }
 }
 
+/// The input the desktop's sound server makes its default now, by the
+/// server's own name for it. None if it doesn't say.
+pub fn default_source() -> Option<String> {
+    if let Some(name) = output(&["pactl", "get-default-source"]) {
+        return Some(name.trim().to_string());
+    }
+    let text = output(&["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"])?;
+    let (_, name) = text.split_once("node.name = \"")?;
+    Some(name.split_once('"')?.0.to_string())
+}
+
 /// Notes on macOS and Windows, where no command is offered: what the check
 /// found and where the setting it concerns is, in words.
 pub fn other_fixes(check: &SignalCheck, os: &str) -> Vec<Fix> {
@@ -408,7 +419,9 @@ pub enum InputGain {
     /// `wpctl`, or PulseAudio (or PipeWire's stand-in for it) through
     /// `pactl`.
     SoundServer { server: String },
-    /// An ALSA card's capture control, through `amixer`.
+    /// An ALSA card opened directly: PipeWire's volume for that card where
+    /// it keeps one ([`kept_volume`]), else the card's capture control,
+    /// through `amixer`.
     Alsa { card: String },
 }
 
@@ -457,8 +470,8 @@ impl InputGain {
         agc_of(self.card().and_then(|c| read_alsa(&c)).as_ref())
     }
 
-    /// The level as it stands, and the card's automatic gain switch. The
-    /// sound server's level is read through `wpctl` or `pactl`, which wait
+    /// The level as it stands, and the card's automatic gain switch. A
+    /// sound server's level is read through `wpctl`, `pactl` or `pw-dump`, which wait
     /// for as long as the server is stuck: never read it on a window's
     /// frame (#2736).
     pub fn read(&self) -> Option<GainState> {
@@ -472,13 +485,12 @@ impl InputGain {
                         output(&["pactl", "get-source-volume", "@DEFAULT_SOURCE@"])
                             .and_then(|t| parse_pactl_volume(&t))
                     })?;
-                Some(GainState {
-                    level: level.clamp(0.0, 1.0),
-                    text: format!("{:.0}%", level * 100.0),
-                    agc,
-                })
+                Some(server_level(level, agc))
             }
-            InputGain::Alsa { .. } => {
+            InputGain::Alsa { card } => {
+                if let Some(kept) = kept_volume(card) {
+                    return Some(server_level(kept.level, agc));
+                }
                 let m = mixer?;
                 let c = m.capture_level()?;
                 let (cur, lo, hi) = c.capture?;
@@ -506,6 +518,10 @@ impl InputGain {
                 })
             }
             InputGain::Alsa { card } => {
+                if let Some(kept) = kept_volume(card) {
+                    let (id, param) = (kept.device.to_string(), kept.route_param(level));
+                    return run(&["pw-cli", "set-param", &id, "Route", &param]);
+                }
                 let m = read_alsa(card).ok_or("can't read the sound card's mixer")?;
                 let c = m.capture_level().ok_or("the card has no capture level")?;
                 let (_, lo, hi) = c.capture.ok_or("the card has no capture level")?;
@@ -531,6 +547,95 @@ impl InputGain {
 /// The automatic gain switch of `mixer`, when it has one.
 fn agc_of(mixer: Option<&Mixer>) -> Option<bool> {
     mixer.and_then(|m| m.agc()).and_then(|c| c.switch)
+}
+
+/// A level kept by the sound server, as its own settings show it.
+fn server_level(level: f64, agc: Option<bool>) -> GainState {
+    GainState {
+        level: level.clamp(0.0, 1.0),
+        text: format!("{:.0}%", level * 100.0),
+        agc,
+    }
+}
+
+/// The input volume PipeWire keeps for a sound card: its place on the
+/// card's device in PipeWire (a "route"), and the volume (1 is 100%).
+#[derive(Debug, Clone, PartialEq)]
+struct KeptVolume {
+    device: u64,
+    route: u64,
+    route_device: u64,
+    channels: usize,
+    level: f64,
+}
+
+impl KeptVolume {
+    /// What `pw-cli set-param DEVICE Route` is given to set the volume to
+    /// `level` and keep it. PipeWire's own scale is the cube of the
+    /// percentage that sound settings show.
+    fn route_param(&self, level: f64) -> String {
+        let volumes = vec![format!("{:.6}", level.powi(3)); self.channels].join(", ");
+        format!(
+            "{{ index: {}, device: {}, props: {{ channelVolumes: [ {volumes} ] }}, save: true }}",
+            self.route, self.route_device
+        )
+    }
+}
+
+/// The input volume PipeWire keeps for ALSA `card` (its number or id),
+/// where it is the card's own gain. PipeWire writes it back onto the card
+/// whenever headphones or a microphone are plugged in or unplugged, even
+/// while a program has the card open directly, and 100% when it keeps none
+/// (#4519). It doesn't keep a gain set on the card itself, so the gain is
+/// set here instead. It is the card's, not that of the input PipeWire
+/// lists for it: that input is gone after PipeWire tried to open the card
+/// while the app had it.
+fn kept_volume(card: &str) -> Option<KeptVolume> {
+    if sound_server()? != "PipeWire" {
+        return None;
+    }
+    let number = match card.parse::<u32>() {
+        Ok(n) => n,
+        Err(_) => alsa_cards().into_iter().find(|c| c.1 == card)?.0,
+    };
+    parse_routes(&output(&["pw-dump"])?, number)
+}
+
+/// The input route in use on ALSA card `number` in what `pw-dump` prints,
+/// if its volume is the card's own (`route.hw-volume`): a volume PipeWire
+/// only works out itself never reaches a card opened directly. None on a
+/// card with two such inputs, as many laptops have: which of them is open
+/// isn't known here, and each has a gain of its own.
+fn parse_routes(json: &str, number: u32) -> Option<KeptVolume> {
+    use serde_json::Value;
+    let all: Vec<Value> = serde_json::from_str(json).ok()?;
+    // A number, or the same in quotes.
+    let quoted = Value::from(number.to_string());
+    let is_card = |v: &Value| *v == number || *v == quoted;
+    let card = all.iter().find(|o| {
+        o["type"] == "PipeWire:Interface:Device" && is_card(&o["info"]["props"]["api.alsa.card"])
+    })?;
+    let own_gain = |r: &Value| {
+        r["info"].as_array().is_some_and(|i| {
+            i.windows(2)
+                .any(|w| w[0] == "route.hw-volume" && w[1] == "true")
+        })
+    };
+    let mut inputs = card["info"]["params"]["Route"]
+        .as_array()?
+        .iter()
+        .filter(|r| r["direction"] == "Input" && own_gain(r));
+    let (Some(r), None) = (inputs.next(), inputs.next()) else {
+        return None;
+    };
+    let volumes = r["props"]["channelVolumes"].as_array()?;
+    Some(KeptVolume {
+        device: card["id"].as_u64()?,
+        route: r["index"].as_u64()?,
+        route_device: r["device"].as_u64()?,
+        channels: volumes.len(),
+        level: volumes.first()?.as_f64()?.cbrt(),
+    })
 }
 
 /// `wpctl get-volume` prints `Volume: 0.62`, with ` [MUTED]` when muted.
@@ -758,6 +863,51 @@ Simple mixer control 'Auto Gain Control',0
                 card: "Device".into()
             })
         );
+    }
+
+    // `pw-dump` of PipeWire 1.6.2, cut to what is read: the program that
+    // plays, then card 0 with its output and its one input.
+    const PW_DUMP: &str = r#"[
+      { "id": 40, "type": "PipeWire:Interface:Client", "info": { "props": {} } },
+      { "id": 42, "type": "PipeWire:Interface:Device", "info": {
+        "props": { "api.alsa.card": 0, "media.class": "Audio/Device" },
+        "params": { "Route": [
+          { "index": 3, "direction": "Output", "device": 5,
+            "info": [ 2, "port.type", "line", "route.hw-volume", "true" ],
+            "props": { "channelVolumes": [ 0.063997, 0.063997 ] } },
+          { "index": 1, "direction": "Input", "device": 0,
+            "info": [ 3, "port.type", "mic", "route.hw-mute", "true", "route.hw-volume", "true" ],
+            "props": { "channelVolumes": [ 0.021952, 0.021952 ] }, "save": false }
+        ] } } }
+    ]"#;
+
+    /// A card opened directly has its gain set where PipeWire keeps it, so
+    /// plugging in headphones doesn't put 100% back (#4519): on the card's
+    /// one input, not on its output, and only where that volume is the
+    /// card's own gain.
+    #[test]
+    fn a_direct_cards_gain_is_the_one_pipewire_keeps() {
+        let kept = parse_routes(PW_DUMP, 0).expect("card 0's input");
+        assert_eq!((kept.device, kept.route, kept.route_device), (42, 1, 0));
+        assert!((kept.level - 0.28).abs() < 1e-6, "{}", kept.level);
+        assert_eq!(
+            kept.route_param(0.5),
+            "{ index: 1, device: 0, props: { channelVolumes: [ 0.125000, 0.125000 ] }, save: true }"
+        );
+        let quoted = PW_DUMP.replace("\"api.alsa.card\": 0", "\"api.alsa.card\": \"0\"");
+        assert_eq!(parse_routes(&quoted, 0), Some(kept));
+
+        assert_eq!(parse_routes(PW_DUMP, 1), None, "no such card");
+        assert_eq!(parse_routes("", 0), None);
+        let worked_out = PW_DUMP.replace(
+            "\"route.hw-mute\", \"true\", \"route.hw-volume\", \"true\"",
+            "\"route.hw-mute\", \"true\", \"route.hw-volume\", \"false\"",
+        );
+        assert_eq!(parse_routes(&worked_out, 0), None, "not the card's own");
+        // A laptop's built-in microphone and headset socket on one card:
+        // neither is taken for the other.
+        let two = PW_DUMP.replace("\"Output\"", "\"Input\"");
+        assert_eq!(parse_routes(&two, 0), None, "two inputs");
     }
 
     #[test]

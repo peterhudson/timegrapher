@@ -1556,7 +1556,8 @@ fn stalled_stand(
         std::thread::sleep(Duration::from_millis(5));
     }
     app.bench.test.stand.as_mut().unwrap().let_go();
-    while motion.moving() {
+    // Its port closed too: until then the pane reads no Details.
+    while app.bench.test.stand.as_ref().unwrap().closing() {
         std::thread::sleep(Duration::from_millis(5));
     }
     motion

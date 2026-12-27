@@ -131,6 +131,7 @@ fn a_take_stopped_as_a_new_hour_begins_reads_without_its_empty_file() {
     let take = parent.join("take");
     fs::create_dir_all(&take).unwrap();
     fs::copy(&whole, take.join("audio-001.wav")).unwrap();
+    fs::copy(dir.join(take::RECORD), take.join(take::RECORD)).unwrap();
     assert_eq!(sound_not_in(&dir, &take), NotIn::Seconds);
     assert_eq!(mend_stopped(&dir).unwrap(), Some(SEGMENT_S as f64));
     let mut about = record(&dir);
@@ -279,9 +280,11 @@ fn what_the_take_lacks_is_measured_hour_by_hour() {
     };
     // The first hour is in the take alone (#2040).
     let left = wav("left", "audio-002.wav", 60);
-    let listed = serde_json::json!({"segments": ["audio-001.wav", "audio-002.wav"]});
+    let listed = serde_json::json!({"started_utc": "2026-12-22T10:00:00Z",
+        "segments": ["audio-001.wav", "audio-002.wav"]});
     fs::write(left.join(take::RECORD), listed.to_string()).unwrap();
     let take = wav("take", "audio-001.wav", 90);
+    fs::write(take.join(take::RECORD), listed.to_string()).unwrap();
     assert_eq!(sound_not_in(&left, &take), NotIn::Lacks(60.0));
     wav("take", "audio-002.wav", 20);
     assert_eq!(sound_not_in(&left, &take), NotIn::Lacks(40.0));
@@ -297,6 +300,17 @@ fn what_the_take_lacks_is_measured_hour_by_hour() {
         fs::remove_file(&w).unwrap();
         assert_eq!(sound_not_in(&left, &take), NotIn::Seconds, "{dir:?}");
     }
+    // As long as it, but another recording, or not said to be this one
+    // (#4493).
+    let other = serde_json::json!({"started_utc": "2026-12-22T10:00:01Z"});
+    fs::write(take.join(take::RECORD), other.to_string()).unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
+    assert!(is_another_take(&left, &take));
+    fs::remove_file(take.join(take::RECORD)).unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
+    assert!(!is_another_take(&left, &take), "it can't be told");
+    fs::write(take.join(take::RECORD), listed.to_string()).unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Seconds);
     // Sound left that can't be read is never said to be in the take.
     fs::write(left.join("audio-002.flac"), "torn").unwrap();
     assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
@@ -426,10 +440,10 @@ fn the_hours_gone_are_counted_by_their_length() {
 }
 
 /// With an hour gone from its middle, a saved take keeps its positions up to
-/// there and gives none after (#4254). Those of a take with all its sound,
-/// an hour of it kept as FLAC, of one whose first hours alone are gone
-/// (#4167), of one kept without its sound, of one stretch, and of a session
-/// file written of the sound left all stay as they are listed.
+/// there and gives none after (#4254); with its first gone, it gives none
+/// (#4495). Those of a take with all its sound, an hour of it kept as FLAC,
+/// of one kept without its sound, of one stretch with no times, and of a
+/// session file written of the sound left all stay as they are listed.
 #[test]
 fn positions_after_an_hour_gone_from_the_middle_are_not_known() {
     let dir = parent("middle-gone");
@@ -493,7 +507,7 @@ fn positions_after_an_hour_gone_from_the_middle_are_not_known() {
     let to = [("DU", 3000.0), ("DD", 3600.0), ("under", 3600.0)];
     assert_eq!(read(), to);
     let kept = crate::analysis_take::plan_keep(&dir, &Default::default());
-    assert_eq!(kept.err().as_deref(), Some(MIDDLE_GONE));
+    assert_eq!(kept.err().as_deref(), Some(SOUND_GONE));
     here(&[name(2), name(4)]);
     assert_eq!(read(), [], "its first gone too");
     write(OF_SOUND_LEFT, &four);
@@ -509,12 +523,108 @@ fn positions_after_an_hour_gone_from_the_middle_are_not_known() {
     assert!(!text.contains("watch") && of_sound_left(&dir, text.clone()) == text);
     write("audio = false\n", &four);
     assert_eq!(read(), all, "kept without its sound");
-    write("", &four[3..]);
+    write("", &[("CD", "")]);
     assert_eq!(read()[0], all[3], "one stretch");
     write("", &four);
     here(&[name(3), name(4)]);
-    assert_eq!(read(), all, "its last part");
+    assert_eq!(read(), [], "its first two gone");
+    write(OF_SOUND_LEFT, &four);
+    assert_eq!(read(), all, "its last part, a crash's");
+    write("", &four);
     here(&[]);
     assert_eq!(read(), all);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A take of one stretch with a time or a mask past an hour that is gone is
+/// read up to there, not on the sound that moved up into them (#4496); one
+/// whose times all lie before it, or that has none, is read whole. With only
+/// its last hour gone nothing moved.
+#[test]
+fn one_stretch_is_read_only_to_where_its_times_hold() {
+    let dir = parent("one-stretch");
+    fs::create_dir_all(&dir).unwrap();
+    let name = |i: usize| format!("audio-00{i}.wav");
+    let about = serde_json::json!({
+        "sample_rate": 8000,
+        "segments": [name(1), name(2), name(3)],
+    });
+    fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+    // Each stretch's times, and to where it holds with each hour gone.
+    let whole = [None; 3];
+    let moved = [Some(0.0), Some(3600.0), None];
+    for (times, holds) in [
+        ("", whole),
+        ("start_s = 2.0", [Some(0.0), None, None]),
+        ("masked = [[5.0, 9.0]]", [Some(0.0), None, None]),
+        ("start_s = 4000.0", moved),
+        ("end_s = 4000.0", moved),
+        ("masked = [[5.0, 9.0], [3500.0, 3700.0]]", moved),
+    ] {
+        let text = format!("[[recording]]\nfile = \".\"\nposition = \"DU\"\n{times}\n");
+        fs::write(dir.join(take::MANIFEST), text).unwrap();
+        for (gone, to_s) in holds.into_iter().enumerate() {
+            for i in 1..=3 {
+                let _ = fs::remove_file(dir.join(name(i)));
+                if i != gone + 1 {
+                    fs::write(dir.join(name(i)), "").unwrap();
+                }
+            }
+            let m = crate::library::manifest_of(&dir).unwrap();
+            let e = &m.recordings[0];
+            assert_eq!(m.placed_to_s, to_s, "{times}, {} gone", gone + 1);
+            let none = to_s.is_some_and(|to| e.start_s.unwrap_or(0.0) >= to);
+            assert_eq!(m.sound_gone(e), none, "{times}, {} gone", gone + 1);
+            assert!(to_s.is_none_or(|to| none || e.end_s.unwrap() <= to));
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The last part of a take that was never saved, moved into a watch with no
+/// session file or with a guided test's brought to it, says its times count
+/// over the sound left, so its positions are read there (#4167, #4495); one
+/// saved whole, its first file gone since, is told no such thing.
+#[test]
+fn a_crashed_takes_last_part_keeps_its_positions_in_a_watch() {
+    let parent = parent("part-moved");
+    let mut r = Recorder::start(&parent, info(8000)).unwrap();
+    for i in 0..3 {
+        if i > 0 {
+            r.pause().unwrap();
+            r.resume("test");
+        }
+        r.write(&block(8000, 10, 10 * (i as u64 + 1))).unwrap();
+        r.moved_to(["DD", "CU", "CD"][i]).unwrap();
+    }
+    let dir = r.finish_as_flac(None).unwrap();
+    fs::remove_file(dir.join("audio-001.flac")).unwrap();
+    let file = dir.join(take::MANIFEST);
+    let read = || {
+        let m = crate::library::manifest_of(&dir).unwrap();
+        assert_eq!(m.placed_to_s, None);
+        let codes = m.recordings.iter().map(|e| e.position.clone().unwrap());
+        codes.collect::<Vec<_>>()
+    };
+    let watch = crate::library::Watch::new("A");
+    crate::library::file_take_under(&dir, None, &watch, &Default::default()).unwrap();
+    assert_eq!(read()[0], "DD", "from the moves noted");
+
+    let text = "[[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 9.0\n\
+                [[recording]]\nfile = \".\"\nposition = \"DD\"\nstart_s = 12.0\nend_s = 19.0\n\
+                [[recording]]\nfile = \".\"\nposition = \"CU\"\nstart_s = 22.0\nend_s = 29.0\n";
+    fs::write(&file, SO_FAR.to_string() + text).unwrap();
+    mend_positions(&dir).unwrap();
+    crate::library::file_take_under(&dir, None, &watch, &Default::default()).unwrap();
+    assert_eq!(read(), ["DD", "CU"], "from its session file");
+
+    // One saved whole, its first file gone since, isn't told so by a move.
+    fs::write(&file, text).unwrap();
+    let other = crate::library::Watch::new("B");
+    crate::library::file_take_under(&dir, None, &other, &Default::default()).unwrap();
+    let moved = fs::read_to_string(&file).unwrap();
+    assert!(moved != text && !moved.contains(OF_SOUND_LEFT), "{moved}");
+    let m = crate::library::manifest_of(&dir).unwrap();
+    assert_eq!(m.placed_to_s, Some(0.0));
+    let _ = fs::remove_dir_all(&parent);
 }

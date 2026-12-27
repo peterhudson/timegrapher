@@ -71,17 +71,15 @@ pub const STATIONS: &[&str] = &[
     "## Finding Microphones",
     "- The app looks for microphones only when a microphone menu opens, Rescan in it is \
      picked or listening starts.",
-    "- At launch it looks only when Listen When the App Opens is on (Settings > General). \
-     Asking an input what it supports briefly opens it, which could disturb another program \
-     recording from it.",
+    "- At launch it looks only when Listen When the App Opens is on (Settings > General).",
     "## Level",
     "- Each card's meter is its own microphone's, with plain marks at -10 and -6 dBFS for \
      reference. At 0 dBFS the sound clips, and the words under it say so.",
     "- The latest peak, in dBFS (decibels below the most the input can carry), is the \
      loudest sample in the last half second.",
-    "- Input Level is the microphone's gain. For the system default input it is the sound \
-     server's input volume, which it puts back on the microphone every time it opens it; \
-     for a direct device, the card's own capture level.",
+    "- Input Level is the microphone's gain. It is the input volume the sound \
+     server keeps, which it puts back on the microphone by itself; for some direct \
+     devices, the card's own capture level.",
     "## Clock",
     "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is \
      off by the same amount.",
@@ -995,6 +993,9 @@ pub fn power_reserve(card: &str) -> Vec<String> {
         ),
         "- Beats that come back sooner join the run, and the pane says how many times they \
      stopped and came back."
+            .to_string(),
+        "- Hide Outliers scales each chart to the run. Hours far off the rest are marked at \
+     the chart's edge and counted over it; the table still gives their figures."
             .to_string(),
         "## While It Runs".to_string(),
         "- The computer is kept awake whatever Keep Awake is set to. If the system refuses, \

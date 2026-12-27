@@ -179,6 +179,12 @@ the tops of the ticks are cut off (clipped), which moves the drop.
   enough to time the unlock, with room for a louder tick.
 - **Linux:** move **Input Level** and let go; the change is made when you
   release it.
+  - Input Level is the desktop's own input volume: moving one moves the
+    other.
+  - For a **(direct)** input this needs PipeWire, and a sound card with
+    one input that has a gain of its own. Once you have moved it, the level
+    then stays when headphones are plugged in or out. On another card it can jump: look
+    at the Level meter after you plug something in.
 - **macOS and Windows:** the system sets the level. **Open Sound
   Settings…** opens the system's input settings. Watch the Level meter
   here as you change it there.
@@ -332,8 +338,9 @@ other microphones ›** (with their number) to list them.
 it again after changing the microphone or sound card behind an input's
 name.
 
-**What it needs:** the computer's clock kept by internet time (NTP, the Network Time Protocol). A
-busy computer delivers sound less evenly, so the offer can come later.
+**What it needs:** the computer's clock kept by internet time (NTP, the Network Time Protocol).
+[M3](m3-the-sound-cards-clock.md#what-it-cant-tell-you) says where that isn't enough. A busy computer
+delivers sound less evenly, so the offer can come later.
 
 ## Placing the Watch
 
@@ -347,8 +354,13 @@ busy computer delivers sound less evenly, so the offer can come later.
 
 ## When Listening Stops
 
-- If the input can't be opened, stops, or sends no sound for 3 s, the
-  app stops listening and says why.
+- If the input can't be opened, stops, or sends no sound at all in its
+  first 3 s, the app stops listening and says why.
+- If an input that has sent sound falls silent, the app opens it again
+  and carries on with the same take, the time lost left out as a break.
+  The status bar says so. If no sound comes for 10 min, listening stops.
+  On System Default, it is opened again only while the computer's default is
+  still the same input.
 - A watch that is silent or too quiet is different: listening carries
   on, and the cards say **Waiting for Beats**.
 

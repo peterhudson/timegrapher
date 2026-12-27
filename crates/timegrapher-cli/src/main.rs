@@ -1079,9 +1079,10 @@ enum ClockAction {
         save: bool,
     },
     /// Read the error from a recording's clock log (audio position
-    /// against NTP time; see `long --clock`).
+    /// against the computer's clock; see `long --clock`).
     FromLog {
-        /// The clock log: the recording's audio position against NTP time.
+        /// The clock log: the recording's audio position against the
+        /// computer's clock.
         log: PathBuf,
         /// The recording the log belongs to (for its sample rate, and
         /// the breaks the session.json beside it lists).
@@ -2043,7 +2044,7 @@ pub fn clock_json(ppm: f64, from: &str, card_rate: Option<f64>) -> serde_json::V
 #[cfg(feature = "live")]
 fn run_devices(json: bool) -> Result<(), String> {
     use timegrapher_core::capture::{kept_id, kept_mic_sure};
-    let devs = timegrapher_core::capture::list()?;
+    let devs = timegrapher_core::capture::list_formats()?;
     if json {
         // Each input with the id a station keeps it by (#3220) and
         // whether that id surely names it.
@@ -2360,14 +2361,14 @@ fn rate_spread_line(p05: Option<f64>, p95: Option<f64>, ppm: Option<f64>) -> Str
 /// take the same place as the figure beside them.
 fn print_rate(s: &timegrapher_core::analysis::Summary, clock: Option<&(f64, String)>) {
     let c = s.confidence.as_ref();
-    // On Auto off every standard rate, no rate in s/d (#2223).
-    let off = timegrapher_core::measure::off_standard(&s.caveats)
-        .map(timegrapher_core::measure::Caveat::OffStandardRate);
+    // On Auto off every standard rate, or read from too few of its
+    // windows, no rate in s/d (#2223, #4525).
+    let none = timegrapher_core::measure::no_rate(&s.caveats);
     if let Some(f) = &s.overall {
         let rate_se = c.and_then(|c| c.rate.se);
         match clock {
-            _ if off.is_some() => {
-                println!("Rate         {}", off.and_then(|c| c.long(None)).unwrap_or_default());
+            _ if none.is_some() => {
+                println!("Rate         {}", none.and_then(|c| c.long(None)).unwrap_or_default());
             }
             Some((ppm, from)) => println!(
                 "Rate         {} s/d, corrected for the sound card's clock ({} ppm {}, {from}); {} s/d on the card's clock",
@@ -2420,15 +2421,15 @@ fn print_conditions(
     s: &timegrapher_core::analysis::Summary,
     calibre: Option<&timegrapher_core::take::Calibre>,
 ) {
-    use timegrapher_core::measure::Caveat;
+    use timegrapher_core::measure::{no_rate, Caveat};
     let conditions: Vec<String> = s
         .caveats
         .iter()
+        .filter(|c| Some(**c) != no_rate(&s.caveats)) // said in the rate's place
         .filter_map(|c| match c {
             // Said on their own lines.
             Caveat::NoWatch { .. }
             | Caveat::SetRateDisagrees { .. }
-            | Caveat::OffStandardRate(_)
             | Caveat::Clipped { .. }
             | Caveat::BeatsMissing { .. } => None,
             // While the verdict waits, the regularity line says it, from

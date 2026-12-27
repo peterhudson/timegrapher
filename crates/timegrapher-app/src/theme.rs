@@ -464,6 +464,11 @@ pub fn scroll(area: egui::ScrollArea) -> egui::ScrollArea {
 
 /// Install the fonts and both themes' styles.
 pub fn install(ctx: &egui::Context) {
+    // A click anywhere else ends a field's edit as the mouse goes down, while
+    // the field is still drawn to keep what was typed. By egui's own rule it
+    // ends as the click does: by then a later field has the keyboard, or the
+    // field is gone, and what was typed is lost (#4477).
+    ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses);
     ctx.set_fonts(fonts());
     ctx.style_mut_of(Theme::Dark, |s| style(s, true));
     ctx.style_mut_of(Theme::Light, |s| style(s, false));
@@ -2870,6 +2875,8 @@ pub enum Icon {
     ServoStand,
     /// The Stand pane's Details, over its drawing.
     OnDrawing,
+    /// Leave outlying hours off the Power Reserve charts' scale (#4520).
+    HideOutliers,
 }
 
 /// What an alert says about itself: a warning (a triangle in the text
@@ -3235,6 +3242,138 @@ pub fn popups_above_dialogs(ctx: &egui::Context) {
     let newest = open.iter().rev().find(|(_, last)| *last == pass);
     if let Some(&(l, _)) = newest.filter(|_| !egui::Popup::is_any_open(ctx)) {
         ctx.move_to_top(l);
+    }
+}
+
+/// The ring round what has the keyboard: how wide, and the gap inside it,
+/// which shows it round a button of its own colour.
+const FOCUS_RING_W: f32 = 1.5;
+const FOCUS_RING_GAP: f32 = 1.0;
+
+/// Ring whatever has the keyboard, so Tab shows where it is and what Enter
+/// will press (#4455). Called once a frame, after everything is drawn: the
+/// one place that marks it, for egui's own controls and the app's alike. A
+/// field typed in shows its cursor instead.
+pub fn focus_ring(ctx: &egui::Context) {
+    let Some(on) = ctx.memory(|m| m.focused()) else {
+        return;
+    };
+    if !ctx.input(|i| i.focused) || egui::TextEdit::load_state(ctx, on).is_some() {
+        return;
+    }
+    // Drawn this frame, and not scrolled out of view.
+    let Some(w) = ctx.viewport(|v| v.this_pass.widgets.get(on).copied()) else {
+        return;
+    };
+    if !w.interact_rect.is_positive() {
+        return;
+    }
+    let window = ctx.content_rect();
+    let out = FOCUS_RING_GAP + FOCUS_RING_W;
+    // Whole at the window's edge; cut where what it is on is cut, as in a
+    // list scrolled part way. A cut of less than a point is rounding.
+    let ring = w.rect.expand(out).intersect(window);
+    let seen = w.interact_rect;
+    let side = |seen: f32, whole: f32, ring: f32| {
+        if (seen - whole).abs() < 1.0 {
+            ring
+        } else {
+            seen
+        }
+    };
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(
+            side(seen.left(), w.rect.left(), ring.left()),
+            side(seen.top(), w.rect.top(), ring.top()),
+        ),
+        egui::pos2(
+            side(seen.right(), w.rect.right(), ring.right()),
+            side(seen.bottom(), w.rect.bottom(), ring.bottom()),
+        ),
+    );
+    let accent = palette(ctx.style().visuals.dark_mode).accent;
+    ctx.layer_painter(w.layer_id)
+        .with_clip_rect(clip)
+        .rect_stroke(
+            ring,
+            CornerRadius::same(CONTROL_RADIUS + 2),
+            Stroke::new(FOCUS_RING_W, accent),
+            egui::StrokeKind::Inside,
+        );
+}
+
+/// The keys that press what has the keyboard, as egui has them.
+pub const GO_KEYS: [egui::Key; 2] = [egui::Key::Space, egui::Key::Enter];
+
+/// Give the keyboard back to a control that lost it by going out of use or
+/// out of sight for a moment, once it is back: Listen while a stop is
+/// taken in, or a toolbar left out of its pane's picture (#4485). Not once
+/// the mouse or a key says where it goes next: any key, as it is lost, as
+/// Return ends a field, and after that any but Space and Return, pressed
+/// again for the control itself. Called once a frame, after everything is
+/// drawn.
+pub fn keep_focus(ctx: &egui::Context) {
+    // What had the keyboard at the last frame's end, and what lost it.
+    let kept = egui::Id::new("keep focus");
+    let (was, lost) = ctx
+        .data(|d| d.get_temp::<(Option<egui::Id>, Option<egui::Id>)>(kept))
+        .unwrap_or_default();
+    let on = ctx.memory(|m| m.focused());
+    let moves = |e: &egui::Event| match e {
+        egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            ..
+        } => was.is_some() || !GO_KEYS.contains(key),
+        egui::Event::PointerButton { .. } => true,
+        _ => false,
+    };
+    let moved = on.is_some() || ctx.input(|i| i.events.iter().any(moves));
+    let lost = was.or(lost).filter(|_| !moved);
+    let back = lost
+        .and_then(|id| ctx.viewport(|v| v.this_pass.widgets.get(id).copied()))
+        .filter(|w| w.enabled && w.sense.is_focusable())
+        .filter(|w| ctx.memory(|m| m.allows_interaction(w.layer_id)));
+    if let Some(w) = back {
+        ctx.memory_mut(|m| m.request_focus(w.id));
+    }
+    ctx.data_mut(|d| d.insert_temp(kept, (back.map_or(on, |w| Some(w.id)), lost)));
+}
+
+/// Bring what the keyboard has just moved to into view, wherever it is
+/// scrolled out of it, so Space never works on a control nobody sees
+/// (#4484). Called once a frame, before anything is drawn: the one place
+/// that does it, for every scrolled page and list. What a click goes to
+/// is under the pointer already, and stays there.
+///
+/// Asked for as a screen reader asks, which egui answers from inside
+/// whatever the control is scrolled in.
+pub fn focus_in_view(ctx: &egui::Context) {
+    // What had the keyboard, and whether a key was the last thing used.
+    let kept = egui::Id::new("focus in view");
+    let (was, by_key) = ctx
+        .data(|d| d.get_temp::<(Option<egui::Id>, bool)>(kept))
+        .unwrap_or_default();
+    let key = |e: &egui::Event| matches!(e, egui::Event::Key { pressed: true, .. });
+    let keyed = ctx.input(|i| !i.pointer.any_pressed() && (by_key || i.events.iter().any(key)));
+    let on = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| d.insert_temp(kept, (on, keyed)));
+    let Some(on) = on.filter(|_| by_key && on != was) else {
+        return;
+    };
+    // Cut by less than a point is only rounding.
+    let hidden = ctx.viewport(|v| {
+        (v.prev_pass.widgets.get(on))
+            .is_some_and(|w| !w.interact_rect.expand(1.0).contains_rect(w.rect))
+    });
+    if hidden {
+        let ask = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::ScrollIntoView,
+            target: on.value().into(),
+            data: None,
+        };
+        ctx.input_mut(|i| i.events.push(egui::Event::AccessKitActionRequest(ask)));
     }
 }
 

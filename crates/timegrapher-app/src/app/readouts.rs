@@ -123,8 +123,10 @@ const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session or
 /// ago" or "Wind: 2.0 h at start", or its third, "Wind 2.0 h" (Hugh on
 /// #1915). The third measures 219 pt with "10 s" beside it at three figures of hours, and
 /// about 226 at four; with the card's padding, 260 holds it to 999.9 h.
+/// Four more hold a run's "100:12:10" beside a test's or a plan's words and
+/// the headphones (#4546).
 pub(super) const LISTEN_WIDE_W: f32 = 350.0;
-pub(super) const LISTEN_HOURS_W: f32 = 260.0;
+pub(super) const LISTEN_HOURS_W: f32 = 264.0;
 
 /// The cards' widths at `total`: Current Position, Listen, Calibre and
 /// each reading card; `three` while the Listen card holds three icons
@@ -364,11 +366,17 @@ pub(super) fn be_angle_words(r: &LiveReading, lift_deg: f64) -> Option<String> {
     ))
 }
 
+/// A child of the cards' `ui` for a card's controls, whose ids don't go by
+/// how much the cards drew before it: a note that comes or goes on one card
+/// would else take the keyboard from a control on another (#4547).
+pub(super) fn card_child(ui: &egui::Ui, salt: impl std::hash::Hash) -> egui::UiBuilder {
+    egui::UiBuilder::new().id(ui.id().with(salt))
+}
+
 /// A row of a card, laid out left to right and kept inside it.
 fn card_row(ui: &mut egui::Ui, rect: egui::Rect, salt: &str) -> egui::Ui {
     let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(("card row", salt))
+        card_child(ui, ("card row", salt))
             .max_rect(rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
@@ -515,7 +523,7 @@ fn trend_chip_with(
     };
     let at = egui::Rect::from_min_max(egui::pos2(spark.right() - w, spark.top()), spark.max);
     let mut child = ui.new_child(
-        egui::UiBuilder::new()
+        card_child(ui, ("trend chip", caption))
             .max_rect(at)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
@@ -660,8 +668,10 @@ impl TimegrapherApp {
     /// is no longer listening (#2053): with beats, "Under 10 s Heard", the
     /// fact (#2066); with none, the cards' "No Beats Heard".
     pub(super) fn listening(&self, r: Option<&LiveReading>) -> Option<(String, String)> {
-        // With no beat at all, once over, the cards' "No Beats Heard".
-        let none = r.is_some_and(no_beat) && self.sound_over();
+        // With no beat at all, once over, the cards' "No Beats Heard", and
+        // over beats no fit reads what says more, as "Masked" (#4439).
+        let more = |r: &LiveReading| no_beat(r) || r.unfitted && self.waiting(Some(r)).is_some();
+        let none = r.is_some_and(more) && self.sound_over();
         // In a masked stretch, it says Masked (#3329).
         r.and_then(|r| r.listening)
             .filter(|_| !none && heard(r) && self.settling_left().is_none())
@@ -756,7 +766,10 @@ impl TimegrapherApp {
             }
             // Another watch's beats, heard at another rate (#3450).
             let other = r.other_rate().filter(|_| !self.cards_masked());
-            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
+            let wait = other.unwrap_or(quiet);
+            // Beats no fit reads: any wait but that there are none (#4439).
+            let none = matches!(wait, Wait::NoBeats | Wait::NoBeatsHeard);
+            return (no_beat(r) || r.unfitted && !none).then(|| wait_words(wait));
         }
         // A masked moment says so, not a settle counted inside it (Walter
         // 260 on #3302), live and still held too (#3821).
@@ -850,7 +863,7 @@ impl TimegrapherApp {
         let Some(live) = self.bench.recording.live.as_ref() else {
             return false;
         };
-        if !self.sound_over() || !no_beat(r) || r.no_run {
+        if !self.sound_over() || !(no_beat(r) || r.unfitted) || r.no_run {
             return false;
         }
         let end = match self.bench.panes_view.strip_end {
@@ -1044,9 +1057,12 @@ impl TimegrapherApp {
         let r = self.shown_on_cards();
         let gap = theme::GAP;
         let total = ui.available_width();
-        let widths = six_widths_for(total, gap, self.listen_icons().three());
+        let three = self.listen_icons().three();
+        let widths = six_widths_for(total, gap, three);
         let position_compact = widths[0] < POSITION_W;
-        let listen_compact = widths[1] < LISTEN_W;
+        // Three icons, or a test's words, leave the take's length no room
+        // beside them at `LISTEN_W` (#4546).
+        let listen_compact = widths[1] < if three { LISTEN_HOURS_W } else { LISTEN_W };
         let compact = widths[2] < READING_FULL_W;
         let h = theme::READINGS_CARD_H;
         let cards = lay_cards(ui, (total, h), widths, gap, pal);
@@ -1447,9 +1463,10 @@ impl TimegrapherApp {
     }
 
     /// The beats behind the Rate figure for its hover: none said where the
-    /// stretch holds no beat at all, as its wait says so (#2044).
+    /// stretch holds no beat at all, as its wait says so (#2044), or none
+    /// that a fit reads (#4470).
     pub(super) fn rate_beats_behind(&self, r: Option<&LiveReading>) -> String {
-        r.filter(|r| !no_beat(r))
+        r.filter(|r| !no_beat(r) && r.beats_used > 0)
             .map_or_else(String::new, |r| self.beats_behind(r))
     }
 

@@ -29,7 +29,7 @@ fn synth(dir: &Path, name: &str, seconds: &str, bph: &str) -> PathBuf {
 }
 
 /// 32 s of 72,000 clicks (Auto's first lock), then 620 s of a 28,800
-/// watch: the test runs the whole file and ends by hand. Held at the
+/// watch: the test runs the whole file and ends with it. Held at the
 /// first lock, it ended as stopped 600 s after the clicks. Main only (Norm 263 on #3215).
 #[test]
 fn a_first_lock_on_noise_does_not_end_the_test_as_stopped_on_main() {
@@ -58,7 +58,7 @@ fn a_first_lock_on_noise_does_not_end_the_test_as_stopped_on_main() {
         "--json",
     ]);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["power_reserve"]["ending"], "by_hand", "{doc}");
+    assert_eq!(doc["power_reserve"]["ending"], "take_ended", "{doc}");
     assert_eq!(doc["check"]["to_s"], 652.0, "{doc}");
     let _ = fs::remove_dir_all(&d);
 }
@@ -154,7 +154,7 @@ fn published(session: &Path, doc: &serde_json::Value) -> serde_json::Value {
 fn a_tests_run_is_read_at_the_tests_rate() {
     let (session, doc) = reserve_run("file-a", &[("32", Some("72000")), ("700", Some("28800"))]);
     let r = published(&session, &doc);
-    assert_eq!(r["ending"], "by_hand", "{r}");
+    assert_eq!(r["ending"], "take_ended", "{r}");
     assert_eq!(r["pauses"], serde_json::json!([]), "{r}");
     let last = r["last_beat_s"].as_f64().unwrap();
     // The file's last tick: 732 s less a beat's 0.125 s or less.
@@ -178,4 +178,104 @@ fn a_real_stop_read_at_the_tests_rate_stays_as_it_was_on_main() {
     assert!((last - 99.92).abs() < 0.005, "last beat {last}");
     assert_eq!(r["pauses"], serde_json::json!([]), "{r}");
     let _ = fs::remove_dir_all(session.parent().unwrap());
+}
+
+/// `seconds` of quiet room noise at the synth's rate, the same each run.
+fn room(f: &Path, seconds: u32) {
+    silence(f, seconds);
+    let mut w = fs::read(f).unwrap();
+    let mut x = 1_u32;
+    for s in w[44..].chunks_exact_mut(2) {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let v = (x >> 24) as i16 - 128;
+        s.copy_from_slice(&v.to_le_bytes());
+    }
+    fs::write(f, w).unwrap();
+}
+
+/// `record --power-reserve` over the file `f`, with `more`: its session
+/// folder, the command's JSON and its text report from a run of its own.
+fn reserve_of(f: &Path, more: &[&str]) -> (PathBuf, serde_json::Value, String) {
+    let d = f.parent().unwrap();
+    let record = |to: &Path, how: &[&str]| {
+        let to = to.to_str().unwrap();
+        let f = f.to_str().unwrap();
+        let args = [
+            &["record", to, "--position", "DU", "--file", f][..],
+            &["--power-reserve"],
+            more,
+            how,
+        ];
+        run(&args.concat()).stdout
+    };
+    let session = d.join("json");
+    let doc = serde_json::from_slice(&record(&session, &["--json"])).unwrap();
+    let text = String::from_utf8(record(&d.join("text"), &[])).unwrap();
+    (session, doc, text)
+}
+
+fn folder(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("tg-reserve-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The recording on #4513: 120 s of a watch, then 550 s of a quiet room,
+/// under the ten minutes of a stop. Nobody stopped it and the watch wasn't
+/// heard at its end, so it says neither.
+#[test]
+fn a_run_that_ends_in_silence_says_so() {
+    let d = folder("late");
+    let watch = synth(&d, "watch.wav", "120", "28800");
+    let quiet = d.join("room.wav");
+    room(&quiet, 550);
+    let joined = d.join("joined.flac");
+    let [w, q, j] = [&watch, &quiet, &joined].map(|p| p.to_str().unwrap());
+    run(&["excerpt", w, q, "--out", j]);
+    let (session, doc, text) = reserve_of(&joined, &[]);
+    let r = published(&session, &doc);
+    assert_eq!(r["ending"], "take_ended", "{r}");
+    let said = "The take ended, with no beat heard for the last 9 min 10 s.";
+    assert!(text.contains(said), "{text}");
+    let read = run(&["session", session.to_str().unwrap()]).stdout;
+    let read = String::from_utf8(read).unwrap();
+    assert!(read.contains(said), "{read}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// #4512: sound that can't be read as a watch's is no run: noise, on Auto
+/// and at a rate given, a watch at another rate than the one given, and 7 s
+/// of one. The report says so, and not that no watch was heard, which the
+/// last two would contradict (Walter 305 on #4549). The take is kept and
+/// listed.
+#[test]
+fn sound_that_reads_as_no_watch_gives_no_run_and_keeps_its_take() {
+    let given = &["--bph", "28800"][..];
+    for (name, watch, rate) in [
+        ("noise-auto", None, &[][..]),
+        ("noise-given", None, given),
+        ("other-rate", Some(("60", "21600")), given),
+        ("short", Some(("7", "28800")), given),
+    ] {
+        let d = folder(name);
+        let sound = d.join("sound.wav");
+        match watch {
+            Some((seconds, bph)) => drop(synth(&d, "sound.wav", seconds, bph)),
+            None => room(&sound, 60),
+        }
+        let (session, doc, text) = reserve_of(&sound, rate);
+        let held = doc.as_object().unwrap().get("power_reserve");
+        assert_eq!(held, Some(&serde_json::Value::Null), "{doc}");
+        assert!(!session.join("power-reserve.json").exists());
+        let listed = fs::read_to_string(session.join("session.toml")).unwrap();
+        assert_eq!(listed.matches("[[recording]]").count(), 1, "{listed}");
+        let said = "\nNo power reserve run: the sound couldn't be read as a watch's.\n";
+        assert!(text.contains(said), "{text}");
+        let dir = session.to_str().unwrap();
+        let card: serde_json::Value =
+            serde_json::from_slice(&run(&["session", dir, "--json"]).stdout).unwrap();
+        assert!(card["power_reserve"].is_null(), "{card}");
+        let _ = fs::remove_dir_all(&d);
+    }
 }

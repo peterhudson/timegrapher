@@ -58,7 +58,7 @@ folder next to the recording (`--out` to choose):
 | `summary.json` | The figures in the printed summary. |
 | `beats.csv` | Every beat read (none from a stretch left out): number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
 | `amplitude.csv` | Amplitude of the Tick and the Tock (columns `even_deg` and `odd_deg`), and beat error from the drop and from the unlock, in 2 s windows. |
-| `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. |
+| `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. The unlock's beat error is left out (`-`) where the slice's windows disagree in sign, or too few give one. |
 | `folds.csv` | The average cycle of each component found. |
 
 A capture split into segments with no gaps is read as one recording by
@@ -98,7 +98,10 @@ recordings is read whole as its folder, in the order above; masks in such
 a take, or entries naming two clock logs, are refused rather than placed
 wrong. In a take of several positions with an hour's file gone from its
 middle, the positions after it are left out too, and the output says so
-(the `sound_gone` caveat, #4254). The JSON's `input.settings` gives the session file read as `take`,
+(the `sound_gone` caveat, #4254); so is what follows it in a take of one
+position whose times or masks reach past it (#4496). With its first file
+gone, nothing can be placed, and the reason is given in place of figures
+(#4495). The JSON's `input.settings` gives the session file read as `take`,
 the stretches left out, masked by hand, settling, after an hour that is gone or heard no watch in, as
 `masked`, and the stretches read, audio seconds, as `stretches` (null when
 the take is read whole).
@@ -166,8 +169,10 @@ named in its own right (#1764).
 A sound card's crystal is typically 10–50 ppm off (1–4 s/d) and drifts
 with temperature. With `--clock`, beat times are mapped onto true time
 using a log, written during the recording, of how much audio had been
-captured against the system clock (which NTP keeps right). One entry per
-line, CSV or whitespace-separated, `#` comments, and an optional header:
+captured against the system clock (right only where the computer corrects
+that clock's speed: [M3](../user-guide/m3-the-sound-cards-clock.md#what-it-cant-tell-you)).
+One entry per line, CSV or whitespace-separated, `#` comments, and an
+optional header:
 
 ```
 time_ns,bytes

@@ -134,6 +134,14 @@ pub(super) fn take_name(take: &Path) -> String {
     )
 }
 
+/// The take the sound left in `dir` was recording into, and what that
+/// lacks of it: [`KeptSound::streamed_to`] and [`KeptSound::take_lacks`].
+fn its_take(dir: &Path) -> (Option<PathBuf>, Option<String>) {
+    let take = take_io::streamed_to(dir);
+    let lacks = take.as_deref().and_then(|t| take_lacks(dir, t));
+    (take, lacks)
+}
+
 /// What `take` lacks of the sound left in `dir`, for
 /// [`KeptSound::take_lacks`].
 fn take_lacks(dir: &Path, take: &Path) -> Option<String> {
@@ -183,6 +191,47 @@ impl TimegrapherApp {
             b.recording.batch.is_some() && self.opens_kept(b)
         });
         self.last_run.kept.first().filter(|_| !opening)
+    }
+
+    /// Look again at the take the unsaved sound in `dir` was recording into,
+    /// as the start did: it may have gone since, or be another by now. Just
+    /// before the sound is called a copy, and before it goes (#4493).
+    /// Whether what is said of it changed.
+    pub(super) fn look_at_its_take(&mut self, dir: &Path) -> bool {
+        let Some(k) = self.last_run.kept.iter_mut().find(|k| k.dir == dir) else {
+            return false;
+        };
+        let now = its_take(dir);
+        let said = (&k.streamed_to, &k.take_lacks);
+        let changed = said != (&now.0, &now.1);
+        (k.streamed_to, k.take_lacks) = now;
+        changed
+    }
+
+    /// The app deleted a take, or its sound: look again at the takes of all
+    /// the unsaved sound offered, so none is said to be there still (#4563).
+    /// Not at one being moved, which follows as the move ends.
+    pub(super) fn look_at_their_takes(&mut self) {
+        let still = |k: &&KeptSound| !k.streamed_to.as_ref().is_some_and(|t| self.moving_holds(t));
+        let kept = self.last_run.kept.iter().filter(still);
+        for dir in kept.map(|k| k.dir.clone()).collect::<Vec<_>>() {
+            self.look_at_its_take(&dir);
+        }
+    }
+
+    /// A take, or the whole Watches folder, moved in the app from `from` to
+    /// `to`: unsaved sound that is a copy of a take there stays known as
+    /// one (#4532), after Later and at the next start too.
+    pub(super) fn kept_take_moved(&mut self, from: &Path, to: &Path) {
+        for e in std::fs::read_dir(scratch_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if take_io::note_moved(&e.path(), from, to) {
+                self.look_at_its_take(&e.path());
+            }
+        }
     }
 
     /// Whether the take `b` has is the one Open was pressed for on the notice.
@@ -324,7 +373,8 @@ impl TimegrapherApp {
     /// session file as its take's, so a crash or a quit that can't ask
     /// leaves them as they were measured, never with the turns between
     /// (#4155): as each ends, and within a few seconds of a setting changed
-    /// since, or `now`. A save writes its own.
+    /// since, or `now`. A write that fails is tried again as soon (#4508). A
+    /// save writes its own.
     pub(super) fn keep_test_so_far(&mut self, now: bool) {
         let done = (self.bench.test.guided.as_ref()).map_or(0, |t| t.stretches().len());
         let last = self.bench.keeping.test_kept.as_ref();
@@ -337,27 +387,36 @@ impl TimegrapherApp {
             return self.drop_test_so_far();
         }
         let text = toml::to_string_pretty(&self.take_manifest()).unwrap_or_default();
-        let text = timegrapher_core::recorder::SO_FAR.to_string() + &text;
+        let mut text = timegrapher_core::recorder::SO_FAR.to_string() + &text;
         let same = !now && last.is_some_and(|(_, _, t)| *t == text);
+        // Said once, not each time it is tried again.
+        let failing = last.is_some_and(|(_, _, t)| t.is_empty());
         if let Some(r) = self.bench.session.recorder.as_mut().filter(|_| !same) {
             // The sound it lists is on the disk first.
             let sound = r.flush().map_err(|e| e.to_string());
             let file = r.dir().join(MANIFEST);
             if let Err(e) = sound.and_then(|()| library::write_atomic(&file, text.as_bytes())) {
-                applog::warn(&format!("couldn't keep the test's positions so far: {e}"));
+                text.clear();
+                if !failing {
+                    applog::warn(&format!("couldn't keep the test's positions so far: {e}"));
+                }
             }
         }
         self.bench.keeping.test_kept = Some((Instant::now(), done, text));
     }
 
     /// That session file goes: its positions went, or a save writes its own,
-    /// which the recorder refuses while one is there.
+    /// which the recorder refuses while one is there. One that can't go yet
+    /// is tried again (#4508).
     pub(super) fn drop_test_so_far(&mut self) {
         if self.bench.keeping.test_kept.take().is_none() {
             return;
         }
         if let Some(r) = self.bench.session.recorder.as_ref() {
-            let _ = std::fs::remove_file(r.dir().join(MANIFEST));
+            let gone = std::fs::remove_file(r.dir().join(MANIFEST));
+            if gone.is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+                self.bench.keeping.test_kept = Some((Instant::now(), 0, String::new()));
+            }
         }
     }
 
@@ -531,8 +590,7 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 (false, true) => None,
                 (false, false) => mended_length(&dir),
             };
-            let streamed_to = take_io::streamed_to(&dir);
-            let take_lacks = streamed_to.as_deref().and_then(|t| take_lacks(&dir, t));
+            let (streamed_to, take_lacks) = its_take(&dir);
             Some(KeptSound {
                 started,
                 duration_s,

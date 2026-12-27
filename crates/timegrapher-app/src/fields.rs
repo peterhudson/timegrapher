@@ -9,6 +9,41 @@ pub struct Format {
     pub parse: fn(&str) -> Option<f64>,
 }
 
+/// While a text field is in hand, the mouse's press and its release each
+/// reach the window in a frame of their own, whatever came before the press
+/// in an earlier one: the rest of `raw` is kept for the next frame. A tap, or
+/// a click in a slow frame, brings them all at once, and what the click does
+/// is done before the field it leaves is drawn to keep its text (#4477).
+/// Esc keeps nothing back: what was clicked before the E-STOP is stopped with
+/// it, not done after.
+pub fn click_apart(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    use egui::Event;
+    let kept = egui::Id::new("events after a press");
+    let mut events = ctx
+        .data_mut(|d| d.remove_temp::<Vec<Event>>(kept))
+        .unwrap_or_default();
+    events.append(&mut raw.events);
+    raw.events = events;
+    let in_hand = ctx.memory(|m| m.focused());
+    let field = in_hand.and_then(|id| egui::TextEdit::load_state(ctx, id));
+    if field.is_none() || crate::app::e_stop::esc_in(raw) {
+        return;
+    }
+    let button = |e: &Event| matches!(e, Event::PointerButton { .. });
+    let moved = |e: &Event| matches!(e, Event::PointerMoved(_) | Event::MouseMoved(_));
+    let Some(first) = raw.events.iter().position(|e| !moved(e)) else {
+        return;
+    };
+    // The next press or release after whatever comes first.
+    let next = raw.events[first + 1..].iter().position(button);
+    let Some(next) = next.map(|i| first + 1 + i) else {
+        return;
+    };
+    let rest = raw.events.split_off(next);
+    ctx.data_mut(|d| d.insert_temp(kept, rest));
+    ctx.request_repaint();
+}
+
 /// Plain number with up to one decimal, and an optional unit after it.
 pub fn plain(v: f64) -> String {
     timegrapher_core::figure_text::plain_text(v)
