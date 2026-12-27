@@ -399,6 +399,8 @@ cycle of 0.14 ms (the 1 s grid gave 18, 36 and 125 s cycles of about
   weakened, so the barrel (hours per turn) needs a separate slow analysis
   over days.
 - One beat template, from the first chunk, is used for the whole run. A
-  watch whose sound changes greatly over days (a weak mainspring at the
-  end of the reserve) may lose beats late in the run; the clean
-  percentage in the summary shows it.
+  watch's sound can change greatly over days (a weak mainspring at the
+  end of the reserve). A chunk where that template finds only 10 to 95%
+  of the beats is read once more with a template of its own, used for
+  that chunk alone where it finds more of the same beats. Beats may still
+  be lost late in the run; the clean percentage in the summary shows it.
