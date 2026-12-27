@@ -4835,6 +4835,36 @@ fn a_change_not_saved_keeps_no_run_out_of_its_take() {
     }
 }
 
+/// #4586: such a run found while the take is copied to another folder, the
+/// lift angle changed meanwhile and not saved, goes into the take and the
+/// copy, both on the settings they were saved with (Vernon 420 on #4601).
+#[test]
+fn a_run_found_while_its_take_is_copied_goes_into_both() {
+    let (mut app, base, take) = reserve_kept("both", |a| a.put_bph(Some(21_600)));
+    app.change_bph(Some(28_800));
+    app.save_again();
+    app.wait_for_save();
+    app.save_into(&base.join("elsewhere"));
+    app.set_lift(44.0);
+    frames_until(&mut app, |a| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
+    });
+    assert!(app.bench.keeping.saving.is_some(), "still being written");
+    app.wait_for_save();
+    let copy = app.bench.session.saved_to().expect("saved").to_path_buf();
+    assert_ne!(copy, take);
+    assert!(app.metadata_unsaved(), "the lift angle");
+    for dir in [&take, &copy] {
+        let run = run_kept(dir);
+        assert!(run.run_s > 55.0, "{}: {run:?}", dir.display());
+        assert_eq!(run.hours[0].bph, Some(28_800));
+        let amplitude = run.hours[0].amplitude_deg.expect("an amplitude");
+        assert!((amplitude - 280.0).abs() < 4.0, "{amplitude}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #4498: another beat rate picked before the run of the one just saved is
 /// read keeps no run out of the take, picked once the save is written or
 /// before it is, that run read already or not, with a lift angle set too.

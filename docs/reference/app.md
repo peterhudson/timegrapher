@@ -2375,7 +2375,8 @@ it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
 can still be at the first one. The hours are on the clock the Rate card is on: once
 the test has stopped and its take's own clock is read, they are read again on
-it and written into the take. Hours a file keeps from before that, with an
+it and written into the take, and into a copy of it being saved elsewhere
+then (#4586). Hours a file keeps from before that, with an
 hour's `clock_unknown` caveat, are read again on the take's clock when it is
 opened, where it has one, and nothing written into it; with a sound file gone
 as above they stay as they are (#4534). An hour's `no_watch` caveat at a rate only guessed is kept

@@ -191,7 +191,8 @@ impl TimegrapherApp {
     }
 
     /// Write a run read again into its take: at once, or as the save being
-    /// written ends, which took the run before (Vernon 412 on #4069).
+    /// written ends, which took the run before (Vernon 412 on #4069); where
+    /// that is a copy elsewhere, both (#4586).
     pub(super) fn reserve_write_owed(&mut self) {
         if !self.bench.test.reserve.as_ref().is_some_and(|t| t.owed) {
             return;
@@ -202,6 +203,10 @@ impl TimegrapherApp {
         if (self.bench.keeping.saving.as_ref()).is_some_and(|s| s.dest == take) {
             return;
         }
+        // A write into the take copied from that failed is still tried again.
+        let other = (self.bench.test.reserve.as_ref())
+            .and_then(|t| t.unwritten.clone())
+            .filter(|(p, _)| *p != take);
         if !self.metadata_unsaved() {
             self.write_reserve_into(take);
         } else if let Some(r) = self.run_as_saved() {
@@ -212,6 +217,9 @@ impl TimegrapherApp {
             if let Some(on) = t.and_then(|t| t.read_on.as_mut()) {
                 on.bph = Some(0);
             }
+        }
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.unwritten = t.unwritten.take().or(other);
         }
     }
 
