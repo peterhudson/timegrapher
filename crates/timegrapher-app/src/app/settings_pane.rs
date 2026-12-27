@@ -804,10 +804,7 @@ impl TimegrapherApp {
             self.set_lift(l);
             self.bench.take.lift_context = (l, true);
         }
-        // A take on the Bench keeps the beat rate it is read at (#4202).
-        let taken = self.bench.recording.live.is_some()
-            || self.take_on_show().is_some()
-            || self.bench.take_not_read().is_some();
+        let taken = self.has_a_take();
         // One out of range is set aside, as when the calibre is picked.
         if let Some(b) = change
             .bph
@@ -823,36 +820,81 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether a take is on this bench, heard or opened, its read failed
+    /// too: it keeps the beat rate it is read at (#4202).
+    fn has_a_take(&self) -> bool {
+        self.bench.recording.live.is_some()
+            || self.take_on_show().is_some()
+            || self.bench.take_not_read().is_some()
+    }
+
     /// Calibres changed in another copy of the app were taken in, on coming
-    /// back to the window or by a change made here: every bench read at the
-    /// old lift angle of its calibre follows it to the new one (#4592).
-    pub(super) fn follow_other_copies_lifts(&mut self) {
+    /// back to the window or by a change made here: every bench set to one
+    /// of them follows it (#4592).
+    pub(super) fn follow_other_copies(&mut self) {
         let Some(was) = self.cal.before_others.take() else {
             return;
         };
         self.any_bench(|a| {
-            a.follow_calibre_lift(&was);
+            a.follow_calibre(&was);
             None::<()>
         });
     }
 
-    /// The calibre's lift angle now, put on this bench where it was read at
-    /// the one the calibre gave in `was`, or at an assumed one. A lift
-    /// picked by hand stays, and so does the session file's own, as it
-    /// would with the take opened again.
-    fn follow_calibre_lift(&mut self, was: &timegrapher_core::calibre_store::UserCalibres) {
+    /// What this bench's calibre gives now, put on it where it had what the
+    /// calibre gave in `was`, or its watch where the calibre gave none: its
+    /// lift angle, its beat rate with no take on the bench, and its wheels.
+    /// One picked by hand stays, and so does the session file's own lift, as
+    /// it would with the take opened again.
+    fn follow_calibre(&mut self, was: &timegrapher_core::calibre_store::UserCalibres) {
+        use timegrapher_core::{set_rate::calibre_rate, take::calibre_named};
         let name = &self.bench.take.calibre;
-        let before = timegrapher_core::calibre_store::Catalog::new(was)
-            .find(name)
-            .and_then(|e| e.lift_angle_deg());
-        let Some(lift) = self.cal.lift(name).filter(|&l| Some(l) != before) else {
+        let was = calibre_named(name, was);
+        let Some(now) = calibre_named(name, &self.cal.user) else {
             return;
         };
-        let from_it = before.map_or(!self.lift_known(), |b| b == self.bench.take.lift_deg);
-        if from_it && !self.file_gives_lift() {
-            self.set_lift(lift);
-            self.bench.take.lift_context = (lift, true);
+        let own = self.bench_watch().map(|w| (w.lift, w.beat_rate()));
+        let (own_lift, own_bph) = own.unwrap_or_default();
+        let before = was.as_ref().and_then(|c| c.lift_angle_deg);
+        let at_it = before.or(own_lift) == Some(self.bench.take.lift_deg)
+            || before.is_none() && !self.lift_known();
+        if let Some(l) = now
+            .lift_angle_deg
+            .filter(|&l| Some(l) != before && at_it && !self.file_gives_lift())
+        {
+            self.set_lift(l);
+            self.bench.take.lift_context = (l, true);
         }
+        let before = was.as_ref().and_then(calibre_rate);
+        let at_it = before.or(own_bph) == self.bench.take.bph && !self.has_a_take();
+        if let Some(b) = calibre_rate(&now).filter(|&b| Some(b) != before && at_it) {
+            self.change_bph(Some(b));
+        }
+        let wheels = |c: &timegrapher_core::take::Calibre| {
+            let turns = c.wheels.iter().map(|w| (w.name.clone(), w.period_s));
+            (turns.collect::<Vec<_>>(), c.meshes.clone())
+        };
+        if was.as_ref().map(wheels) != Some(wheels(&now)) {
+            self.bench.take.rev.settings += 1;
+        }
+    }
+
+    /// The take on this bench, opened, its read failed too, or saved into.
+    fn bench_take(&self) -> Option<PathBuf> {
+        (self.take_on_show())
+            .or_else(|| self.bench.take_not_read())
+            .or_else(|| self.take_held())
+    }
+
+    /// The watch this bench's settings come from: the one its take is in,
+    /// or with no take the one picked.
+    fn bench_watch(&self) -> Option<&library::Watch> {
+        let entry = match (self.bench_take(), &self.library) {
+            (Some(take), Ok(Some(l))) => l.watch_of(&take),
+            (Some(_), _) => None,
+            (None, _) => self.card_watch(),
+        };
+        entry.map(|e| &e.watch)
     }
 
     /// Whether the session file of this bench's take, opened or saved into,
@@ -861,10 +903,9 @@ impl TimegrapherApp {
     /// read at the calibre's.
     fn file_gives_lift(&self) -> bool {
         use timegrapher_core::take;
-        let path = (self.take_on_show())
-            .or_else(|| self.bench.take_not_read())
-            .or_else(|| self.take_held());
-        let file = path.and_then(|p| timegrapher_core::take_path::take_of(&p).ok()?);
+        let file = self
+            .bench_take()
+            .and_then(|p| timegrapher_core::take_path::take_of(&p).ok()?);
         file.is_some_and(|(m, _)| {
             let named = m.calibre.as_deref().unwrap_or_default();
             let cal = take::calibre_named(named, &self.cal.user);

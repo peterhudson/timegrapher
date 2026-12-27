@@ -351,7 +351,7 @@ impl TimegrapherApp {
                 self.cal.take_in_other_copies();
             }
         }
-        self.follow_other_copies_lifts();
+        self.follow_other_copies();
         // Nor "Saved" for a take deleted meanwhile (#2052).
         if back {
             self.look_at_saved_copy();
