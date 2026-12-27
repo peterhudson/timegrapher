@@ -2107,6 +2107,21 @@ pub fn add(caveats: &mut Vec<Caveat>, c: Caveat) {
     }
 }
 
+/// `caveats` of a statistic made from readings whose own are `of`: where its
+/// beat error is the drop's, it is so for each of their reasons, once
+/// ([`Caveat::BeatErrorFromDrop`]); unchanged where they give none.
+pub fn give_drop_reasons<'a>(caveats: &mut Vec<Caveat>, of: impl IntoIterator<Item = &'a Caveat>) {
+    let from_drop = |c: &Caveat| matches!(c, Caveat::BeatErrorFromDrop { .. });
+    let reasons: Vec<Caveat> = of.into_iter().copied().filter(from_drop).collect();
+    if reasons.is_empty() || !caveats.iter().any(from_drop) {
+        return;
+    }
+    caveats.retain(|c| !from_drop(c));
+    for c in reasons {
+        add(caveats, c);
+    }
+}
+
 /// What a stretch of beats was measured on, beyond its readings.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Context {

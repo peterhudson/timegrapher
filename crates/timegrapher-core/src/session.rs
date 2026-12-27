@@ -2152,6 +2152,21 @@ pub fn evaluate_complication(
     }
 }
 
+/// The reasons `st`'s own of `readings` give for a beat error from the
+/// drop, given to each position's average of them and to the state's of the
+/// positions: figures ([`SourcedFigures`]) carry the source alone (#4596).
+fn state_drop_reasons(st: &mut StateIndices, readings: &[Reading]) {
+    for v in &mut st.positions {
+        let own = readings
+            .iter()
+            .filter(|r| r.position == v.position && in_wind_state(r.wind_h, st.wind_h));
+        let given = own.flat_map(|r| &r.measurement.caveats);
+        crate::measure::give_drop_reasons(&mut v.caveats, given);
+    }
+    let given = st.positions.iter().flat_map(|v| &v.caveats);
+    crate::measure::give_drop_reasons(&mut st.caveats, given);
+}
+
 fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionReport {
     let stops =
         |l: &[Position]| -> Vec<crate::stop::Stop> { l.iter().map(|&p| p.into()).collect() };
@@ -2183,6 +2198,9 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
                 ..crate::stop::table::positions_figures(&figures, l, l).ix
             };
         }
+    }
+    for st in &mut states {
+        state_drop_reasons(st, readings);
     }
     let mut report = evaluate_states(states, findings(readings));
     report.run_note = crate::take::run_note(readings);
@@ -2235,6 +2253,9 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
                     a.1.beat_error_ms.zip(a.1.beat_error_source),
                     b.1.beat_error_ms.zip(b.1.beat_error_source),
                 ]);
+                let mut caveats = selected.caveats();
+                let ends = a.1.caveats.iter().chain(&b.1.caveats);
+                crate::measure::give_drop_reasons(&mut caveats, ends);
                 isochronism.push(Isochronism {
                     position: p,
                     from_wind_h: a.0.wind_h.expect("a given state's wind"),
@@ -2245,7 +2266,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
                         .then(|| selected.values[1].1 - selected.values[0].1),
                     beat_error_source: selected.beat_error_source,
                     beat_error_sources: selected.beat_error_sources,
-                    caveats: selected.caveats(),
+                    caveats,
                 });
             }
         }

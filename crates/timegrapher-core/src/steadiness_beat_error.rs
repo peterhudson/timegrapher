@@ -100,14 +100,10 @@ fn wind_down_by(
     ]);
     // From the drop at every end that has one: each end's own reason, once.
     let mut caveats = selected.caveats();
-    if selected.beat_error_source == Some(crate::session::BeatErrorSource::Drop) {
-        caveats.clear();
-        for end in [&start, &end].iter().filter(|s| s.beat_error_ms.is_some()) {
-            for &c in &end.caveats {
-                crate::measure::add(&mut caveats, c);
-            }
-        }
-    }
+    let ends = [&start, &end]
+        .into_iter()
+        .filter(|s| s.beat_error_ms.is_some());
+    crate::measure::give_drop_reasons(&mut caveats, ends.flat_map(|s| &s.caveats));
     let diff = |a: Option<f64>, b: Option<f64>| Some(b? - a?);
     let rate_change = diff(start.rate_s_per_day, end.rate_s_per_day);
     let amplitude_change = diff(start.amplitude_deg, end.amplitude_deg);

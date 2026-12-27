@@ -1187,7 +1187,9 @@ observations of the other source were excluded, and `counted`: `readings`, or
 steadiness figures. Reports written before `counted` read as `readings`. Drop-only statistics carry
 `beat_error_from_drop`. In `series` it carries the same `why` as a reading's, from the
 windows each figure is read from; `wind_down` gives each end's, so it can hold the
-caveat twice where the two ends' reasons differ. Minimum counts apply after selection; a difference with
+caveat twice where the two ends' reasons differ. In `session` the averages over
+readings and positions, and `isochronism`, give their readings' reasons, each once, in the same
+way. Minimum counts apply after selection; a difference with
 only one selected endpoint is null.
 
 Counts describe the immediate inputs to that statistic: repeated readings for a
