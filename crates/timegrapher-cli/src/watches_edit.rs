@@ -387,6 +387,12 @@ fn add_take(
     // refuses it.
     let user = user_calibres()?;
     let (to, mut left) = lib.add_take(&absolute(from), &id, !move_it)?;
+    // What is said of a move whose original stayed, whole or in part (#4536).
+    let how = if move_it && left.is_none() {
+        "moved"
+    } else {
+        "copied"
+    };
     // One never saved takes the watch's settings, as in the app (#4398).
     if library::never_saved(&to) {
         if let Err(e) = library::file_take_under(&to, None, &w, &user) {
@@ -396,7 +402,6 @@ fn add_take(
             ));
         }
     }
-    let how = if move_it { "moved" } else { "copied" };
     Ok(Done {
         watch: watch_now(&lib, &id),
         take: Some(to.clone()),

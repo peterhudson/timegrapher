@@ -263,6 +263,65 @@ fn takes_are_added_moved_kept_as_analysis_and_deleted() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take moved from another disk whose note changes for one as long while
+/// it is copied keeps its original, and is said to be copied, not moved
+/// (#4536); left alone, it is moved. Linux, where `/dev/shm` is another disk.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_take_changed_while_it_moves_from_another_disk_is_copied() {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let base = scratch("move-changed");
+    ok(&base, &["watches", "new", "Pepsi"]);
+    let other = Path::new("/dev/shm").join(base.file_name().unwrap());
+    let _ = std::fs::remove_dir_all(&other);
+    let outside = other.join("2026-11-12 09.00 Dial Up");
+    take(&outside);
+    let disk = |p: &Path| std::fs::metadata(p).unwrap().dev();
+    assert_ne!(disk(&outside), disk(&base), "one disk");
+    let toml = outside.join("session.toml");
+    let rest = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("notes = \"000000\"\n{rest}")).unwrap();
+    let args = [
+        "watches",
+        "add-take",
+        "Pepsi",
+        outside.to_str().unwrap(),
+        "--move",
+    ];
+    let said = |out: &Output| {
+        assert!(out.status.success());
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&out.stdout), text(&out.stderr))
+    };
+
+    let stop = AtomicBool::new(false);
+    let out = std::thread::scope(|s| {
+        s.spawn(|| {
+            let f = std::fs::File::options().write(true).open(&toml).unwrap();
+            let mut n = 0;
+            while !stop.load(Ordering::Relaxed) {
+                n += 1;
+                f.write_all_at(format!("{n:06}").as_bytes(), 9).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let out = run(&base, &args);
+        stop.store(true, Ordering::Relaxed);
+        out
+    });
+    let (text, why) = said(&out);
+    assert!(text.starts_with("copied into "), "{text}");
+    assert!(why.contains("changed while it was copied"), "{why}");
+    assert!(outside.join("take_part01-001.wav").is_file());
+
+    let (text, why) = said(&run(&base, &args));
+    assert!(text.starts_with("moved into ") && why.is_empty(), "{why}");
+    assert!(!outside.exists());
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
 /// `keep-analysis-only` on a take whose lift no reader accepts removes
 /// nothing and names it (#3934); with the lift put right, it is kept.
 #[test]

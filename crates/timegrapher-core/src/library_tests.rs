@@ -3277,6 +3277,38 @@ fn a_moved_takes_original_goes_only_while_its_copy_holds_it() {
         "never copied"
     );
 
+    // One figure for another in its session file, dated as before: no size
+    // tells it (#4536).
+    let (plan, to) = copied(&mut lib);
+    let file = outside.join(crate::take::MANIFEST);
+    let was = fs::read_to_string(&file).unwrap();
+    let at = fs::metadata(&file).unwrap().modified().unwrap();
+    let edited = was.replacen("DU", "DD", 1);
+    assert_ne!(edited, was);
+    fs::write(&file, &edited).unwrap();
+    let f = fs::File::options().write(true).open(&file).unwrap();
+    f.set_modified(at).unwrap();
+    drop(f);
+    let (_, left) = lib.finish_add(&plan, Ok(to)).unwrap();
+    let left = left.expect("said");
+    assert!(left.contains("changed while it was copied"), "{left}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+
+    // Sound too big to look into, written over: its time tells it.
+    fs::write(outside.join(sound), vec![1u8; 100_000]).unwrap();
+    let (plan, to) = copied(&mut lib);
+    fs::write(outside.join(sound), vec![2u8; 100_000]).unwrap();
+    let f = fs::File::options()
+        .write(true)
+        .open(outside.join(sound))
+        .unwrap();
+    f.set_modified(at + std::time::Duration::from_secs(60))
+        .unwrap();
+    drop(f);
+    let (_, left) = lib.finish_add(&plan, Ok(to)).unwrap();
+    assert!(left.is_some_and(|l| l.contains("changed while it was copied")));
+    assert_eq!(fs::read(outside.join(sound)).unwrap()[0], 2);
+
     let (plan, to) = copied(&mut lib);
     assert_eq!(lib.finish_add(&plan, Ok(to.clone())).unwrap(), (to, None));
     assert!(!outside.exists());
