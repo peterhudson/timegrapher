@@ -980,12 +980,17 @@ impl TimegrapherApp {
         self.write_run_into(take, r);
     }
 
-    /// [`Self::write_reserve_into`] of `r`, the run as `take` has it.
+    /// [`Self::write_reserve_into`] of `r`, the run as `take` has it. A copy
+    /// being written elsewhere took the run before, so it is still owed (#4586).
     pub(super) fn write_run_into(&mut self, take: PathBuf, r: power_reserve::Results) {
+        let copying = (self.bench.keeping.saving.as_ref()).is_some_and(|s| s.dest != take);
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
-        (t.unwritten, t.owed, t.new_run) = (None, false, false);
+        t.unwritten = None;
+        if !copying {
+            (t.owed, t.new_run) = (false, false);
+        }
         let r = r.on_sound(|s| self.bench.session.sound_of(s));
         match power_reserve::write(&take, &r) {
             Ok(()) => {

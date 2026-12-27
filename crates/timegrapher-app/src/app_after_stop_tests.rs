@@ -1164,6 +1164,70 @@ fn a_short_runs_hours_are_on_the_cards_clock_after_stop() {
     }
 }
 
+/// A Power Reserve Test's take copied to another folder just after Stop, its
+/// hours read again on its own clock while the copy is written: the take and
+/// the copy both have them (#4586), the take once it can be written to where
+/// it couldn't then.
+#[test]
+fn a_take_copied_just_after_stop_has_the_hours_read_again_in_both() {
+    use timegrapher_core::power_reserve::{read_in, Results, FILE};
+    fn rate(r: Option<&Results>) -> f64 {
+        let hours = &r.expect("a run").hours;
+        hours[0].rate_s_per_day.expect("a rate")
+    }
+    let table = |app: &TimegrapherApp| {
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        rate(t.results.as_ref())
+    };
+    let kept = |take: &Path| rate(read_in(take).unwrap().as_ref());
+    for fails in [false, true] {
+        let base = base("copied-run");
+        let mut app = kept_session(&base, |_| {});
+        let tx = super::tests::queued_capture(&mut app, &base);
+        app.bench.test.reserve_keep_sound = true;
+        app.begin_reserve();
+        hear(&mut app, &tx, 0, 120);
+        app.bench_frame(true);
+        app.reserve_follow();
+        app.stop_listening();
+        app.wait_for_save();
+        app.save_into(&base.join("one"));
+        app.wait_for_save();
+        let one = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let heard = table(&app);
+        assert!((heard - 5.0).abs() < 0.1, "{heard}");
+        app.save_into(&base.join("two"));
+        let go = held_save(&mut app);
+        if fails {
+            // A folder of its name is in the way of the file.
+            std::fs::remove_file(one.join(FILE)).unwrap();
+            std::fs::create_dir_all(one.join(FILE).join("in the way")).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        while (table(&app) - 13.65).abs() > 0.1 {
+            assert!(t.elapsed().as_secs() < 120, "{}", table(&app));
+            app.bench_frame(true);
+            app.old_hours_shown(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if !fails {
+            assert_eq!(kept(&one), table(&app), "its take, at once");
+        }
+        drop(go);
+        app.wait_for_save();
+        let two = app.bench.session.saved_to().expect("saved").to_path_buf();
+        assert_ne!(one, two);
+        assert_eq!(kept(&two), table(&app), "the copy");
+        if fails {
+            std::fs::remove_dir_all(one.join(FILE)).unwrap();
+            assert!(app.reserve_written_now());
+        }
+        assert_eq!(kept(&one), table(&app), "its take");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A take paused 30 s, not read whole at its Stop: the session's times hold
 /// the pause already, so its clock adds none, whether its clock log corrects
 /// or is too loose to. Such a log leaves the rate to the USB lines measured
