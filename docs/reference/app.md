@@ -910,8 +910,8 @@ written to the take's `session.toml` too, so it reopens and lists with it
 (#4190, #4225); its `session.json` then says that a beat rate was set, or
 Auto. A take `timegrapher record` made is in a session folder that lists it:
 that folder's `session.toml` and its other takes' get the pick too, and any of
-them open in another tab is read with it (#4499). Where no `session.toml` lists
-the recording, none is changed and the status bar says it will open again
+them open in another tab is read with it (#4499). Where no `session.toml` in its
+folder lists the recording, none is changed and the status bar says it will open again
 without the pick (#4510); a watch the card sets still keeps it. The table of a
 test kept in it is read again at that lift or beat rate too, "Reading the
 take…" meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't

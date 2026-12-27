@@ -919,7 +919,7 @@ impl TimegrapherApp {
     /// reads with it, and to the other takes of its session, whose tabs
     /// follow it. One no session file lists opens without that file, which
     /// is another recording's or missing, so it is said not to be kept
-    /// (#4510).
+    /// (#4510). So is one whose sound is gone since it was opened.
     pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
         let Some(take) = self.keeps_picks() else {
             return;
@@ -928,9 +928,12 @@ impl TimegrapherApp {
             (Some(why), _) => Err(why),
             (None, Some(dir)) => read_manifest(&take).and_then(|m| match m {
                 Some(_) => library::keep_take_pick(dir, &pick, &self.cal.user),
-                None => {
-                    Err("no session.toml lists it, so it will open again without the pick.".into())
-                }
+                None => Err(match to_open(&take, true) {
+                    Ok(_) => "no session.toml in its folder lists it, so it will open again \
+                              without the pick."
+                        .into(),
+                    Err(why) => format!("its sound can't be read. {why}"),
+                }),
             }),
             (None, None) => return,
         };

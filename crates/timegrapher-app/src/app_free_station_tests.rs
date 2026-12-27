@@ -2372,8 +2372,8 @@ fn a_pick_on_a_recording_no_session_file_lists_is_said_not_to_be_kept() {
             settle(&mut app);
             let said = app.message.as_ref().map_or("", |(m, _)| m);
             let want = format!(
-                "Couldn't save the {what} to the take: no session.toml lists it, so it will \
-                 open again without the pick."
+                "Couldn't save the {what} to the take: no session.toml in its folder lists it, \
+                 so it will open again without the pick."
             );
             assert!(said.starts_with(&want), "{name}: {said}");
         }
@@ -2385,9 +2385,33 @@ fn a_pick_on_a_recording_no_session_file_lists_is_said_not_to_be_kept() {
     }
 }
 
-/// The same in a watch whose calibre isn't set: the watch keeps the lift
-/// picked, and the message speaks of the take alone, which opens again
-/// without it (Vernon 418 on #4595).
+/// A take whose sound goes while it is open says so of a lift picked, never
+/// that its session file doesn't list it (Felix 93 on #4595).
+#[test]
+fn a_lift_picked_with_the_sound_gone_says_the_sound_cant_be_read() {
+    let (mut app, base) = two("pick-sound-gone");
+    let take = base.join("Timegrapher Data/Unsorted/takes/old one");
+    drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+    let toml = "lift = 50.0\n\n[[recording]]\nfile = \"one.wav\"\nposition = \"DU\"\n";
+    std::fs::write(take.join("session.toml"), toml).unwrap();
+    app.scan_library();
+    app.open_recording(&take, false);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    std::fs::remove_file(take.join("one.wav")).unwrap();
+    app.pick_lift(44.0);
+    let said = app.message.as_ref().map_or("", |(m, _)| m);
+    let want = "Couldn't save the lift angle to the take: its sound can't be read. ";
+    assert!(said.starts_with(want), "{said}");
+    let now = std::fs::read_to_string(take.join("session.toml")).unwrap();
+    assert_eq!(now, toml);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A recording no session file lists, in a watch whose calibre isn't set:
+/// the watch keeps the lift picked, and the message speaks of the take
+/// alone, which opens again without it (Vernon 418 on #4595).
 #[test]
 fn a_lift_the_watch_keeps_is_said_not_to_be_kept_in_an_unlisted_take() {
     let (mut app, base) = two("pick-unlisted-watch");
