@@ -2038,8 +2038,12 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
             let best = (lo..=hi)
                 .find(|&q| (q..(q + JUMP_SPAN).min(off.len())).all(after_it))
                 .unwrap_or(best);
-            out.push(best);
-            p = best + 2 * JUMP_SPAN;
+            // Put back the whole way, `best + 2 * JUMP_SPAN` is `p` again:
+            // go on from the next place, where the same jump may still show.
+            if out.last() != Some(&best) {
+                out.push(best);
+            }
+            p = (best + 2 * JUMP_SPAN).max(p + 1);
         } else {
             p += 1;
         }
@@ -2598,6 +2602,46 @@ mod tests {
             0.008 * rng_normal(k) + if k >= 200 { 0.030 } else { 0.0 }
         });
         assert!(jumps(&noise, &[]).is_empty());
+    }
+
+    /// The search ends where a jump found is put as far before the place
+    /// it shows from as the search goes on past it: two watches in one
+    /// sound, one fading, whose beats these are (number, and time in
+    /// 0.1 ms).
+    #[test]
+    fn the_search_for_jumps_ends() {
+        let numbers = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25,
+            26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 40, 42, 46, 48, 50, 52, 54, 56, 58, 62,
+            68, 74, 76, 88, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144,
+            145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161,
+            162, 163, 164, 165, 166, 167, 168, 169, 170,
+        ];
+        let times = [
+            0, 1439, 2501, 3941, 5001, 6439, 7500, 8937, 10000, 11439, 12502, 15002, 16436, 17501,
+            18943, 20003, 21257, 22686, 23756, 25188, 27500, 28756, 30184, 31256, 32685, 33755,
+            35182, 36256, 37682, 38755, 40183, 41450, 42682, 43953, 45181, 47683, 50004, 52504,
+            57679, 60180, 62680, 65177, 67677, 70177, 72677, 77673, 85005, 92503, 95004, 110005,
+            163971, 165223, 166472, 167724, 168972, 170237, 171470, 172723, 173971, 175224, 176471,
+            177737, 178969, 180220, 181468, 182723, 183965, 185223, 186468, 187719, 188967, 190221,
+            191467, 192720, 193966, 195218, 196466, 197720, 198966, 200219, 201466, 202716, 203965,
+            205217, 206463, 207718, 208964, 210216, 211463, 212715,
+        ];
+        assert_eq!(numbers.len(), times.len());
+        let beat = |(&index, &t): (&i64, &u32)| Beat {
+            index,
+            time: f64::from(t) * 1e-4,
+            quality: 1.0,
+        };
+        let mut beats: Vec<Beat> = numbers.iter().zip(&times).map(beat).collect();
+        let last = *beats.last().unwrap();
+        beats.extend((1..100).map(|k| Beat {
+            index: last.index + k,
+            time: last.time + k as f64 * 0.125,
+            ..last
+        }));
+        let found = jumps_in(&beats);
+        assert!(found.is_sorted_by(|a, b| a < b), "{found:?}");
     }
 
     /// A fixed pseudo-random normal-ish value for beat `k`.
