@@ -491,7 +491,9 @@ with the watch's calibre, lift angle and beat rate (a beat rate heard
 that differs from the watch's is kept as heard; a take kept in a watch
 without a calibre, by an older app, opens with the watch's),
 **Save in a Folder…** saves it into a folder chosen, and **Save…** in the
-File menu saves it into Unsorted, named as a watch's takes are. Once
+File menu saves it into Unsorted, named as a watch's takes are. One saved
+in a folder and then kept in a watch is copied into the watch, and the
+folder's copy stays as it was saved (#4667). Once
 kept, while it is heard the take records into its folder as it goes, and
 so does a watch's own take: every 5 s of sound is added to the take with
 no Save Again, so a crash or a power cut costs only seconds. Meanwhile the
