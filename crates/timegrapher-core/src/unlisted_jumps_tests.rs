@@ -231,3 +231,44 @@ fn a_sound_joined_from_short_pieces_gives_no_rate() {
         assert_eq!(doc["bph_measured"].is_number(), given);
     }
 }
+
+/// With one side silent hardly a 10 s window has good beats all through it,
+/// but the one line through the other side's reads true: `session`,
+/// `analyze` and `long` give the rate, `session`'s grey (Norm 268 on #4407,
+/// Norm 262 on #4590).
+#[test]
+fn a_watch_with_one_side_silent_keeps_its_rate() {
+    let watch = crate::synth::SynthConfig {
+        rate_s_per_day: 12.0,
+        duration_s: 120.0,
+        snr_db: 17.0,
+        seed: 1,
+        ..Default::default()
+    };
+    let mut audio = crate::synth::generate(&watch, |_| 270.0, |_| 0.0);
+    let mut stream = crate::stream::StreamConfig::default();
+    stream.analysis.bph = Some(watch.bph);
+    let heard = crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &stream);
+    // The quiet before each Tock in its place.
+    let at = |t: f64| (t * f64::from(audio.sample_rate)) as usize;
+    let long = at(0.08);
+    for b in heard.beats.iter().filter(|b| b.index.rem_euclid(2) == 1) {
+        let lo = at(b.time - 0.018);
+        if lo >= long && lo + long <= audio.samples.len() {
+            audio.samples.copy_within(lo - long..lo, lo);
+        }
+    }
+    let log = crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &stream);
+    let m = crate::session::measure(&log, None, 0.0, log.duration_s);
+    assert!(m.coverage.rate.too_few_for_rate(), "{:?}", m.coverage);
+    assert!(thin(&m).contains(&Figure::Rate));
+    let s = crate::analysis::analyze(&audio, &stream.analysis).summary;
+    let cfg = crate::longterm::LongConfig::default();
+    let run = crate::longrun::read_take(&log, None, &[], false, Some(log.bph), &cfg);
+    for rate in [m.rate_s_per_day, s.rate_s_per_day, run.rate_s_per_day()] {
+        assert!((rate.expect("a rate") - 12.0).abs() < 1.0, "{rate:?}");
+    }
+    for caveats in [&s.caveats, &run.caveats] {
+        assert_eq!(crate::measure::no_rate(caveats), None);
+    }
+}

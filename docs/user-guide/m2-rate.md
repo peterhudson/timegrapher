@@ -56,7 +56,8 @@ in it.
 
 **When too little is read,** a saved take, a position or an hour gives no
 rate: from under 10% of its 10 s windows, where it is about a minute or
-longer. Under 60% the rate is greyed, with the count. A window the beats jump in, as when the watch is knocked or
+longer. Under 60% the rate is greyed, with the count. Where only the
+Tick or the Tock is heard, the rate stays: one side is enough for it. A window the beats jump in, as when the watch is knocked or
 its sound drops out, counts as not read; one in a mask or a pause isn't
 counted.
 

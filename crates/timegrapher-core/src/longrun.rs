@@ -223,7 +223,7 @@ fn analyse_read(
         r.no_watch_jitter_us = whole.jitter_us;
     } else if whole.awaiting {
         r.read_awaiting(&whole.caveats);
-    } else if whole.coverage.rate.too_few_for_rate() {
+    } else if whole.rate_s_per_day.is_none() && whole.coverage.rate.too_few_for_rate() {
         r.withhold_rate();
         let rate = crate::confidence::Figure::Rate;
         let caveat = crate::measure::Caveat::reading_windows(rate, whole.coverage.rate);

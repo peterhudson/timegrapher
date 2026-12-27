@@ -317,10 +317,10 @@ impl Summary {
     }
 
     /// A watch's reading whose rate was read from too few of its windows
-    /// (`rate`) gives none, and the caveat says why, as a take's reading
-    /// does (#4525). `overall` stays, as off every standard rate.
-    fn withhold_rate_if_too_few(&mut self, rate: crate::confidence::Coverage) {
-        if self.heard_as_watch() && rate.too_few_for_rate() {
+    /// (`rate`, over `beats`) gives none, and the caveat says why, as a
+    /// take's reading does (#4525). `overall` stays, as off every standard rate.
+    fn withhold_rate_if_too_few(&mut self, rate: crate::confidence::Coverage, beats: &[Beat]) {
+        if self.heard_as_watch() && rate.withholds_rate(beats) {
             self.withhold_rate();
             let figure = crate::confidence::Figure::Rate;
             let caveat = crate::measure::Caveat::reading_windows(figure, rate);
@@ -742,7 +742,7 @@ fn analyze_read(
     summary.withhold_while_awaiting();
     summary.no_watch_but_others(!others.is_empty());
     settle_beat_error(&mut summary, fits.figures.drop_why());
-    summary.withhold_rate_if_too_few(fits.rate);
+    summary.withhold_rate_if_too_few(fits.rate, &beats);
     Analysis {
         summary,
         beats,
