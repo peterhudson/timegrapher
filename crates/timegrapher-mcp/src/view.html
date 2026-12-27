@@ -1203,7 +1203,7 @@ function reservePane(r, id) {
   const series = r.series.filter((s) => s.axis);
   let table = `<table class="pane-rows"><thead><tr>${columnHead(r.hours_title, "")}${series.map((s) => columnHead(s.title, s.unit)).join("")}${columnHead(r.read_title, r.read_unit)}</tr></thead><tbody>`;
   r.hours.forEach((h, i) => {
-    table += `<tr data-pos="h${i}"><td>${esc(h.label || String(h.hour))}</td>${series.map((s) => {
+    table += `<tr data-pos="h${i}"${h.why ? ` title="${esc(h.why)}"` : ""}><td>${esc(h.label || String(h.hour))}</td>${series.map((s) => {
       const st = s.steps[i];
       return `<td${st.grey ? ' class="thin"' : ""}>${esc(st.figure || "–")}</td>`;
     }).join("")}<td>${esc(h.read || "–")}</td></tr>`;

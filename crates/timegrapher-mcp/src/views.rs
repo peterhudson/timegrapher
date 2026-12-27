@@ -484,6 +484,7 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
                 "hour": h.start_h(),
                 // A round's row in core's words (#4637); an hour is its number.
                 "label": h.round_label(),
+                "why": h.no_mean_words(),
                 "span_h": h.span_s / 3600.0,
                 "read": h.read_share().map(|r| fixed_text(100.0 * r, 0)),
             })
@@ -2061,6 +2062,8 @@ mod tests {
         assert_eq!(of("label"), labels.map(Value::from));
         assert_eq!(of("hour"), [json!(0.0), json!(2.0), json!(4.1)]);
         assert_eq!(of("read"), [json!("50"), json!("50"), Value::Null]);
+        let part = "Only part of a round, so no mean of 2 positions.";
+        assert_eq!(of("why"), [Value::Null, Value::Null, json!(part)]);
         assert!(v["hours_words"]
             .as_str()
             .unwrap()

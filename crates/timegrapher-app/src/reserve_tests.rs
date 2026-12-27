@@ -1835,9 +1835,12 @@ fn a_run_by_round_names_its_rounds_and_its_part_round() {
     let read: Vec<&str> = rows.iter().map(|r| r[5].0.as_str()).collect();
     assert_eq!(read, ["95", "–", "–", "95", "–"]);
     assert_eq!(rows[1][5].1, Some((part.to_string(), false)));
-    let unread = "A round with a position that couldn't be read has no figure.";
+    let unread = "A position couldn't be read, so no mean of 6 positions.";
     assert_eq!(rows[2][5].1, Some((unread.to_string(), false)));
+    assert_eq!(rows[2][0].1, rows[2][5].1);
     assert_eq!(axis_words(&hours[1], None), "2.1–2.8 h · part round");
+    let from: Vec<f64> = hours_at(&hours).iter().map(|s| s.0).collect();
+    assert_eq!(from, [0.0, 2.1, 2.8, 4.9, 7.0]);
     assert_eq!(axis_words(&hours[0], None), "0.0–2.1 h · read 95%");
     assert_eq!(
         (charted_hours(&hours, true), charted_hours(&hours, false)),
@@ -1846,11 +1849,99 @@ fn a_run_by_round_names_its_rounds_and_its_part_round() {
     let chart = &reserve_charts(&hours, [true, false, false], false)[0];
     let drawn: Vec<bool> = chart.steps.iter().map(Option::is_some).collect();
     assert_eq!(drawn, [true, false, false, true, false]);
-    // Over a run-down's own words, the part round's hover stays.
+    // Over a run-down's own words, these hovers stay.
     let words: Vec<String> = (0..5).map(|i| format!("row {i}")).collect();
     let placed = labelled_rows((&hours, Some(&words)));
+    assert_eq!(placed[2][0].1, rows[2][0].1);
     assert_eq!(
         placed[1][0],
         ("row 1".to_string(), Some((part.to_string(), false)))
     );
+}
+
+/// `duration_s` of nothing heard.
+fn silent_log(duration_s: f64) -> timegrapher_core::stream::BeatLog {
+    timegrapher_core::stream::BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        other_rates: Vec::new(),
+        sample_rate: 48_000,
+        duration_s,
+        bph: 28_800,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats: Vec::new(),
+        amplitude_windows: Vec::new(),
+        clipped_beats: Vec::new(),
+        clipped_samples: 0,
+        jumps: Vec::new(),
+        sided: Vec::new(),
+        by_count: Vec::new(),
+        snippets: Vec::new(),
+        sound_answers: Vec::new(),
+    }
+}
+
+/// Visits left out as the stand slips never lose or repeat a row of the
+/// running table, by round or by the hour (Vernon 420 on #4644): read once a
+/// minute, it is what reading the whole run gives. Its Info says what the
+/// rows are.
+#[test]
+fn a_visit_left_out_keeps_the_running_rows_whole() {
+    use power_reserve::cycle::Cycle;
+    use timegrapher_core::session::Position as Core;
+    let six = ["DU", "DD", "CD", "CL", "CU", "CR"].map(|p| Core::parse(p).unwrap());
+    // Each Position, how long it runs, the visits left out, and the start
+    // of what Info says.
+    let runs = [
+        (580.0, 9000.0, &[6, 13][..], "Each row is one whole round"),
+        (700.0, 11_000.0, &[6, 13], "Each row is one whole round"),
+        (60.0, 10_800.0, &[100], "Each hour is the mean"),
+    ];
+    for (each_s, end_s, slips, says) in runs {
+        let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+        t.heard.first_s = Some(0.0);
+        t.cycle = Cycle::start(&six, 20.0, each_s, 0.0);
+        let mut turn_s = 20.0 + each_s;
+        let mut visit = 0;
+        let mut now = 0.0;
+        while now < end_s {
+            now += 60.0;
+            let c = t.cycle.as_mut().unwrap();
+            if now >= turn_s {
+                c.turned(turn_s, turn_s);
+                turn_s += 20.0 + each_s;
+                visit += 1;
+                if slips.contains(&visit) {
+                    let (_, from) = c.leave_out(power_reserve::LeftOut::Moved).unwrap();
+                    t.visit_left_out(from);
+                }
+            }
+            let log = silent_log(now);
+            let sound = power_reserve::Sound {
+                log: &log,
+                clock: None,
+                breaks: &[],
+                masked: &[],
+            };
+            let at = power_reserve::ReadAt {
+                lift_deg: 52.0,
+                escapement: Default::default(),
+                masked: Vec::new(),
+            };
+            let c = t.cycle.as_ref().unwrap();
+            let rounds = c.rounds(&[]).unwrap();
+            let read = |from| {
+                power_reserve::hours_of_run(&sound, (0.0, now), from, c.visits(), Some(&rounds))
+            };
+            let kept = t.settled_at(&at);
+            let (fresh, whole) = (read(kept), read(0));
+            let settled = rounds.settled(&sound, 0.0);
+            t.hours_read(kept, fresh, Some(settled), at);
+            assert_eq!(t.so_far, whole, "{each_s} s each, at {now} s");
+        }
+        assert!(t.so_far.len() > 2);
+        let info = info_lines_in(&t, "", &[], PositionNames::Crown);
+        assert!(info.iter().any(|l| l.starts_with(says)), "{info:?}");
+    }
 }

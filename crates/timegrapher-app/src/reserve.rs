@@ -328,6 +328,32 @@ impl Test {
         }
     }
 
+    /// The hours so far are read again: its first `kept` stay, `fresh`
+    /// follow, and `settled` of them are, read at `at`.
+    pub fn hours_read(
+        &mut self,
+        kept: u32,
+        fresh: Vec<power_reserve::Hour>,
+        settled: Option<u32>,
+        at: power_reserve::ReadAt,
+    ) {
+        self.so_far.truncate(kept as usize);
+        self.so_far.extend(fresh);
+        self.settled = settled;
+        self.so_far_at = Some(at);
+    }
+
+    /// The visit that began at audio second `from` is left out: the hours
+    /// it fell in go, to be measured again without it. In a run through
+    /// several positions those settled stay, as no closed round holds it;
+    /// in one position, those that end an hour or more before it, as the
+    /// grid is of true hours.
+    pub fn visit_left_out(&mut self, from: f64) {
+        let before = (from - self.heard.first_s.unwrap_or(from)) / 3600.0 - 1.0;
+        let kept = self.settled.unwrap_or(before.max(0.0) as u32);
+        self.so_far.truncate(kept as usize);
+    }
+
     /// How many positions each of its hours is the mean of; none for a
     /// run in one position.
     fn mean_over(&self) -> Option<usize> {
@@ -710,6 +736,13 @@ fn kept_words(name: &str, alone: Option<bool>) -> String {
     }
 }
 
+/// Where each of `hours` lies on the charts, hours since the first beat.
+fn hours_at(hours: &[power_reserve::Hour]) -> Vec<(f64, f64)> {
+    (hours.iter())
+        .map(|h| (h.start_h(), h.start_h() + h.span_s / 3600.0))
+        .collect()
+}
+
 /// The hour charts and table, taking the rest of the pane and scrolling
 /// in it, their bar drawn at rest, from the top each time the pane is
 /// shown; `so_far` while the run goes on, its newest hour still filling.
@@ -727,10 +760,7 @@ fn hour_area(
     let charts: Vec<&hour_steps::Chart> = charts.iter().collect();
     let spans: Vec<(f64, f64)> = match placed {
         Some(p) => p.spans[..whole].to_vec(),
-        None => hours[..whole]
-            .iter()
-            .map(|h| (h.start_h(), h.start_h() + h.span_s / 3600.0))
-            .collect(),
+        None => hours_at(&hours[..whole]),
     };
     let labels = placed.map(|p| &p.labels[..]);
     // The hour under the pointer last frame, in the table or a chart.
@@ -1031,13 +1061,10 @@ fn hour_label(h: &power_reserve::Hour) -> String {
 }
 
 /// A part hour's exact length, in its label's hover; whole seconds, as the
-/// run's own words count them. A part round's says it is one.
+/// run's own words count them. Of a round's row, why it has no figure.
 fn part_hour_hover(h: &power_reserve::Hour) -> Option<(String, bool)> {
     if h.start_s.is_some() {
-        return h
-            .no_mean_words()
-            .filter(|_| h.part_round())
-            .map(|w| (w, false));
+        return h.no_mean_words().map(|w| (w, false));
     }
     (!h.whole()).then(|| {
         (
@@ -1285,8 +1312,8 @@ fn labelled_rows((hours, labels): Labelled) -> Vec<[Cell; 6]> {
     let mut rows = hour_rows(hours);
     if let Some(labels) = labels {
         for ((row, h), label) in rows.iter_mut().zip(hours).zip(labels) {
-            let part = h.part_round().then(|| part_hour_hover(h)).flatten();
-            row[0] = (label.clone(), part);
+            let why = h.start_s.and_then(|_| part_hour_hover(h));
+            row[0] = (label.clone(), why);
         }
     }
     rows

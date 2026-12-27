@@ -318,6 +318,14 @@ fn a_turn_at_the_end_is_no_part_round() {
     let h = run.hours();
     assert_eq!(h.len(), 1);
     meet(&h, round);
+    // Two visits past the round, then a Settle.
+    let end_s = round + 2.0 * 1260.0 + 40.0;
+    let h = made(slow_run(1200.0, end_s)).hours();
+    assert_eq!(
+        h.iter().map(Hour::part_round).collect::<Vec<_>>(),
+        [false, true]
+    );
+    meet(&h, end_s);
     let mut lost = made(slow_run(1200.0, round + 1800.0));
     let mut cycle = Cycle::start(&SIX.map(|p| Position::parse(p).unwrap()), 60.0, 1200.0, 0.0);
     let c = cycle.as_mut().unwrap();
@@ -329,6 +337,9 @@ fn a_turn_at_the_end_is_no_part_round() {
     assert_eq!(h.len(), 2);
     assert!(h[1].part_round());
     meet(&h, round + 1800.0);
+    // Ended in the Settle after that turn: nothing more was measured.
+    lost.end_s = round + 40.0;
+    assert_eq!(lost.hours().len(), 1);
 }
 
 /// By round from a pass of an hour, as the list and its times say: a step
@@ -343,6 +354,19 @@ fn a_pass_of_an_hour_goes_by_round() {
     assert!(!by_round(&left, 20.0, 1179.0));
     assert!(by_round(&left, 20.0, 1180.0));
     assert!(by_round(&["CL", "DU", "CL", "DD"], 20.0, 880.0));
+    // Typed stops of one name are one position, running as kept.
+    let named = [
+        "DU",
+        "Mine (tilt 30°, rotation 90°)",
+        "Mine (tilt 40°, rotation 90°)",
+    ]
+    .map(|p| Position::parse(p).unwrap());
+    assert_ne!(named[1], named[2]);
+    let running = Cycle::start(&named, 20.0, 1180.0, 0.0).unwrap();
+    let mut kept = made(default_run()).results();
+    running.keep(&mut kept);
+    assert!(!kept.cycle.unwrap().by_round());
+    assert!(!running.rounds(&[]).unwrap().by_round);
 }
 
 /// A whole round with a visit masked by hand keeps its row, with a dash for
@@ -363,7 +387,7 @@ fn a_whole_round_with_a_visit_unread_keeps_its_row() {
     let said = h[0].no_mean_words().unwrap();
     assert_eq!(
         said,
-        "A round with a position that couldn't be read has no figure."
+        "A position couldn't be read, so no mean of 6 positions."
     );
     near(&h[1], 260.0, (0.5, 0.3));
 }

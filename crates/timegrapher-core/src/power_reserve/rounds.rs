@@ -133,12 +133,11 @@ impl Hour {
     /// it has one, or for any other hour.
     pub fn no_mean_words(&self) -> Option<String> {
         let m = self.mean_of.filter(|_| self.no_figure())?;
+        let mean = mean_words(m.positions);
         Some(match m.rounds {
-            0 if self.start_s.is_some() => {
-                format!("Only part of a round, so no {}.", mean_words(m.positions))
-            }
+            0 if self.start_s.is_some() => format!("Only part of a round, so no {mean}."),
             0 => "No whole round falls in this hour.".into(),
-            _ => "A round with a position that couldn't be read has no figure.".into(),
+            _ => format!("A position couldn't be read, so no {mean}."),
         })
     }
 }
@@ -218,9 +217,11 @@ impl Cycle {
     /// read over. None for a cycle of one position.
     pub fn rounds<'a>(&'a self, pauses: &'a [Pause]) -> Option<Rounds<'a>> {
         let (positions, settle_s, each_s) = self.settings();
+        // By their common codes, as the kept run lists them.
+        let codes: Vec<_> = positions.iter().map(|p| p.common()).collect();
         Some(Rounds {
             positions: self.several()?,
-            by_round: by_round(positions, settle_s, each_s),
+            by_round: by_round(&codes, settle_s, each_s),
             each_s,
             visits: self.visits(),
             pauses,

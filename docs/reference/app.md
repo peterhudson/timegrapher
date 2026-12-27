@@ -2276,7 +2276,8 @@ rounds. An hour with no whole round has no figure."; that hour's hover is "No
 whole round falls in this hour.". Either way Read is how much of the row's time
 the visits read cover, and a dash, never 0%, where the row has no figure; the
 line breaks there. A whole round with a position that couldn't be read keeps its
-row, all dashes. The title line ends "· Mean of 6 positions". While it runs a row
+row, all dashes, its hover "A position couldn't be read, so no mean of 6
+positions.". The title line ends "· Mean of 6 positions". While it runs a row
 is measured again until a round has closed past it. The record marks such hours `hours_read`
 `whole_rounds`; a cycled run kept without that mark, or one of long rounds kept
 by the hour (before #4637), never has its kept

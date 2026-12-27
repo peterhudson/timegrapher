@@ -349,7 +349,7 @@ the timegrapher app draws them:
   layout: the table of each hour's rate, amplitude, beat error and Read %
   (each whole round's, where a stand's round takes an hour or more, #4637),
   and a chart per measure of the levels as steps, one line broken
-  only where a row has no figure; a figure read from too few of its
+  only where a row has no figure (a mean's row says why in its hover); a figure read from too few of its
   windows is grey. Hours far off the rest are left off a chart's scale,
   marked at its edge and counted in its title row, as with the app's Hide
   Outliers on; the table gives their figures. The server gives that pane its figures and words in
