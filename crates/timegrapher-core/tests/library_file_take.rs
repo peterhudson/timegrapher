@@ -916,6 +916,109 @@ fn a_take_moved_on_lets_go_of_the_wind_of_the_watch_it_leaves() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
+/// A wind given by hand stays with its take through every move, though it is
+/// just what the watch it leaves gives too: typed before it is filed, or set
+/// on it there, with Set Wind or in its file (#4509). One a watch gave goes
+/// with that watch, wound again since or not, and leaves nothing behind that
+/// takes a later one for it.
+#[test]
+fn a_wind_given_by_hand_stays_though_it_is_the_watchs_too() {
+    let root = scratch("same-wind").join("lib");
+    let user = UserCalibres::default();
+    let mut lib = Library::create(&root).unwrap();
+    for (name, wound) in [
+        ("A", Some("2026-12-24T07:00:00.000Z")),
+        ("B", Some("2026-12-24T09:00:00.000Z")),
+        ("No Wind", None),
+    ] {
+        let mut w = Watch::new(name);
+        w.full_wind = wound.map(str::to_string);
+        lib.add(&w).unwrap();
+    }
+    let entry = "[[recording]]\nfile = \".\"\n";
+    let typed = |h: f64| format!("{entry}wind_h = {h:.1}\n");
+    let json = "{\"watch\": \"\", \"started_utc\": \"2026-12-24T12:00:00.000Z\", \
+                \"lift_deg\": 52.0, \"bph\": 28800}";
+    enum Set {
+        No,
+        Wind(f64),
+        InFile(f64),
+    }
+    use Set::*;
+    // Each stop: the watch, the wind there, and one set by hand there.
+    type Stop = (&'static str, Option<f64>, Set);
+    let cases: [(String, &[Stop]); 7] = [
+        (typed(2.0), &[("A", Some(2.0), No), ("B", Some(2.0), No)]),
+        (typed(5.0), &[("A", Some(5.0), No), ("B", Some(5.0), No)]),
+        (entry.into(), &[("A", Some(5.0), No), ("B", Some(3.0), No)]),
+        (
+            entry.into(),
+            &[("A", Some(5.0), Wind(5.0)), ("B", Some(5.0), No)],
+        ),
+        (
+            entry.into(),
+            &[("A", Some(5.0), InFile(2.0)), ("B", Some(2.0), No)],
+        ),
+        (
+            entry.into(),
+            &[
+                ("A", Some(5.0), No),
+                ("No Wind", None, InFile(5.0)),
+                ("B", Some(5.0), No),
+            ],
+        ),
+        (
+            entry.into(),
+            &[
+                ("A", Some(5.0), No),
+                ("wound again", None, No),
+                ("B", Some(3.0), No),
+            ],
+        ),
+    ];
+    for (n, (toml, stops)) in cases.iter().enumerate() {
+        for by_unsorted in [false, true] {
+            let unsorted = lib.unsorted_dir().unwrap();
+            let mut at = unsorted.join(format!("{n}{by_unsorted}"));
+            std::fs::create_dir_all(&at).unwrap();
+            take(&at, toml, json);
+            lib.scan();
+            let was = lib.find("A").unwrap().watch.clone();
+            let mut from: Option<Watch> = None;
+            for (name, want, set) in *stops {
+                let what = format!("{n} {by_unsorted} {name}");
+                if *name == "wound again" {
+                    let mut w = was.clone();
+                    w.full_wind = Some("2026-12-24T18:00:00.000Z".into());
+                    lib.update(&w).unwrap();
+                    continue;
+                }
+                if let Some(f) = from.as_ref().filter(|_| by_unsorted) {
+                    at = lib.unfile_take(&at).unwrap();
+                    unname_take(&at, Some(f), &user).unwrap();
+                }
+                let w = lib.find(name).unwrap().watch.clone();
+                at = lib.move_take(&at, &w.id).unwrap();
+                file_take_under(&at, from.as_ref(), &w, &user).unwrap();
+                assert_eq!(manifest(&at).recordings[0].wind_h, *want, "{what}");
+                match set {
+                    No => {}
+                    Wind(h) => timegrapher_core::full_wind::set_take_wind_h(&at, Some(*h)).unwrap(),
+                    InFile(h) => {
+                        let file = at.join(MANIFEST);
+                        let text = std::fs::read_to_string(&file).unwrap();
+                        let text = text.replace("wind_h = 5.0\n", "");
+                        std::fs::write(&file, format!("{text}wind_h = {h:.1}\n")).unwrap();
+                    }
+                }
+                from = Some(w);
+            }
+            lib.update(&was).unwrap();
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
 /// A session folder `timegrapher record` made with no watch, filed under a
 /// wound watch and moved on: no file of it is left with that watch's wind
 /// (Vernon 421 on #4324).

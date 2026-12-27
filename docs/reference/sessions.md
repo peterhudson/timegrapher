@@ -227,7 +227,11 @@ analysis alone) takes that rate into its session file, and
 stands; older builds ignore the key. A take given its watch once it had
 begun, as with the app's Keep in a Watch, is saved the same way: the watch,
 calibre, lift angle and beat rate in its `session.json` are those it had
-before, and `session.toml` has the watch's (#4344).
+before, and `session.toml` has the watch's (#4344). Where the `wind_h` it
+was given there comes from the watch's full wind, `session.json` says so
+with `"wind_h_from_watch": 5.0`, those hours (#4509): they go when the take
+leaves that watch, and any other `wind_h` stays. Older builds ignore the
+key.
 
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
