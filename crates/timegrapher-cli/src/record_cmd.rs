@@ -43,6 +43,8 @@ use timegrapher_core::breaks;
 use timegrapher_core::calibre_store::{self, UserCalibres};
 #[cfg(test)]
 use timegrapher_core::calibres;
+#[cfg(feature = "live")]
+use timegrapher_core::capture::{self, Capture};
 use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
@@ -55,6 +57,9 @@ use timegrapher_core::session::{self, Manifest, Position};
 use timegrapher_core::station::{Input, Station};
 use timegrapher_core::take::{self, MANIFEST};
 use timegrapher_core::timing::Anchor;
+
+#[cfg(feature = "live")]
+mod quiet;
 
 #[derive(Clone)]
 pub struct Options {
@@ -1176,15 +1181,28 @@ fn live(
     set: &Settings,
     about: SessionInfo,
 ) -> Result<Captured, String> {
-    use timegrapher_core::capture;
-    use timegrapher_core::station::Heard;
     let (dev, device_info) = capture::find(o.device.as_deref())?;
     let (cap, _, _) = capture::open_for_duration(&dev, &device_info, None, o.seconds)?;
     let listed = capture::list().unwrap_or_default();
+    let twin = capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label);
+    listen(o, pos, set, about, (&cap, twin))
+}
+
+/// The take of what `cap` hears, `twin` when another input has its name.
+#[cfg(feature = "live")]
+fn listen(
+    o: &Options,
+    pos: Position,
+    set: &Settings,
+    about: SessionInfo,
+    (cap, twin): (&Capture, bool),
+) -> Result<Captured, String> {
+    use std::sync::mpsc::RecvTimeoutError;
+    use timegrapher_core::station::Heard;
     let mut station = Station::new(Input {
         label: cap.label.clone(),
         device_id: cap.device_id.clone(),
-        twin: capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label),
+        twin,
         sample_rate: cap.sample_rate,
         bits: cap.bits,
         is_file: false,
@@ -1199,13 +1217,23 @@ fn live(
     let mut stop = o.power_reserve.then(|| StopWatch::new(fs_hz, set));
     let mut asked = StopFile::new(o.stop_file.as_deref());
     let mut next_note = 10.0;
+    let mut quiet = quiet::Quiet::new();
     'listen: while !station.full() {
         if asked.asked() {
             break;
         }
-        let Ok(event) = cap.rx.recv_timeout(Duration::from_secs(5)) else {
-            return Err("the input stopped delivering audio".into());
+        // Never long, so a stop file is seen while no sound comes.
+        let event = match cap.rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => {
+                quiet.wait(cap, std::time::Instant::now())?;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Err(quiet::NO_AUDIO.into()),
         };
+        if matches!(event, Event::Audio(_)) {
+            quiet.heard();
+        }
         if let Event::Error(e) = event {
             return Err(format!("recording failed: {e}"));
         }
@@ -1764,7 +1792,8 @@ fn say_break(lost: &breaks::Live) {
         ),
         breaks::Live::Break(gap) => {
             eprintln!(
-                "  the sound stopped for {} s (the computer slept?); left out as a break",
+                "  the sound stopped for {} s (the computer slept, or the input fell silent?); \
+                 left out as a break",
                 fixed_text(gap, 1)
             );
         }
@@ -2792,7 +2821,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn options(folder: PathBuf) -> Options {
+    pub(super) fn options(folder: PathBuf) -> Options {
         Options {
             folder: Some(folder),
             library: None,
