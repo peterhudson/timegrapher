@@ -1215,12 +1215,8 @@ impl BeatErrorSource {
         beat_error_ms.is_some() && source != Some(Self::Unlock)
     }
 
-    /// The factual caveat for falling back to the drop.
-    pub fn caveat(self) -> Option<crate::measure::Caveat> {
-        self.caveat_why(crate::measure::DropWhy::UnlockNotFound)
-    }
-
-    /// [`Self::caveat`], naming `why` ([`WindowFigures::drop_why`]).
+    /// The factual caveat for falling back to the drop, naming `why`
+    /// ([`WindowFigures::drop_why`]).
     pub fn caveat_why(self, why: crate::measure::DropWhy) -> Option<crate::measure::Caveat> {
         (self == Self::Drop).then_some(crate::measure::Caveat::BeatErrorFromDrop { why })
     }
