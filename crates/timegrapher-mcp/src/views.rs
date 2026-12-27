@@ -1966,6 +1966,7 @@ mod tests {
             last_beat_s: 10800.0,
             run_s: 10800.0,
             wind_s: 0.0,
+            wind_h: None,
             pauses: vec![],
             hours: vec![
                 hour(0, Some(-1.5), vec![]),

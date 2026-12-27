@@ -239,7 +239,9 @@ least that long;
 `run_s` in true seconds; `silent_s`, seconds listened to after the last
 beat: from 30 on, don't say that the watch still ran at the end; `wind_s`, a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0 (the power reserve
-is `wind_s + run_s`); the silences of 30 s or more; `times`, `sound`: every
+is `wind_s + run_s`); `wind_h`, the hours after winding the test began at, left
+out at full wind (with it, `run_s` is how long the watch was heard, not its power
+reserve: don't call it one); the silences of 30 s or more; `times`, `sound`: every
 time is in seconds of the take's own sound; `hours[]`, each
 measured as `session` measures a stretch). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the

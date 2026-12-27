@@ -390,6 +390,9 @@ impl TimegrapherApp {
             a.bench.take.wind.shown = None;
             if a.take_on_show().as_deref() == Some(take) {
                 a.saved_test_wind(take);
+                if let Some(t) = &mut a.bench.test.reserve {
+                    t.results = t.results.take().map(|r| r.begun_at(wind_h));
+                }
             }
             None::<()>
         });
