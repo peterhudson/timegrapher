@@ -1896,7 +1896,7 @@ fn a_visit_left_out_keeps_the_running_rows_whole() {
     let runs = [
         (580.0, 9000.0, &[6, 13][..], "Each row is one whole round"),
         (700.0, 11_000.0, &[6, 13], "Each row is one whole round"),
-        (60.0, 10_800.0, &[100], "Each hour is the mean"),
+        (60.0, 10_800.0, &[99], "Each hour is the mean"),
     ];
     for (each_s, end_s, slips, says) in runs {
         let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
@@ -1912,10 +1912,12 @@ fn a_visit_left_out_keeps_the_running_rows_whole() {
                 c.turned(turn_s, turn_s);
                 turn_s += 20.0 + each_s;
                 visit += 1;
-                if slips.contains(&visit) {
-                    let (_, from) = c.leave_out(power_reserve::LeftOut::Moved).unwrap();
-                    t.visit_left_out(from);
-                }
+            }
+            // Seen a minute into the visit, once the round before is read.
+            let here = c.visits().last().unwrap();
+            if slips.contains(&visit) && here.counts() && now >= here.from_s + 60.0 {
+                let (_, from) = c.leave_out(power_reserve::LeftOut::Moved).unwrap();
+                t.visit_left_out(from);
             }
             let log = silent_log(now);
             let sound = power_reserve::Sound {
