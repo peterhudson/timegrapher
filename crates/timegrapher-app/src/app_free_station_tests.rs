@@ -2128,7 +2128,7 @@ fn a_lift_changed_in_another_copy_is_followed_by_the_takes_read_at_it() {
     let seiko = watch_id(&app, "Seiko");
     let entry = "[[recording]]\nfile = \"a.wav\"\n";
     // Where the take is, its file's lift, Mine's before, the watch's own, one
-    // picked by hand, and the lift once Mine's is 54.
+    // picked by hand, and the lift once Mine's is 54, or the default lift.
     let mine = "calibre = \"Mine\"\n";
     let unnamed = "lift = 60.0\nlift_known = true\n";
     let own = &format!("{mine}{unnamed}");
@@ -2139,6 +2139,7 @@ fn a_lift_changed_in_another_copy_is_followed_by_the_takes_read_at_it() {
         (watches, "", None, Some(58.0), None, 54.0),
         (watches, own, Some(60.0), None, None, 60.0),
         (watches, assumed, None, None, None, 54.0),
+        (watches, assumed, None, None, None, DEFAULT_LIFT_DEG),
         (watches, mine, None, None, Some(58.0), 58.0),
         ("elsewhere", mine, None, None, Some(58.0), 58.0),
     ] {
@@ -2168,7 +2169,8 @@ fn a_lift_changed_in_another_copy_is_followed_by_the_takes_read_at_it() {
         assert_eq!(shown(&app), (was, known, was), "{case}");
         // The take's tab isn't the one on show.
         app.show_station(1);
-        other_copy(Some(54.0));
+        let given = if want == DEFAULT_LIFT_DEG { want } else { 54.0 };
+        other_copy(Some(given));
         frame(&mut app, Vec::new());
         app.show_station(0);
         assert_eq!(shown(&app), (was, known, was), "not back yet: {case}");
@@ -2210,16 +2212,45 @@ fn a_lift_changed_in_another_copy_is_followed_by_the_takes_read_at_it() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// So are its beat rate, by each tab set to it with no take, and its wheels,
-/// by a take open too, whose Steadiness then names them afresh; a rate
-/// picked by hand stays, and a tab of another calibre is left (#4592).
+/// A take whose read failed keeps the lift its session file gives (#4592).
+#[test]
+fn a_lift_changed_in_another_copy_leaves_a_take_whose_read_failed() {
+    let (mut app, base) = two("lift-failed");
+    let store = base.join("calibres.json");
+    let other_copy = |l| other_copy_saves(&store, |c| c.lift_angle_deg = Some(l));
+    other_copy(60.0);
+    app.cal = calibre_ui::Calibres::open(Some(store.clone()));
+    let take = base.join("Timegrapher Data/Seiko/takes/old one");
+    drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+    let text = "calibre = \"Mine\"\nlift = 60.0\nlift_known = true\n\n\
+                [[recording]]\nfile = \"a.wav\"\n";
+    std::fs::write(take.join(MANIFEST), text).unwrap();
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    assert!(app.bench.take_not_read().is_some());
+    other_copy(54.0);
+    app.cal.take_in_other_copies();
+    app.follow_other_copies();
+    assert_eq!(app.cal.lift("Mine"), Some(54.0));
+    assert_eq!(app.bench.take.lift_deg, 60.0);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A calibre's beat rate changed in another copy is followed by each tab set
+/// to it with no take, and its wheels by a take open too, whose Steadiness
+/// then names them afresh; a rate picked by hand stays, and a tab of another
+/// calibre is left (#4592).
 #[test]
 fn a_rate_and_wheels_changed_in_another_copy_are_followed() {
     let (mut app, base) = two("rate-elsewhere");
     let store = base.join("calibres.json");
     let other_copy = |bph: Option<u32>, third_s: f64| {
         other_copy_saves(&store, |c| {
-            c.wheels = calibre_ui::custom("Mine", [("third", third_s)]).wheels;
+            let turns = [("third wheel", third_s), ("fourth wheel", 60.0)];
+            c.wheels = calibre_ui::custom("Mine", turns).wheels;
             c.set_bph(bph);
         });
     };
@@ -2268,6 +2299,20 @@ fn a_rate_and_wheels_changed_in_another_copy_are_followed() {
     assert!(wheels.iter().any(|w| w.period_s == 480.0));
     let same = [(Some(19_800), false), (None, false)];
     assert_eq!(changed(&mut app, Some(21_600), 480.0), same);
+    // Tooth counts alone: no wheel's turn changes, but a pinion's line is new.
+    let mut user = UserCalibres::load(&store).unwrap();
+    user.set_count("Mine", "third wheel", Some(75), None);
+    user.set_count("Mine", "fourth wheel", None, Some(8));
+    user.save(&store).unwrap();
+    app.show_station(0);
+    let turns = |app: &TimegrapherApp| format!("{:?}", app.calibre_wheels());
+    let (was, meshes) = (app.bench.take.rev.settings, app.calibre_meshes());
+    let turned = turns(&app);
+    app.cal.take_in_other_copies();
+    app.follow_other_copies();
+    assert_eq!(turns(&app), turned);
+    assert_ne!(app.calibre_meshes(), meshes);
+    assert_ne!(app.bench.take.rev.settings, was);
     // A watch's own rate gives way to its calibre's, as when it is picked.
     changed(&mut app, None, 480.0);
     app.show_station(1);
@@ -2283,6 +2328,11 @@ fn a_rate_and_wheels_changed_in_another_copy_are_followed() {
         changed(&mut app, Some(21_600), 480.0)[1],
         (Some(21_600), true)
     );
+    // One out of range is set aside: the tab stays on Auto.
+    edit(&mut app, &seiko, |w| w.bph = None);
+    changed(&mut app, None, 480.0);
+    app.change_bph(None);
+    assert_eq!(changed(&mut app, Some(8_000), 480.0)[1].0, None);
     let _ = std::fs::remove_dir_all(&base);
 }
 

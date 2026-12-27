@@ -853,7 +853,9 @@ impl TimegrapherApp {
         let Some(now) = calibre_named(name, &self.cal.user) else {
             return;
         };
-        let own = self.bench_watch().map(|w| (w.lift, w.beat_rate()));
+        let own = self
+            .card_watch()
+            .map(|e| (e.watch.lift, e.watch.beat_rate()));
         let (own_lift, own_bph) = own.unwrap_or_default();
         let before = was.as_ref().and_then(|c| c.lift_angle_deg);
         let at_it = before.or(own_lift) == Some(self.bench.take.lift_deg)
@@ -884,17 +886,6 @@ impl TimegrapherApp {
         (self.take_on_show())
             .or_else(|| self.bench.take_not_read())
             .or_else(|| self.take_held())
-    }
-
-    /// The watch this bench's settings come from: the one its take is in,
-    /// or with no take the one picked.
-    fn bench_watch(&self) -> Option<&library::Watch> {
-        let entry = match (self.bench_take(), &self.library) {
-            (Some(take), Ok(Some(l))) => l.watch_of(&take),
-            (Some(_), _) => None,
-            (None, _) => self.card_watch(),
-        };
-        entry.map(|e| &e.watch)
     }
 
     /// Whether the session file of this bench's take, opened or saved into,
