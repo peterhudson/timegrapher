@@ -376,8 +376,8 @@ impl TimegrapherApp {
 
     /// What tells which stretches of the take a watch is heard in: its
     /// readings at the Average Over ([`timegrapher_core::heard_read::Heard`]),
-    /// none of them where what they hear is chance
-    /// ([`Self::settle_chance`]).
+    /// none in the noise before the watch ([`Self::settle_lead`]), and none
+    /// at all where what they hear is chance ([`Self::settle_chance`]).
     pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
         let mut heard = self.heard_by_readings();
         if self.bench.results.by_chance {
@@ -394,18 +394,24 @@ impl TimegrapherApp {
     /// it may need is read in the background with `ctx`, or here without.
     /// Until a take's first is in, the last answer stands, and with none
     /// yet nothing counts as heard: an empty stand shows no figure
-    /// meanwhile, and a watch heard before keeps what was read of it.
+    /// meanwhile, and a watch heard before keeps what was read of it. The
+    /// noise before the watch is settled first ([`Self::settle_lead`]), and
+    /// waited for alike where a take is first heard only after its start.
     pub(super) fn settle_chance(&mut self, ctx: Option<&egui::Context>) {
-        let runs = self.current_runs().read;
+        let runs = self.current_runs();
+        let lead_read = self.settle_lead(&runs, ctx);
+        let runs = runs.read;
         let heard = self.heard_by_readings();
         let (opens, was) = (self.bench.take.rev.opens, self.bench.results.by_chance);
         let known = self.bench.results.chance_of == Some(opens);
-        let mut waits = false;
-        let chance = heard.by_chance(&runs, || {
-            let watch = self.watch_in_whole(ctx);
-            waits = watch.is_none();
-            watch.unwrap_or(known && !was)
-        });
+        let from_start = |h: &(f64, f64)| runs.iter().any(|r| r.0.max(0.0) == h.0);
+        let mut waits = !lead_read && !known && !heard.trimmed(&runs).iter().all(from_start);
+        let chance = waits
+            || heard.by_chance(&runs, || {
+                let watch = self.watch_in_whole(ctx);
+                waits = watch.is_none();
+                watch.unwrap_or(known && !was)
+            });
         // With nothing heard there is nothing to answer yet.
         let answered = !waits && (known || chance || !heard.within(&runs).is_empty());
         let results = &mut self.bench.results;
@@ -414,10 +420,105 @@ impl TimegrapherApp {
         }
         if results.by_chance != chance {
             results.by_chance = chance;
-            (results.dist_readings, results.dist_job) = (None, None);
-            (results.steady, results.steady_job) = (None, None);
-            (results.steady_parked, results.bg.isochronism) = (None, None);
+            results.let_go_heard();
         }
+    }
+
+    /// Settle which readings are of the noise before the watch in each of
+    /// the `runs` and hear none, however many pass for one by chance
+    /// ([`timegrapher_core::heard_read::leads`], #4623), as `timegrapher
+    /// long` leaves them out. Read in the background with `ctx`, or here
+    /// without; the last answer of this take stands while it is read again,
+    /// and what was read on another is let go. Whether this take has one.
+    fn settle_lead(
+        &mut self,
+        runs: &timegrapher_core::take_context::Stretches<Position>,
+        ctx: Option<&egui::Context>,
+    ) -> bool {
+        self.unhear_leads();
+        let now = self.lead_asked(runs);
+        let results = &mut self.bench.results;
+        let mut read = None;
+        if let Some(done) = results.lead_job.as_ref().map(take_reads::Job::done) {
+            let job = results.lead_job.take();
+            match done {
+                Ok(leads) => read = job.map(|j| (j.key, leads)),
+                Err(true) => results.lead_job = job.filter(|j| j.key.run == now.run),
+                Err(false) => {}
+            }
+        }
+        let kept = read.as_ref().or(results.leads.as_ref());
+        let stands = now.stretch.is_none() || kept.is_some_and(|(k, _)| k.stands(&now));
+        if !stands && results.lead_job.is_none() {
+            let reader = self.lead_reader(runs);
+            match ctx {
+                Some(ctx) => {
+                    let job = take_reads::Job::start(now.clone(), ctx, reader);
+                    self.bench.results.lead_job = Some(job);
+                }
+                None => read = Some((now.clone(), reader())),
+            }
+        }
+        if let Some(read) = read.filter(|(k, _)| k.opens == now.opens) {
+            let was = self.heard_key();
+            self.bench.results.leads = Some(read);
+            self.unhear_leads();
+            if self.heard_key() != was {
+                self.bench.results.let_go_heard();
+            }
+        }
+        (self.bench.results.leads.as_ref()).is_some_and(|(k, _)| k.opens == now.opens)
+    }
+
+    /// What the noise before the watch in `runs` is asked on now.
+    fn lead_asked(
+        &self,
+        runs: &timegrapher_core::take_context::Stretches<Position>,
+    ) -> results::LeadAsked {
+        let results = &self.bench.results;
+        let heard = timegrapher_core::heard_read::Heard {
+            trend: &results.trend,
+            ..self.heard_by_readings()
+        };
+        results::LeadAsked {
+            opens: self.bench.take.rev.opens,
+            run: results.trend_run,
+            starts: runs.read.iter().map(|r| r.0).collect(),
+            stretch: heard.within(&runs.read).last().copied(),
+        }
+    }
+
+    /// Reads the noise before the watch in each of the `runs`.
+    fn lead_reader(
+        &self,
+        runs: &timegrapher_core::take_context::Stretches<Position>,
+    ) -> impl FnOnce() -> Vec<(f64, f64)> + Send + 'static {
+        let log = self.engine_shown().and_then(steady::log_of);
+        let breaks = log.as_ref().map(|log| self.breaks_read(log));
+        let clock = self.take_rate_clock().cloned();
+        let masked = self.engine_shown().map_or(&[][..], |l| l.masked());
+        let masked = core_session::with_holes(masked, &runs.holes);
+        let masked = core_session::with_holes(&masked, &self.other_rate());
+        let spans = runs.read.clone();
+        move || {
+            log.zip(breaks).map_or_else(Vec::new, |(log, breaks)| {
+                let clock = clock.as_ref();
+                timegrapher_core::heard_read::leads(&log, clock, &breaks, &masked, &spans)
+            })
+        }
+    }
+
+    /// The readings with this take's noise before the watch, as last read,
+    /// said to hear none, kept for [`Self::heard`].
+    fn unhear_leads(&mut self) {
+        let opens = self.bench.take.rev.opens;
+        let results = &mut self.bench.results;
+        let leads = (results.leads.as_ref()).filter(|(k, l)| k.opens == opens && !l.is_empty());
+        results.unled = leads.map(|(_, leads)| {
+            let mut trend = results.trend.clone();
+            timegrapher_core::heard_read::unhear(&mut trend, leads);
+            (results.trend_run, trend)
+        });
     }
 
     /// Whether the whole take reads as a watch
@@ -465,10 +566,13 @@ impl TimegrapherApp {
         last.map(|(_, watch)| *watch)
     }
 
-    /// The readings at the Average Over, whatever they hear.
+    /// The readings at the Average Over, whatever they hear, but in the
+    /// noise before the watch ([`Self::settle_lead`]).
     fn heard_by_readings(&self) -> timegrapher_core::heard_read::Heard<'_> {
+        let results = &self.bench.results;
+        let unled = (results.unled.as_ref()).filter(|(run, _)| *run == results.trend_run);
         timegrapher_core::heard_read::Heard {
-            trend: &self.bench.results.trend,
+            trend: unled.map_or(&results.trend, |(_, trend)| trend),
             average_s: self.charted_average_s(),
             end_s: self
                 .bench

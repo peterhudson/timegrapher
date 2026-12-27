@@ -116,11 +116,39 @@ impl Heard<'_> {
     }
 }
 
-/// The readings `trend` of the take `log` read in the runs `spans`, with
-/// those in the noise before a run's watch that pass for one by chance said
-/// to hear none (#4523): every one that ends before the watch starts, as
-/// every whole reading has it ([`crate::session::lead_s`]), however many do
-/// (Norm 263 on #4618). `masked` is all the take leaves out.
+/// The noise before the watch in each of the runs `spans` of the take
+/// `log`: from the run's start to the watch's, as every whole reading has
+/// it ([`crate::session::lead_s`]); none for a run that opens on its watch,
+/// or where no watch's start is found. `masked` is all the take leaves out.
+pub fn leads(
+    log: &BeatLog,
+    clock: Option<&ClockFit>,
+    breaks: &[Break],
+    masked: &[(f64, f64)],
+    spans: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let others = crate::other_rate::spans(&log.other_rates);
+    let cut = crate::session::with_holes(masked, &others);
+    let lead = |&(from_s, to_s): &(f64, f64)| {
+        let watch_s = crate::session::lead_s(log, clock, breaks, &cut, from_s, to_s)?;
+        Some((from_s, watch_s))
+    };
+    spans.iter().filter_map(lead).collect()
+}
+
+/// The readings `trend`, with those in the noise before a run's watch
+/// (`leads`, [`leads`]) that pass for one by chance said to hear none
+/// (#4523): every one that ends before the watch starts, however many do
+/// (Norm 263 on #4618).
+pub fn unhear(trend: &mut [TrendReading], leads: &[(f64, f64)]) {
+    for &(from_s, watch_s) in leads {
+        for r in trend.iter_mut().filter(|r| r.t > from_s && r.t <= watch_s) {
+            r.heard = false;
+        }
+    }
+}
+
+/// [`unhear`] of the readings `trend` of the take `log`, for its [`leads`].
 pub fn unhear_lead(
     trend: &mut [TrendReading],
     log: &BeatLog,
@@ -129,15 +157,7 @@ pub fn unhear_lead(
     masked: &[(f64, f64)],
     spans: &[(f64, f64)],
 ) {
-    let others = crate::other_rate::spans(&log.other_rates);
-    let cut = crate::session::with_holes(masked, &others);
-    for &(from_s, to_s) in spans {
-        let lead = crate::session::lead_s(log, clock, breaks, &cut, from_s, to_s);
-        let Some(watch_s) = lead else { continue };
-        for r in trend.iter_mut().filter(|r| r.t > from_s && r.t <= watch_s) {
-            r.heard = false;
-        }
-    }
+    unhear(trend, &leads(log, clock, breaks, masked, spans));
 }
 
 /// A take as its steadiness tests and distributions read it
