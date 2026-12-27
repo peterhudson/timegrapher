@@ -88,6 +88,9 @@ end of the sound, so each beat is measured once, with the same template.
   on the odd beat where it is louder than the drop.
 - **One template for the whole take** keeps every beat's time on the same
   point of its sound. A template that drifted would read as a rate change.
+  Where that template loses beats late in a long recording, the stretch is
+  read with one of its own, and its beats are put where the kept template
+  has them.
 - **Numbering across missed beats** means a lost beat costs one point,
   not the count. The rate fit (M2) needs the true count.
 

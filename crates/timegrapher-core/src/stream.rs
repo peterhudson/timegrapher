@@ -4,8 +4,10 @@
 //! little overlap on each side. The beat template is built once, from the
 //! first chunk, and used for every later chunk, so the beat's reference
 //! point stays put across chunk boundaries; otherwise the boundaries would
-//! show up as a fake periodic component at the chunk length. Beat numbers
-//! run on across chunks, so tick and toc keep their sides for the whole run.
+//! show up as a fake periodic component at the chunk length. A chunk it
+//! loses beats in is read with one of its own, held to the same reference
+//! point ([`own_chunk`]). Beat numbers run on across chunks, so tick and
+//! toc keep their sides for the whole run.
 
 use crate::amplitude::{self, AmplitudeWindow};
 use crate::analysis::AnalysisConfig;
@@ -18,6 +20,7 @@ use crate::templates::Template;
 use serde::Serialize;
 use std::path::Path;
 
+mod own_chunk;
 mod resume;
 pub use resume::{analyze_samples_resumed, Resume};
 
@@ -387,7 +390,7 @@ impl State {
                     t.detect_carried(env, fs, self.bph, self.level, at, self.line);
                 (self.level, self.line) = (level, line.or(self.line));
                 self.listen_for_lock(x, x0, core_b);
-                (b, false)
+                (self.or_own_read(env, b), false)
             }
             None => {
                 let first = self.first_beats(env);

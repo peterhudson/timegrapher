@@ -1439,8 +1439,9 @@ impl Library {
         for t in subfolders(&dir.join(TAKES)) {
             if !is_take_folder(&t) {
                 // `timegrapher record` holds the session it records till
-                // its session.toml is written.
-                if holds_sound(&t) && !crate::recorder::in_use(&t) {
+                // its session.toml is written: it may have written it and
+                // let go since the look above, so that is looked for again.
+                if holds_sound(&t) && !crate::recorder::in_use(&t) && !is_take_folder(&t) {
                     let name = format!("{folder}, {}", file_name(&t));
                     let why = missing(&t.join(take::MANIFEST));
                     self.unreadable.push(Unread { dir: t, name, why });

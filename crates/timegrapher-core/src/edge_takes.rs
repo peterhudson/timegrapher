@@ -190,9 +190,10 @@ fn card_and_quiet_takes() -> Vec<EdgeTake> {
         EdgeTake {
             id: "edge_quiet_step_20db",
             summary: "240 s of the watch, heard 20 dB more quietly from 100 s on over the \
-                      same stand noise: beats lost in the noise are left out, and the rate \
+                      same stand noise: its beats are found with a template cut from the \
+                      quiet sound, the sides too faint to read are left out, and the rate \
                       is the watch's",
-            caveats: &[&["beats_missing", "reading_windows", "reading_windows"]],
+            caveats: &[&["reading_windows", "reading_windows", "faint_sides_withheld"]],
             truth: Some(MADE),
             known: None,
         },
