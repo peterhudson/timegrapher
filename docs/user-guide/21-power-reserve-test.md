@@ -90,7 +90,8 @@ sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
 watch. With only the Tick or only the Tock heard, eight of those in a row,
 evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
-or more inside it is counted as a stop on the way. Time the app lost the
+or more inside it is counted as a stop on the way, unless beats under
+that quality show that the watch ticked on, in step, through it. Time the app lost the
 sound for is no silence, nor is a stretch you mask in a long take read as
 a run: to keep such a run's stop, leave 10 minutes of its silence unmasked. A run still going at
 80 hours ends there.
@@ -183,13 +184,11 @@ the take's start". Nothing is written into the take.
 
 **In the picture** is a Dandong 3235, fully wound, left dial up on the
 stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard".
-"Restarted once" is not the watch's doing here: the app lost its beat for
-31 s in the 56–57 h hour, though the watch ran on. The
-Paper Strip above it shows the whole
-take, the amplitude line falling to the right. Hour by hour, the amplitude falls from 253° in
-the first hour to about 210° at 42 hours, then faster, to 115° in the
-56–57 h hour: the steady fall and the late drop of a mainspring letting
-down. The last two steps of the amplitude chart are grey; the table's
+The Paper Strip above it shows the whole take, the amplitude line falling
+to the right. Hour by hour, the amplitude falls from 253° in the first hour
+to about 210° at 42 hours, then faster, to 115° in the 56–57 h
+hour: the steady fall and the late drop of a mainspring letting down. The
+last two steps of the amplitude chart are grey; the table's
 last hours, below, say why. The last part hour's beat error, 1.93 ms, is
 off the scale of the others, so an arrow at the chart's edge marks it. The rate is −50 s/d in the first hour,
 between −65 and −73 s/d from then to 15 hours, about −103 s/d at
@@ -220,7 +219,7 @@ the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
 | A run well short of the calibre's power reserve | The mainspring, its lubrication, the barrel, or a wind that wasn't full. |
 | The amplitude falling steadily, then faster near the end | The mainspring letting down; the last hours have the least power. |
 | The rate moving as the amplitude falls | The watch's isochronism (chapter 19). |
-| Stops on the way | Silences of 30 s or more: the watch stopping and starting, or its pickup slipping. |
+| Stops on the way | Silences of 30 s or more in which the watch wasn't heard ticking on: the watch stopping and starting, or its pickup slipping. |
 | A low Read % in an hour | Little of that hour could be read: noise, or a weak sound late in the run. |
 
 **Good practice:** compare the run with the maker's figure for the
