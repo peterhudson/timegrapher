@@ -1979,10 +1979,13 @@ fn a_run_just_ended_follows_the_wind_a_move_gives_its_take() {
     lib.update(&w).unwrap();
     assert!(run_shown(&app).sentence("DU").starts_with("Power reserve "));
     app.move_take(&take, &w.id);
-    frames_until(&mut app, |a| {
-        a.move_when_read();
-        a.bench.session.saved_to() != Some(&take)
-    });
+    let began = std::time::Instant::now();
+    while app.bench.session.saved_to() == Some(&take) {
+        assert!(began.elapsed().as_secs() < 60, "{:?}", app.message);
+        app.poll();
+        app.move_when_read();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert_eq!(app.take_on_show(), None, "the session's own, not opened");
     let said = run_shown(&app).sentence("DU");
     assert!(said.contains("from 3.2 h after winding"), "{said}");

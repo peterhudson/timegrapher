@@ -219,7 +219,9 @@ fn a_folder_of_takes_keeps_the_settings_its_takes_have() {
     {
         let from = base.join(format!("folder {i}"));
         let names = ["Dial Up DU", "Dial Down DD"];
-        names.map(|n| take(&from.join(n)));
+        for n in names {
+            take(&from.join(n));
+        }
         let second = from.join(names[1]).join("session.toml");
         let bare = std::fs::read_to_string(&second).unwrap();
         std::fs::write(&second, format!("{own}{bare}")).unwrap();
