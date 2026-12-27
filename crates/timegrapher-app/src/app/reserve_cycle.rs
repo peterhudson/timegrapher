@@ -549,10 +549,7 @@ impl TimegrapherApp {
         let Some((position, from)) = left.map(|(p, from)| (p.to_string(), from)) else {
             return;
         };
-        // The hours it fell in are measured again without it; an hour
-        // more, as the grid is of true hours.
-        let before = (from - t.heard.first_s.unwrap_or(from)) / 3600.0 - 1.0;
-        t.so_far.truncate(before.max(0.0) as usize);
+        t.visit_left_out(from);
         let names = self.position_names;
         if on {
             self.info_msg(cycle::goes_on_text(&position, why, names));

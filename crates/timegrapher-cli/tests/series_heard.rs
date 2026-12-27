@@ -27,11 +27,17 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
 /// A synthetic watch of `secs` at `dir/w.wav` (16-bit mono, 48 kHz), with
 /// `from..to` seconds replaced by noise of peak `peak`: no watch is heard
 /// there.
-fn watch_with(dir: &Path, secs: u32, (from, to): (f64, f64), peak: i32) {
+fn watch_with(dir: &Path, secs: u32, noise: (f64, f64), peak: i32) {
     let wav = dir.join("w.wav");
     let d = secs.to_string();
     let out = run(dir, &["synth", wav.to_str().unwrap(), "--duration", &d]);
     assert!(out.status.success());
+    put_noise(dir, noise, peak);
+}
+
+/// Replace `from..to` seconds of `dir/w.wav` with noise of peak `peak`.
+fn put_noise(dir: &Path, (from, to): (f64, f64), peak: i32) {
+    let wav = dir.join("w.wav");
     let mut bytes = std::fs::read(&wav).unwrap();
     let mut seed: u32 = 1;
     for i in (from * 48_000.0) as usize..(to * 48_000.0) as usize {
@@ -227,5 +233,54 @@ fn one_reading_heard_in_noise_is_no_watch() {
     let text = long();
     assert!(text.contains("s/d over the run"), "{text}");
     assert!(text.contains("left out) at"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rate `long` gives `what` in `dir` at 28800 bph, and what it leaves
+/// out, which `series` leaves out too.
+fn long_rate(dir: &Path, what: &str) -> (f64, Vec<(f64, f64)>) {
+    let args = ["long", what, "--bph", "28800", "--json", "--out", "out"];
+    let out = run(dir, &args);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    let long: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(masked(&long), masked(&series(dir, what)), "{what}");
+    let rate = long["overall"]["rate_s_per_day"].as_f64().unwrap();
+    (rate, masked(&long))
+}
+
+/// Noise before the watch that passes for one in a single 10 s reading is
+/// left out with the rest of it. Read as heard, that reading put the run at
+/// −68 s/d, where the watch is at +5 (#4523).
+#[test]
+fn one_reading_heard_in_the_noise_before_a_watch_is_left_out() {
+    let dir = folder("lead");
+    watch_with(&dir, 140, (0.0, 80.0), 300);
+    let (rate, m) = long_rate(&dir, "w.wav");
+    assert!((rate - 5.0).abs() < 0.2, "{rate} s/d");
+    assert!(m.len() == 1 && leaves_out(&m, (0.0, 80.0)), "{m:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a take, each position's run is judged by its own watch's start: 15 s
+/// heard between two stretches of noise at the start of the second go with
+/// the noise, and the first position's watch stays (#4523).
+#[test]
+fn a_later_positions_noise_before_the_watch_is_left_out() {
+    let dir = folder("lead-take");
+    watch_with(&dir, 90, (0.0, 0.0), 0);
+    std::fs::rename(dir.join("w.wav"), dir.join("first.wav")).unwrap();
+    watch_with(&dir, 210, (0.0, 60.0), 8000);
+    put_noise(&dir, (75.0, 150.0), 8000);
+    std::fs::write(
+        dir.join("session.toml"),
+        "bph = 28800\nlift = 52\n\n[[recording]]\nfile = \"first.wav\"\nposition = \"DU\"\n\n\
+         [[recording]]\nfile = \"w.wav\"\nposition = \"CU\"\n",
+    )
+    .unwrap();
+    let (rate, m) = long_rate(&dir, ".");
+    assert!((rate - 5.0).abs() < 0.2, "{rate} s/d");
+    assert!(leaves_out(&m, (90.0, 240.0)), "{m:?}");
+    assert!(m.iter().all(|&(a, b)| b <= 30.0 || a >= 80.0), "{m:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

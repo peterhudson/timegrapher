@@ -118,7 +118,9 @@ rate and joins no cycle. A take where the watch is heard throughout is
 read whole, and so is one where it is heard nowhere, to say why there are
 no figures. So too, by `long` and `series` alike, is one that reads whole as
 no watch and has no three readings together that hear one: in a long take of
-the stand's noise, one can pass by chance (#4248).
+the stand's noise, one can pass by chance (#4248). Noise before the
+watch is left out even where a reading of it passes for one: the take is
+read from where `session` starts to read the watch (#4523).
 
 Options as for `analyze` (`--bph`, `--lift`, `--notch`, `--highpass`),
 plus three that name the periodic components after wheels:
@@ -397,6 +399,8 @@ cycle of 0.14 ms (the 1 s grid gave 18, 36 and 125 s cycles of about
   weakened, so the barrel (hours per turn) needs a separate slow analysis
   over days.
 - One beat template, from the first chunk, is used for the whole run. A
-  watch whose sound changes greatly over days (a weak mainspring at the
-  end of the reserve) may lose beats late in the run; the clean
-  percentage in the summary shows it.
+  watch's sound can change greatly over days (a weak mainspring at the
+  end of the reserve). A chunk where that template finds only 10 to 95%
+  of the beats is read once more with a template of its own, used for
+  that chunk alone where it finds more of the same beats. Beats may still
+  be lost late in the run; the clean percentage in the summary shows it.

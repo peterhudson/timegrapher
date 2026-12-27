@@ -2919,3 +2919,67 @@ fn a_whole_take_at_a_guessed_rate_reads_as_session_and_the_cards_do() {
         assert_eq!(figures(&whole), figures(&session), "{what}");
     }
 }
+
+/// A folder listed whole and by some of its files gives in Compare With the
+/// table it shows opened: read to its end where they say one position
+/// (#4621), and each file in its own where one says another.
+#[test]
+fn a_folder_listed_whole_and_by_file_compares_as_it_shows() {
+    let dir = std::env::temp_dir().join(format!("otg-whole-compared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, rate) in [("a.wav", 5.0), ("b.wav", 25.0), ("c.wav", 45.0)] {
+        let cfg = timegrapher_core::synth::SynthConfig {
+            duration_s: 60.0,
+            ..Default::default()
+        };
+        let sound = timegrapher_core::synth::generate(&cfg, |_| 270.0, |_| rate);
+        timegrapher_core::audio::write_wav(&dir.join(name), &sound).unwrap();
+    }
+    for (listed, seconds) in [
+        (&[(".", "DU"), ("a.wav", "DU")][..], &[160.0][..]),
+        (&[(".", "DU"), ("a.wav", "DU"), ("b.wav", "DU")], &[160.0]),
+        // The last file is in no position that is known.
+        (
+            &[(".", "DU"), ("a.wav", "DU"), ("b.wav", "DD")],
+            &[40.0, 40.0],
+        ),
+        // Wherever the folder is listed.
+        (
+            &[("a.wav", "DU"), (".", "DU"), ("b.wav", "DD")],
+            &[40.0, 40.0],
+        ),
+    ] {
+        let mut text = "bph = 28800\nlift = 52.0\n".to_string();
+        for (file, position) in listed {
+            text += &format!("\n[[recording]]\nfile = '{file}'\nposition = '{position}'\n");
+        }
+        std::fs::write(dir.join("session.toml"), text).unwrap();
+        let app = opened_take(&dir);
+        let own = app
+            .free_table(&egui::Context::default())
+            .expect("the take's table");
+        let (m, _) = read_manifest(&dir).unwrap().unwrap();
+        let compared =
+            super::compare_take::table_of_take(&dir, &m, app.entry_settings(&m)).expect("read");
+        let rows = |t: &crate::guided::FreeTable| -> Vec<_> {
+            (t.six.0.iter())
+                .map(|r| {
+                    (
+                        r.position,
+                        r.measurement.measured_s(),
+                        r.measurement.clone(),
+                    )
+                })
+                .collect()
+        };
+        let read: Vec<f64> = rows(&compared).iter().map(|r| r.1.round()).collect();
+        assert_eq!(read, seconds, "{listed:?}");
+        assert_eq!(
+            format!("{:?}", rows(&compared)),
+            format!("{:?}", rows(&own)),
+            "{listed:?}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

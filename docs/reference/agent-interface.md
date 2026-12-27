@@ -487,7 +487,11 @@ to record a position again is the agent's call from those facts.
 given. A session file already in FOLDER sets them for every take; a
 `--bph`, `--lift` or `--calibre` that disagrees with it is an error, so one session is
 measured one way. So is a co-axial `--calibre` where the file names no
-known calibre and no `escapement`: its takes are read as a Swiss lever's (#4611). `--wind-h` is the hours since full wind (0 for the
+known calibre and no `escapement`: its takes are read as a Swiss lever's (#4611).
+So is a beat rate or lift given, by its flag or by `--calibre`, that the file
+leaves out, unless the calibre the file names gives the same: `session` would
+read the take without it. The error says the lines to add to the file (#4614).
+`--wind-h` is the hours since full wind (0 for the
 fully wound half of a test, 24 for the run-down half); without it the
 take carries no `wind_h`, and the report says the state of wind was not
 given. `--file` reads a
@@ -543,7 +547,7 @@ is `wind_s + run_s`, core `Results::reserve_s`), `wind_h` (the hours after
 winding the test began at, as the session file gives them, left out at full wind,
 where not given and beside a `wind_s`: such a run is no power reserve, and the text
 says "Ran 1 min 59 s in DU, from 24 h after winding"), the silences of 30 s or
-more inside the run, and
+more inside the run that the watch didn't run on through, and
 `hours[]`, each hour measured as `session` measures a stretch, with
 `read_s`, its seconds of whole 10 s readings, and `rate_se`,
 `amplitude_se` and `beat_error_se`, each figure's ±: the standard error in
@@ -581,7 +585,14 @@ sound file gone from the take's start or middle: `hours` is empty, `read_at` sti
 the text says so.
 A run turned through several positions (its `cycle`) has `hours_read`
 `whole_rounds`: each of its `hours[]` is the mean of its positions over
-whole rounds, null in an hour with none ([app.md](app.md), Power Reserve). One kept before that has its
+whole rounds, null in one with none ([app.md](app.md), Power Reserve). Each has
+`mean_of` (`positions`, `rounds`: the whole rounds it rests on); with `rounds` 0
+`read_s` says nothing. Where one pass of the positions takes an hour or more, each
+of `hours[]` is one whole round, or the part round between or after them
+(`rounds` 0): it starts at `start_s`, true seconds from the first beat, and lasts
+`span_s`; `hour` is only the whole hour it starts in. Without `start_s` a row
+starts at `hour`. A run kept before `hours_read`, or by the hour with such long
+rounds, has its
 hours read again from the take, never written into it; where they can't be,
 `hours` is empty and `hours_read` is left out, and the text says so.
 
@@ -594,6 +605,13 @@ the app's Stop Test leaves it. The `--json` document's `stopped_early` is
 true. A PATH already there when `record` starts is refused (exit 2, a
 usage error, before anything is made), so a stop file left from an earlier run never ends a
 new one at once; `record` never removes it.
+
+A microphone that has sent sound and then sends none for 5 s, with no
+error, is opened again, then every 10 s while it stays silent, and stderr says
+so (#4541). The same take goes on, the time lost left out as a break. It
+ends (exit 1) once 10 min pass with no sound, or after 5 s when no sound
+ever came. A stop file made while the input is being opened is seen once
+that is done, which can take a while when the sound system doesn't answer.
 
 `--live PATH` keeps the take's latest readings in PATH while it records,
 for a live view (the MCP server's Live view reads it). The file is
@@ -648,7 +666,7 @@ and the sound is read without it.
 | `sample_rate`, `duration_s` | the sound read |
 | `peak_dbfs`, `rms_dbfs` | level relative to full scale |
 | `dc_offset` | mean of the samples relative to full scale |
-| `clipped_samples` | samples at full scale, plus flat tops below it (clipping before the converter) |
+| `clipped_samples` | samples at full scale; where none is, those at a level below it that the sound is cut at, up and down alike, or in flat tops (clipping before the level is set) |
 | `bph`, `beats_expected`, `beats_found` | the beat rate used and the peaks the check found; where `watch_heard` is false no beats of a watch were found, so `beats_found` is 0, `bph` is the rate set or null with none set; `beats_expected` is null wherever no beats are counted, including while the verdict waits (`record/3`) |
 | `tick_level_dbfs`, `noise_level_dbfs`, `tick_to_noise_db` | ticks against the background between them (high-passed at 1.5 kHz); where `watch_heard` is false the tick level is the noise's peaks |
 | `signal_x` | median beat peak over the median envelope, the desktop app's "signal N×"; the median leaves out runs of exact zeros 1 s or longer (digital silence), and the beats in them; null where no beat is found outside those runs, or where the median of the rest is zero (all digital silence, or a muted input); white noise reads about 1.6×, a real empty stand up to about 3.5×, so an empty stand is told by `watch_heard`, not this figure (see [validation.md](../research/validation.md#signal-above-noise-signal_x-what-the-added-noise-tests-showed)) |
@@ -875,7 +893,8 @@ deleted; `add-photos` adds every file given or, where one can't be
 copied, none), `left` (`null`, or what was left behind where the change was
 made but part of the original couldn't be deleted, or a take never saved
 couldn't be given its session file, or the original of a take moved from
-another disk wasn't the same as its copy and so was kept, or, for `move-take`, that the take
+another disk wasn't the same as its copy, or changed while it was copied
+(a note or a mask in it edited), and so was kept, or, for `move-take`, that the take
 moved but its session file couldn't be given the watch's settings; also on stderr), `settings_changed` (for `move-take`, whether
 what the take is read with changed, so a reading of it should be made
 again; `null` for the other changes and where the settings couldn't be
@@ -1175,7 +1194,9 @@ observations of the other source were excluded, and `counted`: `readings`, or
 steadiness figures. Reports written before `counted` read as `readings`. Drop-only statistics carry
 `beat_error_from_drop`. In `series` it carries the same `why` as a reading's, from the
 windows each figure is read from; `wind_down` gives each end's, so it can hold the
-caveat twice where the two ends' reasons differ. Minimum counts apply after selection; a difference with
+caveat twice where the two ends' reasons differ. In `session` the averages over
+readings and positions, and `isochronism`, give their readings' reasons, each once, in the same
+way. Minimum counts apply after selection; a difference with
 only one selected endpoint is null.
 
 Counts describe the immediate inputs to that statistic: repeated readings for a

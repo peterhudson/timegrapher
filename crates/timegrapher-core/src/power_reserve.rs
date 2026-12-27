@@ -70,7 +70,7 @@ pub const HOURS_COLUMN: (&str, &str) = ("Hours", "Hours since the first beat hea
 pub const READ_COLUMN: (&str, &str, &str) = (
     "Read",
     "%",
-    "How much of the hour its whole 10 s readings cover",
+    "How much of the row's time its whole 10 s readings cover",
 );
 
 /// How a run ended.
@@ -696,13 +696,25 @@ const KEPT_AS: [(&str, &str); 5] = [
     ),
 ];
 
-/// One hour of the run (or its last part hour), as read from the beats.
+/// One hour of the run (or its last part hour), as read from the beats; in
+/// a run whose rounds are longer than an hour, one whole round, or the part
+/// round outside any ([`rounds`], #4637).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hour {
     /// Hours since the first beat heard at its start (0, 1, 2, ...).
+    /// A round's row counts the whole hours before its `start_s`.
     pub hour: u32,
-    /// Its length, seconds of true time: 3600 but for the last.
+    /// Where a round's row starts, true seconds since the first beat heard;
+    /// left out of an hour's, which starts on its `hour`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_s: Option<f64>,
+    /// Its length, seconds of true time: 3600 but for the last hour, or a
+    /// round's own.
     pub span_s: f64,
+    /// In a run turned through several positions, what it is the mean of;
+    /// left out of any other, and of a row with a figure kept before #4637.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_of: Option<rounds::MeanOf>,
     pub rate_s_per_day: Option<f64>,
     pub amplitude_deg: Option<f64>,
     /// Signed, Tick less Tock, as the take's readings give it
@@ -724,7 +736,8 @@ pub struct Hour {
     /// Factual conditions carried from the core measurement.
     #[serde(default)]
     pub caveats: Vec<crate::measure::Caveat>,
-    /// Seconds of it read, out of `span_s`.
+    /// Seconds of it read, out of `span_s`; says nothing where a mean of
+    /// several positions has no figure ([`Hour::read_share`]).
     pub read_s: f64,
     /// The beat rate it was read at, for its BE Angle; absent in older
     /// saved results.
@@ -776,18 +789,26 @@ impl Hour {
     }
 
     /// A whole hour, not the run's last part: its span is 3600 s, within
-    /// a second for the sums that make it.
+    /// a second for the sums that make it. Of a round's row, a whole round.
     pub fn whole(&self) -> bool {
-        self.span_s >= 3599.0
+        match self.start_s {
+            Some(_) => !self.part_round(),
+            None => self.span_s >= 3599.0,
+        }
     }
 
     /// How much of the hour its whole 10 s readings cover, 0 to 1, or
     /// none when its figures can't be an hour's: no length, a negative
     /// read, or more read than the hour and a second's slack. [`hours`]
     /// never writes those, but a `power-reserve.json` from elsewhere might,
-    /// and a made-up 100% or 0% would read as measured (Norm, #1084).
+    /// and a made-up 100% or 0% would read as measured (Norm, #1084). None
+    /// too for a mean of several positions with no figure, which may have
+    /// been heard throughout (#4637).
     pub fn read_share(&self) -> Option<f64> {
-        (self.span_s > 0.0 && self.read_s >= 0.0 && self.read_s <= self.span_s + 1.0)
+        (!self.no_mean()
+            && self.span_s > 0.0
+            && self.read_s >= 0.0
+            && self.read_s <= self.span_s + 1.0)
             .then(|| (self.read_s / self.span_s).min(1.0))
     }
 
@@ -890,14 +911,21 @@ pub struct ChartScale {
     /// For each hour, the side of the axis its figure lies off, if it
     /// does.
     pub off: Vec<Option<OffSide>>,
+    /// Whether its hours are rounds ([`Hour::start_s`]).
+    rounds: bool,
 }
 
 impl ChartScale {
-    /// How many hours are off the scale, in the words the Distributions
+    /// How many hours, or rounds, are off the scale, in the words the Distributions
     /// pane names its outliers in; None when none are.
     pub fn off_words(&self) -> Option<String> {
         let n = self.off.iter().flatten().count();
-        (n > 0).then(|| format!("{}: {n} h", crate::distribution::FACT_OFF))
+        let unit = match (self.rounds, n) {
+            (false, _) => "h",
+            (true, 1) => "round",
+            (true, _) => "rounds",
+        };
+        (n > 0).then(|| format!("{}: {n} {unit}", crate::distribution::FACT_OFF))
     }
 }
 
@@ -925,6 +953,7 @@ pub fn chart_scale(hours: &[Hour], kind: SeriesKind, hide_outliers: bool) -> Opt
     Some(ChartScale {
         axis,
         off: hours.iter().map(off).collect(),
+        rounds: hours.iter().any(|h| h.start_s.is_some()),
     })
 }
 
@@ -1275,6 +1304,7 @@ impl Results {
         if r.schema != SCHEMA {
             return Err(format!("{FILE} is {}, not {SCHEMA}", r.schema));
         }
+        r.follow_rounds();
         if r.hours_left_out() {
             r.hours.clear();
         }
@@ -1287,8 +1317,9 @@ impl Results {
         self.cycle.as_ref()?.several()
     }
 
-    /// Whether its kept hours mix its positions, so they are left out
-    /// until the take's beats are read again ([`Results::read_hours`]).
+    /// Whether its kept hours mix its positions, or cut its rounds by the
+    /// hour (#4637), so they are left out until the take's beats are read
+    /// again ([`Results::read_hours`]).
     pub fn hours_left_out(&self) -> bool {
         self.mean_over().is_some() && self.hours_read.is_none()
     }
@@ -1296,7 +1327,12 @@ impl Results {
     /// Why its hours are left out, in words; none where they aren't.
     pub fn left_out_words(&self) -> Option<&'static str> {
         if self.hours_left_out() {
-            return Some(rounds::OLD_HOURS);
+            let by_round = self.cycle.as_ref().is_some_and(cycle::Cycled::by_round);
+            return Some(if by_round {
+                rounds::OLD_ROUNDS
+            } else {
+                rounds::OLD_HOURS
+            });
         }
         (self.hours.is_empty() && self.read_at.is_some()).then_some(HOURS_OFF_SOUND)
     }
@@ -1305,7 +1341,7 @@ impl Results {
     /// turned through several positions, the mean of them.
     pub fn hours_words(&self) -> Option<String> {
         let left_out = self.left_out_words().map(String::from);
-        left_out.or_else(|| self.mean_over().map(rounds::hours_words))
+        left_out.or_else(|| self.cycle.as_ref()?.hours_words())
     }
 
     /// With the wind `wind_h` its take's session file gives it, as
@@ -1505,7 +1541,9 @@ pub fn hours_from(
         let m = (b > a).then(|| crate::session::measure_masked(log, clock, breaks, masked, a, b));
         out.push(Hour {
             hour,
+            start_s: None,
             span_s: tb - ta,
+            mean_of: None,
             rate_s_per_day: m.as_ref().and_then(|m| m.rate_s_per_day),
             amplitude_deg: m.as_ref().and_then(|m| m.amplitude_deg),
             beat_error_ms: m.as_ref().and_then(|m| m.beat_error_signed()),
@@ -2148,6 +2186,8 @@ mod chart_tests {
     fn hour(rate: f64, se: Option<f64>) -> Hour {
         Hour {
             hour: 0,
+            start_s: None,
+            mean_of: None,
             span_s: 3600.0,
             rate_s_per_day: Some(rate),
             amplitude_deg: Some(280.0),
@@ -4267,6 +4307,8 @@ mod tests {
         assert_eq!(whole_s(-2.0), 0.0);
         let hour = |span_s| Hour {
             hour: 0,
+            start_s: None,
+            mean_of: None,
             span_s,
             rate_s_per_day: None,
             amplitude_deg: None,
@@ -4290,6 +4332,8 @@ mod tests {
     fn an_hours_share_read_is_between_none_and_all() {
         let hour = |span_s: f64, read_s: f64| Hour {
             hour: 0,
+            start_s: None,
+            mean_of: None,
             span_s,
             rate_s_per_day: None,
             amplitude_deg: None,

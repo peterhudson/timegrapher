@@ -78,15 +78,27 @@ pub enum Of {
 impl Placed {
     /// Its row's words: "20.3–21.3 h", hours since the wind to a tenth,
     /// and what it is of where the run's hours differ, a position in
-    /// `names`: "20.3–21.3 h · DU", "20.3–21.3 h · 6 positions".
+    /// `names`: "20.3–21.3 h · DU", "20.3–21.3 h · 6 positions";
+    /// then whether it is only part of a round (#4637).
     pub fn label(&self, names: PositionNames) -> String {
-        let (from, to) = (fixed_text(self.from_h, 1), fixed_text(self.to_h, 1));
+        let part = match self.hour.part_round() {
+            true => power_reserve::rounds::PART_ROUND,
+            false => "",
+        };
+        let span = match self.hour.start_s {
+            Some(_) => power_reserve::rounds::span_words(self.from_h, self.to_h),
+            None => format!(
+                "{}–{} h",
+                fixed_text(self.from_h, 1),
+                fixed_text(self.to_h, 1)
+            ),
+        };
         let of = match &self.of {
-            None => return format!("{from}–{to} h"),
+            None => return format!("{span}{part}"),
             Some(Of::One(code)) => power_reserve::cycle::codes_in(code, names),
             Some(Of::Mean(k)) => format!("{k} positions"),
         };
-        format!("{from}–{to} h \u{b7} {of}")
+        format!("{span} \u{b7} {of}{part}")
     }
 }
 
@@ -114,7 +126,7 @@ pub fn placed_hours(takes: &[Take]) -> Vec<Placed> {
         .flat_map(|t| {
             let of = of(t).filter(|_| differ);
             t.hours.iter().filter_map(move |h| {
-                let start = t.first_beat_h + f64::from(h.hour);
+                let start = t.first_beat_h + h.start_h();
                 let from_h = hours_since_wind(t.wind_h, start)?;
                 Some(Placed {
                     step: t.step,

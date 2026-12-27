@@ -310,6 +310,12 @@ impl Cycle {
         self.settle_s
     }
 
+    /// What it was set to: its positions as listed, and each visit's Settle
+    /// and Each Position, seconds.
+    pub(super) fn settings(&self) -> (&[Position], f64, f64) {
+        (&self.positions, self.settle_s, self.each_s)
+    }
+
     /// The visits so far, in order: the last one open while the watch is
     /// there.
     pub fn visits(&self) -> &[Visit] {
@@ -319,17 +325,6 @@ impl Cycle {
     /// How many different positions the cycle lists; none for one.
     pub fn several(&self) -> Option<usize> {
         super::rounds::several(self.positions.iter().map(|p| p.common()))
-    }
-
-    /// The run's rounds so far, `pauses` those heard: what its hours are
-    /// read over ([`super::rounds`]). None for a cycle of one position.
-    pub fn rounds<'a>(&'a self, pauses: &'a [super::Pause]) -> Option<super::rounds::Rounds<'a>> {
-        Some(super::rounds::Rounds {
-            positions: self.several()?,
-            each_s: self.each_s,
-            visits: &self.visits,
-            pauses,
-        })
     }
 
     /// Where the next turn goes, as an index into `positions`: the next in

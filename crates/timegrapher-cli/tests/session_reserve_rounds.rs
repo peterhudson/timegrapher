@@ -625,3 +625,54 @@ fn hours_read_with_no_clock_are_put_on_the_takes() {
         assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
     }
 }
+
+/// A run of long rounds kept with its rows cut by the hour is read again by
+/// round (#4637): here part of its first round, so one row with no figure,
+/// the kept hour never shown and the file as it was.
+#[test]
+fn a_run_of_long_rounds_kept_by_the_hour_is_read_by_round() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-old-rounds-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("take.wav");
+    tg(&["synth", wav.to_str().unwrap(), "--duration=60", "--rate=4"]);
+    let session = "[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nsettle_s = 0\n";
+    std::fs::write(dir.0.join("session.toml"), session).unwrap();
+    let both = ["DU", "DD"].map(|p| Position::parse(p).unwrap());
+    let cycle = Cycle::start(&both, 5.0, 1800.0, 0.0).unwrap();
+    let heard = Heard {
+        first_s: Some(0.0),
+        last_s: Some(59.0),
+        one_side: false,
+        pauses: Vec::new(),
+        lost: Vec::new(),
+    };
+    let mut old = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    cycle.keep(&mut old);
+    let mut text: serde_json::Value = serde_json::from_str(&old.to_json()).unwrap();
+    text["hours_read"] = "whole_rounds".into();
+    text["hours"] = serde_json::json!([{ "hour": 0, "span_s": 59.0, "rate_s_per_day": 6.0,
+        "amplitude_deg": 279.6, "beat_error_ms": 0.1, "read_s": 50.0 }]);
+    let text = text.to_string();
+    let file = dir.0.join(FILE);
+    std::fs::write(&file, &text).unwrap();
+    let folder = dir.0.to_str().unwrap();
+    let json = tg(&["session", folder, "--json"]);
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let hours = doc["power_reserve"]["hours"].as_array().unwrap();
+    assert_eq!(hours.len(), 1, "{hours:?}");
+    assert_eq!(hours[0]["start_s"], 0.0);
+    let mean_of = serde_json::json!({ "positions": 2, "rounds": 0 });
+    assert_eq!(hours[0]["mean_of"], mean_of);
+    assert!(hours[0]["amplitude_deg"].is_null());
+    let said = tg(&["session", folder]);
+    assert!(
+        said.contains("Each row is one whole round, the mean of 2 positions."),
+        "{said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        text,
+        "the take changed"
+    );
+}

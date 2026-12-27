@@ -1404,6 +1404,46 @@ fn clipping_is_named_in_every_pipeline() {
     );
 }
 
+/// The guide's clip of a real watch, `drive` times louder on one channel of
+/// two, cut flat by the sound card, turned down 3 dB after the cut, and
+/// averaged with the empty channel's hiss, 12 counts either way: the sound of
+/// #4535, whose loudest beats stopped at 11,580 of 32,767.
+fn cut_before_the_level(drive: f32) -> Audio {
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guide-figures/data/quick-listen");
+    let mut a = timegrapher_core::audio::load(&clip.join("take_part01-001.flac")).unwrap();
+    let mut state = 4535u32;
+    for v in &mut a.samples {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let hiss = ((state >> 16) as f32 / 32768.0 - 1.0) * 12.0 / 32768.0;
+        *v = (*v * drive).clamp(-1.0, 1.0) * std::f32::consts::FRAC_1_SQRT_2 / 2.0 + hiss;
+    }
+    a
+}
+
+/// Beats cut flat before the input's level is set stop far below full scale,
+/// under a hiss that leaves hardly two samples there equal. Every pipeline
+/// names them (#4535), and none names the same watch, as loud, uncut.
+#[test]
+fn beats_cut_below_full_scale_are_named_in_every_pipeline() {
+    for (drive, cut) in [(8.0, true), (3.3, false)] {
+        let a = cut_before_the_level(drive);
+        let path = on_disk(&a, "cut-below");
+        let m = whole(&stream(&path, 47.0));
+        std::fs::remove_file(&path).ok();
+        let s = analyze(&a, &AnalysisConfig::default()).summary;
+        let r = pushed(&a, 4800).reading(a.duration());
+        let live = r.clipped_fraction.expect("live reads it");
+        let shares = [s.clipping.beat_fraction, m.clipped_fraction, live];
+        assert_eq!(
+            shares.map(Clipping::noted_fraction),
+            [cut; 3],
+            "{drive}: {shares:?}, peak {:.1} dBFS",
+            s.clipping.peak_dbfs
+        );
+        assert!(cut || shares == [0.0; 3], "{shares:?}");
+    }
+}
+
 #[test]
 fn heavy_clipping_still_reads_live() {
     let a = clipped(5.0);
@@ -2846,7 +2886,7 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
     };
     let mut l = LiveAnalyzer::new(fs, LiveConfig::default()).with_figures_as_file();
     let mut stops = [10.0, 20.0, 30.0, 46.0].into_iter().peekable();
-    let (mut listening, mut heard_most) = (0, 0);
+    let mut heard_most = 0;
     for (i, c) in a.samples.chunks(block).enumerate() {
         l.push(c);
         let n = (i * block + c.len()).min(a.samples.len());
@@ -2862,23 +2902,24 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         }
         let t = n as f64 / f64::from(fs);
         assert!(l.reads_as_file(), "{t} s");
-        // Fed faster than real time, the first read may still be running.
+        // Fed faster than real time, the first read may still be running,
+        // or the newest be of too little sound to have figures (#4646):
+        // waited for until its sound, saved, has some at live's beat rate.
         let waited = Instant::now();
-        while l.read_as_file_to().is_none() {
+        let (to, saved) = loop {
+            if let Some(to) = l.read_as_file_to() {
+                let saved = opened((to * f64::from(fs)).round() as usize);
+                let read = saved.reading(10.0);
+                if read.beats_used > 0 && read.bph == l.reading(10.0).bph {
+                    break (to, saved);
+                }
+            }
             assert!(waited.elapsed().as_secs() < 120, "{t} s: never read");
             std::thread::sleep(std::time::Duration::from_millis(5));
             l.push(&[]);
-        }
-        if let Some(to) = l.read_as_file_to() {
-            assert_eq!(l.reading(10.0).time_s, to, "{t} s: states its sound");
-            let m = (to * f64::from(fs)).round() as usize;
-            same(
-                &l,
-                &opened(m),
-                &format!("listening at {t} s, read to {to} s"),
-            );
-            listening += 1;
-        }
+        };
+        assert_eq!(l.reading(10.0).time_s, to, "{t} s: states its sound");
+        same(&l, &saved, &format!("listening at {t} s, read to {to} s"));
         let mut stopped = l.clone();
         let t0 = Instant::now();
         stopped.settle();
@@ -2889,7 +2930,6 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         same(&stopped, &opened(n), &format!("stopped at {t} s"));
     }
     assert_eq!(stops.next(), None, "every stop came before the switch");
-    assert!(listening > 0, "a read finished while listening");
     eprintln!(
         "switch after {:.1} s heard",
         heard_most as f64 / f64::from(fs)

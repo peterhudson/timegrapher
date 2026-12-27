@@ -486,10 +486,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             let whole = |t: &reserve::Test| t.so_far.iter().any(|h| h.whole());
             let had = whole(t);
-            t.so_far.truncate(kept as usize);
-            t.so_far.extend(fresh);
-            t.settled = settled;
-            t.so_far_at = Some(at);
+            t.hours_read(kept, fresh, settled, at);
             // The first whole hour brings the charts: room for them, once.
             first_chart = !had && whole(t);
         }

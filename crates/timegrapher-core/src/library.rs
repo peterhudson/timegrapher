@@ -2791,7 +2791,8 @@ fn refile(
     let mut dirs = vec![take.to_path_buf()];
     // One whose list can't be read is given its own settings alone.
     if take.join(take::MANIFEST).is_file() {
-        dirs.extend(listed_takes(take).unwrap_or_default());
+        let takes = listed_takes(take).unwrap_or_default();
+        dirs.extend(takes.into_iter().filter(|t| t.is_dir()));
     }
     let recorded = |d: &PathBuf| crate::recorder::recorded_setup(d).is_some();
     let mut edits = Vec::new();
@@ -3091,34 +3092,49 @@ pub struct TakePick<'a> {
     pub bph: Option<Option<u32>>,
 }
 
+/// Where [`keep_take_pick`] put a pick.
+#[derive(Debug, Default)]
+pub struct PickKept {
+    /// The folders whose session files got it.
+    pub dirs: Vec<PathBuf>,
+    /// Those that should have, with no session file there now, as a take of
+    /// the session whose folder was moved away (#4606).
+    pub left_out: Vec<PathBuf>,
+}
+
 /// `pick` put into the session file of the take in `take`: it reopens and
 /// lists with it (#4190, #4225). A take `timegrapher record` made is read
 /// from the session folder it is in, whose takes agree on how they are
 /// measured, so that folder's file and each of its takes' get it too
 /// ([`session_folders`]). Auto is a take's as it was recorded
 /// ([`crate::set_rate::keep_picked_rate`]); one that can't say so, and whose
-/// calibre gives a beat rate, is refused. Refused, nothing is written. The
-/// folders whose session files got it.
+/// calibre gives a beat rate, is refused. Refused, nothing is written.
 pub fn keep_take_pick(
     take: &Path,
     pick: &TakePick,
     user: &crate::calibre_store::UserCalibres,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<PickKept, String> {
     let mut edits = Vec::new();
+    let mut kept = PickKept::default();
     for dir in session_folders(take)? {
         let file = dir.join(take::MANIFEST);
-        if let Some((_, mut doc)) = session_doc(&file)? {
+        let own = match dir.is_dir() {
+            true => session_doc(&file)?,
+            false => None,
+        };
+        if let Some((_, mut doc)) = own {
             put_pick(&mut doc, &dir, pick, user)?;
             edits.push((dir, file, doc.to_string()));
+        } else {
+            kept.left_out.push(dir);
         }
     }
-    let mut kept = Vec::new();
     for (dir, file, text) in edits {
         write_atomic(&file, text.as_bytes())?;
         if let Some(bph) = pick.bph {
             crate::set_rate::keep_picked_rate(&dir, bph)?;
         }
-        kept.push(dir);
+        kept.dirs.push(dir);
     }
     Ok(kept)
 }
@@ -3142,7 +3158,8 @@ fn session_folders(take: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The takes the session file of the folder `session` lists as folders in
-/// it, each by its name alone, as `timegrapher record` makes them.
+/// it, each by its name alone, as `timegrapher record` makes them: also one
+/// whose folder isn't there now.
 fn listed_takes(session: &Path) -> Result<Vec<PathBuf>, String> {
     let mut listed: Vec<PathBuf> = Vec::new();
     for e in manifest_of(session)?.recordings {
@@ -3152,7 +3169,9 @@ fn listed_takes(session: &Path) -> Result<Vec<PathBuf>, String> {
             (Some(std::path::Component::Normal(_)), None)
         );
         let take = session.join(&e.file);
-        if one && !listed.contains(&take) && take.is_dir() {
+        // A folder that is there may be called anything, such as "DU.wav".
+        let folder = take.is_dir() || !(take.exists() || take::is_sound(&take));
+        if one && folder && !listed.contains(&take) {
             listed.push(take);
         }
     }

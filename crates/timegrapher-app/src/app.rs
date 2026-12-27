@@ -1837,7 +1837,7 @@ impl TimegrapherApp {
         let library = (saved.as_ref().and_then(|s| s.library.clone()))
             .or_else(library_folder::default_library);
         let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
-        let mut app = Self::with_devices(Vec::new(), file);
+        let mut app = Self::with_devices(Vec::new(), file.clone());
         app.bench.recording.devices_listed = false;
         app.cal = calibre_ui::Calibres::open(timegrapher_core::calibre_store::default_path());
         if let Some(s) = saved {
@@ -1847,8 +1847,12 @@ impl TimegrapherApp {
         app.last_run.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.last_run.kept = kept_sounds(&scratch_dir());
         app.read_library();
-        // The take asked for at launch, once its watch is known.
-        app.pick_owner(false);
+        // The take asked for at launch is read as one opened later is: with
+        // the settings, the user's calibres and the watches known (#4631).
+        if let Some(f) = file {
+            app.start_batch(&f);
+            app.pick_owner(false);
+        }
         // A step kept before #3705 takes the positions the Positions Test
         // holds now, once.
         app.plans = test_plan_pane::Plans::at(
@@ -2025,11 +2029,13 @@ impl TimegrapherApp {
             measure_s.clamp(*guided::MEASURE_RANGE.start(), *guided::MEASURE_RANGE.end());
     }
 
-    /// The app with a given device list. Tests pass an empty one: listing
-    /// devices from several test threads at once crashes on Windows.
+    /// The app with a given device list, set to the recording `file` where
+    /// one is asked for, which [`Self::new`] then opens. Tests pass an empty
+    /// list: listing devices from several test threads at once crashes on
+    /// Windows.
     pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let device = capture::choices(&devices).first().map(|c| c.id.clone());
-        let mut app = TimegrapherApp {
+        TimegrapherApp {
             bench: bench::Bench::new(device, file.as_ref()),
             devices,
             hidden: Vec::new(),
@@ -2086,11 +2092,7 @@ impl TimegrapherApp {
             usb_whine_on: Vec::new(),
             message: None,
             message_from: None,
-        };
-        if let Some(f) = file {
-            app.start_batch(&f);
         }
-        app
     }
 
     pub(crate) fn running(&self) -> bool {

@@ -3174,8 +3174,7 @@ pub(crate) fn saved_test_notes(s: &FullWind, f: &FreeTable) -> Vec<String> {
     let empty = (kept_figures(s).into_iter()).filter(|k| k.1.is_none());
     let why = empty.flat_map(|(p, ..)| {
         if let Some(r) = read.iter().find(|r| r.position == p) {
-            let label = Kind::Positions.row_label(p);
-            return text_report::conditions(&label, r.bph_set, &r.measurement);
+            return condition_lines(r, Kind::Positions);
         }
         vec![left_out_line(Kind::Positions, &(p, f.why_unread(p)))]
     });
@@ -3279,8 +3278,8 @@ fn line_over_table(ui: &mut egui::Ui, words: &str) {
     ui.add_space(6.0);
 }
 
-/// This take's positions, as marked on the card, with what the table
-/// leaves out.
+/// This take's positions, as marked on the card, with the lines under
+/// their table.
 #[cfg(test)]
 fn this_take(ui: &mut egui::Ui, f: &FreeTable, card: &str) {
     this_take_marked(ui, (f, &FreeMarks::default()), card);
@@ -3298,10 +3297,19 @@ fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &
         ),
     );
     free_grid_marked(ui, f, m);
+    // What its Copy says of each position (#4603), a 45° stop's too, which
+    // has a row here.
+    let mut read: Vec<&Reading> = f.six.0.iter().collect();
+    let more = f.upright.0.iter();
+    read.extend(more.filter(|r| session::Position::HALF_HOURS.contains(&r.position)));
     // The stand's notes kept with the take, after core's (#3053).
     let notes: Vec<String> = (f.beat_error_note.iter())
         .cloned()
         .chain(f.estimate_note.map(String::from))
+        .chain(
+            read.into_iter()
+                .flat_map(|r| condition_lines(r, Kind::Positions)),
+        )
         .chain(Kind::Positions.stand_words(&m.stand_notes))
         .collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
@@ -3533,13 +3541,17 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
     table_in(readings, kind, kind.order())
 }
 
+/// Core's lines on what was found in the sound of reading `r`, its position
+/// named as a `kind` table names it.
+fn condition_lines(r: &Reading, kind: Kind) -> Vec<String> {
+    text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
+}
+
 /// [`table`] over `order`: a running test's own positions.
 fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
     let figures = text_report::figures(readings);
     let estimate = text_report::estimate_note(readings).map(String::from);
-    let conditions = readings.iter().flat_map(|r| {
-        text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
-    });
+    let conditions = readings.iter().flat_map(|r| condition_lines(r, kind));
     let notes = estimate.into_iter().chain(conditions).collect();
     let mut t = table_of_over(&figures, notes, kind, order);
     t.durations = readings.iter().map(|r| r.duration_s).collect();

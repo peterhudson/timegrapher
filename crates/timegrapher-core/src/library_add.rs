@@ -43,6 +43,9 @@ pub struct AddPlan {
     base: String,
     to: PathBuf,
     staged: PathBuf,
+    /// The original as it was before the copy ([`take_stamp`]); empty for
+    /// one moved with no copy.
+    original: String,
     /// Where it went already, moved on the same disk with no copy.
     moved: Option<PathBuf>,
 }
@@ -188,10 +191,10 @@ impl Library {
         let to = unused_dir(&takes, &base);
         let moved = (!keep_original && crate::recorder::rename_settled(from, &to).is_ok())
             .then(|| to.clone());
-        let bytes = if moved.is_some() {
-            0
+        let (bytes, original) = if moved.is_some() {
+            (0, String::new())
         } else {
-            folder_bytes(from)
+            (folder_bytes(from), take_stamp(from))
         };
         if moved.is_none() {
             if let Some(why) = no_room(bytes, free_bytes(&takes)) {
@@ -207,6 +210,7 @@ impl Library {
             base,
             to,
             staged,
+            original,
             moved,
         })
     }
@@ -214,9 +218,10 @@ impl Library {
     /// Finish adding the take planned in `plan`, copied as `copied` says
     /// ([`copy_add`]): a move's original deleted, and the library read
     /// again. `Ok((folder, Some(why)))` when it is in the watch but some of
-    /// the original couldn't be deleted, or the original isn't the
-    /// same as its copy, so it stays. Both are looked at just before (#4493): with the
-    /// copy gone, that is the error and the original stays.
+    /// the original couldn't be deleted, or the original isn't the same as
+    /// its copy or changed since it was planned, so it stays. Both are
+    /// looked at just before (#4493): with the copy gone, that is the error
+    /// and the original stays.
     pub fn finish_add(
         &mut self,
         plan: &AddPlan,
@@ -240,6 +245,14 @@ impl Library {
             Some(format!(
                 "The take is in the watch, but {} isn't the same as its copy there, so it was \
                  left where it is",
+                plan.from.display()
+            ))
+        } else if take_stamp(&plan.from) != plan.original {
+            // An edit of the same length, a note's or a mask's, is in no
+            // size (#4536).
+            Some(format!(
+                "The take is in the watch, but {} changed while it was copied, so it was left \
+                 where it is: the copy in the watch may not have the change",
                 plan.from.display()
             ))
         } else {

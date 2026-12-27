@@ -237,6 +237,8 @@ fn a_take_at_another_rate_is_left_out_and_named() {
 fn hours_are_placed_at_their_hours_since_the_wind() {
     let hour = |h: u32, span_s: f64| Hour {
         hour: h,
+        start_s: None,
+        mean_of: None,
         span_s,
         rate_s_per_day: Some(4.0),
         amplitude_deg: Some(280.0),

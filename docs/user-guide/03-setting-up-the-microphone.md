@@ -203,10 +203,12 @@ flat.
 **How the app shows it:**
 
 - The Level meter says "Clipping: lower the Input Level." the moment a
-  sample clips, and keeps saying it for 3 s after the last one.
+  sample reaches full scale, and keeps saying it for 3 s after the last one.
 - The Amplitude and Beat Error cards show a chip such as **3% Clipped**:
   the share of the beats in the reading that clipped. It goes once the
-  clipped beats leave the reading.
+  clipped beats leave the reading. If it stays with the level turned
+  down, the sound is cut before it: lower the microphone's boost in the
+  computer's sound settings.
 
 ### Automatic Gain
 

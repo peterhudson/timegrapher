@@ -167,7 +167,9 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 pub const CLIPPING: &str = "The loudest part of each tick reaches the top of the input's \
      range and is cut flat. That moves where the drop seems to be, so the amplitude and \
      the beat error read wrong; the rate comes from when the beats arrive, which clipping \
-     doesn't change. Input Level is in Settings > Stations.";
+     doesn't change. Input Level is in Settings > Stations. If this stays with the level \
+     turned down, the sound is cut before it: lower the microphone's boost in the \
+     computer's sound settings.";
 
 pub const AMPLITUDE: &[&str] = &[
     "How far the balance swings each way from rest, in degrees, averaged over the ticks and \

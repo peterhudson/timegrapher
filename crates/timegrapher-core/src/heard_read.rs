@@ -116,6 +116,30 @@ impl Heard<'_> {
     }
 }
 
+/// The readings `trend` of the take `log` read in the runs `spans`, with
+/// those in the noise before a run's watch that pass for one by chance said
+/// to hear none (#4523): every one that ends before the watch starts, as
+/// every whole reading has it ([`crate::session::lead_s`]), however many do
+/// (Norm 263 on #4618). `masked` is all the take leaves out.
+pub fn unhear_lead(
+    trend: &mut [TrendReading],
+    log: &BeatLog,
+    clock: Option<&ClockFit>,
+    breaks: &[Break],
+    masked: &[(f64, f64)],
+    spans: &[(f64, f64)],
+) {
+    let others = crate::other_rate::spans(&log.other_rates);
+    let cut = crate::session::with_holes(masked, &others);
+    for &(from_s, to_s) in spans {
+        let lead = crate::session::lead_s(log, clock, breaks, &cut, from_s, to_s);
+        let Some(watch_s) = lead else { continue };
+        for r in trend.iter_mut().filter(|r| r.t > from_s && r.t <= watch_s) {
+            r.heard = false;
+        }
+    }
+}
+
 /// A take as its steadiness tests and distributions read it
 /// ([`heard_read`]).
 #[derive(Debug, Clone)]

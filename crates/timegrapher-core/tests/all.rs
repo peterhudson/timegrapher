@@ -21,6 +21,7 @@ mod flac_real_sound;
 mod frozen_input;
 mod guess_bph_sweep;
 mod keep_analysis_refused;
+mod late_sound;
 mod lead_rule;
 mod leading_silence;
 mod library_add_recording;
