@@ -2102,7 +2102,9 @@ mod title_tests {
             last_s: Some(119.9),
             ..Heard::default()
         };
-        let r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
+        let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
+        // Heard to its end, so it says that the watch still ran (#4513).
+        r.silent_s = Some(0.0);
         let ended = "Stopped by hand while the watch still ran.";
         let late = r.clone().begun_at(Some(24.0));
         assert_eq!(
