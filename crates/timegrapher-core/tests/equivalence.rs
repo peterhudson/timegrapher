@@ -2904,12 +2904,13 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         assert!(l.reads_as_file(), "{t} s");
         // Fed faster than real time, the first read may still be running,
         // or the newest be of too little sound to have figures (#4646):
-        // waited for until its sound, saved, has some.
+        // waited for until its sound, saved, has some at live's beat rate.
         let waited = Instant::now();
         let (to, saved) = loop {
             if let Some(to) = l.read_as_file_to() {
                 let saved = opened((to * f64::from(fs)).round() as usize);
-                if saved.reading(10.0).beats_used > 0 {
+                let read = saved.reading(10.0);
+                if read.beats_used > 0 && read.bph == l.reading(10.0).bph {
                     break (to, saved);
                 }
             }
