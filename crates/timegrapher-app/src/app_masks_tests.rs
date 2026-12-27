@@ -1656,6 +1656,30 @@ fn session_in_watches(label: &str) -> (PathBuf, PathBuf, [PathBuf; 3]) {
     (base, root, names.map(|p| take.join(p)))
 }
 
+/// The sound of `take` moved out of its folder, to where it says.
+fn sound_away(take: &Path) -> PathBuf {
+    let to = take.with_extension("wav-away");
+    std::fs::rename(take.join("take.wav"), &to).unwrap();
+    to
+}
+
+/// The status bar says that `tabs` are still at the old `what`.
+#[track_caller]
+fn says_still_old(app: &TimegrapherApp, tabs: &str, what: &str) {
+    let (said, error) = app.message_here().expect("said");
+    let words = format!(
+        "{tabs}: still at the old {what}, as the sound can't be read. Open again once the \
+         sound is back.\n"
+    );
+    assert!(error && said.starts_with(&words), "{said}");
+}
+
+/// The next frame, and what it reads.
+fn next_frame(app: &mut TimegrapherApp) {
+    app.keep_escapement();
+    read_whole(app);
+}
+
 /// A pick that needs the sound read again, on one take of a session while
 /// the sound of others is away: the status bar names their tabs, which stay
 /// whole at the old one, and doesn't ask for the pick again. Opened again
@@ -1668,23 +1692,6 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
         app.open_take_tab(t.clone());
         read_whole(&mut app);
     }
-    let away = |t: &Path| {
-        let to = base.join(format!("{}.wav", capture_label(t)));
-        std::fs::rename(t.join("take.wav"), &to).unwrap();
-        to
-    };
-    let said = |app: &TimegrapherApp, tabs: &str, what: &str| {
-        let (said, error) = app.message_here().expect("said");
-        let words = format!(
-            "{tabs}: still at the old {what}, as the sound can't be read. Open again once \
-             the sound is back.\n"
-        );
-        assert!(error && said.starts_with(&words), "{said}");
-    };
-    let settle = |app: &mut TimegrapherApp| {
-        app.keep_escapement();
-        read_whole(app);
-    };
     let old = |app: &TimegrapherApp| {
         let t = &app.bench.take;
         assert_eq!((t.bph, t.calibre.as_str()), (Some(28_800), ""));
@@ -1695,20 +1702,20 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
     };
 
     // One tab's sound away: the tab after it follows, and the words stay.
-    let du_away = away(&du);
+    let du_away = sound_away(&du);
     app.pick_bph(Some(21_600));
-    said(&app, "Station 1", "beat rate");
-    settle(&mut app);
-    said(&app, "Station 1", "beat rate");
+    says_still_old(&app, "Station 1", "beat rate");
+    next_frame(&mut app);
+    says_still_old(&app, "Station 1", "beat rate");
     app.tab_pressed(tabs::TabPress::Bench(1));
     assert_eq!(app.bench.take.bph, Some(21_600), "its sound is there");
     read_whole(&mut app);
     app.tab_pressed(tabs::TabPress::Bench(0));
-    said(&app, "Station 1", "beat rate");
+    says_still_old(&app, "Station 1", "beat rate");
     old(&app);
     std::fs::rename(&du_away, du.join("take.wav")).unwrap();
     assert_eq!(reopened(&du).bench.take.bph, Some(21_600));
-    let du_away = away(&du);
+    let du_away = sound_away(&du);
     // Back at the old rate, all three agree.
     app.tab_pressed(tabs::TabPress::Bench(2));
     app.pick_bph(Some(28_800));
@@ -1716,22 +1723,22 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
         .message
         .clone()
         .is_some_and(|m| m.0.contains("still at")));
-    settle(&mut app);
+    next_frame(&mut app);
 
     // A co-axial's escapement needs the sound too, at the same beat rate.
     app.tab_pressed(tabs::TabPress::Bench(1));
     read_whole(&mut app);
     app.tab_pressed(tabs::TabPress::Bench(2));
-    let lu_away = away(&lu);
+    let lu_away = sound_away(&lu);
     let coaxial = "Omega 2500B";
     app.pick_calibre(coaxial.into());
-    said(&app, "Station 1, LU", "calibre");
-    settle(&mut app);
-    said(&app, "Station 1, LU", "calibre");
+    says_still_old(&app, "Station 1, LU", "calibre");
+    next_frame(&mut app);
+    says_still_old(&app, "Station 1, LU", "calibre");
     for tab in [0, 1] {
         app.tab_pressed(tabs::TabPress::Bench(tab));
         app.message = None;
-        settle(&mut app);
+        next_frame(&mut app);
         assert_eq!(app.message, None, "nothing tried on each frame");
         old(&app);
     }
@@ -1752,6 +1759,34 @@ fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
         assert_eq!(app.bench.take.calibre, coaxial);
         assert!(!app.bench.take.pick_unread);
     }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The escapement a take's own session file gives counts in what a calibre
+/// changes, and the words go once a later pick gets through to that tab,
+/// though the tab in use isn't read again for it (Vernon 412 on #4607).
+#[test]
+fn a_tab_named_as_left_behind_is_not_once_a_later_pick_gets_through() {
+    let (base, root, [du, lu, _]) = session_in_watches("session-own-escapement");
+    let file = du.join(MANIFEST);
+    let own = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("escapement = \"co-axial\"\n{own}")).unwrap();
+    let mut app = opened_in(&root, &du);
+    app.open_take_tab(lu);
+    read_whole(&mut app);
+    let away = sound_away(&du);
+    app.pick_calibre("ETA 2824-2".into());
+    says_still_old(&app, "Station 1", "calibre");
+    next_frame(&mut app);
+    app.pick_calibre("Omega 2500B".into());
+    next_frame(&mut app);
+    app.pick_calibre("ETA 2824-2".into());
+    next_frame(&mut app);
+    says_still_old(&app, "Station 1", "calibre");
+    std::fs::rename(away, du.join("take.wav")).unwrap();
+    app.pick_calibre("ETA 2892-A2".into());
+    assert_eq!(app.message, None);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

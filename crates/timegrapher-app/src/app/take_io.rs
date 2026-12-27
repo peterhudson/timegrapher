@@ -955,7 +955,7 @@ impl TimegrapherApp {
         }
         let rate = pick.bph.is_some_and(|b| b != self.bench.take.bph);
         let escapement = (pick.calibre).is_some_and(|c| self.calibre_changes_escapement(c));
-        if (rate || escapement) && self.rate_kept().is_none() {
+        if rate || escapement {
             if let Err(why) = to_open(&take, self.in_watches(&take)) {
                 self.bench.take.pick_unread = true;
                 return Some(why);
