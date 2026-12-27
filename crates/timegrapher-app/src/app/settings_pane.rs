@@ -899,15 +899,20 @@ impl TimegrapherApp {
     pub(super) fn escapement(&self) -> timegrapher_core::escapement::Escapement {
         timegrapher_core::escapement::Escapement::setting(
             self.bench.take.escapement_set,
-            self.calibre_escapement(),
+            self.calibre_escapement(&self.bench.take.calibre),
         )
     }
 
-    fn calibre_escapement(&self) -> Option<timegrapher_core::escapement::Escapement> {
-        self.cal
-            .find(&self.bench.take.calibre)?
-            .escapement()?
-            .read_for()
+    fn calibre_escapement(&self, name: &str) -> Option<timegrapher_core::escapement::Escapement> {
+        self.cal.find(name)?.escapement()?.read_for()
+    }
+
+    /// Whether the take on show would be read for another escapement with
+    /// the calibre `name` ([`Self::put_calibre`]).
+    pub(super) fn calibre_changes_escapement(&self, name: &str) -> bool {
+        use timegrapher_core::escapement::Escapement;
+        name != self.bench.take.calibre
+            && Escapement::setting(None, self.calibre_escapement(name)) != self.escapement()
     }
 
     /// The escapement the take on show's session files keep: its own, else
@@ -917,7 +922,7 @@ impl TimegrapherApp {
         self.bench.take.escapement_set.or_else(|| {
             timegrapher_core::escapement::Escapement::kept(
                 &self.bench.take.calibre,
-                self.calibre_escapement(),
+                self.calibre_escapement(&self.bench.take.calibre),
             )
         })
     }

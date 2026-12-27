@@ -1631,6 +1631,112 @@ fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A pick that needs the sound read again, on one take of a session while
+/// the sound of others is away: the status bar names their tabs, which stay
+/// whole at the old one, and doesn't ask for the pick again. Opened again
+/// with the sound back, they show the new one (#4565).
+#[test]
+fn a_pick_another_tabs_missing_sound_keeps_from_it_is_said_of_that_tab() {
+    let (base, root, take) = take_in_watches("session-unread", 30.0);
+    let names = ["DU", "LU", "DD"];
+    let [du, lu, dd] = names.map(|p| take.join(p));
+    let mut session = "lift = 52.0\nbph = 28800\n".to_string();
+    for p in names {
+        let dir = take.join(p);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(take.join("take.wav"), dir.join("take.wav")).unwrap();
+        let own = format!("[[recording]]\nfile = \".\"\nposition = \"{p}\"\n");
+        std::fs::write(
+            dir.join(MANIFEST),
+            format!("lift = 52.0\nbph = 28800\n{own}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("session.json"), r#"{"bph":28800}"#).unwrap();
+        session += &own.replace("\".\"", &format!("\"{p}\""));
+    }
+    std::fs::remove_file(take.join("take.wav")).unwrap();
+    std::fs::write(take.join(MANIFEST), session).unwrap();
+
+    let mut app = opened_in(&root, &du);
+    for t in [&lu, &dd] {
+        app.open_take_tab(t.clone());
+        read_whole(&mut app);
+    }
+    let away = |t: &Path| {
+        let to = base.join(format!("{}.wav", capture_label(t)));
+        std::fs::rename(t.join("take.wav"), &to).unwrap();
+        to
+    };
+    let said = |app: &TimegrapherApp, tabs: &str, what: &str| {
+        let (said, error) = app.message_here().expect("said");
+        let words = format!(
+            "{tabs}: still at the old {what}, as the sound can't be read. Open again once \
+             the sound is back.\n"
+        );
+        assert!(error && said.starts_with(&words), "{said}");
+    };
+    let settle = |app: &mut TimegrapherApp| {
+        app.keep_escapement();
+        read_whole(app);
+    };
+    let old = |app: &TimegrapherApp| {
+        let t = &app.bench.take;
+        assert_eq!((t.bph, t.calibre.as_str()), (Some(28_800), ""));
+        assert_eq!(t.lift_deg, 52.0);
+        assert!(app
+            .card_reading()
+            .is_some_and(|r| r.rate_s_per_day.is_some()));
+    };
+
+    // One tab's sound away: the tab after it follows, and the words stay.
+    let du_away = away(&du);
+    app.pick_bph(Some(21_600));
+    said(&app, "Station 1", "beat rate");
+    settle(&mut app);
+    said(&app, "Station 1", "beat rate");
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.bench.take.bph, Some(21_600), "its sound is there");
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    said(&app, "Station 1", "beat rate");
+    old(&app);
+    std::fs::rename(&du_away, du.join("take.wav")).unwrap();
+    assert_eq!(reopened(&du).bench.take.bph, Some(21_600));
+    let du_away = away(&du);
+    // Back at the old rate, all three agree.
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    app.pick_bph(Some(28_800));
+    assert!(!app
+        .message
+        .clone()
+        .is_some_and(|m| m.0.contains("still at")));
+    settle(&mut app);
+
+    // A co-axial's escapement needs the sound too, at the same beat rate.
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    let lu_away = away(&lu);
+    let coaxial = "Omega 2500B";
+    app.pick_calibre(coaxial.into());
+    said(&app, "Station 1, LU", "calibre");
+    settle(&mut app);
+    said(&app, "Station 1, LU", "calibre");
+    for tab in [0, 1] {
+        app.tab_pressed(tabs::TabPress::Bench(tab));
+        app.message = None;
+        settle(&mut app);
+        assert_eq!(app.message, None, "nothing tried on each frame");
+        old(&app);
+    }
+    drop(app);
+    for (t, from) in [(&du, du_away), (&lu, lu_away)] {
+        std::fs::rename(from, t.join("take.wav")).unwrap();
+        assert_eq!(reopened(t).bench.take.calibre, coaxial);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn masks_on_disk(take: &Path) -> Vec<[f64; 2]> {
     let (_, entries) = read_manifest(take).unwrap().unwrap();
     entries[0].masked.clone()
