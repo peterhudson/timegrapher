@@ -462,6 +462,7 @@ impl TimegrapherApp {
         if let Some(read) = read.filter(|(k, _)| k.opens == now.opens) {
             let was = self.heard_key();
             self.bench.results.leads = Some(read);
+            self.bench.results.unled = None;
             self.unhear_leads();
             if self.heard_key() != was {
                 self.bench.results.let_go_heard();
@@ -512,16 +513,31 @@ impl TimegrapherApp {
     }
 
     /// The readings with this take's noise before the watch, as last read,
-    /// said to hear none, kept for [`Self::heard`].
+    /// said to hear none, kept for [`Self::heard`]. Within a run listening
+    /// changes only the last ones, so only those are copied again: a day's
+    /// are too many to copy at every drawing.
     fn unhear_leads(&mut self) {
         let opens = self.bench.take.rev.opens;
         let results = &mut self.bench.results;
         let leads = (results.leads.as_ref()).filter(|(k, l)| k.opens == opens && !l.is_empty());
-        results.unled = leads.map(|(_, leads)| {
-            let mut trend = results.trend.clone();
-            timegrapher_core::heard_read::unhear(&mut trend, leads);
-            (results.trend_run, trend)
-        });
+        let Some((_, leads)) = leads else {
+            results.unled = None;
+            return;
+        };
+        let (run, trend) = (results.trend_run, &results.trend);
+        let kept = results.unled.take().filter(|(of, _)| *of == run);
+        let mut unled = kept.map_or_else(Vec::new, |(_, unled)| unled);
+        let stands = |i: &usize| {
+            let mut now = [trend[*i]];
+            timegrapher_core::heard_read::unhear(&mut now, leads);
+            now[0] == unled[*i]
+        };
+        let last = (0..trend.len().min(unled.len())).rev().find(stands);
+        let same = last.map_or(0, |i| i + 1);
+        unled.truncate(same);
+        unled.extend_from_slice(&trend[same..]);
+        timegrapher_core::heard_read::unhear(&mut unled[same..], leads);
+        results.unled = Some((run, unled));
     }
 
     /// Whether the whole take reads as a watch

@@ -2017,6 +2017,90 @@ mod plot_cache_tests {
         assert_eq!(from, 0.0, "nor for one heard from its start");
     }
 
+    /// A watch heard from the start keeps its first seconds beside a mask:
+    /// the masked ones are left out where the watch's start is read, not
+    /// taken for ones it is missing in (#4623).
+    #[test]
+    fn a_mask_near_the_start_leaves_the_seconds_before_it() {
+        let mut app = super::super::tests::synthetic(300.0, 5.0);
+        app.set_masked(vec![(14.0, 60.0)]);
+        app.refresh_trend();
+        app.settle_chance(None);
+        assert!(app.bench.results.leads.is_some(), "asked");
+        let runs = app.heard_runs().read;
+        assert_eq!(runs[0].0, 0.0, "{runs:?}");
+        assert!(heard_now(&mut app) > 230.0, "{runs:?}");
+    }
+
+    /// Where noise that passes for a watch runs on into the watch, the
+    /// stretch heard never starts anew: it is read again once twice as
+    /// long, and not before (#4623).
+    #[test]
+    fn noise_that_runs_on_into_the_watch_is_read_again_at_twice_its_length() {
+        let ctx = super::super::tests::themed();
+        let (mut app, watch) = noise_heard(90.0);
+        app.settle_chance(None);
+        let asked = app.bench.results.leads.as_ref().unwrap().0.stretch;
+        let (start, end) = asked.unwrap();
+        assert!(start == 0.0 && end > 50.0, "{asked:?}");
+        let (first, rest) = watch.split_at(30 * 48_000);
+        for (more, again) in [(first, false), (rest, true)] {
+            listen_on(&mut app, more);
+            for p in &mut app.bench.results.trend {
+                p.heard = true;
+            }
+            app.settle_chance(Some(&ctx));
+            assert_eq!(app.bench.results.lead_job.is_some(), again);
+            assert_eq!(app.heard_runs().read[0].0, 0.0);
+        }
+        app.settle_chance(None);
+        while app.bench.results.lead_job.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.settle_chance(None);
+        }
+        let from = app.heard_runs().read[0].0;
+        // The first reading to end in the watch reaches 10 s back.
+        assert!((50.0..=62.0).contains(&from), "{from}");
+        app.settle_chance(Some(&ctx));
+        assert!(app.bench.results.lead_job.is_none(), "the answer stands");
+    }
+
+    /// The readings kept without the noise follow the run's as listening
+    /// adds one, and puts one in the place of the last, and the noise as it
+    /// is read anew (#4623).
+    #[test]
+    fn the_readings_without_the_noise_follow_the_run_and_the_noise() {
+        let (mut app, watch) = noise_heard(90.0);
+        listen_on(&mut app, &watch);
+        app.settle_chance(None);
+        let (mut asked, leads) = app.bench.results.leads.clone().unwrap();
+        assert_eq!(leads.len(), 1, "{leads:?}");
+        let follow = |app: &mut TimegrapherApp| {
+            let mut want = app.bench.results.trend.clone();
+            timegrapher_core::heard_read::unhear(&mut want, &leads);
+            app.settle_chance(None);
+            app.bench.results.unled.as_ref().unwrap().1 == want
+        };
+        let last = *app.bench.results.trend.last().unwrap();
+        let added = [
+            (0, 0.5, false),
+            (2, -0.2, true),
+            (3, -1.2, true),
+            (1, 0.0, true),
+        ];
+        for (gone, later, heard) in added {
+            let trend = &mut app.bench.results.trend;
+            trend.truncate(trend.len() - gone);
+            let t = last.t + later;
+            trend.push(TrendPoint { t, heard, ..last });
+            assert!(follow(&mut app), "{gone} gone, one added at {t}");
+        }
+        asked.starts.clear();
+        app.bench.results.leads = Some((asked, vec![(0.0, 20.0)]));
+        app.bench.results.unled = None;
+        assert!(follow(&mut app), "the noise read anew");
+    }
+
     /// The Amplitude plot is worked out again when listening brings a
     /// new 2 s window, and for a break listening adds, a move or a
     /// settling, none of which moves the take's [`Revision`] (#2171).
