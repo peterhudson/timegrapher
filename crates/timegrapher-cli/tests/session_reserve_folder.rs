@@ -187,4 +187,16 @@ fn a_run_is_in_every_report_and_says_the_wind_it_began_at() {
             .iter()
             .any(|r| r["file"] == "power-reserve-report.csv"));
     }
+    // The wind set since is the one it says, and with its run gone the
+    // old CSV goes too.
+    let late = root.0.join("late");
+    let set = timegrapher_core::full_wind::set_take_wind_h(&late, Some(0.0));
+    set.unwrap();
+    let said = text(&tg(&root.0, &["session", "late"]));
+    assert!(said.contains("Power reserve 59 s in DU. "), "{said}");
+    std::fs::remove_file(late.join("power-reserve.json")).unwrap();
+    text(&tg(&root.0, &["session", "late"]));
+    assert!(!late
+        .join("session_report/power-reserve-report.csv")
+        .exists());
 }
