@@ -224,6 +224,11 @@ fn analyse_read(
         r.no_watch_jitter_us = whole.jitter_us;
     } else if whole.awaiting {
         r.read_awaiting(&whole.caveats);
+    } else if whole.coverage.rate.too_few_for_rate() {
+        r.withhold_rate();
+        let rate = crate::confidence::Figure::Rate;
+        let caveat = crate::measure::Caveat::reading_windows(rate, whole.coverage.rate);
+        crate::measure::add(&mut r.caveats, caveat);
     }
     // About one line through the run, a rate that drifts counts as scatter
     // (Norm 263 on #3638), so the jitter is the whole reading's, where it
@@ -289,6 +294,7 @@ fn analyse_figures(
     // clock already, and its caller counts them ([`crate::joined::pauses_unseen`]).
     let unseen = map.map_or(0, |c| c.unseen(breaks));
     let holes = Cuts::new(map, breaks, &[]);
+    let to_read = Cuts::new(map, &log.listed(breaks), &[]);
     let map = |t: f64| holes.true_time(t);
     let beats = holes.beats(&log.beats);
     // Every listed hole and every pause of more than `clean::GAP_S` between
@@ -374,7 +380,7 @@ fn analyse_figures(
     // every reading counts them ([`crate::session::window_cells`]): too few
     // windows give no figure, over the run or in a slice (#3817).
     let cells: Vec<f64> = crate::clean::nominal_windows(0.0, log.duration_s, amp_w, amp_w)
-        .filter(|&(a, b)| holes.clear(map(a), map(b)))
+        .filter(|&(a, b)| to_read.clear(map(a), map(b)))
         .map(|(a, b)| map((a + b) / 2.0))
         .collect();
     // The run's figures and each slice's, by the rules every reading takes
@@ -551,12 +557,18 @@ impl LongReport {
     /// it is the fit at the report's beat rate, and the drop beat error
     /// is read from it; [`Self::rate_s_per_day`] gives none.
     fn read_off_standard(&mut self, o: crate::timing::OffStandard) {
+        self.withhold_rate();
+        crate::measure::off_standard_withheld(o, None, &mut self.caveats);
+    }
+
+    /// No rate in s/d in a slice, their spread or a rate cycle's swing;
+    /// over the run its caveat withholds it ([`Self::rate_withheld`]).
+    fn withhold_rate(&mut self) {
         for s in &mut self.slices {
             s.rate_s_per_day = None;
         }
         (self.rate_p05, self.rate_p95) = (None, None);
         self.rate_components.clear();
-        crate::measure::off_standard_withheld(o, None, &mut self.caveats);
     }
 
     /// A run in which the take's whole reading finds no regular beat
@@ -648,19 +660,21 @@ impl LongReport {
         crate::measure::no_watch_reason_in(&self.caveats)
     }
 
-    /// Whether the run gives no rate in s/d: no regular beat heard, or a
-    /// lock off every standard rate on Auto ([`Self::judge_lock`]).
+    /// Whether the run gives no rate in s/d: no regular beat heard, a
+    /// lock off every standard rate on Auto ([`Self::judge_lock`]), or
+    /// too few windows read ([`crate::measure::no_rate`]).
     pub fn rate_withheld(&self) -> bool {
         self.awaiting
             || self.no_watch().is_some()
-            || crate::measure::off_standard(&self.caveats).is_some()
+            || crate::measure::no_rate(&self.caveats).is_some()
     }
 
     /// What the report says in its rate's place where it gives none in
     /// s/d, in core's words: no regular beat found, as every surface says
     /// it ([`crate::measure::no_watch_text`], with `bph_set` the beat
     /// rate set) and that there are no readings; or why a lock off every
-    /// standard rate gives no rate (`off_standard_rate`). None where the
+    /// standard rate, or too few windows read, gives no rate
+    /// ([`crate::measure::no_rate`]). None where the
     /// rate is given.
     pub fn no_rate_text(&self, bph_set: Option<u32>) -> Option<String> {
         if let Some(reason) = self.no_watch() {
@@ -670,8 +684,7 @@ impl LongReport {
         if self.awaiting {
             return Some(crate::session::no_readings_yet());
         }
-        crate::measure::off_standard(&self.caveats)
-            .and_then(|o| crate::measure::Caveat::OffStandardRate(o).long(None))
+        crate::measure::no_rate(&self.caveats).and_then(|c| c.long(None))
     }
 
     /// Whether the report gives none of `kind`'s readings: the rate's

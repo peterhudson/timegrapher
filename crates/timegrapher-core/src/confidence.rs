@@ -161,6 +161,16 @@ impl Coverage {
         self.windows_in_span > 0
             && (self.windows_used as f64) < MIN_WINDOW_COVERAGE * self.windows_in_span as f64
     }
+
+    /// Whether a rate read from them is withheld: too few
+    /// ([`too_few_windows`]) of a span where the share asked for is a
+    /// window or more. In a shorter one, one jump can leave no window clear
+    /// of a rate fitted on a good stretch, so it stands, grey (Norm 262 on
+    /// #4581).
+    pub fn too_few_for_rate(self) -> bool {
+        MIN_WINDOW_SHARE * self.windows_in_span as f64 >= 1.0
+            && too_few_windows(self.windows_used, self.windows_in_span)
+    }
 }
 
 /// The figure named by a per-reading coverage caveat.

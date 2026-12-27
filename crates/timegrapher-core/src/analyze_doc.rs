@@ -51,7 +51,8 @@ pub fn settings(cfg: &AnalysisConfig, calibre: Option<&str>) -> Value {
 /// clock, never made again here; its figures re-read at that correction
 /// by [`Summary::read_off_standard`]), no rate in s/d is given: the fit's
 /// in `overall` and the corrected one are null too (Norm on #2223, point
-/// 5, and on #2316).
+/// 5, and on #2316). Nor is one read from too few of its windows
+/// ([`crate::measure::no_rate`], #4525).
 ///
 /// On a co-axial the overall fit's beat error, the beat times' and not a
 /// drop's, is left out (#2313,
@@ -68,7 +69,7 @@ pub fn body(summary: &Summary, clock: Option<(f64, &str)>) -> Result<Value, Stri
         }
         _ => summary,
     };
-    let off = crate::measure::off_standard(&summary.caveats).is_some();
+    let given = summary.gives_rate();
     let counted;
     let summary = if summary.heard_as_watch() {
         summary
@@ -97,7 +98,7 @@ pub fn body(summary: &Summary, clock: Option<(f64, &str)>) -> Result<Value, Stri
         let rate = summary
             .overall
             .as_ref()
-            .filter(|_| !off)
+            .filter(|_| given)
             .map(|f| f.rate_s_per_day);
         o.insert("rate_s_per_day".into(), headline(rate));
     }
@@ -108,7 +109,7 @@ pub fn body(summary: &Summary, clock: Option<(f64, &str)>) -> Result<Value, Stri
             summary
                 .overall
                 .as_ref()
-                .filter(|_| !off)
+                .filter(|_| given)
                 .map(|f| f.rate_s_per_day),
         );
     }
@@ -125,7 +126,8 @@ pub fn measured(summary: &Summary, ppm: Option<f64>) -> Option<crate::timing::Me
     if let Some(o) = crate::measure::off_standard(&summary.caveats) {
         return Some(o.measured());
     }
-    let rate = summary.overall.as_ref().map(|f| {
+    let fit = summary.overall.as_ref().filter(|_| summary.gives_rate());
+    let rate = fit.map(|f| {
         ppm.map_or(f.rate_s_per_day, |p| {
             crate::clockstore::correct_rate(f.rate_s_per_day, p)
         })
