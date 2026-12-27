@@ -116,6 +116,50 @@ impl Heard<'_> {
     }
 }
 
+/// The readings `trend`, averaged over `average_s`, of the take `log` read
+/// in the runs `spans`, with those in the noise before a run's watch that
+/// pass for one by chance said to hear none (#4523): each part heard that
+/// ends before the watch starts, as every whole reading has it
+/// ([`crate::session::lead_s`]), up to the first that is
+/// [`MORE_THAN_CHANCE`] readings long. `masked` is all the take leaves out.
+pub fn unhear_lead(
+    trend: &mut [TrendReading],
+    average_s: f64,
+    log: &BeatLog,
+    clock: Option<&ClockFit>,
+    breaks: &[Break],
+    masked: &[(f64, f64)],
+    spans: &[(f64, f64)],
+) {
+    let others = crate::other_rate::spans(&log.other_rates);
+    let cut = crate::session::with_holes(masked, &others);
+    for &run in spans {
+        let heard = crate::live::heard_spans(trend, average_s, &[run], log.duration_s);
+        for (a, b) in chance_before(&heard, average_s, || {
+            crate::session::lead_s(log, clock, breaks, &cut, run.0, run.1)
+        }) {
+            for r in trend.iter_mut().filter(|r| r.t >= a && r.t <= b) {
+                r.heard = false;
+            }
+        }
+    }
+}
+
+/// Which of the parts `heard` of a run are chance before its watch starts at
+/// `lead` ([`unhear_lead`]), asked only where the run opens on a short one.
+fn chance_before(
+    heard: &[(f64, f64)],
+    average_s: f64,
+    lead: impl FnOnce() -> Option<f64>,
+) -> Vec<(f64, f64)> {
+    let least_s = MORE_THAN_CHANCE * average_s;
+    let short = heard.iter().take_while(|&&(a, b)| b - a < least_s);
+    let short = &heard[..short.count()];
+    let watch_s = (!short.is_empty()).then(lead).flatten();
+    let before = short.iter().filter(|p| watch_s.is_some_and(|w| p.1 <= w));
+    before.copied().collect()
+}
+
 /// A take as its steadiness tests and distributions read it
 /// ([`heard_read`]).
 #[derive(Debug, Clone)]

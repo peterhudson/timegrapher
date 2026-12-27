@@ -229,3 +229,42 @@ fn one_reading_heard_in_noise_is_no_watch() {
     assert!(text.contains("left out) at"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Noise before the watch that passes for one in a single 10 s reading is
+/// left out with the rest of it: `long` gives the watch's rate and `series`
+/// leaves out the same, of a lone file and of a take whose second position
+/// opens on the noise. Read as heard, that reading put the run at
+/// −68 s/d (#4523).
+#[test]
+fn one_reading_heard_in_the_noise_before_a_watch_is_left_out() {
+    let dir = folder("lead");
+    let noise = (0.0, 80.0);
+    watch_with(&dir, 140, (0.0, 0.0), 0);
+    std::fs::rename(dir.join("w.wav"), dir.join("first.wav")).unwrap();
+    watch_with(&dir, 140, noise, 300);
+    let read = |what: &str, starts_s: f64| {
+        let out = run(
+            &dir,
+            &["long", what, "--bph", "28800", "--json", "--out", "out"],
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        let long: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let rate = long["overall"]["rate_s_per_day"].as_f64().unwrap();
+        assert!((rate - 5.0).abs() < 0.2, "{what}: {rate} s/d");
+        for m in [masked(&long), masked(&series(&dir, what))] {
+            let (a, b) = *m.last().unwrap();
+            assert!(a <= starts_s + 0.5, "{what}: {m:?}");
+            assert!((b - starts_s - noise.1).abs() < 10.0, "{what}: {m:?}");
+        }
+    };
+    read("w.wav", 0.0);
+    std::fs::write(
+        dir.join("session.toml"),
+        "bph = 28800\nlift = 52\n\n[[recording]]\nfile = \"first.wav\"\nposition = \"DU\"\n\n\
+         [[recording]]\nfile = \"w.wav\"\nposition = \"CU\"\n",
+    )
+    .unwrap();
+    read(".", 140.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -483,3 +483,20 @@ fn a_joined_lock_is_judged_on_the_cards_own_clock() {
         }
     }
 }
+
+/// What a run hears before its watch starts is chance only while it is under
+/// three readings long; nothing later is, however short, and a run that opens
+/// on its watch isn't asked where it starts (#4523).
+#[test]
+fn only_short_parts_before_the_watch_starts_are_chance() {
+    let (one, two, watch, late) = ((30.0, 50.0), (70.0, 95.0), (200.0, 600.0), (630.0, 650.0));
+    let all = [one, two, watch, late];
+    let before = |heard: &[(f64, f64)], lead| chance_before(heard, AVERAGE_S, || lead);
+    assert_eq!(before(&all, Some(200.0)), [one, two]);
+    assert_eq!(before(&all, Some(80.0)), [one]);
+    assert_eq!(before(&all, Some(700.0)), [one, two]);
+    assert_eq!(before(&all, None), []);
+    let asked = || panic!("asked of a run that opens on its watch");
+    assert_eq!(chance_before(&[(30.0, 60.0), two], AVERAGE_S, asked), []);
+    assert_eq!(chance_before(&[], AVERAGE_S, asked), []);
+}

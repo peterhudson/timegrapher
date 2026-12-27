@@ -10,6 +10,7 @@ use timegrapher_core::calibres::{self, Calibre};
 use timegrapher_core::clock::{self, ClockFit};
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::full_wind;
+use timegrapher_core::heard_read::unhear_lead;
 use timegrapher_core::library::{base_digits, fixed_text};
 use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::{self, false_alarm_text, Component, LongConfig};
@@ -643,7 +644,7 @@ fn read_with(
     // Read heard only, the heard flags come from the recording's readings
     // as the app reads a recording it opens: cut at its breaks.
     let fit = clock.as_ref().map(|c| &c.fit);
-    let trend = heard_at.map(|at| {
+    let mut trend = heard_at.map(|at| {
         let cuts = timegrapher_core::heard_read::Cuts {
             breaks: &breaks,
             ..Default::default()
@@ -651,6 +652,9 @@ fn read_with(
         (at, trend_of(&log, &cfg.analysis, cuts, fit, at.average_s))
     });
     let whole = [(0.0, log.duration_s)];
+    if let Some((at, t)) = &mut trend {
+        unhear_lead(t, at.average_s, &log, fit, &breaks, &[], &whole);
+    }
     let (log, breaks, masked, time_out, unread_s) =
         match heard_of(trend.as_ref(), &whole, log.duration_s, || {
             longrun::whole_reading(&log, fit, &breaks).watch_heard
@@ -812,7 +816,7 @@ fn read_take(
     };
     let files: Vec<PathBuf> = ctx.files.iter().map(|f| f.path.clone()).collect();
     note_join_order(&files);
-    let trend = heard_at.map(|at| (at, take_trend(&ctx, &m, &log, &cfg, at.average_s)));
+    let mut trend = heard_at.map(|at| (at, take_trend(&ctx, &m, &log, &cfg, at.average_s)));
     let clock = crate::clock_cmd::AppliedClock::of(ctx.clock, ctx.clock_ppm, ctx.clock_source);
     let fit = clock.as_ref().map(|c| &c.fit);
     // Every stretch left out, masked by hand, a hole, or (read heard only)
@@ -821,6 +825,11 @@ fn read_take(
     // joined end to end on the clock.
     let whole = [(0.0, log.duration_s)];
     let spans = stretches.as_ref().map_or(&whole[..], |s| &s.read);
+    let holes = stretches.as_ref().map_or(&[][..], |s| &s.holes);
+    let out = session::with_holes(&ctx.masked, holes);
+    if let Some((at, t)) = &mut trend {
+        unhear_lead(t, at.average_s, &log, fit, &ctx.breaks, &out, spans);
+    }
     let heard = heard_of(trend.as_ref(), spans, log.duration_s, || {
         longrun::whole_reading(&log, fit, &ctx.breaks).watch_heard
     });
