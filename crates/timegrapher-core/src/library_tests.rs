@@ -3283,3 +3283,25 @@ fn a_moved_takes_original_goes_only_while_its_copy_holds_it() {
     drop(lib);
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A take listed whole and by its first file has the reading it has listed
+/// whole alone, however its folder's entry spells the position they share
+/// and whatever settling it gives, never its first file's (#4629).
+#[test]
+fn a_take_listed_whole_and_by_file_reads_whole() {
+    let dir = take_dir("reading-whole-and-file");
+    files_end_to_end(&dir, 60.0, &[("DU", 4.0), ("DU", -6.0)]);
+    let file = "\n[[recording]]\nfile = 'audio-001.wav'\nposition = 'DU'\n";
+    for whole in ["'DU'", "'dial up'", "'DU'\nsettle_s = 30"] {
+        let read = |more: &str| {
+            let s = format!("bph = 28800\n[[recording]]\nfile = '.'\nposition = {whole}\n{more}");
+            fs::write(dir.join("session.toml"), s).unwrap();
+            measure_take(&dir).unwrap().0
+        };
+        let (alone, both) = (read(""), read(file));
+        assert!(alone.rate_s_per_day.is_some());
+        let position = alone.position.clone();
+        assert_eq!(Reading { position, ..both }, alone, "{whole}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

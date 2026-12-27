@@ -1488,6 +1488,10 @@ positions test:
   while held ends its visit where the hold began. While it runs, the row
   the stand holds the watch in is the one lit and, at each visit, the one
   counting its Settle down.
+- **A take whose session file lists its whole folder and files in it too**
+  is read to its end as one position where they all give the same one, here
+  and in Compare With, and gives those figures in its row in Watches (core
+  `take_context::listed_positions`, #4621, #4629).
 - **The opening stretch,** before the first move, has no Settle cut from
   its start. If the take then moves on and that stretch lasted no longer
   than the Settle, it is the watch being handled: nothing of it is read,
