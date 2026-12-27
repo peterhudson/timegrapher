@@ -2,11 +2,13 @@
 //! says, and what Pair keeps. Find itself is `stand_find_tests.rs`'s.
 
 use super::*;
+use crate::app::e_stop::tests::{open_reads, press_esc, wait};
 use crate::app::stand_find::tests::{finish, heard_on, on, three};
 use crate::app::stand_find::{Finds, Peaks};
 use crate::app::stand_row::tests::{sim_stand, two_found};
 use crate::app::tests::{painted_text, queued_capture, themed};
 use crate::settings::Tape;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::Mutex;
 use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::find::Finding;
@@ -393,7 +395,7 @@ fn a_moved_microphone_is_asked_about_without_listing_the_inputs() {
     app.inputs_listed(twins());
     app.stands.pairing.inputs = || {
         *LISTED.lock().unwrap() += 1;
-        Some(twins())
+        Away::answered(Some(twins()))
     };
     let replug = |app: &mut TimegrapherApp| {
         app.stands.pairing.lister = nothing_listed;
@@ -425,6 +427,150 @@ fn a_moved_microphone_is_asked_about_without_listing_the_inputs() {
     app.stands.pairing.close();
     replug(&mut app);
     assert!(!app.stands.pairing.open, "closed for what it showed");
+}
+
+/// A sound system that doesn't answer: a listing of `usb(0)` to `usb(2)`
+/// that waits until `LET` lets it go, or 20 s, counted in `BEGUN` and
+/// `ENDED`.
+fn hung() -> Listing {
+    BEGUN.fetch_add(1, SeqCst);
+    Away::run("hung listing", || {
+        let began = std::time::Instant::now();
+        while !LET.load(SeqCst) && began.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        ENDED.fetch_add(1, SeqCst);
+        Some((0..3).map(usb).collect())
+    })
+}
+
+static LET: AtomicBool = AtomicBool::new(false);
+static BEGUN: AtomicUsize = AtomicUsize::new(0);
+static ENDED: AtomicUsize = AtomicUsize::new(0);
+
+/// With a sound system that doesn't answer, the window draws on and Esc
+/// stops every stand at once, as the screen opens and while it is open
+/// (#4675). The stands found wait for the first listing, so one isn't
+/// paired with the only microphone known before it; and a listing begun
+/// before Find isn't taken in while Find listens.
+#[test]
+fn esc_stops_every_stand_while_the_inputs_dont_answer() {
+    fn slow(id: &StandId, mics: &[String], _: &Peaks) -> Result<Answer, FindFault> {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        Ok(heard_on(id, mics).into())
+    }
+    let esc = |app: &mut TimegrapherApp| {
+        open_reads(None);
+        press_esc(app);
+        assert!(app.e_stop.take().is_some(), "stopped");
+    };
+    let own = usb(0).id;
+    let mut app = app_with(Some(&own), Some(sim_stand(9)), nothing_listed, |_| Ok(None));
+    app.stands.find = Finds::with(slow);
+    app.devices = vec![usb(0), usb(1)];
+    app.stands.pairing.inputs = hung;
+    app.open_pairing();
+    app.stands.finding = None;
+    app.stands_found(found(1));
+    // Due again while it is under way: not begun twice.
+    app.stands.pairing.inputs_at = None;
+    let text = painted(&mut app);
+    assert!(text.contains("Looking for stands…") && text.contains("Not Now"));
+    assert_eq!(BEGUN.load(SeqCst), 1, "begun twice");
+    assert!(app.stands.pairing.tiles.is_empty(), "not paired yet");
+    esc(&mut app);
+    assert_eq!(ENDED.load(SeqCst), 0, "the window waited for the inputs");
+
+    LET.store(true, SeqCst);
+    wait("never taken in", || {
+        app.take_listing();
+        app.stands.pairing.listing.is_none()
+    });
+    LET.store(false, SeqCst);
+    assert_eq!(app.devices.len(), 3);
+    assert_eq!(
+        app.stands.pairing.tiles[0].state,
+        State::Ready,
+        "not paired"
+    );
+
+    // Listed again, as every 2 s.
+    app.devices.pop();
+    app.stands.pairing.inputs_at = None;
+    assert!(painted(&mut app).contains("Find Pairs"));
+    esc(&mut app);
+    assert_eq!(ENDED.load(SeqCst), 1, "the window waited for the inputs");
+    app.find_pairs(&[0]);
+    assert!(app.stands.find.running());
+    LET.store(true, SeqCst);
+    wait("never listed", || ENDED.load(SeqCst) == 2);
+    finish(&mut app);
+    LET.store(false, SeqCst);
+    painted(&mut app);
+    assert_eq!(app.devices.len(), 2, "taken in though begun before Find");
+}
+
+/// A second controller plugged in while the screen's first listing of the
+/// inputs is under way: the look began before it, so the screen never shows
+/// it, and closing the screen doesn't count for it.
+#[test]
+fn a_controller_plugged_in_during_the_first_listing_is_asked_about() {
+    fn one(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: vec!["serial:A".into()],
+            kept: vec![Kept::Missing; kept.len()],
+        }
+    }
+    fn two(kept: &[StandId]) -> Listed {
+        let mut l = one(kept);
+        l.ports.push("/dev/ttyACM1".into());
+        l.unkept.push("serial:B".into());
+        l
+    }
+    let mut app = app_with(None, None, one, |_| Ok(None));
+    let (tx, rx) = std::sync::mpsc::channel();
+    tick(&mut app);
+    assert!(app.stands.pairing.open);
+    app.stands.pairing.close();
+    // Opened again with a sound system that takes a while.
+    app.open_pairing();
+    app.stands.pairing.opening = Some(one(&[]));
+    app.stands.pairing.listing = Some(Away::on(rx));
+    app.stands.finding = None;
+    app.stands_found(found(1));
+    app.stands.pairing.lister = two;
+    tx.send(Some(vec![usb(1)])).unwrap();
+    app.take_listing();
+    assert_eq!(app.stands.pairing.tiles.len(), 1, "only the first is shown");
+    app.stands.pairing.close();
+    tick(&mut app);
+    assert!(app.stands.pairing.open, "the second is asked about");
+}
+
+/// At launch the inputs aren't listed yet: the first check lists them, so
+/// a doubted microphone is asked about, never kept as sure.
+#[test]
+fn a_doubted_microphone_is_asked_about_at_launch_before_any_listing() {
+    use crate::app::recording::inputs::PLUGGED_IN;
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: Vec::new(),
+            kept: vec![Kept::Sure; kept.len()],
+        }
+    }
+    let card = |n: usize| InputDevice {
+        id: format!("alsa:hw:CARD={n},DEV=0"),
+        ..usb(n)
+    };
+    let mut app = app_with(Some(&card(1).id), Some(sim_stand(1)), sure, |_| Ok(None));
+    app.add_station_on(Some(card(2).id));
+    app.bench.recording.devices_listed = false;
+    PLUGGED_IN.set(vec![card(1), card(2)]);
+    tick(&mut app);
+    assert!(app.mic_unsure(0), "not kept as sure");
+    assert!(app.stands.pairing.open);
 }
 
 /// Closed for one controller at one start and for another at the next: both
@@ -1112,7 +1258,7 @@ static PLUGGED: Mutex<Vec<InputDevice>> = Mutex::new(Vec::new());
 fn a_microphone_plugged_in_while_the_screen_is_open_is_offered() {
     let mut app = app_with(None, None, |_| Listed::default(), |_| Ok(None));
     app.stands.find = Finds::with(never);
-    app.stands.pairing.inputs = || Some(PLUGGED.lock().unwrap().clone());
+    app.stands.pairing.inputs = || Away::answered(Some(PLUGGED.lock().unwrap().clone()));
     app.stands.pairing.open = true;
     app.stands_found(found(2));
     painted(&mut app);
@@ -1208,6 +1354,31 @@ fn a_sure_stand_with_an_unsure_microphone_is_a_check() {
     tick(&mut app);
     assert!(app.stands.pairing.open);
     assert!(TWIN_KEPT.lock().unwrap().is_empty(), "not kept at launch");
+    app.stands_found(found(1));
+    assert_eq!(app.stands.pairing.tiles[0].check, Some(0));
+}
+
+/// The same where the microphone is first listed as the screen opens: the
+/// screen asks about what that listing shows.
+#[test]
+fn a_microphone_first_listed_as_the_screen_opens_can_be_a_check() {
+    fn sure(kept: &[StandId]) -> Listed {
+        Listed {
+            kept: vec![Kept::Sure; kept.len()],
+            ..Listed::default()
+        }
+    }
+    fn card(n: usize) -> InputDevice {
+        InputDevice {
+            id: format!("alsa:hw:CARD={n},DEV=0"),
+            ..usb(n)
+        }
+    }
+    let mut app = app_with(Some(&card(1).id), Some(sim_stand(1)), sure, |_| Ok(None));
+    app.add_station_on(Some(card(2).id));
+    app.stands.pairing.inputs = || Away::answered(Some(vec![card(1), card(2)]));
+    assert!(!app.mic_unsure(0), "not listed yet");
+    app.open_pairing();
     app.stands_found(found(1));
     assert_eq!(app.stands.pairing.tiles[0].check, Some(0));
 }
@@ -1441,7 +1612,7 @@ fn the_inputs_are_not_listed_again_while_find_listens() {
     app.stands.find = Finds::with(slow);
     app.stands.pairing.inputs = || {
         *RELISTED.lock().unwrap() += 1;
-        None
+        Away::answered(None)
     };
     app.stands.pairing.open = true;
     app.stands_found(found(2));
@@ -1458,7 +1629,7 @@ fn the_inputs_are_not_listed_again_while_find_listens() {
 #[test]
 fn a_takes_microphone_is_kept_through_a_listing_without_it() {
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
-    app.stands.pairing.inputs = || Some(vec![usb(1)]);
+    app.stands.pairing.inputs = || Away::answered(Some(vec![usb(1)]));
     let base = std::env::temp_dir().join(format!("otg-app-pairing-relist-{}", std::process::id()));
     let _tx = queued_capture(&mut app, &base);
     let own = Some(("own".to_string(), Some("mic-a".to_string())));
