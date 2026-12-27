@@ -313,10 +313,11 @@ impl Test {
     }
 
     /// How many of its hours so far are kept, the rest measured again:
-    /// those settled, or in one position the whole ones.
+    /// those settled, or in one position the full ones
+    /// ([`power_reserve::Hour::full`]).
     pub fn settled_hours(&self) -> u32 {
-        let whole = || self.so_far.iter().take_while(|h| h.whole()).count() as u32;
-        self.settled.unwrap_or_else(whole)
+        let full = || self.so_far.iter().take_while(|h| h.full()).count() as u32;
+        self.settled.unwrap_or_else(full)
     }
 
     /// [`Test::settled_hours`], none where they were read at another lift
