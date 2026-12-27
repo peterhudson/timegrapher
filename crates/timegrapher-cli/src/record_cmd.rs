@@ -664,7 +664,7 @@ fn resolved(
     }
     // Nor can a co-axial's join a file with no calibre known by its name and
     // no escapement: its takes are read as a Swiss lever's (#4611).
-    if let (None, None, true, Some(a)) = (there, m.escapement, escapement.is_co_axial(), table) {
+    if let (None, None, true, Some(a)) = (&there, m.escapement, escapement.is_co_axial(), table) {
         return Err(format!(
             "{} names no known calibre, so this take would not be read there as the {}'s, a \
              co-axial; name the calibre in the file, or record into another folder",
@@ -699,6 +699,7 @@ fn resolved(
             file.display()
         ));
     }
+    gives_settings(&file, &m, there.as_ref(), (given_bph, given_lift))?;
     let note = calibre_set_aside_note(table, m.bph.or(bph));
     let set = Settings {
         watch: m.watch.or(o.watch.clone()),
@@ -713,6 +714,38 @@ fn resolved(
         calibre_row: selected.calibre,
     };
     Ok((set, note))
+}
+
+/// Refuse a take recorded at a beat rate and lift `given` for it, each if
+/// any, that session file `m` (`file`) leaves out and its own calibre,
+/// `named`, doesn't give the same: `session` would read the take without
+/// them (#4614). The error says the lines to add.
+fn gives_settings(
+    file: &Path,
+    m: &Manifest,
+    named: Option<&take::Calibre>,
+    given: (Option<u32>, Option<f64>),
+) -> Result<(), String> {
+    let read_bph = named.and_then(timegrapher_core::set_rate::calibre_rate);
+    let read_lift = take::lift_setting(None, Some(m), named);
+    let bph = given
+        .0
+        .filter(|b| m.bph.is_none() && read_bph != Some(*b))
+        .map(|b| format!("bph = {b}"));
+    let lift = given
+        .1
+        .filter(|l| m.lift.is_none() && (!read_lift.known || read_lift.lift_deg != *l))
+        .map(|l| format!("lift = {l}, lift_known = true"));
+    let lines: Vec<String> = bph.into_iter().chain(lift).collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} doesn't give the settings this take is recorded with, so it would not be read there \
+         with them; add {} at the top of the file, a line each, or record into another folder",
+        file.display(),
+        lines.join(", ")
+    ))
 }
 
 /// The take's station, its source, its sample rate, how a Power Reserve
@@ -1480,10 +1513,10 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
         ));
     }
     let (now, _) = resolved(o, Some(m), &user)?;
-    // A backstop: a file with a bph was refused above, and one without
-    // gives the take the rate it chose itself, unless the file names a
-    // calibre whose rate the take didn't have (written by hand while the
-    // take recorded).
+    // A backstop: a file with another bph was refused above, and one with
+    // none refuses a take given one (#4614), so this is left for a file that
+    // names a calibre whose rate the take didn't have (written by hand while
+    // the take recorded).
     if now.bph != set.bph {
         return Err(format!(
             "The file now gives {}, and this take was {}",
@@ -2604,7 +2637,9 @@ mod tests {
         let mut o = options(PathBuf::from("unused-settings-folder"));
         let mut read = |given: &str, line: &str| {
             o.calibre = Some(given.into());
-            let m = toml::from_str(&format!("{line}\nbph = 21600\n")).unwrap();
+            // At the calibre's own lift, which the file has to give (#4614).
+            let lift = if given == "3861" { 38 } else { 53 };
+            let m = toml::from_str(&format!("{line}\nbph = 21600\nlift = {lift}\n")).unwrap();
             settings_with(&o, Some(m), &user).map(|s| s.escapement)
         };
         let why = "names no known calibre, so this take would not be read there as the Omega \
@@ -2628,6 +2663,68 @@ mod tests {
         ] {
             assert_eq!(read(given, line), Ok(escapement), "{given} into {line:?}");
         }
+    }
+
+    /// A beat rate or lift given for a take, by a flag or its --calibre,
+    /// can't join a file that gives none, or whose calibre gives another:
+    /// `session` would read the take without it (#4614). It can where the
+    /// file's calibre gives the same, and the refusal says the lines to add.
+    #[test]
+    fn a_setting_the_session_file_leaves_out_is_refused() {
+        let user = UserCalibres::default();
+        let read = |calibre: Option<&str>, bph, lift, file: &str| {
+            let mut o = options(PathBuf::from("unused-settings-folder"));
+            (o.calibre, o.bph, o.lift) = (calibre.map(Into::into), bph, lift);
+            settings_with(&o, Some(toml::from_str(file).unwrap()), &user).map(|s| (s.bph, s.lift))
+        };
+        let (seiko, rate) = ("calibre = \"Seiko 7S26\"", "bph = 21600");
+        let known = "lift = 52\nlift_known = true";
+        for (calibre, bph, lift, file, add) in [
+            (None, None, Some(45.0), rate, "lift = 45, lift_known = true"),
+            // The default's number, given: the file would have it assumed.
+            (None, None, Some(52.0), rate, "lift = 52, lift_known = true"),
+            (
+                Some("7S26"),
+                None,
+                None,
+                rate,
+                "lift = 53, lift_known = true",
+            ),
+            (
+                Some("7S26"),
+                None,
+                None,
+                "",
+                "bph = 21600, lift = 53, lift_known = true",
+            ),
+            (None, Some(18514), None, known, "bph = 18514"),
+            // The file's calibre gives 21600 and 53.
+            (
+                None,
+                None,
+                Some(45.0),
+                seiko,
+                "lift = 45, lift_known = true",
+            ),
+            (None, Some(18514), None, seiko, "bph = 18514"),
+        ] {
+            let e = read(calibre, bph, lift, file).unwrap_err();
+            assert!(
+                e.contains(&format!("add {add} at the top of the file")),
+                "{file}: {e}"
+            );
+            // With the lines added, it joins as it was recorded.
+            let file = format!("{}\n{file}", add.replace(", ", "\n"));
+            let set = read(calibre, bph, lift, &file).unwrap();
+            assert_eq!(bph.unwrap_or(set.0.unwrap()), set.0.unwrap(), "{file}");
+            assert_eq!(lift.unwrap_or(set.1), set.1, "{file}");
+        }
+        let same = Ok((Some(21600), 53.0));
+        assert_eq!(read(None, Some(21600), Some(53.0), seiko), same);
+        assert_eq!(read(Some("7S26"), None, None, seiko), same);
+        // Nothing given: read as the file has it.
+        assert_eq!(read(None, None, None, rate), Ok((Some(21600), 52.0)));
+        assert_eq!(read(None, None, None, ""), Ok((None, 52.0)));
     }
 
     /// A take joins its session only while the file still gives it the
