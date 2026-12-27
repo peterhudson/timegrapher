@@ -3473,19 +3473,15 @@ pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
 /// session file `m` and that file's `entries` for the folder, laid out by
 /// core (`take_context::entry_layout`): each sound file's place on the
 /// strip, those no entry is for too (#4575), and each entry's window there,
-/// one per entry (#1154), one for the whole folder over all of it (#4587).
-/// None for a lone file, a folder of one, one core can't lay out, or one
-/// whose every entry is for the whole folder, in the strip's seconds as
-/// they are.
+/// one per entry (#1154), one for the whole folder over all of it. None for
+/// a lone file, a folder of one, one core can't lay out, or one whose
+/// every entry is [`for_the_folder`].
 pub(super) fn folder_layout(
     path: &Path,
     m: &Manifest,
     entries: &[RecordingEntry],
 ) -> Option<(Vec<FilePart>, Vec<EntryWindow>)> {
-    let whole = entries
-        .iter()
-        .all(|e| timegrapher_core::take::names_whole_folder(&e.file));
-    if !path.is_dir() || whole {
+    if !path.is_dir() || entries.iter().all(for_the_folder) {
         return None;
     }
     // Entries for one file alone would be laid out over that file: one for
@@ -3504,14 +3500,25 @@ pub(super) fn folder_layout(
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
 }
 
+/// Whether `e` is an entry for the take's whole folder. Beside entries for
+/// its files it reads over the take whole, so only their masks are laid
+/// where those files are (#4587).
+fn for_the_folder(e: &RecordingEntry) -> bool {
+    timegrapher_core::take::names_whole_folder(&e.file)
+}
+
 /// The recordings a take opened from the folder `path` is joined from, by
-/// core over its [`folder_layout`]; none for a take that is one.
+/// core over its [`folder_layout`]; none for a take that is one, as an
+/// entry [`for_the_folder`] says.
 fn recordings_in_layout(
     path: &Path,
     entries: &[RecordingEntry],
     layout: &Option<(Vec<FilePart>, Vec<EntryWindow>)>,
 ) -> Vec<timegrapher_core::session::Recording> {
-    layout.as_ref().map_or_else(Vec::new, |(files, windows)| {
+    let joined = layout
+        .as_ref()
+        .filter(|_| !entries.iter().any(for_the_folder));
+    joined.map_or_else(Vec::new, |(files, windows)| {
         timegrapher_core::take_context::recordings(path, entries, files, windows)
     })
 }
@@ -3680,7 +3687,8 @@ pub(super) fn manifest_positions(
 }
 
 /// The positions the session file `m` lists for `entries`, as
-/// [`manifest_positions`] reads them.
+/// [`manifest_positions`] reads them: with one [`for_the_folder`] among
+/// them, each from the take's start.
 #[expect(
     clippy::disallowed_methods,
     reason = "the strip shows the session file's positions as the take starts to open, before its TakeContext arrives, laid by core's folder layout"
@@ -3692,7 +3700,7 @@ pub(super) fn listed_in(
     layout: Option<&[EntryWindow]>,
 ) -> Vec<timegrapher_core::take::ListedPosition<Position>> {
     use timegrapher_core::take::listed_position;
-    let listed: Vec<_> = match layout {
+    let listed: Vec<_> = match layout.filter(|_| !entries.iter().any(for_the_folder)) {
         Some(windows) => (entries.iter().zip(windows))
             .filter_map(|(e, w)| listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s))
             .collect(),

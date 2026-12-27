@@ -942,10 +942,11 @@ fn a_mask_over_a_file_not_listed_stays_unsaved_and_says_so() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A folder listed whole and by its files opens with each entry's positions
-/// and masks over its own sound, as Compare With reads it by core (#4587).
+/// A folder listed whole and by its files opens with each entry's masks over
+/// its own sound, and is read whole, to its end, where only its first file
+/// is listed beside it too, as a corpus take is (#4587).
 #[test]
-fn a_folder_listed_whole_and_by_file_opens_with_each_over_its_own_sound() {
+fn a_folder_listed_whole_and_by_file_opens_with_masks_over_their_own_sound() {
     let dir = std::env::temp_dir().join(format!("otg-whole-and-files-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -956,23 +957,29 @@ fn a_folder_listed_whole_and_by_file_opens_with_each_over_its_own_sound() {
     for f in ["a.wav", "b.wav"] {
         timegrapher_core::audio::write_wav(&dir.join(f), &audio).unwrap();
     }
-    let text = "bph = 28800\nlift = 52.0\n\n\
+    let first = "bph = 28800\nlift = 52.0\n\n\
          [[recording]]\nfile = '.'\nposition = 'DU'\n\n\
-         [[recording]]\nfile = 'a.wav'\nposition = 'DU'\n\n\
-         [[recording]]\nfile = 'b.wav'\nposition = 'DD'\nmasked = [[5.0, 10.0]]\n";
-    std::fs::write(dir.join(MANIFEST), text).unwrap();
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.open_recording(&dir, false);
-    let t = Instant::now();
-    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
-        app.poll();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+         [[recording]]\nfile = 'a.wav'\nposition = 'DU'\nmasked = [[30.0, 35.0]]\n";
+    let both = format!(
+        "{first}\n[[recording]]\nfile = 'b.wav'\nposition = 'DU'\nmasked = [[5.0, 10.0]]\n"
+    );
+    for (text, masked) in [
+        (first, vec![(30.0, 35.0)]),
+        (&both, vec![(30.0, 35.0), (65.0, 70.0)]),
+    ] {
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.bench.take.masked, masked);
+        let read = app.free_stretches();
+        let to_its_end = Some((20.0, f64::INFINITY));
+        assert_eq!(read.last().map(|s| (s.1, s.2)), to_its_end);
     }
-    assert_eq!(app.bench.take.masked, [(65.0, 70.0)]);
-    let last = app.bench.session.stretches().last().copied();
-    assert_eq!(last, Some((60.0, Position::DialDown)));
-    assert_eq!(app.bench.session.settles().last(), Some(&(60.0, 80.0)));
-    drop(app);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
