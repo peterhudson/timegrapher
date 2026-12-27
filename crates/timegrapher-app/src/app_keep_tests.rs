@@ -4390,3 +4390,85 @@ fn a_take_that_names_no_calibre_is_read_as_its_watchs_once_added() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A lift angle, a beat rate or a calibre picked on the cards for a take
+/// outside Watches, then the take added to a watch: the pick stays, on the
+/// card, in the take's file and in its row, not the watch's (#4679).
+#[test]
+fn a_pick_not_saved_yet_stays_when_the_take_is_added_to_a_watch() {
+    let base = std::env::temp_dir().join(format!("otg-app-add-pick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    tank.calibre = Some("Own Movement".into());
+    (tank.lift, tank.bph) = (Some(46.0), Some(28_800));
+    lib.add(&tank).unwrap();
+    drop(lib);
+    let audio = generate(&SynthConfig::default(), |_| 250.0, |_| 0.0);
+    type Pick = fn(&mut TimegrapherApp);
+    let picks: [(&str, Pick, _); 3] = [
+        ("lift", |a| a.pick_lift(49.0), ("", 49.0, 28_800)),
+        ("rate", |a| a.pick_bph(Some(21_600)), ("", 52.0, 21_600)),
+        (
+            "calibre",
+            |a| a.pick_calibre("ETA 2824-2".into()),
+            ("ETA 2824-2", 50.0, 28_800),
+        ),
+    ];
+    let add = |app: &mut TimegrapherApp, from: &Path| {
+        app.start_take_add(from.to_path_buf(), tank.id.clone(), true);
+        let t = Instant::now();
+        while app.bench.keeping.take_add.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    for (what, pick, want) in picks {
+        let from = base.join(what);
+        std::fs::create_dir_all(&from).unwrap();
+        timegrapher_core::audio::write_wav(&from.join("audio-001.wav"), &audio).unwrap();
+        let text = "bph = 28800\nlift = 52.0\nlift_known = false\n\n\
+                    [[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+        std::fs::write(from.join(MANIFEST), text).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        app.open_recording(&from, false);
+        super::take_tab_tests::read_whole(&mut app);
+        pick(&mut app);
+        super::take_tab_tests::read_whole(&mut app);
+        let now = |app: &TimegrapherApp| {
+            let t = &app.bench.take;
+            (t.calibre.clone(), t.lift_deg, t.bph.unwrap())
+        };
+        let want = (want.0.to_string(), want.1, want.2);
+        assert_eq!(now(&app), want, "{what}: picked");
+        add(&mut app, &from);
+        super::take_tab_tests::read_whole(&mut app);
+        assert_eq!(now(&app), want, "{what}: {:?}", app.message);
+        let take = PathBuf::from(&app.bench.keeping.opened_path);
+        assert!(take.starts_with(&root), "{what}: {:?}", app.message);
+        let (m, _) = read_manifest(&take).unwrap().expect("a session file");
+        let file = (
+            m.calibre.unwrap_or_default(),
+            m.lift.unwrap(),
+            m.bph.unwrap(),
+        );
+        assert_eq!(file, want, "{what}: the file");
+        let amp = |r: Option<f64>| r.map(f64::round);
+        let card = app.whole_take().and_then(|s| s.m.amplitude_deg);
+        let row = library::reading(&take).unwrap().amplitude_deg;
+        assert_eq!(amp(card), amp(row), "{what}: its row");
+        let was = std::fs::read_to_string(from.join(MANIFEST)).unwrap();
+        assert_eq!(was, text, "{what}: the original");
+        // Another take, not on show, added: nothing picked goes into it.
+        let other = base.join(format!("{what}, another"));
+        std::fs::rename(&from, &other).unwrap();
+        add(&mut app, &other);
+        let other = take.with_file_name(other.file_name().unwrap());
+        let (m, _) = read_manifest(&other).unwrap().expect("a session file");
+        assert_eq!(m.lift, Some(46.0), "{what}: another take");
+        assert_eq!(now(&app), want, "{what}: still on show");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

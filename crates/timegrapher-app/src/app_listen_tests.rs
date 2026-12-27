@@ -733,6 +733,43 @@ fn takes_in(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map_or(Vec::new(), |d| d.flatten().map(|e| e.path()).collect())
 }
 
+/// A lift angle picked for a Quick Listen saved in a folder, and not saved
+/// there yet, stays when that folder is added to a watch, and Save Again
+/// keeps it. With none picked the watch's is taken (#4679).
+#[test]
+fn a_lift_picked_after_a_save_stays_when_the_take_is_added_to_a_watch() {
+    for (tag, pick, want) in [("add-picked", Some(49.0), 49.0), ("add-bare", None, 46.0)] {
+        let (mut app, base, _capture) = listening(tag);
+        let mut tank = library::Watch::new("Tank");
+        tank.calibre = Some("Own Movement".into());
+        (tank.lift, tank.bph) = (Some(46.0), Some(28_800));
+        let Ok(Some(lib)) = &mut app.library else {
+            unreachable!()
+        };
+        lib.add(&tank).unwrap();
+        app.stop_listening();
+        app.save_into(&base.join("Elsewhere"));
+        app.wait_for_save();
+        if let Some(l) = pick {
+            app.pick_lift(l);
+        }
+        let from = takes_in(&base.join("Elsewhere")).remove(0);
+        app.start_take_add(from, tank.id.clone(), false);
+        for save in [false, pick.is_some()] {
+            if save {
+                app.save_again();
+                app.wait_for_save();
+            }
+            let take = app.bench_take().unwrap();
+            assert!(take.starts_with(takes_of(&app, "Tank")), "{tag}");
+            let (m, _) = read_manifest(&take).unwrap().expect("a session file");
+            assert_eq!((m.lift, m.lift_known), (Some(want), Some(true)), "{tag}");
+            assert_eq!(app.bench.take.lift_deg, want, "{tag}: the card");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Quick Listen saved in a folder, stopped, then kept in a watch: the
 /// take is in that watch, listed, its sound whole, and later saves go into
 /// it there, while the folder's copy stays as it was saved (#4667). Asked

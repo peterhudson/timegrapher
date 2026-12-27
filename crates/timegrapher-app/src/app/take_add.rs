@@ -186,8 +186,9 @@ impl TimegrapherApp {
     /// The take just added at `to`, where core gives it its watch's settings
     /// ([`library::added_takes_settings`]), saved with them as one moved
     /// there is, and read again where it is on show (#4398, #4647). Any
-    /// other keeps its own. Why not, where its session file couldn't be
-    /// written.
+    /// other keeps its own, and so does one with something picked for it on
+    /// the cards, not in its file yet: it goes in now (#4679). Why not,
+    /// where its session file couldn't be written.
     fn file_added(&mut self, to: &Path) -> Option<String> {
         let watch = match &self.library {
             Ok(Some(l)) => l.watch_of(to)?.watch.clone(),
@@ -196,15 +197,41 @@ impl TimegrapherApp {
         if !library::added_takes_settings(to, &watch, &self.cal.user) {
             return None;
         }
-        let under = library::file_take_under(to, None, &watch, &self.cal.user);
+        let picked = self.picked_for(to, &watch);
+        let written = if let Some(m) = &picked {
+            let pick = library::TakePick {
+                calibre: m.calibre.as_deref(),
+                lift: m.lift.zip(m.lift_known),
+                bph: m.bph.map(Some),
+            };
+            library::keep_take_pick(to, &pick, &self.cal.user).map(|_| true)
+        } else {
+            library::file_take_under(to, None, &watch, &self.cal.user)
+        };
         self.scan_library();
-        self.read_moved_everywhere(to, None, &watch, &under);
-        let e = under.err()?;
+        if picked.is_none() {
+            self.read_moved_everywhere(to, None, &watch, &written);
+        }
+        let e = written.err()?;
         Some(format!(
             "\"{}\" is in {} now, but its session file couldn't be written: {e}",
             file_name(to),
             watch.name
         ))
+    }
+
+    /// What the cards say of the take just added at `to`, on the bench that
+    /// has it, where that is more than its watch `w` gives it. Not one never
+    /// saved: its cards say what it was recorded with.
+    fn picked_for(&mut self, to: &Path, w: &library::Watch) -> Option<Manifest> {
+        if library::never_saved(to) {
+            return None;
+        }
+        self.any_bench(|a| {
+            a.bench_take().filter(|t| t.starts_with(to))?;
+            let m = a.settings_now();
+            (!library::none_of_its_own(&m, w, &a.cal.user)).then_some(m)
+        })
     }
 
     /// The folder of the take opened, when it is one (with its session
