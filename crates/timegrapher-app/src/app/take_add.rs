@@ -194,17 +194,17 @@ impl TimegrapherApp {
             Ok(Some(l)) => l.watch_of(to)?.watch.clone(),
             _ => return None,
         };
-        if !library::added_takes_settings(to, &watch, &self.cal.user) {
+        let picked = self.picked_for(to, &watch);
+        if picked.is_none() && !library::added_takes_settings(to, &watch, &self.cal.user) {
             return None;
         }
-        let picked = self.picked_for(to, &watch);
-        let written = if let Some(m) = &picked {
+        let written = if let Some((take, m)) = &picked {
             let pick = library::TakePick {
                 calibre: m.calibre.as_deref(),
                 lift: m.lift.zip(m.lift_known),
                 bph: m.bph.map(Some),
             };
-            library::keep_take_pick(to, &pick, &self.cal.user).map(|_| true)
+            library::keep_take_pick(take, &pick, &self.cal.user).map(|_| true)
         } else {
             library::file_take_under(to, None, &watch, &self.cal.user)
         };
@@ -220,17 +220,15 @@ impl TimegrapherApp {
         ))
     }
 
-    /// What the cards say of the take just added at `to`, on the bench that
-    /// has it, where that is more than its watch `w` gives it. Not one never
-    /// saved: its cards say what it was recorded with.
-    fn picked_for(&mut self, to: &Path, w: &library::Watch) -> Option<Manifest> {
-        if library::never_saved(to) {
-            return None;
-        }
+    /// The take on show of the one just added at `to`, on the bench that has
+    /// it, and what its cards say, where something was picked there that its
+    /// session file lacks ([`library::picked_for_added`]).
+    fn picked_for(&mut self, to: &Path, w: &library::Watch) -> Option<(PathBuf, Manifest)> {
         self.any_bench(|a| {
-            a.bench_take().filter(|t| t.starts_with(to))?;
+            let take = a.bench_take().filter(|t| t.starts_with(to))?;
             let m = a.settings_now();
-            (!library::none_of_its_own(&m, w, &a.cal.user)).then_some(m)
+            let dir = take_dir(&take)?.to_path_buf();
+            library::picked_for_added(to, &dir, &m, w, &a.cal.user).then_some((dir, m))
         })
     }
 

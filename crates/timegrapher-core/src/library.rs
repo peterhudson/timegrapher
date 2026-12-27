@@ -2883,20 +2883,48 @@ pub fn watch_fills_in(m: &Manifest, w: &Watch) -> bool {
     !named(&m.calibre) && named(&w.calibre)
 }
 
-/// Whether a take added to the watch `w` has no settings of its own in `m`,
-/// its session file or what the cards say of it: it would open with that
-/// watch's ([`watch_fills_in`]), has no lift angle, or only an assumed one,
-/// and no beat rate that isn't the watch's.
-pub fn none_of_its_own(m: &Manifest, w: &Watch, user: &crate::calibre_store::UserCalibres) -> bool {
-    let own_lift = take::file_lift_known(m, None) == Some(true);
-    let own_bph = m.bph.is_some() && m.bph != w.take_bph(user);
-    !own_lift && !own_bph && watch_fills_in(m, w)
+/// Whether `cards`, what the app says of the take in `shown`, have something
+/// picked that goes into its session file as `take` is added to the watch
+/// `w`: that take, or the folder that lists it (#4679). They name a calibre,
+/// have a known lift angle, or a beat rate that is neither the file's nor the
+/// watch's. Not where `take` or one it lists has a calibre, a lift angle that
+/// isn't only assumed or another beat rate of its own, as all are written
+/// alike ([`keep_take_pick`]); nor for one never saved ([`never_saved`]),
+/// whose cards say what it was recorded with.
+pub fn picked_for_added(
+    take: &Path,
+    shown: &Path,
+    cards: &Manifest,
+    w: &Watch,
+    user: &crate::calibre_store::UserCalibres,
+) -> bool {
+    let own = |m: &Manifest| {
+        m.calibre.as_deref().is_some_and(|c| !c.is_empty())
+            || take::file_lift_known(m, None) == Some(true)
+    };
+    let Ok(file) = manifest_of(shown) else {
+        return false;
+    };
+    let rate = cards.bph.is_some() && ![file.bph, w.take_bph(user)].contains(&cards.bph);
+    let alike = |m: &Manifest| !own(m) && [None, file.bph, cards.bph].contains(&m.bph);
+    (own(cards) || rate)
+        && !never_saved(take)
+        && (added_folders(take).iter()).all(|d| manifest_of(d).is_ok_and(|m| alike(&m)))
+}
+
+/// The take in `take` and those it lists, which are written with it
+/// ([`file_take_under`]).
+fn added_folders(take: &Path) -> Vec<PathBuf> {
+    let listed = listed_takes(take).unwrap_or_default().into_iter();
+    let listed = listed.filter(|t| t.join(take::MANIFEST).is_file());
+    std::iter::once(take.to_path_buf()).chain(listed).collect()
 }
 
 /// Whether the take in `take`, just added to the watch `w`, is given that
 /// watch's settings ([`file_take_under`]): one never saved ([`never_saved`]),
-/// or one with none of its own ([`none_of_its_own`]), so its row in Watches
-/// is read with them too (#4647). Any other keeps its own: a lift angle picked
+/// or one that would open with them ([`watch_fills_in`]) and has no lift
+/// angle of its own, only an assumed one or none, so its row in Watches is
+/// read with them too (#4647). Any other keeps its own: a lift angle picked
 /// for the take is never written over (#4270), nor a beat rate that isn't
 /// the watch's. A folder of takes, which are written with it, is given them
 /// only where each of those would be.
@@ -2905,15 +2933,13 @@ pub fn added_takes_settings(
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> bool {
-    let mut dirs = vec![take.to_path_buf()];
-    let listed = listed_takes(take).unwrap_or_default();
-    dirs.extend(
-        listed
-            .into_iter()
-            .filter(|t| t.join(take::MANIFEST).is_file()),
-    );
+    let bare = |m: &Manifest| {
+        let own_lift = take::file_lift_known(m, None) == Some(true);
+        let own_bph = m.bph.is_some() && m.bph != w.take_bph(user);
+        !own_lift && !own_bph && watch_fills_in(m, w)
+    };
     never_saved(take)
-        || (dirs.iter()).all(|d| manifest_of(d).is_ok_and(|m| none_of_its_own(&m, w, user)))
+        || (added_folders(take).iter()).all(|d| manifest_of(d).is_ok_and(|m| bare(&m)))
 }
 
 /// The session file of the take in `take`, which has none, from what its
