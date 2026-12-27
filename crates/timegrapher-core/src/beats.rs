@@ -2038,11 +2038,9 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
             let best = (lo..=hi)
                 .find(|&q| (q..(q + JUMP_SPAN).min(off.len())).all(after_it))
                 .unwrap_or(best);
+            out.push(best);
             // Put back the whole way, `best + 2 * JUMP_SPAN` is `p` again:
-            // go on from the next place, where the same jump may still show.
-            if out.last() != Some(&best) {
-                out.push(best);
-            }
+            // go on from the next place, or the search never ends.
             p = (best + 2 * JUMP_SPAN).max(p + 1);
         } else {
             p += 1;
@@ -2640,8 +2638,7 @@ mod tests {
             time: last.time + k as f64 * 0.125,
             ..last
         }));
-        let found = jumps_in(&beats);
-        assert!(found.is_sorted_by(|a, b| a < b), "{found:?}");
+        assert_eq!(jumps(&beats, &[]), vec![40]);
     }
 
     /// A fixed pseudo-random normal-ish value for beat `k`.
