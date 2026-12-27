@@ -44,6 +44,9 @@ pub struct Found {
     pub notes: Vec<String>,
     /// The whole of each fault a note shortens, for the log.
     pub faults: Vec<String>,
+    /// The controllers whose port couldn't be opened, each as in
+    /// [`Listed::unkept`].
+    pub unopened: Vec<String>,
 }
 
 /// Why a wiggle failed: a few words for the screen ("the stand's
@@ -143,6 +146,14 @@ impl StandId {
     }
 }
 
+/// Why a controller couldn't be asked which servos answer: its port
+/// couldn't be opened, or what came back on it isn't a servo bus's, as from
+/// a USB device that isn't a stand.
+enum NoAnswer {
+    Port(String),
+    Bus(String),
+}
+
 /// The stands on the controllers `infos`: those the stands' settings
 /// `kept` hold for each, else the two servos that answer `scan` (one
 /// stand, its roles left to Set Up). A controller with no stand kept and
@@ -152,10 +163,11 @@ impl StandId {
 fn stands_on(
     infos: &[ControllerInfo],
     kept: &[StandSettings],
-    mut scan: impl FnMut(&ControllerInfo) -> Result<Vec<u8>, String>,
+    mut scan: impl FnMut(&ControllerInfo) -> Result<Vec<u8>, NoAnswer>,
 ) -> Found {
     let mut found: Vec<(StandId, bool)> = Vec::new();
     let mut notes = Vec::new();
+    let mut unopened = Vec::new();
     for info in infos {
         let own: Vec<&StandSettings> = kept.iter().filter(|s| info.has(&s.controller)).collect();
         if !own.is_empty() {
@@ -174,7 +186,13 @@ fn stands_on(
                 ids.len(),
                 info.port
             )),
-            Err(e) => notes.push(format!("Couldn't look on {}: {e}", info.port)),
+            Err(why) => {
+                let (NoAnswer::Port(e) | NoAnswer::Bus(e)) = why;
+                notes.push(format!("Couldn't look on {}: {e}", info.port));
+                if matches!(why, NoAnswer::Port(_)) {
+                    unopened.push(info.key.text());
+                }
+            }
         }
     }
     found.sort();
@@ -192,6 +210,7 @@ fn stands_on(
             .collect(),
         notes,
         faults: Vec::new(),
+        unopened,
     }
 }
 
@@ -211,16 +230,15 @@ pub fn find() -> Found {
         Ok(i) => i,
         Err(e) => {
             return Found {
-                stands: Vec::new(),
                 notes: vec![format!("Couldn't list the controllers: {e}")],
-                faults: Vec::new(),
+                ..Found::default()
             }
         }
     };
     let (kept, unreadable) = kept();
     let mut found = stands_on(&infos, &kept, |info| {
-        let mut ctl = Controller::open(info).map_err(|e| e.to_string())?;
-        ctl.scan(0..=SCAN_UP_TO).map_err(|e| e.to_string())
+        let mut ctl = Controller::open(info).map_err(|e| NoAnswer::Port(e.to_string()))?;
+        (ctl.scan(0..=SCAN_UP_TO)).map_err(|e| NoAnswer::Bus(e.to_string()))
     });
     if let Some(e) = unreadable {
         found.notes.push(format!("{}.", capitalised(UNREADABLE)));
@@ -333,15 +351,16 @@ pub struct Listed {
     /// The port of every controller plugged in: one not there before is a
     /// plug-in.
     pub ports: Vec<String>,
-    /// Whether a controller is plugged in that no stand kept is on.
-    pub unkept: bool,
+    /// The controllers plugged in that no stand kept is on, each by the key
+    /// a stand on it would be kept by, as text: the same at the next start.
+    pub unkept: Vec<String>,
     /// Each stand kept, in the order given.
     pub kept: Vec<Kept>,
 }
 
 /// List the ports and say, for the stands `kept` (each station's, in
-/// order), which are plugged in and sure, and whether a controller no
-/// station keeps is plugged in. Opens no port, so it moves nothing and
+/// order), which are plugged in and sure, and which controllers no station
+/// keeps are plugged in. Opens no port, so it moves nothing and
 /// takes no time worth a thread.
 pub fn listed(kept: &[StandId]) -> Listed {
     listed_in(
@@ -366,7 +385,10 @@ fn listed_in(infos: &[ControllerInfo], kept: &[StandId], linux: bool) -> Listed 
     };
     Listed {
         ports: infos.iter().map(|i| i.port.clone()).collect(),
-        unkept: (infos.iter()).any(|i| !kept.iter().any(|k| i.has(&k.controller))),
+        unkept: (infos.iter())
+            .filter(|i| !kept.iter().any(|k| i.has(&k.controller)))
+            .map(|i| i.key.text())
+            .collect(),
         kept: kept.iter().map(kept_on).collect(),
     }
 }
