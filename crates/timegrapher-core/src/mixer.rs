@@ -989,6 +989,8 @@ Simple mixer control 'Auto Gain Control',0
             1,
         );
         assert_eq!(route(&worked_out, 0), None);
+        let both_gone = without(&without(&worked_out, 44), 45);
+        assert_eq!(route(&both_gone, 0), None, "nor with both gone");
 
         // The device opened is told from its id.
         if cfg!(target_os = "linux") {
