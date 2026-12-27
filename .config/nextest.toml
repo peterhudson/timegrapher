@@ -65,7 +65,7 @@ not (
 # on #4234 (edge_takes, live against a whole file, a live file as it is
 # replaced). From 10 to 26 Dec every test that failed on a Mac,
 # in a pull request or on main, was one of under 6 s. A test renamed here runs
-# on the Mac again. When the job nears its 60 minutes, add the slowest from
+# on the Mac again. When the job nears an hour, add the slowest from
 # its log.
 [profile.pr-mac]
 default-filter = """
