@@ -37298,6 +37298,10 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 485) (\"17 p\")"
+    },
+    "height_mm": {
+      "value": "3.2",
+      "source": "https://watchbreaker.com/omega-485 (Watch Breaker, calibre 485, height) (\"3.2 mm\")"
     }
   },
   {
@@ -67606,6 +67610,14 @@
     "jewels": {
       "value": 20,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1002) (\"20 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-1002 (Watch Breaker, calibre 1002, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "4",
+      "source": "https://watchbreaker.com/omega-1002 (Watch Breaker, calibre 1002, height) (\"4 mm\")"
     }
   },
   {
@@ -67637,6 +67649,43 @@
     "height_mm": {
       "value": "4.25",
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1010, size in mm) (\"(27,9 x 4,25)\")"
+    }
+  },
+  {
+    "calibre": "Omega 1012",
+    "maker": "Omega",
+    "bph": 28800,
+    "lift_angle_deg": 52.0,
+    "wheels": [
+      {
+        "name": "balance",
+        "period_s": 0.25,
+        "basis": "derived from the beat rate"
+      }
+    ],
+    "sources": [
+      "https://watchbreaker.com/omega-1012 (Watch Breaker, calibre 1012, beats/hour) (\"28,800\")",
+      "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1012, A/h) (\"28'800\")",
+      "https://notredameantiques.com/wp-content/uploads/omega-1010_1011_1012_1020_1021_1022.pdf (Omega technical guide, 1010/1011/1012/1020/1021/1022, p. 1) (Frequency 28'800 A/h; angle of lift of balance 52°)"
+    ],
+    "confidence": "published list",
+    "summary": [
+      {
+        "text": "Omega's museum list gives 1972 as its year of creation.",
+        "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1012, year of creation) (\"1972\")"
+      }
+    ],
+    "jewels": {
+      "value": 23,
+      "source": "https://watchbreaker.com/omega-1012 (Watch Breaker, calibre 1012, jewels) (\"23\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-1012 (Watch Breaker, calibre 1012, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "4.25",
+      "source": "https://watchbreaker.com/omega-1012 (Watch Breaker, calibre 1012, height) (\"4.25 mm\")"
     }
   },
   {
@@ -67674,6 +67723,43 @@
     "height_mm": {
       "value": "4.8",
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1020, size in mm) (\"(27,9 x 4,8)\")"
+    }
+  },
+  {
+    "calibre": "Omega 1022",
+    "maker": "Omega",
+    "bph": 28800,
+    "lift_angle_deg": 52.0,
+    "wheels": [
+      {
+        "name": "balance",
+        "period_s": 0.25,
+        "basis": "derived from the beat rate"
+      }
+    ],
+    "sources": [
+      "https://watchbreaker.com/omega-1022 (Watch Breaker, calibre 1022, beats/hour) (\"28,800\")",
+      "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1022, A/h) (\"28'800\")",
+      "https://notredameantiques.com/wp-content/uploads/omega-1010_1011_1012_1020_1021_1022.pdf (Omega technical guide, 1010/1011/1012/1020/1021/1022, p. 1) (Frequency 28'800 A/h; angle of lift of balance 52°)"
+    ],
+    "confidence": "published list",
+    "summary": [
+      {
+        "text": "Omega's museum list gives 1972 as its year of creation.",
+        "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 1022, year of creation) (\"1972\")"
+      }
+    ],
+    "jewels": {
+      "value": 23,
+      "source": "https://watchbreaker.com/omega-1022 (Watch Breaker, calibre 1022, jewels) (\"23\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-1022 (Watch Breaker, calibre 1022, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "4.8",
+      "source": "https://watchbreaker.com/omega-1022 (Watch Breaker, calibre 1022, height) (\"4.8 mm\")"
     }
   },
   {
@@ -68113,7 +68199,11 @@
       "https://watchmakingtools.com/watchmaking-resources/watch-movement-lift-angles/ (Omega 1861, 50°)",
       "https://mccawcompany.com/wp-content/uploads/2020/04/omega_1861_updated.pdf (Omega technical guide, 1861 A, p. 1) (Frequency 3 Hz (21’600 A/h))"
     ],
-    "confidence": "published list"
+    "confidence": "published list",
+    "jewels": {
+      "value": 18,
+      "source": "https://mccawcompany.com/wp-content/uploads/2020/04/omega_1861_updated.pdf (Omega technical guide, 1861 A, p. 1) (Number of jewels 18)"
+    }
   },
   {
     "calibre": "Omega 1863",
@@ -69005,6 +69095,14 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 266) (\"17 p\")"
+    },
+    "diameter": {
+      "mm": "30",
+      "source": "https://watchbreaker.com/omega-266 (Watch Breaker, calibre 266, diameter) (\"30 mm\")"
+    },
+    "height_mm": {
+      "value": "4",
+      "source": "https://watchbreaker.com/omega-266 (Watch Breaker, calibre 266, height) (\"4 mm\")"
     }
   },
   {
@@ -69203,6 +69301,14 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 283) (\"17 p\")"
+    },
+    "diameter": {
+      "mm": "30",
+      "source": "https://watchbreaker.com/omega-283 (Watch Breaker, calibre 283, diameter) (\"30 mm\")"
+    },
+    "height_mm": {
+      "value": "5.1",
+      "source": "https://watchbreaker.com/omega-283 (Watch Breaker, calibre 283, height) (\"5.1 mm\")"
     }
   },
   {
@@ -69662,6 +69768,14 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 342) (\"17 p\")"
+    },
+    "diameter": {
+      "mm": "28.1",
+      "source": "https://watchbreaker.com/omega-342 (Watch Breaker, calibre 342, diameter) (\"28.1 mm\")"
+    },
+    "height_mm": {
+      "value": "4.8",
+      "source": "https://watchbreaker.com/omega-342 (Watch Breaker, calibre 342, height) (\"4.8 mm\")"
     }
   },
   {
@@ -70418,6 +70532,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 552) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-552 (Watch Breaker, calibre 552, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "4.5",
+      "source": "https://watchbreaker.com/omega-552 (Watch Breaker, calibre 552, height) (\"4.5 mm\")"
     }
   },
   {
@@ -70484,6 +70606,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 561) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-561 (Watch Breaker, calibre 561, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "5",
+      "source": "https://watchbreaker.com/omega-561 (Watch Breaker, calibre 561, height) (\"5 mm\")"
     }
   },
   {
@@ -70512,6 +70642,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 562) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-562 (Watch Breaker, calibre 562, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "5",
+      "source": "https://watchbreaker.com/omega-562 (Watch Breaker, calibre 562, height) (\"5 mm\")"
     }
   },
   {
@@ -70570,6 +70708,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 564) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-564 (Watch Breaker, calibre 564, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "5",
+      "source": "https://watchbreaker.com/omega-564 (Watch Breaker, calibre 564, height) (\"5 mm\")"
     }
   },
   {
@@ -70598,6 +70744,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 565) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.90",
+      "source": "https://watchbreaker.com/omega-565-parts (Watch Breaker, calibre 565, diameter) (\"27.90 mm across\")"
+    },
+    "height_mm": {
+      "value": "5.00",
+      "source": "https://watchbreaker.com/omega-565-parts (Watch Breaker, calibre 565, height) (\"5.00 mm high\")"
     }
   },
   {
@@ -70791,6 +70945,14 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 601) (\"17 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-601 (Watch Breaker, calibre 601, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "3.35",
+      "source": "https://watchbreaker.com/omega-601 (Watch Breaker, calibre 601, height) (\"3.35 mm\")"
     }
   },
   {
@@ -71267,6 +71429,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 684) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "17.5",
+      "source": "https://watchbreaker.com/omega-684 (Watch Breaker, calibre 684, diameter) (\"17.5 mm\")"
+    },
+    "height_mm": {
+      "value": "5.05",
+      "source": "https://watchbreaker.com/omega-684 (Watch Breaker, calibre 684, height) (\"5.05 mm\")"
     }
   },
   {
@@ -71428,6 +71598,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 751) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.90",
+      "source": "https://watchbreaker.com/omega-751 (Watch Breaker, calibre 751, diameter) (\"27.90 mm\")"
+    },
+    "height_mm": {
+      "value": "5.68",
+      "source": "https://watchbreaker.com/omega-751 (Watch Breaker, calibre 751, height) (\"5.68 mm\")"
     }
   },
   {
@@ -71456,6 +71634,14 @@
     "jewels": {
       "value": 24,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 752) (\"24 p\")"
+    },
+    "diameter": {
+      "mm": "27.9",
+      "source": "https://watchbreaker.com/omega-752 (Watch Breaker, calibre 752, diameter) (\"27.9 mm\")"
+    },
+    "height_mm": {
+      "value": "5.68",
+      "source": "https://watchbreaker.com/omega-752 (Watch Breaker, calibre 752, height) (\"5.68 mm\")"
     }
   },
   {
@@ -71618,6 +71804,14 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 865) (\"17 p\")"
+    },
+    "diameter": {
+      "mm": "27",
+      "source": "https://watchbreaker.com/omega-865-parts (Watch Breaker, calibre 865, diameter) (\"27 mm across\")"
+    },
+    "height_mm": {
+      "value": "5.70",
+      "source": "https://watchbreaker.com/omega-865-parts (Watch Breaker, calibre 865, height) (\"5.70 mm high\")"
     }
   },
   {
@@ -81483,6 +81677,10 @@
     "jewels": {
       "value": 17,
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 484) (\"17 p\")"
+    },
+    "height_mm": {
+      "value": "3.2",
+      "source": "https://watchbreaker.com/omega-484 (Watch Breaker, calibre 484, height) (\"3.2 mm\")"
     }
   },
   {
@@ -81518,6 +81716,43 @@
     "height_mm": {
       "value": "3",
       "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 710, size in mm) (\"(25 x 3)\")"
+    }
+  },
+  {
+    "calibre": "Omega 711",
+    "maker": "Omega",
+    "bph": 19800,
+    "lift_angle_deg": 52.0,
+    "wheels": [
+      {
+        "name": "balance",
+        "period_s": 0.363636,
+        "basis": "derived from the beat rate"
+      }
+    ],
+    "sources": [
+      "https://watchbreaker.com/omega-711 (Watch Breaker, calibre 711, beats/hour) (\"19,800\")",
+      "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 711, A/h) (\"19'800\")",
+      "https://wadhome.org/~wad/horology/watches/reference/lift_angles_1.pdf (Witschi, Tabelle diverser Schlagzahlen und Hebewinkel; Fabrikat Kaliber (MM) Frequenz Hebewinkel) (p. 42: 710 à 712 25 RA 19800 52)"
+    ],
+    "confidence": "published list",
+    "summary": [
+      {
+        "text": "Omega's museum list gives 1964 as its year of creation.",
+        "source": "https://en.omega-vintage.hu/asset/termek/offcial-omega-museum-calibre-list.pdf (Omega Museum calibre list, calibre 711, year of creation) (\"1964\")"
+      }
+    ],
+    "jewels": {
+      "value": 24,
+      "source": "https://watchbreaker.com/omega-711 (Watch Breaker, calibre 711, jewels) (\"24\")"
+    },
+    "diameter": {
+      "mm": "25",
+      "source": "https://watchbreaker.com/omega-711 (Watch Breaker, calibre 711, diameter) (\"25 mm\")"
+    },
+    "height_mm": {
+      "value": "3",
+      "source": "https://watchbreaker.com/omega-711 (Watch Breaker, calibre 711, height) (\"3 mm\")"
     }
   },
   {

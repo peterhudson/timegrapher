@@ -219,6 +219,15 @@ cite Ranfft as a source, each with the date it was read:
   peterhudson/timegrapher-calibres (`scripts/ranfft.py`,
   `research/ranfft.tsv`).
 
+## Watch Breaker (2026-12-27)
+
+Watch Breaker (watchbreaker.com), a lookup built from Omega's printed parts
+catalogues and technical guides, offered its Omega figures for this table.
+Its sizes fill 16 Omega rows that had none, and Omega 711, 1012 and 1022
+are new. Each figure names the page it was read from. Omega 484 and 485
+take the height alone: the pages give 15.5 mm and 15.2 mm across, Omega's
+museum list gives the 484 as 12,5 x 15,2 x 3,2 and the 485 as 12.50.
+
 ## What users add
 
 Wheel periods a user enters and calibres they add are not written here:
