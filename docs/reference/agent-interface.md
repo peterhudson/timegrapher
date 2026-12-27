@@ -596,7 +596,8 @@ A microphone that has sent sound and then sends none for 5 s, with no
 error, is opened again, then every 10 s while it stays silent, and stderr says
 so (#4541). The same take goes on, the time lost left out as a break. It
 ends (exit 1) once 10 min pass with no sound, or after 5 s when no sound
-ever came.
+ever came. A stop file made while the input is being opened is seen once
+that is done, which can take a while when the sound system doesn't answer.
 
 `--live PATH` keeps the take's latest readings in PATH while it records,
 for a live view (the MCP server's Live view reads it). The file is

@@ -62,8 +62,8 @@ impl Quiet {
             Some(_) if quiet_s >= power_reserve::STOP_AFTER_S => return Err(NO_AUDIO.into()),
             Some(_) => {}
             None => eprintln!(
-                "  no sound is arriving from this input: opening it again. The recording carries \
-                 on, and ends if none comes for {} min",
+                "  no sound is arriving from this input: opening it again. The recording ends if \
+                 none comes for {} min",
                 fixed_text(power_reserve::STOP_AFTER_S / 60.0, 0)
             ),
         }
