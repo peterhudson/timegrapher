@@ -201,6 +201,15 @@ impl Settings {
         }
         Escapement::kept(self.calibre.as_deref()?, gives)
     }
+
+    /// The calibre the take is read with, by its full name; else the label
+    /// the session file gives, when no calibre is known by it.
+    fn calibre_said(&self) -> String {
+        let row = self.calibre_row.as_ref().map(|r| r.name.as_str());
+        let label = self.calibre.as_deref().map(str::trim);
+        row.or(label.filter(|c| !c.is_empty()))
+            .map_or("no calibre".to_string(), |c| format!("calibre {c}"))
+    }
 }
 
 impl Options {
@@ -341,10 +350,9 @@ fn watch_calibre(name: &str) -> Result<Option<String>, String> {
 }
 
 /// Every take is kept and added to the session, unless the session file
-/// changed while it recorded and now gives another calibre, beat rate or
-/// lift: then
-/// it is kept on its own and refused (#2407). The report states what was
-/// measured.
+/// changed while it recorded and now gives another calibre, escapement,
+/// beat rate or lift: then it is kept on its own and refused (#2407). The
+/// report states what was measured.
 pub fn run(o: &Options) -> Result<(), String> {
     let (o, rep, settings) = record(o)?;
     if o.json {
@@ -1437,9 +1445,10 @@ fn session_lock(dir: &Path) -> Result<fs::File, String> {
 /// is now, read under [`session_lock`]: the settings were chosen before
 /// the take was recorded, and another `record` into the same folder can
 /// have written the file since (#2407). It joins when the file, read as
-/// it is now, would give the take the beat rate and lift it was recorded
-/// with. The lift is compared exactly: both come from the same numbers
-/// (a flag, or the file's value as it was written).
+/// it is now, would give the take the beat rate, lift, calibre and
+/// escapement it was recorded with (the last two #4574). The lift is
+/// compared exactly: both come from the same numbers (a flag, or the
+/// file's value as it was written).
 fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
     let (m, user) = session_file(o)?;
     let Some(m) = m else {
@@ -1493,6 +1502,19 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
             kind(set.lift_known),
             lift(set.lift, set.lift_known)
         ));
+    }
+    let said = |s: &Settings| {
+        [
+            s.calibre_said(),
+            format!("escapement {}", s.escapement.key()),
+        ]
+    };
+    for (now, was) in said(&now).into_iter().zip(said(set)) {
+        if now != was {
+            return Err(format!(
+                "The file now gives {now}, and this take was recorded with {was}"
+            ));
+        }
     }
     Ok(())
 }
@@ -2560,6 +2582,71 @@ mod tests {
             let set = settings_with(&o, file(), &user).unwrap();
             assert_eq!(set.escapement_kept().map(|x| x.key()), Some(own));
         }
+    }
+
+    /// A take joins its session only while the file still gives it the
+    /// calibre and escapement it was recorded with, whatever was edited
+    /// (#4574). The same calibre by another name still joins.
+    #[test]
+    fn a_take_joins_only_with_the_calibre_it_was_recorded_with() {
+        let dir = std::env::temp_dir().join(format!("tg-record-joins-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // What `record` says of a take started with `was` (and `given`,
+        // its --calibre) once the file is `now`, all at one rate and lift.
+        let joins = |was: &str, given: Option<&str>, now: &str| {
+            let mut o = options(dir.clone());
+            o.calibre = given.map(Into::into);
+            let write = |head: &str| {
+                let text = format!("{head}\nbph = 21600\nlift = 53\nlift_known = true\n");
+                fs::write(dir.join(MANIFEST), text).unwrap();
+            };
+            write(was);
+            let set = settings(&o).unwrap();
+            write(now);
+            still_joins(&o, &set)
+        };
+        let seiko = "calibre = \"Seiko 7S26\"";
+        let omega = "calibre = \"Omega 3861\"";
+        let label = "calibre = \"Shop label\"";
+        let refused = |was: &str, now: &str, why: &str| {
+            assert_eq!(
+                joins(was, None, now),
+                Err(why.to_string()),
+                "{was} -> {now}"
+            );
+        };
+        let by = ", and this take was recorded with";
+        let (s, x) = ("calibre Seiko 7S26", "calibre Omega 3861");
+        refused(seiko, omega, &format!("The file now gives {x}{by} {s}"));
+        refused(omega, seiko, &format!("The file now gives {s}{by} {x}"));
+        refused("", seiko, &format!("The file now gives {s}{by} no calibre"));
+        refused(seiko, "", &format!("The file now gives no calibre{by} {s}"));
+        refused(
+            seiko,
+            label,
+            &format!("The file now gives calibre Shop label{by} {s}"),
+        );
+        // The same calibre, set to be read for the other escapement: with
+        // the calibre from the file, or given.
+        let coaxial = format!("{seiko}\nescapement = \"co-axial\"");
+        let why = format!("The file now gives escapement co-axial{by} escapement swiss lever");
+        refused(seiko, &coaxial, &why);
+        assert_eq!(joins(seiko, Some("Seiko 7S26"), &coaxial), Err(why));
+        // Nothing the take is read with differs.
+        let short = "calibre = \"7S26\"";
+        let lever = format!("{seiko}\nescapement = \"swiss lever\"");
+        for (was, given, now) in [
+            (seiko, None, seiko),
+            (seiko, None, short),
+            (seiko, None, &lever),
+            (label, None, label),
+            (label, Some("Seiko 7S26"), label),
+            ("", None, "calibre = \"\""),
+        ] {
+            assert_eq!(joins(was, given, now), Ok(()), "{was} -> {now}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn options(folder: PathBuf) -> Options {
