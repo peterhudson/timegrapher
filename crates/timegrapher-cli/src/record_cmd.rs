@@ -699,14 +699,7 @@ fn resolved(
             file.display()
         ));
     }
-    if let Some(lines) = lines_missing(&m, there.as_ref(), given_bph, given_lift) {
-        return Err(format!(
-            "{} doesn't give the settings this take is recorded with, so it would not be read \
-             there with them; add {lines} at the top of the file, a line each, or record into \
-             another folder",
-            file.display()
-        ));
-    }
+    gives_settings(&file, &m, there.as_ref(), (given_bph, given_lift))?;
     let note = calibre_set_aside_note(table, m.bph.or(bph));
     let set = Settings {
         watch: m.watch.or(o.watch.clone()),
@@ -723,28 +716,36 @@ fn resolved(
     Ok((set, note))
 }
 
-/// The lines session file `m` needs for `session` to read a take recorded
-/// at `bph` and `lift`, both as given for it, as it was recorded (#4614):
-/// those `m` leaves out and its own calibre, `named`, doesn't give the same.
-/// `None` where it needs none.
-fn lines_missing(
+/// Refuse a take recorded at a beat rate and lift `given` for it, each if
+/// any, that session file `m` (`file`) leaves out and its own calibre,
+/// `named`, doesn't give the same: `session` would read the take without
+/// them (#4614). The error says the lines to add.
+fn gives_settings(
+    file: &Path,
     m: &Manifest,
     named: Option<&take::Calibre>,
-    bph: Option<u32>,
-    lift: Option<f64>,
-) -> Option<String> {
+    given: (Option<u32>, Option<f64>),
+) -> Result<(), String> {
     let read_bph = named.and_then(timegrapher_core::set_rate::calibre_rate);
     let read_lift = take::lift_setting(None, Some(m), named);
-    let bph = bph.filter(|b| m.bph.is_none() && read_bph != Some(*b));
-    let lift = lift
-        .filter(|_| m.lift.is_none())
-        .filter(|l| !read_lift.known || read_lift.lift_deg != *l);
-    let lines: Vec<String> = bph
-        .map(|b| format!("bph = {b}"))
-        .into_iter()
-        .chain(lift.map(|l| format!("lift = {l}, lift_known = true")))
-        .collect();
-    (!lines.is_empty()).then(|| lines.join(", "))
+    let bph = given
+        .0
+        .filter(|b| m.bph.is_none() && read_bph != Some(*b))
+        .map(|b| format!("bph = {b}"));
+    let lift = given
+        .1
+        .filter(|l| m.lift.is_none() && (!read_lift.known || read_lift.lift_deg != *l))
+        .map(|l| format!("lift = {l}, lift_known = true"));
+    let lines: Vec<String> = bph.into_iter().chain(lift).collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} doesn't give the settings this take is recorded with, so it would not be read there \
+         with them; add {} at the top of the file, a line each, or record into another folder",
+        file.display(),
+        lines.join(", ")
+    ))
 }
 
 /// The take's station, its source, its sample rate, how a Power Reserve
