@@ -1796,6 +1796,70 @@ fn a_tab_named_as_left_behind_is_not_once_a_later_pick_gets_through() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take of the session whose folder is away, or has lost its session
+/// file, can't get a pick made on another: the status bar names it, also
+/// once the take in use is read again, and beside a tab left at the old one.
+/// Once a pick of that kind reaches every take, it is no longer said (#4606).
+#[test]
+fn a_pick_a_take_of_the_session_cannot_get_is_said_naming_it() {
+    let (base, root, [du, lu, dd]) = session_in_watches("session-folder-away");
+    let mut app = opened_in(&root, &du);
+    app.open_take_tab(lu.clone());
+    read_whole(&mut app);
+    let said = |app: &TimegrapherApp, words: &str| {
+        let (said, error) = app.message_here().expect("said");
+        assert!(error && said.starts_with(words), "{said}");
+    };
+    let away = base.join("DU away");
+    std::fs::rename(&du, &away).unwrap();
+
+    app.pick_bph(Some(21_600));
+    let words = "Couldn't save the beat rate to \"DU\", in the same session: its session.toml \
+                 can't be found, so it will open again without the pick.";
+    said(&app, words);
+    next_frame(&mut app);
+    said(&app, words);
+    assert_eq!(reopened(&dd).bench.take.bph, Some(21_600));
+    std::fs::rename(&away, &du).unwrap();
+    assert_eq!(reopened(&du).bench.take.bph, Some(28_800), "as said");
+
+    // Another kind of pick getting through doesn't unsay it; the same does.
+    app.pick_lift(44.0);
+    said(&app, words);
+    app.pick_bph(Some(28_800));
+    next_frame(&mut app);
+    let file = dd.join(MANIFEST);
+    let own = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    app.pick_lift(45.0);
+    said(&app, "Couldn't save the lift angle to \"DD\", in the same");
+    std::fs::write(&file, own).unwrap();
+    app.pick_lift(46.0);
+    assert_eq!(app.message, None);
+
+    // With a tab whose sound is away: both are said, and stay.
+    app.open_take_tab(dd.clone());
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    sound_away(&dd);
+    std::fs::rename(&du, &away).unwrap();
+    app.pick_calibre("Omega 2500B".into());
+    next_frame(&mut app);
+    said(
+        &app,
+        "Couldn't save the calibre to \"DU\", in the same session",
+    );
+    let both = app.message_here().unwrap().0;
+    assert!(both.contains("the pick. DD: still at the old calibre, as"));
+    std::fs::rename(&dd, base.join("DD away")).unwrap();
+    app.pick_calibre("ETA 2824-2".into());
+    let two = "Couldn't save the calibre to \"DU\", \"DD\", in the same session: their \
+               session.toml can't be found, so they will open again without the pick.";
+    said(&app, two);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn masks_on_disk(take: &Path) -> Vec<[f64; 2]> {
     let (_, entries) = read_manifest(take).unwrap().unwrap();
     entries[0].masked.clone()
