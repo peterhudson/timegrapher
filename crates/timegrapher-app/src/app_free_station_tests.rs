@@ -2212,6 +2212,80 @@ fn a_lift_changed_in_another_copy_is_followed_by_the_takes_read_at_it() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take given at launch is read at the lift angle of the calibre its
+/// session file names, one of the user's own, or of its watch's where the
+/// file names none, and follows a change to it. One that can't be opened
+/// leaves the app on the recording asked for, not listening (#4631).
+#[test]
+fn a_take_given_at_launch_is_read_at_its_own_calibres_lift() {
+    const MARKER: &str = "TIMEGRAPHER_LAUNCH_LIFT_TEST_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        // The user's calibres are read from the settings folder: one of its
+        // own, in a child test process.
+        let root = std::env::temp_dir().join(format!("otg-launch-lift-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = module_path!().split_once("::").unwrap().1;
+        let name = "a_take_given_at_launch_is_read_at_its_own_calibres_lift";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{out}\n{err}");
+        assert!(out.contains("1 passed"), "{out}");
+        return;
+    }
+    let store = timegrapher_core::calibre_store::default_path().unwrap();
+    let (mut app, base) = two("launch-lift");
+    let seiko = watch_id(&app, "Seiko");
+    edit(&mut app, &seiko, |w| w.calibre = Some("Mine".into()));
+    let mut settings = Settings {
+        library: Some(base.join("Timegrapher Data")),
+        ..app.settings()
+    };
+    settings.stations[0].mic_set_up = true;
+    drop(app);
+    for (at, file) in [
+        ("elsewhere", "calibre = \"Mine\"\n"),
+        ("Timegrapher Data/Seiko/takes/named", "calibre = \"Mine\"\n"),
+        ("Timegrapher Data/Seiko/takes/unnamed", ""),
+    ] {
+        other_copy_saves(&store, |c| c.lift_angle_deg = Some(46.0));
+        let take = base.join(at);
+        drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+        let text = format!("{file}\n[[recording]]\nfile = \"a.wav\"\n");
+        std::fs::write(take.join(MANIFEST), text).unwrap();
+        let mut app = TimegrapherApp::new(Some(take), Some(settings.clone()));
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+        // The lift on show, and the one its beats are read at.
+        let shown = |app: &TimegrapherApp| {
+            let live = app.bench.recording.live.as_ref().expect("read");
+            let read = live.config().analysis.amplitude.lift_deg;
+            (app.bench.take.lift_deg, app.lift_known(), read)
+        };
+        assert_eq!(app.bench.take.calibre, "Mine", "{at}");
+        assert_eq!(shown(&app), (46.0, true, 46.0), "{at}");
+        other_copy_saves(&store, |c| c.lift_angle_deg = Some(54.0));
+        app.cal.take_in_other_copies();
+        app.follow_other_copies();
+        assert_eq!(shown(&app), (54.0, true, 54.0), "{at}, changed since");
+    }
+    let gone = base.join("gone");
+    let app = TimegrapherApp::new(Some(gone.clone()), Some(settings));
+    assert!(app.message.as_ref().is_some_and(|m| m.1), "said");
+    assert_eq!(app.bench.recording.file_path, gone.display().to_string());
+    assert!(app.bench.recording.input == Input::File);
+    assert!(!app.bench.recording.listen_pending);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take whose read failed keeps the lift its session file gives (#4592).
 #[test]
 fn a_lift_changed_in_another_copy_leaves_a_take_whose_read_failed() {
