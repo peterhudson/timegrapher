@@ -475,10 +475,9 @@ jobs:
     # tested step); test-macos-result then says where.
     if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
-    # 60 minutes, not 45 (#3130): on 11 Dec #3132's
-    # macOS 2/2 was cancelled at 45 with a full cache hit and its tests still
-    # finishing, with no test hung.
-    timeout-minutes: 60
+    # 90 minutes, not 60 (#4620): on 27 Dec #4558's macOS 1/1 was stopped at
+    # 60 on a slow runner, its tests still finishing and none hung.
+    timeout-minutes: 90
     env: *test-env
     steps: *test-steps
 
