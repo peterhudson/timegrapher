@@ -209,25 +209,31 @@ pub fn positions_listed(
 /// Positions Test's and an Average row, each stop named by the hour
 /// ([`Position::label`]), then core's words on the fit
 /// ([`poise::shown_fit`]) once there is one, its hours named as `h.names`
-/// names them (#2940).
+/// names them (#2940), then the notes: each condition `readings` found in
+/// the sound first, as in [`positions`]' (#4580).
 pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> String {
     let mut out = head(h, readings, sep);
     out.push('\n');
     let figures = text_report::figures(readings);
     let ix = session::sourced_indices_over(None, &figures, order);
     let pf = PositionsFigures::of(ix);
-    out += &table(&pf, &|p| p.poise_label_in(h.names), sep);
+    let label = |p: Position| p.poise_label_in(h.names);
+    out += &table(&pf, &label, sep);
     if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
-    let estimate = text_report::estimate_note(readings);
-    let unread = h.unread.iter().map(String::as_str);
-    for n in unread
+    let conditions = readings
+        .iter()
+        .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement));
+    let estimate = text_report::estimate_note(readings).map(String::from);
+    let run = crate::take::run_note(readings).map(String::from);
+    for n in conditions
+        .chain(h.unread.iter().cloned())
         .chain(estimate)
-        .chain(crate::take::run_note(readings))
+        .chain(run)
     {
-        out += &line(&[n.into()], sep);
+        out += &line(&[n], sep);
     }
     out
 }

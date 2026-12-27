@@ -1177,6 +1177,16 @@ fn off_standard_text(o: &crate::timing::OffStandard) -> String {
     )
 }
 
+/// [`Caveat::OffStandardRate`] in a few words, for a line a table gives
+/// each of its positions: [`off_standard_text`] less the figures against
+/// the standard rates.
+pub(crate) fn off_standard_line(o: &crate::timing::OffStandard) -> String {
+    format!(
+        "no rate in s/d, as Auto found no standard rate near the beat ({} heard)",
+        crate::figure_text::beat_rate_heard_text(o.bph_measured)
+    )
+}
+
 /// The beat rate heard where a reading is off every standard rate
 /// ([`Caveat::OffStandardRate`]), for a reading whose rate is then none.
 pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {

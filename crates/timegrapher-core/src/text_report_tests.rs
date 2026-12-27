@@ -457,6 +457,41 @@ fn a_co_axials_amplitudes_are_said_to_be_estimates() {
     assert_eq!(said(&readings), [1; 4]);
 }
 
+/// Every report, as text and as CSV, says once why each rate it leaves
+/// blank is blank: no beat, no run long enough, and a watch off every
+/// standard rate on Auto (#4580).
+#[test]
+fn every_report_says_why_a_rate_is_blank() {
+    use crate::csv_report::{self, Head};
+    let mut readings = [Position::H9, Position::H3, Position::H12].map(|p| at_rate(p, 4.0));
+    let [silent, pieces, off] = &mut readings;
+    silent.measurement.watch_heard = false;
+    silent.measurement.rate_s_per_day = None;
+    pieces.measurement.beats = 88;
+    pieces.measurement.beats_fitted = 0;
+    pieces.measurement.rate_s_per_day = None;
+    off.measurement.rate_s_per_day = Some(-2_063.9);
+    off.measurement.read_off_standard(18_000);
+    let order = readings.clone().map(|r| r.position);
+    let f = figures(&readings);
+    let reports = [
+        positions(&Header::default(), &readings, None),
+        poise(&Header::default(), &readings),
+        csv_report::positions(&Head::default(), &f, &readings, None, &order, ','),
+        csv_report::poise(&Head::default(), &readings, &order, ','),
+    ];
+    for report in reports {
+        let flat = report.split_whitespace().collect::<Vec<_>>().join(" ");
+        for why in [
+            "): No regular beat",
+            "): beats were heard, but no run of them lasted 10 s without a mask or a break",
+            "): no rate in s/d, as Auto found no standard rate near the beat (17570 bph heard)",
+        ] {
+            assert_eq!(flat.matches(why).count(), 1, "{why}: {report}");
+        }
+    }
+}
+
 /// A done poise take of fewer than five angles keeps the pending line
 /// whole, as on main (Hugh 171 on #3062; Vernon 280 on #3128): not the
 /// count words a take of five or more with a gap would get.

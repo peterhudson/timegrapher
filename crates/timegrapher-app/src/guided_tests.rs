@@ -2605,6 +2605,39 @@ fn the_poise_table_names_its_stops_by_the_hour_and_its_mean_average() {
     assert!(!csv.contains("(CD") && !csv.contains("Mean"), "{csv}");
 }
 
+/// The Dynamic Poise pane's Copy says why a rate is blank, as the pane
+/// does under its table: of a test on the Bench and of an opened take (#4580).
+#[test]
+fn the_poise_copy_says_why_a_rate_is_blank() {
+    let mut readings: Vec<Reading> = six_readings()
+        .into_iter()
+        .filter(|r| r.position.is_vertical())
+        .collect();
+    // Its 9.8 s of beats would say the reason instead.
+    for r in &mut readings {
+        r.measurement.caveats.clear();
+    }
+    readings[0].measurement.watch_heard = false;
+    readings[1].measurement.beats_fitted = 0;
+    let notes = table(&readings, Kind::Poise).notes;
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    let mut t = Test::poise();
+    t.readings = Some(readings.clone());
+    let about = About::default();
+    for copied in [
+        export_text(&t, &about, '\t'),
+        kept_rows_text(&readings, Kind::Poise, &about, '\t'),
+    ] {
+        for n in &notes {
+            assert_eq!(
+                copied.lines().filter(|l| l == n).count(),
+                1,
+                "{n}: {copied}"
+            );
+        }
+    }
+}
+
 /// The live counter writes its total as the Each Position field does
 /// (#1960, #2128): "1 min", never "60 s", and seconds below a minute.
 #[test]

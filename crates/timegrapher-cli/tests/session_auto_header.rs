@@ -149,7 +149,8 @@ fn csv_beat_rate(csv: &str) -> Option<&str> {
 /// The text reports' Beat Rate line gives the rate heard in the header's
 /// words where Auto's lock is off every standard rate, never the standard
 /// rate it was read against (#2554); a rate found or set as before. So
-/// does the CSV file beside each (#3882).
+/// does the CSV file beside each (#3882). Off every standard rate, both say
+/// why the position has no rate (#4580).
 #[test]
 fn the_text_reports_give_the_rate_heard_off_every_standard() {
     let heard = "Auto, 17570 bph heard";
@@ -176,6 +177,11 @@ fn the_text_reports_give_the_rate_heard_off_every_standard() {
             assert_eq!(line, format!("Beat Rate  {want}"), "{name}, {file}");
             let csv = doc["csv_reports"][0]["text"].as_str().unwrap();
             assert_eq!(csv_beat_rate(csv), Some(cell), "{name}, {file}");
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let why = "no rate in s/d, as Auto found no standard rate near the beat (17570 bph";
+            for said in [&text, csv] {
+                assert_eq!(said.contains(why), name == "off", "{name}, {file}: {said}");
+            }
         }
     }
 }
