@@ -395,7 +395,10 @@ mod tests {
         app.bench.recording.device = Some("hw:CARD=B,DEV=0".into());
         let meter = &mut app.bench.recording.meter;
         meter.gain_device = Some("hw:CARD=A,DEV=0".into());
-        meter.gain = Some(InputGain::Alsa { card: "A".into() });
+        meter.gain = Some(InputGain::Alsa {
+            card: "A".into(),
+            device: 0,
+        });
         meter.gain_state = Some(GainState {
             level: 0.55,
             text: "55%".into(),
@@ -403,7 +406,13 @@ mod tests {
         });
         app.refresh_gain();
         let meter = &app.bench.recording.meter;
-        assert_eq!(meter.gain, Some(InputGain::Alsa { card: "B".into() }));
+        assert_eq!(
+            meter.gain,
+            Some(InputGain::Alsa {
+                card: "B".into(),
+                device: 0
+            })
+        );
         assert!(app.reading_level(), "B's level is being read");
         assert_eq!(meter.gain_state, None, "A's level isn't B's");
         HELD.with_borrow_mut(|h| *h = None);
