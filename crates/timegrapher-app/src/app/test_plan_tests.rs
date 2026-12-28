@@ -901,6 +901,40 @@ fn a_plans_times_are_picked_from_their_lists() {
     assert_eq!(steps[1].timings(), (60.0, 180.0));
 }
 
+/// Tab goes from one time box to the next, past its ⏷, so a time typed
+/// straight after it is kept (#4695).
+#[test]
+fn tab_from_a_plans_time_reaches_the_next_box() {
+    let ctx = themed();
+    let plan = Plan {
+        name: "Tabbed".into(),
+        steps: vec![Step::positions_test(Wind::FullWind).timed(25.0, 90.0)],
+    };
+    let mut app = app_with("tabbed", &[plan]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    click_at(&mut app, &ctx, find(&texts, "25 s").center());
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let none = egui::Modifiers::NONE;
+    plans_shown(&mut app, &ctx, vec![key(egui::Key::Tab, none)]);
+    plans_shown(&mut app, &ctx, vec![]);
+    // In the box Tab reached: all of it typed over.
+    let typed = egui::Event::Text("77 s".into());
+    for e in [key(egui::Key::A, egui::Modifiers::COMMAND), typed] {
+        plans_shown(&mut app, &ctx, vec![e]);
+    }
+    plans_shown(&mut app, &ctx, vec![key(egui::Key::Enter, none)]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let kept = app.plans.list()[0].steps[0].timings();
+    assert_eq!(kept, (25.0, 77.0));
+}
+
 /// Plan cards fill upwards (Hugh 211 on #3340): three across at 2560, a
 /// tall plan first, then four of one step. The fourth goes under the
 /// second, beside the tall one, not under it; New Plan goes under the
