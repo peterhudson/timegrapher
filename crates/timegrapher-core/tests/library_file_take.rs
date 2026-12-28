@@ -1258,20 +1258,26 @@ fn a_take_never_saved_gets_a_session_file_with_its_watch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What the cards say goes into the file of a take saved, not of a guided
-/// test's so far: that says what it was recorded with, and the take gets the
-/// watch's settings (#4679).
+/// A lift angle or a calibre picked goes into the file of a take saved, but
+/// not of one that names a calibre, nor of a guided test's so far: that says
+/// what it was recorded with, and the take gets the watch's settings (#4679).
 #[test]
 fn a_pick_is_kept_for_a_take_saved_not_for_a_tests_so_far() {
     let dir = scratch("pick-so-far");
     let mut tank = Watch::new("Tank");
     tank.calibre = Some("Own Movement".into());
-    let cards = toml::from_str("lift = 49.0").unwrap();
     let saved = "lift = 52.0\nlift_known = false\n";
     let so_far = format!("{}{saved}", timegrapher_core::recorder::SO_FAR);
-    for (text, want) in [(saved, true), (so_far.as_str(), false)] {
+    let named = format!("calibre = \"Another\"\n{saved}");
+    let lift = "lift = 49.0";
+    for (text, cards, want) in [
+        (saved, lift, true),
+        (&so_far, lift, false),
+        (saved, "calibre = \"Another\"", true),
+        (&named, lift, false),
+    ] {
         std::fs::write(dir.join(MANIFEST), text).unwrap();
-        let user = Default::default();
+        let (cards, user) = (toml::from_str(cards).unwrap(), Default::default());
         let picked = picked_for_added(&dir, &dir, &cards, &tank, &user);
         assert_eq!(picked, want, "{text}");
     }
