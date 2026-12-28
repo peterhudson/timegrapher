@@ -149,6 +149,7 @@ pub fn draw(
     };
     let facts: Vec<Option<[String; 4]>> = profiles.iter().map(|p| p.as_ref().map(facts)).collect();
     let boxes = fact_boxes(ui, &facts, none);
+    let time = time_shown(profiles, shift);
     // `axis`: the time axis under this side; stacked, Tock's serves both,
     // as their time runs together.
     let side = |ui: &mut egui::Ui, k: usize, axis: bool| {
@@ -171,7 +172,7 @@ pub fn draw(
             |g| theme::even_grid(g, 80.0, &[]),
             |g| theme::even_grid(g, 30.0, &[]),
         );
-        let plot = profile_plot(&grid, k, plot_h, h, empty, (y_lo, y_hi), scale);
+        let plot = profile_plot(&grid, k, plot_h, h, (empty, time), (y_lo, y_hi), scale);
         let mut med = Vec::new();
         // The trace at each time: where an edge's name inside a short plot
         // finds a clear spot.
@@ -191,10 +192,10 @@ pub fn draw(
             .filter(|_| short && opt.edges)
             .map(|p| short_edge_names(ui, p, top, scale, dx));
         let resp = plot.show(ui, |pl| {
-            // The time axis follows the curve, whichever window it was cut
-            // on (#1924): the typical stretch shown before there were beats
-            // is not kept once there are.
-            if !empty {
+            // The time axis follows the curves, whichever window they were
+            // cut on (#1924): the typical stretch shown before there were
+            // beats is not kept once there are.
+            if time.is_some() {
                 pl.set_auto_bounds([true, false]);
             }
             pl.set_plot_bounds_y(y_lo..=y_hi);
@@ -373,21 +374,37 @@ fn note_plot(ui: &egui::Ui, k: usize, t: &egui_plot::PlotTransform, foot: egui::
     });
 }
 
-/// A side's plot on `grid`, fixed in place: `h` its height for the level
-/// labels, which `empty` leaves off.
+/// The time both plots show, ms: from the first of the two curves' starts,
+/// each moved by its `shift`, to the last of their ends, so a time is at
+/// the same place in both and the drops stand apart as they do on the clock
+/// (#4720). None before there are beats.
+fn time_shown(profiles: &[Option<TickProfile>; 2], shift: [f64; 2]) -> Option<[f64; 2]> {
+    profiles
+        .iter()
+        .zip(shift)
+        .filter_map(|(p, dx)| {
+            let p = p.as_ref()?;
+            let from = p.t0_ms + dx;
+            let steps = p.median.len().saturating_sub(1);
+            Some([from, from + steps as f64 * p.step_ms])
+        })
+        .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+}
+
+/// A side's plot on `grid`, fixed in place, showing `time`: `h` its height
+/// for the level labels, which `empty` leaves off.
 fn profile_plot(
     grid: &Grid,
     k: usize,
     plot_h: f32,
     h: f64,
-    empty: bool,
+    (empty, time): (bool, Option<[f64; 2]>),
     (y_lo, y_hi): (f64, f64),
     scale: Scale,
 ) -> Plot<'static> {
     let plot = grid
         .on(Plot::new(("profile", k)))
         .height(plot_h)
-        .link_axis("profile", [true, false])
         // No crosshair or value box: the marks and the facts above say
         // what matters.
         .show_x(false)
@@ -413,10 +430,9 @@ fn profile_plot(
             }
         });
     // Before there are beats, a typical stretch of time rather than none.
-    if empty {
-        plot.default_x_bounds(-20.0, 10.0)
-    } else {
-        plot
+    match time {
+        Some([from, to]) => plot.include_x(from).include_x(to),
+        None => plot.default_x_bounds(-20.0, 10.0),
     }
 }
 
