@@ -265,7 +265,7 @@ The title gives how a run ended in a few words, and the Info panel in full.
 | "Ended early" | The app heard a stop while listening that the saved sound doesn't show, so it isn't called one. | Read the run time as "at least". |
 | "Stand couldn't turn back" | The stand couldn't turn the watch back after Set Up, so the test ended. | Put right what the Stand pane says, then run again. |
 | "No sound is arriving from this input. The test carries on, and ends if none comes for 10 min." | The sound stopped coming, which is not the same as silence. | Check the cable at once: the run goes on if the sound comes back. |
-| "No power reserve run: the sound couldn't be read as a watch's" | A run ended with no beat of a watch in it. | Check the microphone and the beat rate, then run again. |
+| "No run · Stopped by hand" | The title of a test that ended with no run to time; the words after the dot say how it ended. The Info panel says "No power reserve run: the sound couldn't be read as a watch's". There was only noise, or the watch beats at another rate than the one set, or it was heard for too short a time. | Check the microphone and the beat rate, then run again. |
 | "Only 12.4 GB free where the take is kept: a long run could fill the disk." | A run to the 80-hour limit would need more. A shorter one may still fit. | Free some space, or pick **Analysis Only**. |
 | "An Analysis Only test keeps the beat rate it started with. Stop the test, press New Test, set the beat rate and start it." | Why the beat rate can't be changed. | As it says. |
 | "A Power Reserve Test can't keep its take: …" | The Watches folder can't be written, so the test didn't start. The words after say why. | Put that right, then start again. |

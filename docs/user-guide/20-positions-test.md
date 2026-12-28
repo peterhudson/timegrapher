@@ -39,7 +39,7 @@ menu.
 | | **Export…** | Saves the pane as a picture, PNG or SVG. | For a service record or a report. |
 | | **Info** (the "i", at the right) | Opens a panel with how a take's table is read: what Duration leaves out, and when a position shows figures. | To check why a position's time or figures look short. |
 
-Settle and Each Position are kept between runs, and shared with the other guided tests: Dynamic Poise (chapter 20b) and the Complication Test (chapter 20c, where Each Position is called Each Stretch). On a test's take opened again both are the test's own times, as plain words you can't change, or a dash where the take kept no marks of them.
+Settle and Each Position are kept between runs, and shared with the other guided tests: Dynamic Poise (chapter 20b) and the Complication Test (chapter 20c, where Each Position is called Each Stretch). On a test's take opened again both are the test's own times, as plain words you can't change; Settle is a dash where the take kept no marks of it.
 
 ## Running a Test
 
@@ -66,8 +66,21 @@ didn't tick are skipped.
 first holds what was heard while listening. The app then reads the same
 positions again from the saved sound, with the line "Analysing the saved
 take: these figures may change." over the table, and those figures
-replace the first ones. That is normal. Until then **Save as CSV…**,
-**Save as Text…** and **Copy** are greyed.
+replace the first ones. That is normal. While that line shows, **Save as
+CSV…**, **Save as Text…**, **Copy** and **Save Results for 24 Hours…** are
+greyed. With no watch picked, all this starts only once you have answered
+"Keep This Positions Test?".
+
+**Every rate can move together when the test stops,** usually by 1 to
+4 s/d. This is the sound card's clock, not the watch: with no Quartz
+Correction kept, and no USB lines in the sound to give one
+([M3](m3-the-sound-cards-clock.md)), the rates heard while listening
+aren't corrected for it.
+Once the test has stopped, the take is read on its own clock log, if it is
+long enough (about two minutes). All positions move by the same amount, so
+**From Average** and **Largest Difference** stay as they were. To have the
+rates right from the start, keep a Quartz Correction for the microphone
+([chapter 3](03-setting-up-the-microphone.md#quartz-correction)).
 
 **With no watch picked,** the app asks "Keep This Positions Test?" when
 the test ends: in Unsorted, in a watch, or thrown away
@@ -300,12 +313,14 @@ What a card shows in a figure's place while a test runs is in
 | "These figures are from before the beat rate or escapement was changed: the saved take couldn't be analysed again (…)." | You changed a setting, but the take couldn't be read with it. | Open the take again. |
 | "No regular beat was heard in any position." | The test ran to its end with no watch heard. | Check the microphone, its level and the beat rate, then run a new test. |
 | "The test was stopped before any position was measured." | Stop Test came before one position was measured in full. The take is kept, with an empty table. | Run a new test. |
-| "Heard at 28800 bph, not at the test's beat rate", after a position's name | The watch heard there beats at another rate than the test was read at. | Set the watch's beat rate, or check that the right watch is on the stand. |
+| "Heard at 28800 bph, not at the test's beat rate", after a position's name | The watch heard there beats at another rate than the test was read at. | Check that the right watch is on the stand, then run the test again. |
+| "No regular beat found at this beat rate (the beats found don't come when its beats would, as with a watch beating at another rate)" | The beat rate set is probably wrong for this watch. Said while the test runs, and on its take opened again. | Set the watch's beat rate, or Auto, then run the test again. |
+| "Heard at 28800 bph, not at the beat rate set" | The same, said just after the test, with the rate the app heard. | Set the watch's beat rate to the one it names if that is right for the calibre, then run the test again. |
 | "Held by E-STOP. After All Clear, Crown Up settles, then measures the time it has left." | The stand's E-STOP was pressed. | Make the stand safe, then press All Clear ([chapter 3c](03c-motorised-stand.md)). |
 | "Fixed while the test runs." | A setting that can't change part way through a test. | Wait, or stop the test. |
 | "Stop the take on the Bench first." | Why New Test is greyed: the app is listening. | Press Stop, then New Test. |
 | "A test plan is running: Stop Plan… on the Listen card ends it." | Why New Test is greyed: the plan has the Bench, between its steps too. | Let the plan end, or stop it. |
-| "24 Hours After measures the positions of the full-wind test it is set against." | Why **Positions** is greyed. | Set **Wind** to Full Wind to pick positions. |
+| "24 Hours After measures the positions of the full-wind test it is set against." | Why **Positions** is greyed, once a full-wind test is picked or loaded. | Set **Wind** to Full Wind to pick positions. |
 | "Seamaster has no Full Wind Positions Test from 12 to 36 hours ago." | Why **Start Test** is greyed with **24 Hours After**. | Load the test with **From a File…**, or set **Wind** to Full Wind. |
 | "Pick the full-wind test to compare with, in Compare With." | Why **Start Test** is greyed: none is picked yet. The app never picks for you, even when the list holds only one. | Pick one. |
 | "This test has typed angles, which are no longer measured" | The full-wind test was made by an earlier version that allowed typed angles, so it can't be run again. | Run a new full-wind test. |
