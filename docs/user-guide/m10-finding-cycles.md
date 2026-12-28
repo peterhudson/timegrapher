@@ -137,8 +137,9 @@ and its cycle is what Cycle folds (chapter 12).
   aren't there.
 - **A guarantee.** The 1% is calibrated on simulated noise of those two
   kinds. Noise of another kind (bursts, flicker) can pass or fail
-  differently; the timing-misfit caveat says when the beat timing
-  doesn't fit its model.
+  differently. Info says so where the beat timing doesn't fit its model,
+  ending "this cycle may be noise"
+  ([chapter 9](09-steadiness.md#what-infos-sentences-mean)).
 
 The project's [long-run notes](../reference/long-runs.md#how-the-search-works) give
 the search in full.

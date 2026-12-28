@@ -101,6 +101,13 @@ M11 explains the method and its trade-offs.
 - **Whether a line is real.** That is the period search's call
   (chapter 11).
 
+## What the App Says
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "The STFT Map needs 20 minutes of readings with none missing." | No stretch of 20 minutes is whole. A mask, a knock or a move breaks it, and so does one missed reading. | Record 20 minutes undisturbed. On a take with gaps, try the Wavelet Map or the FFT. |
+| "Nothing in this stretch could be read for the map." | The stretch is long enough, but no cell of the map could be read. | Record a longer unbroken stretch. |
+
 ---
 
 Previous: [FFT](16-fft.md) ·

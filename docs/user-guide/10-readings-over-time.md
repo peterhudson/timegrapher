@@ -42,6 +42,7 @@ readings (12000)", and pointing at a dot says how many it is the mean of,
 and their lowest to highest.
 
 **The scale** fits the readings, with a few stray ones left outside it.
+The plot doesn't pan or zoom (chapter 9).
 
 ## What to Look For
 

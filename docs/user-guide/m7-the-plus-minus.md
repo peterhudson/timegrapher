@@ -70,7 +70,12 @@ windows, borrows them from the 30 readings nearest it in the same take,
 across breaks and positions but never across takes; its own count still
 sets how narrow the ± is. With fewer than 30 within an hour either side
 (live, in the take so far) there is no ±,
-and with fewer than 3 of its own neither (#1470).
+and with fewer than 3 of its own neither.
+
+**No ± because readings repeat:** "No ±: most of the readings repeat the
+one before exactly, so their scatter can't be read." More than half of the
+readings are the same as the one before, to the last digit, as in a
+made-up sound. A longer take won't give a ±.
 
 ## Why This Way
 

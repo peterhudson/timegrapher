@@ -74,7 +74,7 @@ M11 explains the method and its trade-offs.
 | A line that breaks off or starts | A swing that stopped or began: the map says when to within a few of its turns. |
 | A stripe up the map | A brief event: a knock, a noise in the room, a missed beat. |
 | Bright cells at the top | Slow wander or drift in the series. |
-| An empty map, "needs a longer stretch of unbroken readings" | No stretch is long enough: too many gaps. |
+| "The wavelet map needs a longer stretch of unbroken readings." in place of the map | No stretch is long enough: the take is short, or has too many gaps. Record for longer, undisturbed. |
 
 ## STFT Map or Wavelet Map?
 

@@ -116,6 +116,9 @@ from one service to the next, is the one to follow up.
 available" counts samples on the spectrum's grid, not beats heard: a
 complete grid doesn't mean every beat was clean.
 
+**"The spectrum needs a longer session."** in place of the plot means too
+few readings of this series to draw one: record for longer.
+
 ---
 
 Previous: [CUSUM and Change Points](15-cusum-and-change-points.md) ·
