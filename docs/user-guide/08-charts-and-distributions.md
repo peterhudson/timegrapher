@@ -56,6 +56,15 @@ readings to a pixel, as it does with hours of a live take, dashes would run
 together, so every line is solid and told apart by its colour. Beat error
 is charted as a size, as on its card.
 
+**Where a line is missing.** Each point is read over one whole Average
+Over of beats. So a line starts one Average Over after the first beat,
+breaks at every cut (a pause, a knock, a move or a mask) and comes back
+one Average Over after it. A reading alone between two breaks is a dot.
+
+**The charts end at the watch's last beat,** as the strip's Fit does
+([chapter 6](06-paper-strip.md#fit)), so they can end before the take's
+sound does.
+
 **The scale** fits the lines on its own and holds every value, so no point
 is drawn off the chart.
 
@@ -65,9 +74,9 @@ is drawn off the chart.
 | --- | --- |
 | Read a moment | Point at it. A line marks that moment on every chart and on the strip. Each chart's top lane gives every line's value there, and the chart under the pointer gives the time too. |
 | Pan | Scroll, swipe, or drag. Panning stops at the take's start and its end, or now while listening. |
-| Zoom time | Cmd or Ctrl and scroll, or pinch, around the pointer. |
+| Zoom time | Cmd or Ctrl and scroll, or pinch, around the pointer, down to 2 s across. |
 | See the whole take | Double-click, or turn **Fit** on. While listening, the charts then follow new beats. |
-| Find a moment on the strip | Click it. The strip and the readings go to it. |
+| Find a moment on the strip | Click it. The strip and the readings go to it, and the strip's own Fit turns off. |
 
 All the charts pan and zoom together.
 
@@ -96,7 +105,10 @@ All the charts pan and zoom together.
 ![The Distributions pane showing the Rate and Beat Error plots over the first 12 hours of the same run-down, marks 1 to 9](images/distributions.png)
 
 **What it shows:** how the values of each reading spread over the take
-in the position the watch is in now. A masked stretch is left out.
+in the position the watch is in now. Masked stretches, and stretches where
+no watch is heard, are left out.
+
+The plots don't pan or zoom.
 
 **Why you'd use it:** an average gives one number. A distribution shows
 whether the watch keeps to one state or moves between two, such as a high
@@ -160,6 +172,8 @@ states, not when. The Charts and the strip show when.
   the plot names it ("Rate · Dial Up only"). A Power Reserve run cycled
   through positions on a motorised stand (chapter 21) is the exception:
   the plot counts every position's readings, so the title names none.
+- **Changing the position on the Position card** while listening changes
+  which values are counted, so the plots can start again from few.
 - **The scale leaves out the outermost 0.5% at each end,** so a stray
   value can't squeeze the rest together. The summary line counts them.
 - **The beat error plot** says above it which measurement it uses (from
@@ -168,6 +182,24 @@ states, not when. The Charts and the strip show when.
   windows the values are made from, whichever **Values** is set to.
 - **2 s values** are the finest the app measures. None reaches across a
   cut or into a masked stretch.
+
+## What the App Says
+
+In the Charts pane, in place of the charts:
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Listen to a watch or open a recording to see its readings here." | There is no take. | Listen, or open one. |
+| "Opening the take: its charts appear once it is read." | A long take is still being read. | Wait. |
+| "The charts begin with the first reading." | Listening has just begun. | Wait one Average Over. |
+| "No reading yet covers a whole 10 s Average Over of the watch: the charts begin with the first that does." | Every stretch of beats so far is shorter than Average Over. | Wait, or set a shorter Average Over. |
+| "No reading in this take covers a whole 5 min Average Over of the watch: a shorter Average Over charts it." | The take, or every stretch between its cuts, is shorter than Average Over. | Set a shorter Average Over on the cards. |
+| "No reading yet has a figure for the charts turned on.", "No reading in this take has a figure for the charts turned on." | There are readings, but not of the kind shown: an amplitude with no unlock heard, say. | Turn on another chart. The card of the missing reading says why. |
+| "No watch heard yet: the charts begin when one is heard.", "No watch heard in this take: no reading has a figure to chart." | No regular beat was found. | See [chapter 6](06-paper-strip.md#what-the-app-says). |
+
+In the Distributions pane, "Not enough readings yet" (while listening) and
+"Not enough readings" (a take that is over) stand where a plot has too few
+values to draw. Record for longer, or set **Values** to **2 s**.
 
 ---
 

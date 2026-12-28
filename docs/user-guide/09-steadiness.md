@@ -60,19 +60,29 @@ and the two maps). Their chapters cover them.
 
 The words in the Info panel can be selected and copied.
 
+**The plots don't pan or zoom.** Each fits its whole take. To look closer
+at a stretch, use the Charts or the Paper Strip.
+
+**The line under the toolbar** says what the answer on show was tested
+over, such as "Tested over 1:00:00 of Dial Up beats".
+
 ## What the Tests Read
 
 - **The whole take, in the position on show.** Steadiness reads the
   position the watch is in now. When the take has several stretches in
   that position, they are joined end to end, and each join is a cut
-  (M6).
+  (M6). Changing the position on the Position card changes what is tested,
+  so the wait can start again. A Power Reserve run cycled through
+  positions on a motorised stand is tested whole, every position together.
 - **Settled, unmasked and heard.** Settling time and masked stretches are
   left out, as for the readings, and so is any stretch where no reading
   hears a watch (silence, or the stand's noise): each is a cut.
 - **5 minutes at least.** The tests need 5 minutes of beats heard, and
   "Tested over" counts only those. While listening, they run again each
   time another minute of beats has been heard; an opened take is read
-  once, in the background.
+  once, in the background. While listening, the last answer stays on show
+  until the next is in. A new mask, lift angle or beat rate clears it, and
+  the tests run again.
 - **The same reading length for all three.** The rate is read in 10 s
   readings. The amplitude and the beat error are measured in 2 s windows;
   the windows inside each rate reading make one reading, their median.
@@ -84,6 +94,53 @@ The words in the Info panel can be selected and copied.
 - **The beat error is the one from the unlock** where the unlock is
   found, otherwise from the drop. Where its sign turns over across a cut,
   its readings are drawn as sizes.
+
+## What Info's Sentences Mean
+
+Info gives one headline for each series. Where more than one thing passes
+its test, the first of these leads: two levels, a cycle, a level change or
+a slide, correlation, nothing. Others that passed can follow it.
+
+| The app says | What it means |
+| --- | --- |
+| "Rate: 360 10 s readings, median +4.2 s/d, ±1.1 s/d from one reading to the next; no cycle, level change, trend or correlation between readings detected." | Nothing named: a steady series. The ± is how far one reading strays from the next, not how sure the median is. |
+| "Rate repeats every 4 min, 8.21 s/d peak to peak." | A cycle, with its size highest to lowest. A wheel in brackets, "(the fourth wheel)", turns in that time. Chapter 12 shows the cycle. |
+| "…, five turns of a 48 s cycle whose shape changes from turn to turn" | The series repeats every 48 s, but not the same way each time: every fifth turn is alike. |
+| "The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate." | The rate's cycle may come from the amplitude's, by way of the sound. |
+| "The beat timing repeats every 5.0 s, the escape wheel's period, …; 10 s readings are too coarse to show it" | A cycle seen only in the timing of the beats. Periods (chapter 11) and the FFT with **Timing** (chapter 16) show it; Cycle can't. |
+| "Amplitude switches between two levels, 250° and 270°, about every 8 min" | Two states, in turn (chapter 10). |
+| "…; Tick windows fall in two clusters; Tock windows do not", "…; the Tick side changes between the levels; the Tock side does not", "…; the beat error from the unlock jumps between the levels; the one from the drop does not" | Only one side, or only the unlock, changes. So it may be how that sound is read and not the watch: check the marks in the Tick Tock Profile (chapter 7) at both levels. |
+| "Amplitude drops to a low level and back on a cycle" | A short dip that returns regularly. |
+| "Rate shifts level 1 time: −46.0 s/d, then −68.0 s/d" | A step (chapter 15). With four levels or more it gives the range, the first and the last. |
+| "Rate slides from +5.0 s/d to +1.0 s/d (−0.5 s/d per hour)" | A steady drift. |
+| "Rate changes slowly along a curve: from …, lowest at 6.0 h (…), to … at the end" | A slow change that turns back. The time is the curve's lowest or highest point; nothing happened at that moment. |
+| "Rate shifts level or slides, but its readings move together too much to tell which, so the larger share doesn't decide it: …" | The level changed. The tests can't say whether at once or gradually, and the percentages don't settle it. |
+| "A slide explains about as much (41.0% against 43.0%).", "A shift at 47 min explains about as much (…)." | The headline names one of a step and a slide, but the other fits nearly as well. Look at Readings Over Time. |
+| "Successive 10 s rate readings are correlated (…); no cycle, level change or trend detected." | The readings wander: each is like the last (chapter 13). |
+| "24 10 s rate readings over 300 s: too few to search for structure, which needs at least 30 readings." | Too few whole readings, often because cuts or masks broke them up. The statistics line can still give the median. |
+
+**When Info says a cycle may be noise,** one of three sentences follows,
+each ending "this cycle may be noise":
+
+- "On a take this short with its 2 s windows this correlated …": an
+  amplitude or beat error cycle on a take under 2 hours whose windows
+  follow each other closely. The search names a cycle in noise about 1
+  time in 27 there, not 1 in 100. A take of over 2 hours settles it.
+- "The period search has no simulated noise for … of …": the take is
+  outside what the search was checked on, so its 1 in 100 isn't known to
+  hold.
+- "The beat timing's noise is not the wander plus jitter the period search
+  was checked against …": the same, for the rate, because of the kind of
+  noise.
+
+**In the statistics line,** a trend or a set of levels that the headline
+leaves out says why:
+
+- "not significant: p 0.03, over the 0.01 a trend needs";
+- "not significant after Holm's correction (p 0.004 alone)" (below);
+- "under the 20% a trend needs": it passes its test but explains too
+  little of the scatter;
+- "not the headline's finding": something else leads.
 
 ## How Sure the Tests Are
 
@@ -124,7 +181,21 @@ named. None of them is a tolerance for a watch.
   change faster than 20 s. The rate's faster cycles come from the beat
   timing instead (chapter 11).
 - **Anything in a short take.** 5 minutes is the least the tests run on.
-  A cycle needs several turns inside the take to be found.
+  A cycle needs at least three turns inside the take to be found.
+
+## What the App Says
+
+In a view, in place of its plots:
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Needs 5 minutes of beats in one position; 3:10 heard so far." | Only beats heard in the position on show count, not silence, settling or masked time. | Leave the watch in one position. |
+| "Needs 5 minutes of beats in one position; none heard so far." | No watch has been heard in the position on show. | Check the position on the Position card, and that the watch is heard. |
+| "Needs 5 minutes of beats in one position, longer than a Positions Test stays in each. Record one position for 5 minutes or more to see it." | A Positions Test, or another test that turns the watch, is on show. | Record a Listen take in one position. |
+| "Needs 5 minutes of beats, counted after each Settle" | A Power Reserve run cycled through positions: only its measured stretches count. | Wait. |
+| "Searching the readings for cycles…", "Testing the rate, amplitude and beat error…", "Drawing the results…" | The tests are running in the background. On a take of many hours they take a while; any answer on show meanwhile is the last one. | Wait. |
+
+Each view adds messages of its own; its chapter gives them.
 
 ---
 

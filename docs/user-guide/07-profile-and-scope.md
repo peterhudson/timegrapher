@@ -14,6 +14,9 @@ front when the app starts.
 **What it shows:** the typical sound of the Ticks (blue) and of the Tocks
 (orange) over the last Average Over time: the same beats the readings
 come from. The plot runs from 20 ms before the drop to 8 ms after it.
+With Average Over longer than 60 s, it covers the last 60 s.
+
+Tick and Tock share one vertical scale, so a quieter side is drawn lower.
 
 **Why you'd use it:** the amplitude and the beat error are timed from
 the marks on these shapes. If a mark sits in the wrong place, the
@@ -46,6 +49,8 @@ readings built on it are wrong too. This is where you check.
 - **A sound is missing** when it can't be told from its neighbour: a soft
   unlock merged into the impulse, say. In the picture, the Tick's Unlock
   Sound is missing.
+- **On a short pane** the facts keep only Unlock to Drop; point at them
+  for the rest.
 - Hover a line, a ring or a name for its name and time.
 
 ### What to Look For
@@ -62,6 +67,17 @@ readings built on it are wrong too. This is where you check.
 from the take's sound, so it shows the same as the take does when you
 open its file. Until then, it shows the sound the take kept nearest the
 end. On a recording opened from a file, it is worked out from the file.
+Looking back while you listen, the shapes from a while back are those kept
+once a minute, and the hover says so: "Shapes from then are kept once a
+minute". They were made over the Average Over set at the time.
+
+**When it is empty.** While the cards give no figures, the Profile is
+empty too, with the cards' own wait in its place, such as "Waiting for
+Beats".
+
+**A take kept without its sound** still shows a Profile, averaged from the
+2 s profiles it kept. Its band is then the range of those 2 s bands. The
+Scope needs the sound, so it stays empty.
 
 ## The Scope
 
@@ -98,6 +114,21 @@ would hide it.
   in size.
 - **While listening** it shows the latest beats; stopped or opened, the
   last beats, or the moment the Paper Strip is moved back to.
+
+## What the App Says
+
+In both panes, in place of the sound:
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Listen to a watch or open a recording to see its sound here." | There is no take. | Listen, or open one. |
+| "Masked at 1:23" | The moment on show is inside a mask, which leaves it out of the Profile and the Scope too. | Move the strip, or remove the mask ([chapter 6](06-paper-strip.md#masking)). |
+| "No beats at 1:23" | No beat was found near that moment. | Move the strip to where there are dots. |
+| "Not enough beats yet", "Not enough beats" | Too few good beats in the span to average. The first is while listening. | Wait, or use a longer Average Over. |
+| "No sound kept from 1:23" | You are looking back while listening, and the sound of that moment is no longer held. | Stop. Once the take is read, every moment shows. |
+| "Working it out from the recording…", "Reading the sound from the recording…" | The sound of that moment is being read from the take's file. | Wait a moment. |
+| "Couldn't read the sound here: …" | The take's sound file couldn't be read; the rest of the line says why. | Check that the file is still in its folder. |
+| "This take's sound was removed, so there is no waveform to show." | The take was kept without its sound. The Scope can't show it again. | The Profile and the readings still work. |
 
 ---
 

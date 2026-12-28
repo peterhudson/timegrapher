@@ -34,6 +34,12 @@ regular beat.
 With no calibre picked, or none of its wheels known, one minute and one
 hour are marked in grey instead.
 
+**A second mark, "the headline's cycle, 4 min",** shows where the headline
+(chapter 9) names another cycle than the strongest line here. The search
+scores how surely a period repeats; the headline goes by how much of the
+readings' variation the cycle explains when folded. The statistics line
+in Info gives both shares.
+
 ## Mesh Lines
 
 A pinion's **mesh** is the time one tooth of a wheel takes to engage,
@@ -69,6 +75,10 @@ period, a half, a third, a quarter of it.
 The plot shows each period's score before any line is taken out. A tall
 score is not by itself a named line, nor does it say how big the swing
 is: the 5 s line is a swing of only 0.1 ms in the beat timing.
+
+**What a score means:** a score of 3 at a period means noise alone would
+reach it at that period 1 time in 1,000, if the noise is as expected. Many
+periods are tried, so only peaks above the dashed line are named.
 
 ## How It Is Worked Out
 
@@ -121,6 +131,15 @@ The amplitude and the beat error are searched on their 2 s windows, from
 - **How big the swing is.** The score is how sure the search is, not how
   large the swing. The Cycle view (chapter 12) and the Info panel give
   the size.
+
+## What the App Says
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "The period search needs a longer session." | Too few unbroken readings of this series to search. | Record for longer, or turn on another series. |
+
+A cycle that "may be noise" is explained in
+[chapter 9](09-steadiness.md#what-infos-sentences-mean).
 
 ---
 

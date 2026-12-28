@@ -26,7 +26,11 @@ Even-numbered beats are **Tick**, odd-numbered beats are **Tock**.
 2. **Knocks gated out.** Any short burst with more than twice the energy
    of a typical tick is set to silence (a loud stretch over 0.1 s long is
    kept). A knock on the desk or a bump of the stand would otherwise
-   pull the beats towards it.
+   pull the beats towards it. Where the ticks of the 5 s either side are
+   themselves much louder than the typical one, as early in a take of a
+   watch that fades, a burst is judged against them. Where more than 4% of
+   the sound is that loud, it is taken for the watch, and nothing is
+   silenced.
 3. **The beat rate.** With the beat rate on Auto, the app compares the
    envelope with itself shifted by each standard beat period, from
    12,000 to 72,000 bph, and picks the one the sound repeats at best.
