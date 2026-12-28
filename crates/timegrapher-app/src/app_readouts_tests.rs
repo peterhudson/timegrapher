@@ -3542,6 +3542,45 @@ fn batch_of(seconds: f64) -> Batch {
     }
 }
 
+/// An opening take whose sound is all read, its quiet parts still looked
+/// through, says so in place of 100% and no time to go (#4701).
+#[test]
+fn an_opening_take_all_read_says_what_it_still_waits_for() {
+    let drawn = |done: f64| {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let mut b = batch_of(2.0 * 3600.0);
+        b.started = Instant::now() - std::time::Duration::from_secs(60);
+        b.progress = std::sync::Arc::new(done.to_bits().into());
+        app.bench.recording.batch = Some(b);
+        let ctx = themed();
+        let mut out = None;
+        for _ in 0..2 {
+            let size = Vec2::new(1600.0, 1000.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+        }
+        let text = |s: &egui::epaint::ClippedShape| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text().to_string() + "\n",
+            _ => String::new(),
+        };
+        out.unwrap().shapes.iter().map(text).collect::<String>()
+    };
+    let half = drawn(3600.0);
+    for words in ["50%", "Analysing, 50%", "about 1:00 to go"] {
+        assert!(half.contains(words), "{words}: {half}");
+    }
+    // The files' lengths add up to a hair over what was read.
+    let read = drawn(7200.0 - 1e-9);
+    let waits = "of sound read · checking any quiet parts for another watch";
+    for words in [waits, "Analysing…"] {
+        assert!(read.contains(words), "{words}: {read}");
+    }
+    assert!(!read.contains("to go") && !read.contains("100%"), "{read}");
+}
+
 /// The take's length is whole on the Listen card at every width, during a
 /// test, a plan and in a Quick Listen, listening and stopped, a run days long too:
 /// it was cut from about 1300 to 1500 wide (#4546).
