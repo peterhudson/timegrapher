@@ -199,31 +199,48 @@ pub fn guide_definition() -> Value {
     })
 }
 
-/// The page's text or what the search finds, or what pages there are.
+/// The page's text or what the search finds, or why there is none.
 pub fn guide(args: &Map<String, Value>) -> Value {
-    let given = |name| args.get(name).and_then(Value::as_str);
-    let name = given("page").unwrap_or(DOCS[0].name);
-    let text = if let Some(words) = given("search") {
-        Ok(user_guide::search_text(words))
-    } else if let Some(d) = DOCS.iter().find(|d| d.name == name) {
-        Ok(d.text.to_string())
-    } else if name == USER_GUIDE {
-        user_guide::read("").map(str::to_string)
-    } else {
-        user_guide::read(name).map(str::to_string)
-    };
-    match text {
+    match guide_text(args) {
         Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
-        Err(e) => {
-            let pages: Vec<&str> = DOCS.iter().map(|d| d.name).collect();
-            json!({
-                "content": [{ "type": "text", "text": format!(
-                    "No page {name:?}: {e}. The user guide's chapters are listed in \
-                     {USER_GUIDE}; the other pages are {}.", pages.join(", ")) }],
-                "isError": true,
-            })
-        }
+        Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
     }
+}
+
+/// [`guide`]'s text. A blank argument counts as left out: some models fill
+/// in every one.
+fn guide_text(args: &Map<String, Value>) -> Result<String, String> {
+    let (mut page, mut search) = (None, None);
+    for (name, v) in args {
+        let slot = match name.as_str() {
+            "page" => &mut page,
+            "search" => &mut search,
+            _ => return Err(format!("{GUIDE_TOOL}: no parameter named {name}")),
+        };
+        *slot = match v {
+            Value::Null => None,
+            Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+            // A chapter by its number.
+            Value::Number(n) if name == "page" => Some(n.to_string()),
+            _ => return Err(format!("{GUIDE_TOOL}: {name} has the wrong type")),
+        };
+    }
+    if let Some(words) = search {
+        return Ok(user_guide::search_text(&words));
+    }
+    let name = page.as_deref().unwrap_or(DOCS[0].name);
+    if let Some(d) = DOCS.iter().find(|d| d.name == name) {
+        return Ok(d.text.to_string());
+    }
+    let chapter = if name == USER_GUIDE { "" } else { name };
+    user_guide::read(chapter).map(str::to_string).map_err(|e| {
+        let pages: Vec<&str> = DOCS.iter().map(|d| d.name).collect();
+        format!(
+            "No page {name:?}: {e}. The user guide's chapters are listed in {USER_GUIDE}; \
+                 the other pages are {}.",
+            pages.join(", ")
+        )
+    })
 }
 
 /// Sent to the chat app when it connects.
@@ -297,6 +314,24 @@ mod tests {
         assert_eq!(guide(&Map::new())["content"][0]["text"], DOCS[0].text);
         assert_eq!(page("nope")["isError"], true);
         assert_eq!(guide_definition()["annotations"]["readOnlyHint"], true);
+    }
+
+    /// A blank argument is one left out, and what the tool can't take is
+    /// refused, never answered with the skill (#4706).
+    #[test]
+    fn the_guides_arguments_are_checked() {
+        let ask = |args: Value| guide_text(args.as_object().unwrap());
+        let chapter = ask(json!({ "page": "7" }));
+        assert!(chapter.is_ok());
+        assert_eq!(ask(json!({ "page": "7", "search": " " })), chapter);
+        assert_eq!(ask(json!({ "page": "7", "search": null })), chapter);
+        assert_eq!(ask(json!({ "page": 7 })), chapter);
+        let found = ask(json!({ "search": "beat error" }));
+        assert_eq!(ask(json!({ "page": "", "search": "beat error" })), found);
+        let refused = |args| ask(args).unwrap_err();
+        assert!(refused(json!({ "search": 5 })).ends_with("search has the wrong type"));
+        assert!(refused(json!({ "page": ["7"] })).ends_with("page has the wrong type"));
+        assert!(refused(json!({ "serch": "x" })).ends_with("no parameter named serch"));
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub fn read(page: &str) -> Result<&'static str, String> {
 /// The section at `anchor`, down to the next heading of its level or above.
 fn section<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
     let all = sections(text);
+    let anchor = anchor.trim().to_lowercase();
     let i = all.iter().position(|s| s.anchor == anchor)?;
     let end = all[i + 1..]
         .iter()
@@ -170,7 +171,7 @@ pub fn search(words: &str) -> Vec<Found> {
 pub fn search_text(words: &str) -> String {
     let found = search(words);
     if found.is_empty() {
-        return "The user guide has none of those words.".to_string();
+        return "The user guide has none of those words.\n".to_string();
     }
     let found: Vec<String> = found
         .iter()
@@ -344,7 +345,7 @@ mod tests {
     fn a_section_runs_to_the_next_heading_of_its_level() {
         let first = section(PAGE, "the-a--b").unwrap();
         assert!(first.starts_with("## The `A > B`") && first.ends_with("```\n\n"));
-        assert!(section(PAGE, "same-1").unwrap().contains("Last."));
+        assert!(section(PAGE, "SAME-1").unwrap().contains("Last."));
         assert_eq!(section(PAGE, "1-one"), Some(PAGE));
         assert_eq!(section(PAGE, "not-a-heading"), None);
     }

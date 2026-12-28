@@ -1733,7 +1733,9 @@ fn table_command(c: Command) -> Result<(), String> {
 fn run_guide(page: &str, search: Option<&str>, json: bool) -> Result<(), String> {
     use timegrapher_core::user_guide;
     let read = || {
-        user_guide::read(page).map_err(|e| format!("{e}; `timegrapher guide` lists the chapters"))
+        user_guide::read(page).map_err(|e| {
+            format!("{e}; `timegrapher guide` lists the chapters, and `--search` finds words")
+        })
     };
     if json {
         let body = match search {

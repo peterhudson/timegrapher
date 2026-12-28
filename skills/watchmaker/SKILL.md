@@ -418,8 +418,8 @@ bundle with the current build and lists the readings that moved.
 When they ask what the app shows, says or does, or why, look it up before
 you answer: `timegrapher guide --search "WORDS"`, with the words on their
 screen, finds the sections of the user guide, and `timegrapher guide PAGE`
-reads the one it names. It is the guide of the version they have. If it
-doesn't answer the question, say so rather than guess.
+reads the one it names (version 1.3 or newer). It is the guide of the
+version they have. If it doesn't answer the question, say so rather than guess.
 
 ## Reference files
 
