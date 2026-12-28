@@ -1267,11 +1267,10 @@ fn answer_with_save(app: &mut TimegrapherApp) {
 /// new take is the watch's. So does a take opened there.
 #[test]
 fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
-    for (tag, listening, unsorted_first, open) in [
-        ("held", false, false, false),
-        ("held-heard", true, false, false),
-        ("held-unsorted", false, true, false),
-        ("held-open", false, true, true),
+    for (tag, listening, unsorted_first) in [
+        ("held", false, false),
+        ("held-heard", true, false),
+        ("held-unsorted", false, true),
     ] {
         let (mut app, base) = two(tag);
         app.stations.truncate(1);
@@ -1289,18 +1288,11 @@ fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
         assert_eq!(page(&app), Some(seiko.clone()), "{tag}");
         assert_eq!(app.watches_view.watch_open, None, "{tag}: only looked at");
         assert_eq!(app.status_words(), "Quick Listen · No watch · Stopped");
-        if open {
-            let take = base.join("Timegrapher Data/Seiko/takes/earlier");
-            std::fs::create_dir_all(&take).unwrap();
-            app.take_action(Some(watches::TakeAction::Open(take)));
-            assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
-        } else {
-            app.new_take_on(NewTake::Positions, None);
-            assert_eq!(
-                app.confirm,
-                Some(Confirm::PageTake(NewTake::Positions, seiko.clone()))
-            );
-        }
+        app.new_take_on(NewTake::Positions, None);
+        assert_eq!(
+            app.confirm,
+            Some(Confirm::PageTake(NewTake::Positions, seiko.clone()))
+        );
         assert_eq!(app.status_words(), "Quick Listen · No watch · Stopped");
         let heard = length_text(app.unsaved_s());
         assert_eq!(
@@ -1317,11 +1309,9 @@ fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
             "{tag}"
         );
         assert_eq!(app.watches_view.watch_open, Some(seiko), "{tag}");
-        if !open {
-            assert_eq!(app.ready_test(), Some(NewTake::Positions));
-            assert_eq!(app.bench.take.watch, "Seiko");
-            assert!(app.bench.session.recorder.is_none(), "put away");
-        }
+        assert_eq!(app.ready_test(), Some(NewTake::Positions));
+        assert_eq!(app.bench.take.watch, "Seiko");
+        assert!(app.bench.session.recorder.is_none(), "put away");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
@@ -1350,30 +1340,22 @@ fn only_a_quick_listen_that_can_go_to_unsorted_takes_says_so() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A Quick Listen under 5 s goes without a question: New Take, or a take
-/// opened, on a watch's page picks that watch at once (#3565).
+/// A Quick Listen under 5 s goes without a question: New Take on a watch's
+/// page picks that watch at once (#3565).
 #[test]
 fn a_short_quick_listen_is_let_go_and_the_pages_watch_picked() {
-    for open in [false, true] {
-        let (mut app, base) = two("held-short");
-        app.stations.truncate(1);
-        let seiko = watch_id(&app, "Seiko");
-        assert!(app.quick_listen_ready(true));
-        heard_and_stopped(&mut app, &base, 3.0);
-        app.list_pick(seiko.clone());
-        assert_eq!(app.watches_view.watch_open, None, "only looked at");
-        if open {
-            let take = base.join("Timegrapher Data/Seiko/takes/earlier");
-            std::fs::create_dir_all(&take).unwrap();
-            app.take_action(Some(watches::TakeAction::Open(take)));
-        } else {
-            app.new_take_on(NewTake::Positions, None);
-            assert_eq!(app.ready_test(), Some(NewTake::Positions));
-        }
-        assert_eq!(app.confirm, None);
-        assert_eq!(app.watches_view.watch_open, Some(seiko));
-        let _ = std::fs::remove_dir_all(&base);
-    }
+    let (mut app, base) = two("held-short");
+    app.stations.truncate(1);
+    let seiko = watch_id(&app, "Seiko");
+    assert!(app.quick_listen_ready(true));
+    heard_and_stopped(&mut app, &base, 3.0);
+    app.list_pick(seiko.clone());
+    assert_eq!(app.watches_view.watch_open, None, "only looked at");
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    assert_eq!(app.confirm, None);
+    assert_eq!(app.watches_view.watch_open, Some(seiko));
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A page looked at goes with the bench it was looked at over, and New
@@ -1486,12 +1468,7 @@ fn a_take_opened_over_an_unsaved_one_keeps_its_own_watch() {
             Some(name) => app.list_pick(watch_id(&app, name)),
             None => app.unsorted_clicked(),
         }
-        if picked.is_none() {
-            app.take_action(Some(watches::TakeAction::Open(take)));
-        } else {
-            // From the File menu, with another page looked at.
-            app.open_picked(take);
-        }
+        app.open_recording(&take, true);
         assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
         answer_with_save(&mut app);
         while app.bench.recording.batch.is_some() {
@@ -1550,7 +1527,7 @@ fn opening_over_a_stopped_quick_listen_asks_once_unsorted_is_clicked() {
         }
         let take = base.join("Timegrapher Data/Unsorted/earlier");
         std::fs::create_dir_all(&take).unwrap();
-        app.take_action(Some(watches::TakeAction::Open(take)));
+        app.open_recording(&take, true);
         let asks = matches!(app.confirm, Some(Confirm::Open { .. }));
         assert_eq!(asks, clicked);
         let _ = std::fs::remove_dir_all(&base);
@@ -1626,16 +1603,16 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
     );
     let own = "old one · Pepsi · Opened";
     let ways: [Way; 7] = [
-        ("Open Folder…", |a, t| a.open_picked(t.into()), "Pepsi", own),
+        ("Folder…", |a, t| a.open_take_tab(t.into()), "Pepsi", own),
         (
-            "Unsaved Take Found, or a drop",
+            "Unsaved Take Found",
             |a, t| a.open_recording(t, true),
             "Pepsi",
             own,
         ),
         (
             "Open…, its sound file",
-            |a, t| a.open_picked(t.join("take_part01-001.wav")),
+            |a, t| a.open_take_tab(t.join("take_part01-001.wav")),
             "Pepsi",
             "take_part01-001.wav · Pepsi · Opened",
         ),
@@ -1643,20 +1620,20 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
             "by another name",
             |a, t| {
                 let up = t.parent().unwrap().parent().unwrap();
-                a.open_picked(up.join("takes/../takes/old one"));
+                a.open_take_tab(up.join("takes/../takes/old one"));
             },
             "Pepsi",
             own,
         ),
         (
             "Unsorted's",
-            |a, t| a.open_picked(t.into()),
+            |a, t| a.open_take_tab(t.into()),
             "Unsorted",
             "old one · No watch picked · Opened",
         ),
         (
             "outside, dropped: to be kept in the watch picked",
-            |a, t| a.open_recording(t, true),
+            |a, t| a.open_in_tab(t.into(), None),
             "",
             "old one · Seiko · Opened",
         ),
@@ -1664,7 +1641,7 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
             "with nothing picked, by the page",
             |a, t| {
                 a.watches_view.pick(watches_view::Picked::NOTHING);
-                a.open_recording(t, true);
+                a.open_in_tab(t.into(), None);
             },
             "Pepsi",
             own,
@@ -1734,7 +1711,7 @@ fn the_take_after_one_opened_is_its_watchs() {
     app.save_card_to_watch();
     // Put away as a Quick Listen, which the take opened is not.
     app.bench.recording.quick_listen = true;
-    app.open_picked(take.join(name));
+    app.open_take_tab(take.join(name));
     while app.bench.recording.batch.is_some() {
         app.poll();
     }
@@ -1745,7 +1722,7 @@ fn the_take_after_one_opened_is_its_watchs() {
     assert!(app.take_on_show().is_some() && !app.shown_outside_watches());
     app.pick_watch(&watch_id(&app, "Seiko"));
     assert_eq!(app.take_on_show(), None);
-    app.open_picked(take);
+    app.open_take_tab(take);
     while app.bench.recording.batch.is_some() {
         app.poll();
     }
@@ -2278,10 +2255,8 @@ fn a_take_given_at_launch_is_read_at_its_own_calibres_lift() {
         assert_eq!(shown(&app), (54.0, true, 54.0), "{at}, changed since");
     }
     let gone = base.join("gone");
-    let app = TimegrapherApp::new(Some(gone.clone()), Some(settings));
+    let app = TimegrapherApp::new(Some(gone), Some(settings));
     assert!(app.message.as_ref().is_some_and(|m| m.1), "said");
-    assert_eq!(app.bench.recording.file_path, gone.display().to_string());
-    assert!(app.bench.recording.input == Input::File);
     assert!(!app.bench.recording.listen_pending);
     let _ = std::fs::remove_dir_all(&base);
 }

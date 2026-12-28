@@ -598,9 +598,8 @@ pub fn photo_strip(
 pub enum TakeAction {
     /// Picked in the list, not opened.
     Pick(PathBuf),
+    /// Open it in a tab of its own (#4685).
     Open(PathBuf),
-    /// Open in a New Tab: the take in a tab of its own (#3259).
-    OpenInTab(PathBuf),
     Show(PathBuf),
     KeepAnalysis(PathBuf),
     /// To the watch of this id.
@@ -1261,12 +1260,6 @@ fn take_kept_by_name(dir: &Path) -> Option<String> {
         .map(|why| format!("The sound can't be removed: {why}."))
 }
 
-/// A take's menu's Open in a New Tab, and its hover.
-pub const OPEN_IN_TAB: (&str, &str) = (
-    "Open in a New Tab",
-    "Open this take in a tab of its own, beside the stations' tabs. That tab doesn't listen.",
-);
-
 /// A take as "+" › Open a Take lists it: its start, then its position,
 /// as the takes table words them ("2026-12-17 09:02 · DU").
 pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
@@ -1331,39 +1324,27 @@ pub(crate) fn move_menu(
     to.map(|id| TakeAction::MoveTo(dir.to_path_buf(), id))
 }
 
+/// Why the take in `dir` can't be opened or changed while Keep Analysis
+/// Only… removes its sound.
+fn being_removed(dir: &Path, cx: &TakesContext) -> Option<&'static str> {
+    (cx.keeping.is_some_and(|(k, _)| k == dir))
+        .then_some("This take's sound is being removed. Wait for it to finish, or press Cancel.")
+}
+
 /// A take's menu, for its right click and the Takes row's "…".
-fn take_menu(
-    ui: &mut egui::Ui,
-    e: &WatchEntry,
-    t: &Take,
-    cx: &TakesContext,
-    busy: Option<&str>,
-) -> Option<TakeAction> {
+fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> Option<TakeAction> {
     let dir = e.take_dir(t);
     let mut act = None;
-    let removing = cx.keeping.is_some_and(|(k, _)| k == dir);
-    let changes = cx.writable && !removing;
-    let why = if removing {
-        "This take's sound is being removed. Wait for it to finish, or press Cancel."
-    } else {
-        "This copy of the app can only read your watches"
-    };
+    let removing = being_removed(&dir, cx);
+    let changes = cx.writable && removing.is_none();
+    let why = removing.unwrap_or("This copy of the app can only read your watches");
     if ui
-        .add_enabled(busy.is_none(), egui::Button::new("Open"))
-        .on_hover_text("Analyse the whole take")
-        .on_disabled_hover_text(busy.unwrap_or_default())
+        .add_enabled(removing.is_none(), egui::Button::new("Open"))
+        .on_hover_text(buttons::OPEN_HINT)
+        .on_disabled_hover_text(removing.unwrap_or_default())
         .clicked()
     {
         act = Some(TakeAction::Open(dir.clone()));
-    }
-    let gone = removing.then_some(why);
-    if ui
-        .add_enabled(gone.is_none(), egui::Button::new(OPEN_IN_TAB.0))
-        .on_hover_text(OPEN_IN_TAB.1)
-        .on_disabled_hover_text(gone.unwrap_or_default())
-        .clicked()
-    {
-        act = Some(TakeAction::OpenInTab(dir.clone()));
     }
     if ui
         .button(crate::settings_window::show_in_words())
@@ -1408,8 +1389,8 @@ fn take_menu(
 }
 
 /// The watch's takes as a table, newest first: a click picks a row, a
-/// double click opens it (unless `busy` says why not), a right click
-/// offers the rest. Nothing is inserted between rows.
+/// double click opens it, a right click offers the rest. `busy` is why a
+/// plan run can't be opened. Nothing is inserted between rows.
 pub fn takes_table(
     ui: &mut egui::Ui,
     e: &WatchEntry,
@@ -1439,14 +1420,14 @@ pub fn takes_table(
         // one rule); every other take on its own.
         for row in timegrapher_core::plan::takes::rows(e) {
             let a = match row {
-                TakesRow::Take(i) => take_row(ui, e, &e.takes[i], cx, busy, &widths, None),
+                TakesRow::Take(i) => take_row(ui, e, &e.takes[i], cx, &widths, None),
                 TakesRow::Plan(g) => {
                     let open = plans::shown_open(e, &g, cx);
                     let mut a = plans::plan_row(ui, e, &g, cx, busy, &widths);
                     for &i in g.takes.iter().filter(|_| open) {
                         let t = &e.takes[i];
                         let step = t.plan_run.as_ref().map(|l| l.step);
-                        a = take_row(ui, e, t, cx, busy, &widths, step).or(a);
+                        a = take_row(ui, e, t, cx, &widths, step).or(a);
                     }
                     a
                 }
@@ -3459,7 +3440,7 @@ mod plans;
 mod buttons;
 pub use buttons::takes_buttons;
 #[cfg(test)]
-use buttons::{open_why, NO_TAKES};
+use buttons::{none_picked, NO_TAKES};
 
 #[cfg(test)]
 #[path = "watches_hover_tests.rs"]

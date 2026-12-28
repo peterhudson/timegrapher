@@ -688,7 +688,7 @@ fn asked_for_a_rate(base: &Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root));
     app.pick_watch(&alpha);
-    app.open_picked(take);
+    app.open_take_tab(take);
     let a = app.bench.keeping.open_ask.as_mut().expect("asked");
     a.started = "2026-10-22 14:30".into();
     assert!(a.add);

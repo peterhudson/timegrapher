@@ -1770,7 +1770,8 @@ fn a_take_moved_by_mistake_and_back_is_read_as_recorded() {
         let known = app.lift_known();
         (take.calibre.clone(), take.lift_deg, known, take.bph)
     };
-    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    // Read again: its files were written since.
+    app.open_recording(&take, true);
     let first = read(&mut app);
     assert_eq!(first, (String::new(), 52.0, false, None));
     let wrongs = ("Rolex 3235".to_string(), 55.0, true, Some(28_800));
@@ -2667,7 +2668,7 @@ fn just_open_it_lets_the_watch_picked_go() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&alpha);
-    // As Open's dialog does (`open_picked`).
+    // As Open's dialog does (`open_take_tab`).
     app.bench.recording.input = Input::File;
     let mut a = app.open_ask_for(&take).expect("asked");
     a.add = false;

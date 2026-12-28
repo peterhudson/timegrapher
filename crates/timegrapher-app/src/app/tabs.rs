@@ -12,10 +12,11 @@
 //! - "+" lists, a separator between each group: the microphones no
 //!   station has, each adding a station on it; Open a Take ›, every
 //!   watch's latest takes; and Open a Take From a Folder….
-//! - A take opened from "+" or from Watches' Open in a New Tab opens in a
-//!   tab of its own (M8b): a bench that shows the take and belongs to no
-//!   station ([`bench::Bench::take_only`]). It is named for the take,
-//!   never listens, and its × closes it.
+//! - A take opened, from "+", Watches, the File menu, a drop on the window
+//!   or the command line, opens in a tab of its own (M8b, #4685): a bench
+//!   that shows the take and belongs to no station
+//!   ([`bench::Bench::take_only`]). It is named for the take, never
+//!   listens, and its × closes it.
 
 use super::*;
 use eframe::egui::AtomExt as _;
@@ -680,19 +681,42 @@ impl TimegrapherApp {
         self.pick(Picker::one(d, Pick::Folder, Self::open_take_tab));
     }
 
-    /// Open `take` in a tab of its own and show it, as File's Open does
-    /// (asking first what Open asks). A take some tab already shows or
-    /// records into shows that tab instead: one bench per take.
+    /// Open `take` in a tab of its own, asking first whether to add one from
+    /// outside the watches to the watch picked, or another
+    /// ([`Self::open_ask_for`]).
     pub(super) fn open_take_tab(&mut self, take: PathBuf) {
+        let ask = self.open_ask_for(&take);
+        self.open_in_tab(take, ask);
+    }
+
+    /// Open `take` in a tab of its own and show it, once `ask` is answered.
+    /// A take some tab already shows or records into shows that tab instead,
+    /// and one whose read failed is read again on its own ([`Self::tab_with`],
+    /// [`Bench::take_not_read`]): one bench per take.
+    pub(super) fn open_in_tab(&mut self, take: PathBuf, ask: Option<OpenAsk>) {
         let back = (self.shown_at, self.watches_view.view);
         self.watches_view.view = View::Bench;
         if let Some((i, held)) = self.tab_with(&take) {
-            return self.show_tab_with(i, &take, &held);
+            self.show_tab_with(i, &take, &held);
+            self.bench.keeping.take_picked = Some(held);
+            return;
+        }
+        let unread = (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            b.take_only && b.take_not_read().as_ref() == Some(&take)
+        });
+        if let Some(i) = unread {
+            self.show_bench(i);
+            return self.open_recording(&take, true);
         }
         let i = self.add_take_bench(&take);
         self.show_bench(i);
         self.bench.back_to = Some(back);
-        self.open_picked(take);
+        self.bench.keeping.take_picked = Some(take.clone());
+        match ask {
+            Some(a) => self.bench.keeping.open_ask = Some(a),
+            None => self.open_recording(&take, true),
+        }
         self.take_tab_settled();
     }
 

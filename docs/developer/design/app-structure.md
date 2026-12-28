@@ -47,7 +47,7 @@ The window switches to the Bench when an action in Watches has a result there, a
 
 | In the Watches view | The window then shows |
 |---|---|
-| Open (or a double-click, or Return) on a take | The Bench, with that take open |
+| Open (or a double-click, or Return) on a take | The take, in a tab of its own |
 | Listen, Positions Test or Power Reserve Test in a watch's New Take group | The Bench, with that watch set and the take started |
 | Find in Watches… (the last item of the Watch line's menu on the Calibre card, and also in the menu bar's Watches menu) | Watches, with the search field ready |
 
@@ -55,12 +55,12 @@ Nothing else switches views. Picking a watch in the list, editing it, or filing 
 
 ### When a take is already running
 
-The Bench holds one take. When Watches would start or open another:
+A take opened from Watches gets a tab of its own, whatever a station is doing (#4685). A station holds one take. When Watches would start another there:
 
-| What's running on the Bench | Open on a take, or New Take |
+| What's running on the Bench | New Take |
 |---|---|
 | Nothing, or an opened take | Works as above. |
-| A Quick Listen take | Works, after today's question about unsaved sound (Keep, Discard, Cancel). The Quick Listen take stops, then the new one opens or starts. |
+| A Quick Listen take | Works, after today's question about unsaved sound (Keep, Discard, Cancel). The Quick Listen take stops, then the new one starts. |
 | A watch's take, a Positions Test or a Power Reserve Test | Disabled, with the hint "Stop the take on the Bench first." Nothing is stopped from the Watches view. |
 
 Picking a row in the list only selects it and shows its details. It never changes the watch on the mic, so browsing during a take can't change that take's watch.

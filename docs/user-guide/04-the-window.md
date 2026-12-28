@@ -80,9 +80,9 @@ can be timed at once, each in its own tab.
 - **A station keeps its own layout.** Each bench keeps its panes and
   their settings, and a station keeps them for the next start. A new
   station's bench starts with the layout of the bench shown before it.
-- **A take's own tab** (from **+ > Open a Take**, or **Open in a New
-  Tab** in Watches) belongs to no station and never listens: Listen, the
-  tests and Quick Listen wait for a station's tab. Rest the pointer on it
+- **A take you open** always gets a tab of its own, from **+**, Watches
+  or the File menu alike. It belongs to no station and never listens:
+  Listen, the tests and Quick Listen wait for a station's tab. Rest the pointer on it
   to see **×**, which closes it. It is not opened again at the next
   start.
 - **A narrow window** cuts the tab names, keeping their last word and

@@ -188,7 +188,7 @@ fn the_watches_view_is_the_watches_content_in_the_whole_window() {
 /// field ready to type in, what it held selected so typing replaces
 /// it; Open on a take there goes to the Bench.
 #[test]
-fn find_in_watches_readies_the_search_and_open_goes_to_the_bench() {
+fn find_in_watches_readies_the_search() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let ctx = themed();
     let _ = ctx.run(screen(), |ctx| app.panels(ctx));
@@ -210,9 +210,6 @@ fn find_in_watches_readies_the_search_and_open_goes_to_the_bench() {
         app.watches_view.watch_search, "S",
         "the old search was selected"
     );
-    let missing = std::env::temp_dir().join("tg-app-no-such-take");
-    app.take_action(Some(watches::TakeAction::Open(missing)));
-    assert_eq!(app.watches_view.view, View::Bench);
 }
 
 impl TimegrapherApp {
@@ -388,7 +385,7 @@ fn new_take_after_a_stop_is_of_the_watch_whose_page_shows() {
     assert_eq!(app.ready_test(), Some(NewTake::Positions));
     assert_eq!(app.watches_view.watch_open, Some(seiko.clone()));
     assert_eq!(app.bench.take.watch, "Seiko");
-    // Open on that page is of it too; a click on the watch heard, once
+    // A click on the watch heard, once
     // stopped, shows that one again.
     app.list_pick(pepsi.clone());
     let _tx = super::tests::queued_capture(&mut app, &base);
@@ -396,12 +393,6 @@ fn new_take_after_a_stop_is_of_the_watch_whose_page_shows() {
     app.bench.recording.capture = None;
     app.list_pick(pepsi.clone());
     assert_eq!(app.open_group().unwrap().watch.name, "Pepsi");
-    let _tx = super::tests::queued_capture(&mut app, &base);
-    app.list_pick(seiko.clone());
-    app.bench.recording.capture = None;
-    let take = base.join("Seiko").join("a take");
-    app.take_action(Some(watches::TakeAction::Open(take)));
-    assert_eq!(app.watches_view.watch_open, Some(seiko));
     drop(app);
     let _ = std::fs::remove_dir_all(base);
 }

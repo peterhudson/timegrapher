@@ -96,8 +96,8 @@ impl TimegrapherApp {
         ui.allocate_rect(full, egui::Sense::hover());
     }
 
-    /// Why a new take can't start or a take be opened from the Watches
-    /// view: the Bench holds one take at a time.
+    /// Why a new take can't start or a plan run be opened from the Watches
+    /// view: a station holds one take at a time.
     pub(super) fn watches_busy(&self) -> Option<&'static str> {
         (self.running() || self.bench.recording.batch.is_some())
             .then_some("Stop the take on the Bench first.")
@@ -510,30 +510,7 @@ impl TimegrapherApp {
                     self.open_run(dir, kept, true);
                 }
             }
-            // The take on show is not read again, unless it has a pick to take up.
-            Some(watches::TakeAction::Open(dir))
-                if self.take_on_show().as_ref() == Some(&dir) && !self.bench.take.pick_unread =>
-            {
-                self.bench.keeping.take_picked = Some(dir);
-                self.watches_view.view = View::Bench;
-            }
-            // Before its watch is picked on this tab.
-            Some(watches::TakeAction::Open(dir)) if self.goes_to_its_tab(&dir) => {
-                self.bench.keeping.take_picked = Some(dir);
-            }
-            Some(watches::TakeAction::Open(dir)) => {
-                // A page looked at while the Bench listened, since stopped.
-                // Over a take to be asked about, the watch
-                // is picked once that is answered (#3565).
-                let asks = self.unsaved_held() && self.needs_save_confirmation();
-                if !asks && !self.pick_shown(self.watches_view.shown()) {
-                    return;
-                }
-                self.watches_view.view = View::Bench;
-                self.bench.keeping.take_picked = Some(dir.clone());
-                self.open_recording(&dir, true);
-            }
-            Some(watches::TakeAction::OpenInTab(dir)) => self.open_take_tab(dir),
+            Some(watches::TakeAction::Open(dir)) => self.open_take_tab(dir),
             Some(watches::TakeAction::Show(dir)) => {
                 if let Err(err) = reveal(&dir) {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));

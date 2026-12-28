@@ -4696,7 +4696,7 @@ fn a_waiting_plans_next_take_goes_into_its_own_watch() {
         ("unsorted", |a, _, _| a.unsorted_clicked()),
         ("opened", |a, seiko, take| {
             a.list_pick(seiko.into());
-            a.take_action(Some(watches::TakeAction::Open(take.into())));
+            a.open_recording(take, true);
         }),
     ];
     for (way, pick) in ways {

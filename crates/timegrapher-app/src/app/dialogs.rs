@@ -468,20 +468,7 @@ impl TimegrapherApp {
                 self.line_pick(id, true)
             }
             Confirm::OpenRun { dir, run } => self.open_run(dir, *run, false),
-            Confirm::Open { path, no_watch } => {
-                // Opened on its watch's page, or in Unsorted Takes: picked
-                // now, not before.
-                let page = self.watches_view.shown();
-                let on_page = match (&self.library, &page.watch) {
-                    (Ok(Some(l)), Some(id)) => l.watch_of(&path).is_some_and(|e| e.watch.id == *id),
-                    (Ok(Some(l)), None) => page.unsorted && l.is_unsorted(&path),
-                    _ => false,
-                };
-                if on_page && !self.pick_shown(page) {
-                    return;
-                }
-                self.open_recording_as(&path, false, no_watch)
-            }
+            Confirm::Open { path, no_watch } => self.open_recording_as(&path, false, no_watch),
             Confirm::Microphone => self.listen_after_ask(),
             Confirm::QuickListen => self.quick_listen(true),
             // Not asked: what else Listen asks about still is.
