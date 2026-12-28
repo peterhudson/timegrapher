@@ -214,10 +214,15 @@ Rest the pointer on a figure to see what stands behind it.
 
 ### Checking the Beat Error by Eye
 
-Look at the Paper Strip: the gap between the Tick (blue) and the Tock
-(orange) dots is the beat error ([chapter 6](06-paper-strip.md)).
+To see the beat error yourself, use either of these panes:
 
-It shows it timed from the drop. The card's figure is timed from the
+- **Tick Tock Profile:** set **Time From** to **Shared**. The Tick's and the
+  Tock's drops then stand apart by the beat error
+  ([chapter 7](07-profile-and-scope.md)).
+- **Paper Strip:** the gap between the Tick (blue) and the Tock (orange)
+  dots is the beat error ([chapter 6](06-paper-strip.md)).
+
+Both show it timed from the drop. The card's figure is timed from the
 unlock where that is heard, so the two can differ
 ([chapter 1](01-what-a-timegrapher-measures.md) says why). The card's hover
 gives both. Go by the card's.
