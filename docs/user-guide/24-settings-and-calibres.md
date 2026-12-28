@@ -44,24 +44,40 @@ installation; the table says which start on.
 | --- | --- | --- |
 | **Location** | Where the Watches folder is (`Timegrapher Data` in your home folder unless you chose another), with **Show in File Manager** (**Show in Finder** on a Mac, **Show in Explorer** on Windows). | To back it up or look inside (chapter 23). |
 | What it holds | How many watches and takes, and their size: "—" while a take is being recorded into it, until it stops. | To see how much space the takes use. |
-| **Move Watches…** | Moves the whole folder into one you pick, after asking. Onto another disk it is copied, checked, and only then removed. It is refused while takes are still being kept as FLAC. | To move the takes to a larger disk. |
-| **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
+| **Move Watches…** | Moves the whole folder into one you pick, after asking. Onto another disk it is copied, checked, and only then removed. It is refused while a take in the folder is in use, with why under the button ([What the App Says](#what-the-app-says)). | To move the takes to a larger disk. |
+| **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. A folder that holds other files but no watches is refused. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
 
 If the folder you chose is on a drive that isn't connected, the Watches
 list says so. Connect the drive and come back to the window: your
 watches are listed again.
 
+**While the folder is being moved,** nothing can be saved into it: "Not
+saved while your watches are being moved. Try again once the move ends."
+Closing the window is refused and the app stays open. On a Mac, Quit from the
+app's menu or the Dock (**Cmd+Q**) doesn't wait, nor does logging out or
+shutting down. The watches are then still whole, in the old place or, once
+the copy was finished, in the new one.
+
 Only one copy of the app at a time can change the watches: a second
 copy opens them to read only and says so here. Close the first, and
 the copy left takes over within a few seconds. The folder can't be
-moved while another copy has it open, and the app stays open until a
-move finishes. Settings changed in either copy are kept, and show in
+moved while another copy has it open. Settings changed in either copy are kept, and show in
 the other once it is opened again; a custom calibre changed in one shows
 in the other as you come back to its window. Where both copies change the
 same setting, one removes a station, both add some, or both give one
 microphone or stand to different stations, the one saved last is kept.
 A change to a calibre the other copy has just renamed or deleted isn't
 kept, and Manage Calibres says so.
+
+### If the Settings Can't Be Read
+
+If the app's settings file is damaged, the app moves it aside and never
+overwrites it. It opens on its second copy of the settings, or on those an
+older version or an earlier start left. With none of them, it starts
+afresh: "Your stations, panes and Watches folder start afresh, and need
+setting up again. Your takes are not touched". Your watches and takes are
+in the Watches folder, not in the settings: if you had chosen another
+folder, pick it again with **Choose Another…**.
 
 ## Manage Calibres
 
@@ -96,7 +112,12 @@ Where the list has them, a calibre's details also show:
 - **Documents**: the maker's spec sheets and drawings, opened in your
   browser.
 
-In a wide window the table has a **Jewels** column too.
+In a wide window the table has a **Jewels** column too. In a narrower one
+that column and its filter go, and the details are under the table.
+
+**A calibre you selected can vanish.** A search or a filter that hides its
+row hides its details too. Clear the search or the filter and they are
+back.
 
 **Teeth and Leaves**, under Wheels and closed until you click its title,
 as in the picture, works the wheels' periods out from counts.
@@ -135,7 +156,9 @@ over and send; nothing is sent from the app. A custom calibre also has
 **A custom calibre** starts with no wheels, since nothing about an
 obscure movement is assumed. Its Name, Maker, Beat Rate, Lift Angle and
 Escapement can be changed in its details; the lift angle is kept between
-10° and 90°. Typing its beat rate fills in the balance's
+10° and 90°, and the beat rate at 72,000 bph or less. Emptying either, or
+typing 0, clears it. A name the list already has isn't taken, and a line
+under the box says so. Typing its beat rate fills in the balance's
 period, two beats: 7200 ÷ bph seconds, 0.25 s at 28,800 bph. Its hover
 says it comes from the beat rate. Type another period if you know the
 balance differs; **Clear** puts the beat rate's period back.
@@ -152,9 +175,9 @@ of your own stays read as a co-axial's either way.
 **Where your additions are kept:** wheel periods, tooth and leaf counts and custom calibres go
 in `calibres.json` in the app's settings folder, which the command line
 and the MCP (Model Context Protocol) server, which lets an AI chat app
-use the timegrapher (chapter 26), read too. If that file can't be read, the page says
-so and keeps any change only until the app closes, so nothing overwrites
-it; repair or move the file, then start the app again.
+use the timegrapher (chapter 26), read too. If that file can't be read,
+the page says so ([below](#what-the-app-says)) and keeps any change only
+until the app closes, so nothing overwrites it.
 
 ## What a Calibre Pick Does
 
@@ -211,6 +234,38 @@ gives the same caveats.
   beta, not yet checked against a reference timegrapher.
 - **Whether a figure you add is right.** It is used as you typed it,
   marked Custom.
+
+## What the App Says
+
+**Move Watches…** waits while a take in the folder is in use. Each message
+begins "The Watches folder can't move while …" and ends with what to do,
+"… then choose Move Watches… again." The move doesn't start by itself.
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "The Watches folder can't move while a take is being recorded or saved into it. …" | A station is listening into one of your watches, or its save isn't finished. | Stop the take and let its save finish. |
+| "… while a take is still being copied in or having its sound removed. …" | An added take, or **Remove Sound**, is still under way. | Wait. |
+| "… while a report is being saved into it or from a take in it. …" | A report is being written. | Wait. |
+| "… while takes in it are being read for the Watches list. …" | The list is reading takes to show their figures. | Wait. |
+| "… while takes in it are being read for the Dynamic Poise test. …", "… while a take in it is being read for the Positions Test. …", "… while takes in it are being read for the run-down. …" | An opened test is being worked out from its saved sound. | Wait. |
+| "… while a take in it is being analysed. …" | The take you just stopped is being read from its saved sound. | Wait. |
+| "… while a take in it is being played. Press Stop, …" | A recording in the folder is playing. | Press **Stop**. |
+| "… while its saved takes are being kept as FLAC. …" | Older WAV takes are being turned into smaller FLAC files, an hour at a time. The status bar counts them. | Wait. |
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "… holds files but no watches: choose a Watches folder, or an empty folder for a new one" | **Choose Another…** never starts a Watches folder among other files. | Pick your Watches folder itself, or an empty folder. |
+| "Your watches are still being moved: Open Timegrapher can be closed once it is done." | You closed the window during a move, and the app stayed open so that no half copy is left. | Close it again when the move ends. |
+| "Your watches can't be read: …" | The Watches folder couldn't be opened, often because its drive isn't connected. Nothing is deleted. | Connect the drive, or see the reason after the colon. |
+| "Not being kept awake: the system didn't allow it." | **Keep Awake** is on, but the computer refused, so it can still go to sleep. | Turn off sleep in the computer's own settings for a long take. |
+| "Not kept awake, and sound is taken only while the window shows." | The app couldn't start the part that keeps the computer awake and takes sound with the window hidden. | Keep the window in view, and restart the app. |
+| "Your calibres couldn't be read: …. Catalogue edits are only in memory; the existing file will not be overwritten. …" | `calibres.json` is damaged or can't be opened. Changes made now are lost when the app closes. | Repair or move the file, then restart the app before making changes you want to keep. |
+| "Your calibres couldn't be saved: …. Catalogue edits are only in memory." | The change shows, but isn't on the disk. | See the reason after the colon, such as a full disk. |
+| ""My Calibre" was renamed or deleted in another copy of Open Timegrapher, so your change to it wasn't kept." | Two copies of the app were open. | Find it by its new name and make the change again. |
+| ""ETA 2824-2" is in the list already: pick it there, or type another name." | A custom calibre can't take a name the list has. | Use the list's own, or another name. |
+| "Showing 28800 bph, the rate found from the beats" | The table was opened from the Calibre menu and shows only calibres at that rate. | Click **Show All** for the rest. |
+| "No calibre matches the filters. Search with the funnel beside Calibre." | The filters on the columns hide every calibre. | Clear a filter. |
+| "Nothing to share yet: type a wheel's period or its teeth above, or add a custom calibre" | **Share with the Project…** sends only what you added, and nothing is added to this calibre. | Add a figure first. |
 
 ---
 
