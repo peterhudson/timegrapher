@@ -53,6 +53,8 @@ watches are listed again.
 
 **While the folder is being moved,** nothing can be saved into it: "Not
 saved while your watches are being moved. Try again once the move ends."
+**Listen** doesn't start either: "Quick Listen can't keep its take: The
+Watches folder is being moved, so it can only be read".
 Closing the window is refused and the app stays open. On a Mac, Quit from the
 app's menu or the Dock (**Cmd+Q**) doesn't wait, nor does logging out or
 shutting down on any system. The watches are then still whole, in the old
@@ -270,7 +272,7 @@ begins "The Watches folder can't move while …" and ends with what to do,
 | ""My Calibre" was renamed or deleted in another copy of Open Timegrapher, so your change to it wasn't kept." | Two copies of the app were open. | Find it by its new name and make the change again. |
 | ""ETA 2824-2" is in the list already: pick it there, or type another name." | A custom calibre can't take a name the list has. | Use the list's own, or another name. |
 | "Showing 28800 bph, the rate found from the beats" | The table was opened from the Calibre menu and shows only calibres at that rate. | Click **Show All** for the rest. |
-| "No calibre matches the filters. Search with the funnel beside Calibre." | The filters on the columns hide every calibre. | Clear a filter. |
+| "No calibre matches the filters. Search with the funnel beside Calibre." | The search or the filters on the columns hide every calibre. | Clear the search or a filter. |
 | "Nothing to share yet: type a wheel's period or its teeth above, or add a custom calibre" | **Share with the Project…** sends only what you added, and nothing is added to this calibre. | Add a figure first. |
 
 ---

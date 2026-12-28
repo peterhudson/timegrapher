@@ -13,7 +13,9 @@ each step's take kept with the watch.
 
 A plan needs a motorised stand on the station, set up
 ([chapter 3c](03c-motorised-stand.md)), and a watch picked in the
-Watches view, since each step's take is kept with the watch.
+Watches view. Quick Listen, with no watch, can't run one: each step makes
+a take of its own, and the app keeps it under the watch as the step ends,
+with nobody there to ask where.
 
 The Test Plan pane is first under **Tests** in the icon bar and the View
 menu, hidden until you show it.
@@ -31,7 +33,7 @@ menu, hidden until you show it.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 4 | The title line | The plan's name and how many steps it has, and before the start what to do: **New Test** first, then "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." While **Start Plan** is greyed, the line says why instead, and while another test runs, that the plan waits for it. |
-| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
+| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. The length after "of" leaves out the time the stand takes to turn, so a step past it reads "2:48 so far"; this is normal. **✓** marks a step done, **▶** the one under way. |
 | 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. It starts the plan, and the watch counts as fully wound from then. |
 
 ## Making a Plan
@@ -50,7 +52,7 @@ menu), a card for each. Every change is kept at once.
 | 5 | A Cycle's **Until** | What ends it, and its number (below). | To go on at the right moment, not at a guessed hour. |
 | 6 | **↑**, **↓**, **×** | Move the step, or take it out. A plan keeps at least one. | The steps run from the top down. |
 | 7 | The positions | The button says which are picked. It opens the ten positions with a box beside each, under four usual sets: **Dial Up/Down**, **4 Verticals**, **6 Positions** and **10 Positions**. The line under the boxes gives the order the stand goes through them, which is always the same. | To test only the positions you want, such as dial down and crown left. |
-| 8 | **Add Step**, **Duplicate**, **Delete Plan…** | Adds a step at the end; copies the plan ("Full Check copy"); deletes it, after asking. Runs already made keep their own copy of the plan. | To change a plan and keep the old one, duplicate it first. |
+| 8 | **Add Step**, **Duplicate**, **Delete Plan…** | Adds a step at the end; copies the plan ("Full Check copy"); deletes it, after asking. Runs already made, and one under way, keep their own copy of the plan, so a change here doesn't reach them. | To change a plan and keep the old one, duplicate it first. |
 | 9 | **New Plan** | Makes a plan with one step, a Full Wind Positions Test. | To begin your own. |
 
 A step keeps its own positions, whatever the Positions Test or Power
@@ -92,17 +94,21 @@ row saying when: "Stopped at 41.2 h, before the verticals averaged
 4. Stay for the first turn. If the app asks whether the stand matches its
    drawing, check it and press **Yes, It Matches**: the stand doesn't
    turn until you do
-   ([chapter 20](20-positions-test.md#on-a-motorised-stand)).
+   ([chapter 3c](03c-motorised-stand.md#when-the-app-asks-if-the-stand-matches)).
 5. Leave it to run. The stand turns the watch for each step. A 24 Hours
-   After step waits for its time, with no take being made. If the stand is
-   unplugged meanwhile, the pane and the status bar say so: plug it in
-   again before the step is due, or the plan stops there. A Cycle until
-   Continue waits for **Continue**, on the pane or the status bar.
+   After step waits for its time, with no take being made. If the stand or
+   the station's microphone is unplugged meanwhile, the pane and the
+   status bar say so ("Station 1's microphone isn't connected. Step 2
+   needs it."): plug it in again before the step is due, or the plan stops
+   there. A Cycle until Continue waits for **Continue**, on the pane or the
+   status bar.
 
 **Start Plan** is greyed when something is missing, and the line under
 the plan's title says what:
 
 - no plan kept, or no watch picked;
+- another copy of the app has the Watches folder open;
+- a step with no positions of its own yet;
 - no stand picked for the station, or one that isn't set up yet
   ([chapter 3c](03c-motorised-stand.md));
 - a 24 Hours After step with no Full Wind step before it;
@@ -111,6 +117,9 @@ the plan's title says what:
 
 ### While It Runs
 
+- **The E-STOP holds the plan.** Press **All Clear…** to go on
+  ([chapter 3c](03c-motorised-stand.md#e-stop-and-all-clear)); a step
+  that hasn't begun reads "After All Clear".
 - **Keep the app open.** The plan runs only while the app does. The
   window can be minimised or behind another. With **Keep Awake** on, the
   computer stays awake until the plan ends, between its steps too.
@@ -184,6 +193,34 @@ back on the take.
 A plan only runs tests one after another. Each step's results are those
 of its own test, read in its own pane; the run-down adds only the hours
 from the wind and the isochronism over the takes together.
+
+## What the App Says
+
+When a plan stops by itself, the status bar and the pane say "The plan
+stopped", then why. Every take made so far is kept, and a stopped plan
+can't be taken up again: wind the watch and start it anew.
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Pick the watch in Watches first: a plan keeps each step's take with it." | No watch is picked, so the takes would have no home. | Pick the watch in the Watches view. |
+| "A plan turns the watch: set up a stand on this station first" | The station has no stand paired. | Pair one, or show the tab of the station that has it. |
+| "A plan turns the watch: set up this station's stand first, in Settings > Stations" | The stand is paired, but its Set Up isn't finished. | Press **Set Up…** on the station's card. |
+| "Step 2 needs a Full Wind Positions Test before it in the plan" | A 24 Hours After step compares with one, and there is none. | Add a Full Wind step above it. |
+| "Step 2 needs its positions: choose them in Settings, Test Plans" | The step has no positions picked. | Pick them on the plan's card. |
+| "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU." | A Cycle until it has fallen needs a full-wind figure in each of its positions; DU is Dial Up. | Add a step that visits it early, or drop the position. |
+| "Another test is running on this station. Once it ends, New Test sets the plan up." | A plan can't start over a test. | Wait, or stop the test. |
+| "A test plan is running: Stop Plan… on the Listen card ends it." | **New Test** is greyed while a plan runs, between its steps too. | Wait, or press **Stop Plan…**. |
+| "Never starts: the plan ends when the watch stops" | The step is after a Cycle until it stops. | Move the step above that Cycle. |
+| "Skipped: the verticals had fallen under 150°" | The watch had run down too far for a Dynamic Poise. | Put the step earlier in the plan. |
+| "The plan stopped" and "The input stopped or didn't open." | The microphone was unplugged, or another program had it. | Check the microphone, then start again. |
+| "The plan stopped" and "No beat was heard in step 3.", or "No regular beat was heard in any position." | The watch had stopped, or wasn't heard. | Check the watch is wound and seated, and the level. |
+| "The plan stopped" and "Step 2's take couldn't be saved. It is still on the Bench." | The disk is full, or the Watches folder can't be written to. | Make room, then save the take from the Bench before anything else. |
+| "The plan stopped" and "The change to the last take couldn't be saved. It is still on the Bench." | You changed the last take while the plan waited, and it couldn't be written. | Save it from the Bench. |
+| "The plan stopped" and "Its watch isn't in the Watches folder now." | Another Watches folder was chosen, or the watch was deleted, while the plan waited. | Choose the folder the watch is in. |
+| "A plan called "Full Check" is already kept" | Two plans can't share a name. | Type another. |
+| "Couldn't read the plans kept: …" | The file the plans are in is damaged or can't be opened. No plan can be run or changed. | See the reason after the colon. |
+| "This plan is still running: open it once it has ended" | A run's Cycle takes open as one only when the plan is over. | Wait, or press **Stop Plan…**. |
+| "Only a plan run with two or more Cycle takes opens as one: pick a take under it instead" | There is nothing to join. | Open one of the takes under the row. |
 
 ---
 

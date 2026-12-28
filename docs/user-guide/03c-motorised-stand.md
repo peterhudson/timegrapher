@@ -424,7 +424,7 @@ A row can be ticked once the app has read back where its stand stopped:
 | **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
 | **Not known**, and "The stand couldn't be read back (…). Set Up first" | The app doesn't know where the stand is, and won't turn it. | Open **Set Up…** first. |
 | **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. If Set Up had moved the watch, **Resume** stops listening. |
-| "Not yet at Dial Up", "Between Dial Up and Dial Down" | The stand was stopped part way through a turn. | **Resume** finishes the turn. |
+| "Not yet at Dial Up", "Between Dial Up and Dial Down" | The stand was stopped part way through a turn. | **Resume** asks again if the stand matches its drawing, then finishes the turn. |
 | "Free listen: nothing to resume" | The station runs no test, and its stand wasn't turning. | **Resume** lets the stand turn again. |
 
 Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
@@ -449,7 +449,7 @@ and the sheet says that too, as it does at any limit a servo keeps.
 | The app says | What it means | What to do |
 | --- | --- | --- |
 | "No free microphone to listen on. Plug one in, or stop a watch's take." | Find Pairs needs a microphone no watch's take is using. | Plug one in, or stop a take. |
-| "Left out USB PnP Sound Device: it sent no sound." | That microphone sent nothing while Find Pairs listened, so it couldn't be matched to a stand. | Check it is plugged in and not muted, then **Wiggle Again**. |
+| "Left out USB PnP Sound Device: it sent no sound." | That microphone sent nothing while Find Pairs listened, so it couldn't be matched to a stand. | Unplug it and plug it in again, then **Wiggle Again**. |
 | "Couldn't wiggle: …" | The stand didn't move, for the reason given. | Check its power and cables, then **Wiggle Again**. |
 | "Held by E-STOP. To find pairs, click Not Now, then All Clear…" | A stand is held, so none is moved. | Do what it says, then **Find Stands**. |
 | "Held by E-STOP: All Clear first" | In a greyed control's hover: it waits for All Clear. | Press **All Clear…** in the status bar. |
