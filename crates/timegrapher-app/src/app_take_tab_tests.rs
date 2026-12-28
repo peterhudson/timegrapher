@@ -689,9 +689,9 @@ fn saved_marks(dir: &Path) -> (Vec<[f64; 2]>, Vec<Option<String>>) {
 
 /// The ways a take is opened, but "+".
 const OPENS: [fn(&mut TimegrapherApp, PathBuf); 3] = [
-    // File › Open Folder… and Open Recording….
+    // File › Open Folder… and Open Recording…, and a drop on the window.
     TimegrapherApp::open_take_tab,
-    // Dropped on the window.
+    // On the command line.
     |app, p| app.open_in_tab(p, None),
     // Open in Watches.
     |app, p| {

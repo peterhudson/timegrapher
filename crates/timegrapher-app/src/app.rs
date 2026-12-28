@@ -3397,7 +3397,7 @@ impl eframe::App for TimegrapherApp {
                 .collect()
         });
         if let Some(p) = dropped.into_iter().next() {
-            self.open_in_tab(p, None);
+            self.open_take_tab(p);
         }
 
         crate::pump::timed("poll", || self.poll());

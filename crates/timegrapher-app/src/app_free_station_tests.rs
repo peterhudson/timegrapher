@@ -1632,8 +1632,8 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
             "old one · No watch picked · Opened",
         ),
         (
-            "outside, dropped: to be kept in the watch picked",
-            |a, t| a.open_in_tab(t.into(), None),
+            "outside: to be kept in the watch picked",
+            |a, t| a.open_recording(t, true),
             "",
             "old one · Seiko · Opened",
         ),
@@ -1641,7 +1641,7 @@ fn a_take_opens_as_its_own_watch_however_it_is_opened() {
             "with nothing picked, by the page",
             |a, t| {
                 a.watches_view.pick(watches_view::Picked::NOTHING);
-                a.open_in_tab(t.into(), None);
+                a.open_recording(t, true);
             },
             "Pepsi",
             own,

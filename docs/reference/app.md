@@ -908,7 +908,7 @@ shows them.
 Opening a recording, by **Open Recording…** or **Open Folder…** in the File menu,
 a take's **Open** in the Watches view, or the command line, analyses it whole
 in a tab of its own, all at once, which is how a watchmaker looks back through a take.
-Dropping a file or folder on the window opens it too where the desktop
+Dropping a file or folder on the window does as Open… does where the desktop
 passes drops to the app (Windows, macOS and X11; not Wayland).
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
