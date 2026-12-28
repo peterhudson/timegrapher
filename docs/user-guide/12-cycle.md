@@ -77,6 +77,13 @@ wheel's pinion, the **Centre Pinion Mesh** that chapter 11 marks.
   long; a cycle under 30 s is shown in Periods and the FFT from the beat
   timing instead.
 
+## What the App Says
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "No cycle found to fold these readings at." | No series has a cycle, and no wheel's turn of the calibre fits the take twice. | Nothing is wrong. Pick the calibre, or record for longer, to fold at a wheel's turn. |
+| "The median line swings 1.2 s/d, its noise included; the boxes' median height is 4.0 s/d" | The readings are folded at a period that isn't this series' own cycle, so the swing isn't a cycle's size. | Don't quote it as a cycle: see [Reading the Swing](#reading-the-swing). |
+
 ---
 
 Previous: [Periods](11-periods.md) ·

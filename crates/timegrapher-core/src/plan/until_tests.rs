@@ -980,6 +980,111 @@ fn waiting_words_before_any_visit_and_for_continue_read_as_sentences() {
     );
 }
 
+/// #4689: a position heard too faintly for an amplitude is named as what
+/// the step waits for, not "no whole visit read yet" or "more rounds
+/// needed", and only while none was read in it.
+#[test]
+fn waiting_words_name_the_position_with_no_amplitude() {
+    let n = PositionNames::Crown;
+    let now = T0 + 9.0 * H;
+    // Six positions round and round for 5 h, Crown Right a rate alone but
+    // for `heard` visits.
+    let faint = |heard: usize| {
+        let mut r = six(10, 0.0, 0.0);
+        let cr = r.iter_mut().filter(|r| r.position == p("CR"));
+        cr.skip(heard).for_each(|r| r.amplitude_deg = None);
+        r
+    };
+    let codes = ["DU", "DD", "CD", "CL", "CU", "CR"];
+    let says = |until: Until, codes: &[&str], reads: &[Read]| {
+        let run = run_at(vec![cycle(codes, until)], 0, 1.0, codes);
+        assert_eq!(next(&run, now, reads), Next::Running(0));
+        words::waiting(&run, 0, reads, now, n).unwrap()
+    };
+    let under = Until::VerticalsAtOrUnder { deg: 190.0 };
+    assert_eq!(
+        says(under, &codes, &faint(0)),
+        "Step 1 waits: no amplitude read in CR yet, ends at 190°"
+    );
+    assert_eq!(
+        says(Until::Steady, &codes, &faint(0)),
+        "Step 1 waits: not Steady yet, no amplitude read in CR"
+    );
+    assert_eq!(
+        says(under, &codes, &faint(1)),
+        "Step 1 waits: the verticals average 256°, ends at 190°"
+    );
+    // Heard in one round, so not named, though the later ones gave none.
+    let some = says(Until::Steady, &codes, &faint(1));
+    assert!(some.ends_with("min read, more rounds needed"), "{some}");
+    // Dial Up alone doesn't enter the verticals' mean, nor does a visit cut
+    // short count: neither is named.
+    for (code, whole) in [("DU", true), ("CR", false)] {
+        let one = visits(0, &[(code, 0.0)], 0.1).into_iter().map(|r| Read {
+            amplitude_deg: None,
+            whole,
+            ..r
+        });
+        assert_eq!(
+            says(under, &codes, &one.collect::<Vec<_>>()),
+            "Step 1 waits: no whole visit read yet, ends at 190°"
+        );
+    }
+    let mut flat = faint(10);
+    let du = flat.iter_mut().filter(|r| r.position == p("DU"));
+    du.for_each(|r| r.amplitude_deg = None);
+    assert_eq!(
+        says(under, &codes, &flat),
+        "Step 1 waits: the verticals average 256°, ends at 190°"
+    );
+    // Read in the Positions Test before it, but in none of this step's.
+    let run = run_at(
+        vec![
+            Step::positions_test(Wind::FullWind),
+            cycle(&["DU"], Until::FallenBy { deg: 40.0 }),
+        ],
+        1,
+        1.0,
+        &["DU"],
+    );
+    let mut reads = visits(0, &[("DU", 280.0)], 0.1);
+    reads.extend(visits(1, &[("DU", 0.0); 4], 1.0).into_iter().map(|r| Read {
+        amplitude_deg: None,
+        ..r
+    }));
+    assert_eq!(
+        words::waiting(&run, 1, &reads, now, n).as_deref(),
+        Some("Step 2 waits: no amplitude read in DU yet, ends at 40° below full wind")
+    );
+}
+
+/// Norm 268's ruling on #4687: with no beat since its run began, a plan's
+/// Cycle is unheard after 10 min of sound listened to, or 60 s with its
+/// time over; lost sound counts for neither, and one beat ends the rule.
+#[test]
+fn a_cycle_is_unheard_after_ten_minutes_with_no_first_beat() {
+    let began = 30.0;
+    let none = Heard::default();
+    assert!(!none.unheard(began + 599.0, began, false));
+    assert!(none.unheard(began + 600.0, began, false));
+    assert!(!none.unheard(began + 59.0, began, true));
+    assert!(none.unheard(began + 60.0, began, true));
+    let lost = Heard {
+        lost: vec![(100.0, 220.0)],
+        ..Heard::default()
+    };
+    assert!(!lost.unheard(began + 719.0, began, false));
+    assert!(lost.unheard(began + 720.0, began, false));
+    let beat = Heard {
+        first_s: Some(590.0),
+        last_s: Some(595.0),
+        ..Heard::default()
+    };
+    assert!(!beat.unheard(began + 9000.0, began, false));
+    // Any other run waits on for its first beat.
+    assert!(!none.stopped(began + 9000.0));
+}
+
 #[test]
 fn a_skipped_poise_names_no_figure_to_contradict_its_line() {
     for mean_deg in [149.9, 149.6, 120.0] {

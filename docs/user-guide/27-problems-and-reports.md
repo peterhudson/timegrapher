@@ -27,6 +27,10 @@ measured again on another computer.
 A take kept as its analysis alone has no sound to include: its report
 carries its analysis instead.
 
+**Over 25 MB,** the form says "That is over GitHub's 25 MB limit: trim the
+sound and save again." The zip is saved, but GitHub won't take it: drag the
+handles closer together, then press **Save Report…** again.
+
 **The app sends nothing.** You attach the zip to the issue yourself,
 and can open it first to see what is in it.
 

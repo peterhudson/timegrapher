@@ -656,7 +656,7 @@ fn one_position_shows_no_times_and_an_untils_unit_is_in_its_box() {
         }
     }
     for (until, number, after) in [
-        (until, "24 h", Some("after winding")),
+        (until, "24 h", None),
         (plan::Until::ForH { h: 30.0 }, "30 h", None),
         (plan::Until::VerticalsAtOrUnder { deg: 190.0 }, "190°", None),
         (
@@ -861,6 +861,80 @@ fn a_cycles_hours_are_typed_as_hours() {
     find(&plans_shown(&mut app, &ctx, vec![]), "24.5 h");
 }
 
+/// Each time box on a plan's card has a ⏷ of common times: one picked is
+/// kept, in the box it was picked in (#4686).
+#[test]
+fn a_plans_times_are_picked_from_their_lists() {
+    let ctx = themed();
+    let until = plan::Until::ForH { h: 30.0 };
+    let cycle = Step::cycle(RunDownPositions::CycleSix, until).timed(25.0, 90.0);
+    let test = Step::positions_test(Wind::FullWind).timed(26.0, 91.0);
+    let plan = Plan {
+        name: "Picked".into(),
+        steps: vec![cycle, test],
+    };
+    let mut app = app_with("picked", &[plan]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let mut pick = |shown: &str, gone: &str, wanted: &str| {
+        let texts = plans_shown(&mut app, &ctx, vec![]);
+        let text = *find(&texts, shown);
+        // The ⏷ is the last of the box, whose text starts 14 in from its left.
+        let x = text.left() - 14.0 + 48.0 + fields::COMBO_CHROME_W - 12.0;
+        click_at(&mut app, &ctx, egui::pos2(x, text.center().y));
+        let texts = plans_shown(&mut app, &ctx, vec![]);
+        let offered = |w: &str| texts.iter().any(|(t, _)| t == w);
+        assert!(!offered(gone), "{gone} offered for {shown}: {texts:?}");
+        click_words(&mut app, &ctx, wanted);
+        app.plans.list()[0].steps.clone()
+    };
+    let steps = pick("30 h", "30 min", "36 h");
+    let until = plan::Until::ForH { h: 36.0 };
+    let cycle = Step::cycle(RunDownPositions::CycleSix, until);
+    assert_eq!(steps[0], cycle.clone().timed(25.0, 90.0));
+    let steps = pick("25 s", "30 min", "10 s");
+    assert_eq!(steps[0].timings(), (10.0, 90.0));
+    let steps = pick("90 s", "3 min", "30 min");
+    assert_eq!(steps[0], cycle.timed(10.0, 1800.0));
+    let steps = pick("26 s", "3 min", "1 min");
+    assert_eq!(steps[1].timings(), (60.0, 91.0));
+    let steps = pick("91 s", "1 h", "3 min");
+    assert_eq!(steps[1].timings(), (60.0, 180.0));
+}
+
+/// Tab goes from one time box to the next, past its ⏷, so a time typed
+/// straight after it is kept (#4695).
+#[test]
+fn tab_from_a_plans_time_reaches_the_next_box() {
+    let ctx = themed();
+    let plan = Plan {
+        name: "Tabbed".into(),
+        steps: vec![Step::positions_test(Wind::FullWind).timed(25.0, 90.0)],
+    };
+    let mut app = app_with("tabbed", &[plan]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let texts = plans_shown(&mut app, &ctx, vec![]);
+    click_at(&mut app, &ctx, find(&texts, "25 s").center());
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let none = egui::Modifiers::NONE;
+    plans_shown(&mut app, &ctx, vec![key(egui::Key::Tab, none)]);
+    plans_shown(&mut app, &ctx, vec![]);
+    // In the box Tab reached: all of it typed over.
+    let typed = egui::Event::Text("77 s".into());
+    for e in [key(egui::Key::A, egui::Modifiers::COMMAND), typed] {
+        plans_shown(&mut app, &ctx, vec![e]);
+    }
+    plans_shown(&mut app, &ctx, vec![key(egui::Key::Enter, none)]);
+    plans_shown(&mut app, &ctx, vec![]);
+    let kept = app.plans.list()[0].steps[0].timings();
+    assert_eq!(kept, (25.0, 77.0));
+}
+
 /// Plan cards fill upwards (Hugh 211 on #3340): three across at 2560, a
 /// tall plan first, then four of one step. The fourth goes under the
 /// second, beside the tall one, not under it; New Plan goes under the
@@ -899,7 +973,11 @@ fn click_words(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
     let texts = plans_shown(app, ctx, vec![]);
     let (_, r) = (texts.iter().rev().find(|(t, _)| t == words))
         .unwrap_or_else(|| panic!("{words:?} in {texts:?}"));
-    let at = r.center();
+    click_at(app, ctx, r.center());
+}
+
+/// A click at `at` in Settings › Test Plans.
+fn click_at(app: &mut TimegrapherApp, ctx: &egui::Context, at: egui::Pos2) {
     let press = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,

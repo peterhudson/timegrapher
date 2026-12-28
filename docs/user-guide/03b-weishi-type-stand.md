@@ -69,7 +69,8 @@ plug, same pin layout" ([Bench Timer](https://benchtimer.timtellstime.com/#adapt
   tried had pin 1 on the tip: the computer heard no ticks, only the
   stand's power.
 - **A mono (tip and sleeve) plug** in a stereo jack can bring hum in on
-  the right channel. Chapter 3 says what that does and how to see it.
+  the right channel. [Chapter 3](03-setting-up-the-microphone.md#choosing-a-microphone-or-stand)
+  says what that does and how to see it.
 
 **A ready-made adapter.** Chapter 3 describes Tim Tells Time's Bench
 Timer Mic Adapter, which takes this stand to the computer over USB-C
@@ -86,9 +87,9 @@ instead of a line-in jack.
 4. **Turn off** any automatic gain, noise suppression or "enhancement"
    on that input (chapter 3).
 
-**If it goes silent after you replug the jack,** on Linux the sound card
-can switch to another input, such as the rear microphone jack. Check the
-input in the desktop's sound settings before the wiring.
+**If it goes silent after you replug the jack** on Linux, check the input
+in the desktop's sound settings before the wiring: the sound card can
+have switched to another one ([chapter 3](03-setting-up-the-microphone.md#choosing-a-microphone-or-stand)).
 
 ## Step 4: Set the Level
 
@@ -114,8 +115,8 @@ input in the desktop's sound settings before the wiring.
 
 | What you see | What to check |
 | --- | --- |
-| Waiting for Beats, signal under 4×, or near silence | The box is on; the right input is picked; the adapter's tip is on pin 2, not pin 1 (pin 1 on the tip gives no ticks: unplug and rewire). |
-| "Clipping" | Lower the Line In volume. |
+| **Waiting for Beats**, signal under 4×, or near silence | The box is on; the right input is picked; the adapter's tip is on pin 2, not pin 1 (pin 1 on the tip gives no ticks: unplug and rewire). |
+| "Clipping: lower the Input Level." | Lower the Line In volume. |
 | Hum in the Profile, low signal | The right channel of a mono plug (chapter 3). |
 
 `timegrapher doctor` (chapter 3) runs the same checks from the command

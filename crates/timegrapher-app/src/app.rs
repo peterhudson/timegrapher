@@ -423,12 +423,6 @@ enum Confirm {
         /// Just Open It's: no watch stays picked once it opens.
         no_watch: bool,
     },
-    /// Open an ended plan run, kept in the watch folder `dir`, as one
-    /// run-down (#3437).
-    OpenRun {
-        dir: PathBuf,
-        run: Box<timegrapher_core::plan::Run>,
-    },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
     /// The × on the bench on show's tab (#1862, M8): it is recording, or
@@ -1007,8 +1001,8 @@ fn chip_words(short: &str) -> String {
         .split(' ')
         .enumerate()
         .map(|(n, w)| {
-            let keep = matches!(w, "s" | "bph" | "ms" | "is")
-                || (n > 0 && matches!(w, "of" | "by" | "the"))
+            let keep = matches!(w, "s" | "bph" | "ms" | "ppm" | "is")
+                || (n > 0 && matches!(w, "a" | "of" | "by" | "the"))
                 || w.chars().next().is_none_or(|c| !c.is_alphabetic());
             if keep {
                 w.to_string()
@@ -1837,21 +1831,23 @@ impl TimegrapherApp {
         let library = (saved.as_ref().and_then(|s| s.library.clone()))
             .or_else(library_folder::default_library);
         let file = file.map(|f| library.map_or(f.clone(), |l| library::named_in(&l, &f)));
-        let mut app = Self::with_devices(Vec::new(), file.clone());
+        let mut app = Self::with_devices(Vec::new(), None);
         app.bench.recording.devices_listed = false;
         app.cal = calibre_ui::Calibres::open(timegrapher_core::calibre_store::default_path());
         if let Some(s) = saved {
             app.apply_settings(s);
         }
-        app.at_launch();
+        if file.is_none() {
+            app.at_launch();
+        }
         app.last_run.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.last_run.kept = kept_sounds(&scratch_dir());
         app.read_library();
         // The take asked for at launch is read as one opened later is: with
         // the settings, the user's calibres and the watches known (#4631).
         if let Some(f) = file {
-            app.start_batch(&f);
-            app.pick_owner(false);
+            app.station_tabs_settled();
+            app.open_in_tab(f, None);
         }
         // A step kept before #3705 takes the positions the Positions Test
         // holds now, once.
@@ -1867,15 +1863,13 @@ impl TimegrapherApp {
     }
 
     /// Once the microphone is set up the app opens listening; the first
-    /// time it asks which microphone first. A recording asked for opens
-    /// instead.
+    /// time it asks which microphone first. Not with a recording asked for,
+    /// which opens instead.
     fn at_launch(&mut self) {
-        if self.bench.recording.input != Input::File {
-            let station = self.station();
-            let (set_up, declined) = (station.mic_set_up, station.setup_declined);
-            self.bench.recording.listen_pending = set_up && self.listen_at_open;
-            self.setup_sheet = !set_up && !declined;
-        }
+        let station = self.station();
+        let (set_up, declined) = (station.mic_set_up, station.setup_declined);
+        self.bench.recording.listen_pending = set_up && self.listen_at_open;
+        self.setup_sheet = !set_up && !declined;
     }
 
     /// The views and choices kept from the last time the app ran.
@@ -3387,18 +3381,7 @@ impl eframe::App for TimegrapherApp {
             l.set_known(lift_known, clock_known);
         }
         self.keep_escapement();
-        // A file dropped on the window is opened, where the desktop passes
-        // drops on (not yet on Wayland).
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .collect()
-        });
-        if let Some(p) = dropped.into_iter().next() {
-            self.open_recording(&p, true);
-        }
+        self.open_dropped(ctx);
 
         crate::pump::timed("poll", || self.poll());
         self.take_tab_settled();

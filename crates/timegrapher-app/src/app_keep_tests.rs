@@ -549,6 +549,13 @@ fn open_adds_a_recording_to_a_watch_asking_only_for_what_is_missing() {
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
 
+    // No sound in it: refused as it opens, never asked where it goes (#4685).
+    let photo = base.join("photos").join("my watch.jpg");
+    std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    std::fs::write(&photo, "a photo").unwrap();
+    assert!(app.open_ask_for(&photo).is_none());
+    assert!(app.open_ask_for(photo.parent().unwrap()).is_none());
+
     // A lone file: its position is in its name, the rest is asked for.
     let lone = base.join("outside").join("pepsi_DU.wav");
     wav(&lone);
@@ -1770,7 +1777,8 @@ fn a_take_moved_by_mistake_and_back_is_read_as_recorded() {
         let known = app.lift_known();
         (take.calibre.clone(), take.lift_deg, known, take.bph)
     };
-    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    // Read again: its files were written since.
+    app.open_recording(&take, true);
     let first = read(&mut app);
     assert_eq!(first, (String::new(), 52.0, false, None));
     let wrongs = ("Rolex 3235".to_string(), 55.0, true, Some(28_800));
@@ -2667,7 +2675,7 @@ fn just_open_it_lets_the_watch_picked_go() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&alpha);
-    // As Open's dialog does (`open_picked`).
+    // As Open's dialog does (`open_take_tab`).
     app.bench.recording.input = Input::File;
     let mut a = app.open_ask_for(&take).expect("asked");
     a.add = false;
@@ -4534,6 +4542,62 @@ fn a_pick_goes_into_each_take_of_a_folder_added_to_a_watch() {
         });
         assert_eq!(lifts, want, "{name}");
         assert_eq!(app.bench.take.lift_deg, 49.0, "{name}: the card");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A folder of two takes added to a watch, a lift angle picked for the one
+/// on show, whose file gives a beat rate: the other, whose file gives none,
+/// gets the lift angle and stays on Auto (#4692). A beat rate picked too goes
+/// into both.
+#[test]
+fn a_take_with_no_beat_rate_stays_on_auto_when_its_folder_is_added_to_a_watch() {
+    let base = std::env::temp_dir().join(format!("otg-app-add-auto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    tank.calibre = Some("Own Movement".into());
+    (tank.lift, tank.bph) = (Some(46.0), Some(28_800));
+    lib.add(&tank).unwrap();
+    drop(lib);
+    let audio = generate(&SynthConfig::default(), |_| 250.0, |_| 0.0);
+    let bare = "lift = 52.0\nlift_known = false\n";
+    for (name, rate, want) in [
+        ("lift", None, [None, Some(21_600), None]),
+        ("lift and rate", Some(18_000), [Some(18_000); 3]),
+    ] {
+        let from = base.join(name);
+        for (take, says) in [("a", "bph = 21600\n"), ("b", "")] {
+            let dir = from.join(take);
+            std::fs::create_dir_all(&dir).unwrap();
+            timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+            let text = format!("{says}{bare}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n");
+            std::fs::write(dir.join(MANIFEST), text).unwrap();
+        }
+        let list = "\n[[recording]]\nfile = \"a\"\n\n[[recording]]\nfile = \"b\"\n";
+        std::fs::write(from.join(MANIFEST), format!("{bare}{list}")).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        app.open_recording(&from.join("a"), false);
+        super::take_tab_tests::read_whole(&mut app);
+        if rate.is_some() {
+            app.pick_bph(rate);
+            super::take_tab_tests::read_whole(&mut app);
+        }
+        app.pick_lift(49.0);
+        app.start_take_add(from, tank.id.clone(), false);
+        super::take_tab_tests::read_whole(&mut app);
+        let a = PathBuf::from(&app.bench.keeping.opened_path);
+        assert!(a.starts_with(&root), "{name}: {:?}", app.message);
+        let dir = a.parent().unwrap();
+        let files = [dir.to_path_buf(), dir.join("a"), dir.join("b")].map(|d| {
+            let text = std::fs::read_to_string(d.join(MANIFEST)).unwrap();
+            toml::from_str::<Manifest>(&text).unwrap()
+        });
+        assert_eq!(files.each_ref().map(|m| m.lift), [Some(49.0); 3], "{name}");
+        assert_eq!(files.each_ref().map(|m| m.bph), want, "{name}");
+        assert_eq!(app.bench.take.bph, want[1], "{name}: the card");
     }
     let _ = std::fs::remove_dir_all(&base);
 }

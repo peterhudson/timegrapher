@@ -16,7 +16,7 @@ through the case and not through the air.
 | Kind | What you get | Why it matters |
 | --- | --- | --- |
 | **A timegrapher stand or cradle** with a contact (piezo) pickup | The watch clamped against the pickup, held the same way each time, and turned to each of the six positions. | The setup this guide assumes. It hears the unlock, and the positions test (chapter 20) needs the clamp. |
-| **A USB stand** | Shows up as a microphone, by its name. | The easiest to connect. A cheap one often arrives with automatic gain on: turn it off (below). |
+| **A USB (Universal Serial Bus) stand** | Shows up as a microphone, by its name. | The easiest to connect. A cheap one often arrives with automatic gain on: turn it off (below). |
 | **A stand with its own amplifier box** | An audio output from the box, into the computer's line-in or microphone jack, often through an adapter cable. | Check the cable's wiring before you plug it in (below). |
 | **A desk, podcast, headset or laptop microphone** | Sound through the air. | It often hears the drop but not the unlock, so the rate works and the amplitude doesn't, and many apply voice processing to what they hear. Not a timegrapher microphone. |
 
@@ -32,19 +32,10 @@ microphone.
 **A USB cradle.** A pickup in a small block, with a clip that holds the
 watch against it. It connects the same way as the stand.
 
-![A stand with its own timegrapher box, its cable split in two: one leg to the box, the other through an extension to a cable ending in a 3.5 mm plug](images/stand-box-line-in.jpg)
-
-**A stand with its own box,** here a "1900"-type timegrapher. The box
-powers the stand through the same cable that carries its sound, so the
-box stays connected and switched on. A splitter on the stand's cable
-sends the sound both to the box and, through a short extension, to a
-cable ending in a 3.5 mm plug for the computer's line-in jack.
-
-![The three cables: a splitter with one plug and two sockets, a cable from a socket to a 3.5 mm mono plug, and a short extension with a plug at each end](images/stand-adapter-cables.jpg)
-
-**The cables,** left to right: the splitter, the adapter to a 3.5 mm
-mono plug, and the extension. The adapter is the one to check before
-it goes near the computer.
+**A stand with its own box** is taken into the computer with a splitter
+and an adapter cable. [Chapter 3b](03b-weishi-type-stand.md) shows the
+cables, finds the pins with a meter and goes step by step, for a
+"1000" or "1900" Weishi-type stand.
 
 **Before you plug in an adapter cable** from a stand's own connector to
 an audio plug, check its wiring against the stand maker's diagram, or
@@ -55,12 +46,6 @@ with a meter, rather than guessing:
   and no ticks.
 - Only the stand's signal and its ground belong on the plug: the signal
   on the tip, the ground on the sleeve.
-- **An example:** the inexpensive "1900"-type timegrapher stands, with a
-  three-pin GX16 connector between the stand and its box, carry +8 V on
-  pin 1, the signal on pin 2 and ground on pin 3. An adapter to a 3.5 mm
-  plug takes pin 2 to the tip and pin 3 to the sleeve, and leaves pin 1
-  unconnected. Measure your own stand's pins before you rely on this: a
-  different stand can differ. Chapter 3b takes this stand step by step.
 - A tip-and-sleeve (mono) plug in a stereo jack puts the signal on the
   left channel, and the right channel can pick up hum. The app mixes the
   channels to mono, so that hum is added to every tick: a low signal
@@ -106,7 +91,7 @@ is room, so you can set up any station whichever tab is on show.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | The pages | General, Stations, Calibres and Test Plans ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
-| 2 | The name | The station's name, shown on its tab. Click it, or the pencil after it, to type another. Empty, the station is called by its number. | To tell your benches apart, such as by the stand on each. |
+| 2 | The name | The station's name, shown on its tab. Click it, or the pencil after it, to type another. Empty, the station is called by its number. A name another station has isn't kept: the old one comes back. | To tell your benches apart, such as by the stand on each. |
 | 3 | The colours | The station's colour, on its card and its tab. | Put tape of the same colour on the stand. |
 | 4 | The headphones button | Plays this station's microphone in the headphones ([Hearing the Watch](#hearing-the-watch)). | To hear which watch a microphone is on. |
 | 5 | **Microphone** | Picks the station's input. A microphone another station has is greyed: one microphone serves one station. At the foot of the menu, **Show Every Input** lists every device the system offers, with its id, and **Rescan** looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in; Show Every Input when yours is missing. |
@@ -115,7 +100,7 @@ is room, so you can set up any station whichever tab is on show.
 | 8 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the beat under it shows ripples before the unlock. |
 | 9 | The beat | This microphone's beat, live, with its unlock marked. | To check the watch is heard, and to see what Reduce USB Whine does. |
 | 10 | The clock | The correction kept for this microphone's clock, or how far its timing has got: here **Timing "Stand Mic 1"** ([Quartz Correction](#quartz-correction)). | So every rate read on it is corrected. |
-| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening, runs a test plan or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. | When a microphone is gone for good. |
+| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening, runs a test plan or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. Greyed, with why in its hover, while Find Pairs listens, Set Up is open or the E-STOP holds a stand. | When a microphone is gone for good. |
 | 12 | **Add Station** and **Find Stands** | Add Station adds a station on the first microphone no station has yet, or none if every one is taken. Find Stands looks for motorised stands ([chapter 3c](03c-motorised-stand.md)). | For each more microphone you time watches on. |
 
 **Done**, at the top right, or a click outside closes Settings.
@@ -124,7 +109,20 @@ is room, so you can set up any station whichever tab is on show.
   chosen for it, so its card can show its level and its beat: a card
   whose tab isn't listening says **Listening for Settings**. Nothing is
   recorded or kept, and it stops when you leave the page. A take under
-  way goes on.
+  way goes on. While Find Pairs runs ([chapter
+  3c](03c-motorised-stand.md#connect-the-stand)) the cards don't listen.
+- **A card that can't listen** says **Not listening** and why, such as
+  "Not listening: This input is busy or missing." It tries again by
+  itself while the page is open.
+- **A microphone unplugged** is not forgotten. The menu names it with
+  **(not connected)**, or, if another is free, the station listens on
+  that one and the row says "Its own microphone isn't connected. This one
+  stands in." Plugged in again, the station's own microphone is used
+  again.
+- **On Linux** a USB microphone is kept by the USB port it is in. If the
+  app can't tell which of two alike is the station's, the row says "This
+  may be the wrong microphone": pick the right one in the menu.
+- **While a test plan runs** on a station, its microphone menu is greyed.
 - **Tap a microphone to find its card.** The card of the microphone
   tapped gets a ring in its colour and the word **Heard** beside its
   name.
@@ -137,12 +135,19 @@ is room, so you can set up any station whichever tab is on show.
   stands add (lines at 1 kHz and its multiples). It is off by default.
   Switched on, the card takes 10 s to find the whine, then says "✓ Whine
   reduced." and shows the beat without it, or "No whine found on this
-  input." On headphones you hear the reduction once
-  **Listen** finds the whine; the readings use it from the next
-  **Listen**, and the take is saved with it. If you change it while the
-  station listens, its card says how the take is read. Turn it on when the Tick
-  Tock Profile shows a bumpy floor before the unlock, or you hear a
-  whine.
+  input." Turn it on when the Tick Tock Profile shows a bumpy floor
+  before the unlock, or you hear a whine.
+  - **When it takes effect:** on headphones you hear the reduction once
+    **Listen** finds the whine; the readings use it from the next
+    **Listen**.
+  - **A take is read one way from start to end,** as the switch stood
+    when you pressed **Listen**. Change it during a take and the row says
+    "This take is read without it. Stop, then Listen, to read with it."
+    (or "This take is read with it. Stop, then Listen, to read without
+    it.").
+  - **The sound file stays as recorded.** The take keeps the choice, and
+    the app takes the whine out each time it reads the take.
+  - **Not changed by it:** the Level meter.
 - **Automatic Gain** appears under Input Level for an input whose
   automatic gain the app can switch. Keep it off: see
   [Automatic Gain](#automatic-gain). It isn't in this picture, because
@@ -213,7 +218,7 @@ flat.
 ### Automatic Gain
 
 **Keep automatic gain off, wherever it is offered.** The app's switch
-says so too: "Keep this off."
+says so too: "Keep this off for steady readings."
 
 **What it is:** the microphone, or the computer, turning the gain up
 and down by itself to keep speech at an even loudness. It is made for
@@ -235,7 +240,7 @@ automatic gain changes that shape from one tick to the next.
 - **The rate** is the least affected, since it comes from the time
   between many beats, but the rest of the take is not to be trusted.
 
-A cheap USB (Universal Serial Bus) stand often arrives with automatic gain on and its level at
+A cheap USB stand often arrives with automatic gain on and its level at
 the top. With it off, every tick is heard at the same gain, the one
 **Input Level** sets.
 
@@ -246,7 +251,8 @@ the top. With it off, every tick is heard at the same gain, the one
   default**, and kept for each input.
 - Each time the app opens the input, it sets the switch again. Some
   stands turn it back on each time they are plugged in.
-- If the microphone reports a different setting, the row says so.
+- If the microphone reports a different setting, the row says so: "The
+  microphone reports its automatic gain on."
 - **In the system:** on Windows, the input's Properties in the Sound
   control panel can show an AGC (automatic gain control) tickbox, and some sound drivers add
   their own; on Linux, the sound card's mixer can have an automatic gain
@@ -269,13 +275,14 @@ the same.
 
 - **Headphones icon**, the last icon on the Listen card: click it to hear
   the microphone, click again to stop. It shows while you listen to a
-  microphone, not on a recording you opened.
+  microphone, not on a recording you opened. It is off each time the app
+  starts.
 - **With several stations** you hear one at a time: the station whose tab
   is on show. On Settings' Stations page you hear the card you click
   instead, and its headphones button is lit; click the button to stop.
 - **Settings > General > Headphones:** **Output** picks where you hear it
   (the system's own output unless you pick another), and **Volume** how
-  loud, from 0 to 100%.
+  loud, from 0 to 100% (40% to begin with).
 - **Use headphones.** Speakers near the microphone are heard by it too.
 - What you hear changes nothing that is measured or saved.
 
@@ -309,21 +316,27 @@ every rate by 1 to 4 s/d.
 
 **How the app measures it:**
 
-1. While a station listens, the app times its sound card's clock against
-   the computer's. Its card shows how much of the 20 minutes has been
-   heard. Listening for Settings alone times nothing.
+1. While a station listens, with or without a watch, the app times its
+   sound card's clock against the computer's. Its card shows how much of
+   the 20 minutes has been heard. A break in listening starts the 20
+   minutes again. Listening for Settings alone times nothing.
    With no correction kept, and no USB lines that give one, a chip on the
    **Rate** card says **Measuring Quartz Correction** too. Click it for the
    time heard so far.
-2. After 20 minutes, once the error is known to half a ppm, the card
-   offers it with a **Keep** button. The chip on the **Rate** card then
-   says **Quartz Correction Ready**, and a click on it offers the same
-   **Keep**.
+2. After 20 minutes in one go, once the error is known to half a ppm,
+   the card offers it with a **Keep** button. The chip on the **Rate**
+   card then says **Quartz Correction Ready**, and a click on it offers
+   the same **Keep**. With a correction already kept, a new one is
+   offered only where it differs by more than 2 ppm.
 3. Keep stores it for that microphone. The card then gives the error, when it was measured and over how long.
 
-**Forget** removes a kept clock, after asking. Clocks kept for
-microphones no station has are under the cards: click **Kept clocks of 2
-other microphones ›** (with their number) to list them.
+**Forget** removes a kept clock, after asking. Rates from that microphone
+are then uncorrected in the app, on the command line and in the MCP
+(Model Context Protocol) server, and getting it back takes another 20
+minutes.
+
+Clocks kept for microphones no station has are under the cards: click
+**Kept clocks of 2 other microphones ›** (with their number) to list them.
 
 **What it changes:**
 
@@ -357,14 +370,18 @@ delivers sound less evenly, so the offer can come later.
 ## When Listening Stops
 
 - If the input can't be opened, stops, or sends no sound at all in its
-  first 3 s, the app stops listening and says why.
+  first 3 s, the app stops listening and says why. A Power Reserve Test
+  waits instead, as below.
 - If an input that has sent sound falls silent, the app opens it again
-  and carries on with the same take, the time lost left out as a break.
-  The status bar says so. If no sound comes for 10 min, listening stops.
+  after 3 s, then every 10 s, and carries on with the same take, the time
+  lost left out as a break. The status bar says "No sound is arriving from
+  this input. The take carries on, and ends if none comes for 10 min."
   On System Default, it is opened again only while the computer's default is
   still the same input.
 - A watch that is silent or too quiet is different: listening carries
-  on, and the cards say **Waiting for Beats**.
+  on, and the cards say **Waiting for Beats**. **Stop With No Beat** ends
+  a take whose watch has stopped
+  ([chapter 24](24-settings-and-calibres.md#general)).
 
 ## Checking from the Command Line
 
@@ -381,6 +398,26 @@ timegrapher doctor --device "USB"
 - Stop listening in the app first if the device can't be shared.
 - On Linux, doctor can suggest mixer changes. It makes them only with
   `--apply`. Read the suggestions first.
+
+## What the App Says
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Not listening: This microphone isn't connected." | The station's microphone is unplugged, or the computer no longer lists it. | Plug it in, or pick another in the **Microphone** menu. |
+| "Not listening: This input is busy or missing." | Another program holds the input, or it is gone. On Linux it is often the desktop's sound server that holds a **(direct)** input. | Pick the system default instead, or close the program that uses it. |
+| "Not listening: The computer fell behind reading this input." | The computer was too busy, and some sound was lost. | Close busy programs, then **Listen** again. |
+| "Not listening: The sound card refused this input." | The input can't be opened as it is set. | Pick the system default, then choose the jack in the desktop's sound settings. |
+| "Not listening: This input sends sound faster than real time." | Its sound comes faster than the clock runs, so a watch can't be timed from it. | Choose another input. |
+| "Not listening: The sound system didn't start the sound within 5 s." | The computer's sound system is stuck. | Choose another input, or restart the desktop's sound server. |
+| "Its own microphone isn't connected. This one stands in." | The station listens on another microphone until its own is back. | Plug its own in, or pick the one you want. |
+| "Pick Station 2's microphone in Settings › Stations." | With several stations, one with no microphone picked can't listen: the system default may be another station's. | Pick one on its card. |
+| "Choose this station's microphone first" | Reduce USB Whine is kept for a microphone, and this station has none. | Pick its microphone. |
+| "Clipping: lower the Input Level." | A sample reached full scale in the last 3 s. | Lower **Input Level**, or the level in the system's sound settings. |
+| "No clock kept yet. It is timed while this station listens." | Rates on this microphone include its clock's error, unless its USB lines give a correction ([M3](m3-the-sound-cards-clock.md)). Normal for a new one. | **Listen** for 20 minutes, then **Keep**. |
+| "24 min heard. A steadier measurement needs a little longer." | The 20 minutes are heard, but the clock's error isn't yet known to half a ppm. | Keep listening. |
+| "The clocks kept for "USB PnP Sound Device" aren't used: …" | Clocks were measured on more than one input of that name, and the app can't tell which one this is, so it corrects with none. | **Listen** for 20 minutes and press **Keep** for this microphone. |
+| "Can't hear the microphone: …" | The headphones' output didn't open, and the headphones icon went off. Listening goes on. | Pick another **Output** in **Settings > General**, then click the icon again. |
+| "Put a ticking watch on this microphone to see its beat." | The card hears no beat. | Put a running watch on the microphone, and check the level. |
 
 ---
 

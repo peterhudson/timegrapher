@@ -57,7 +57,8 @@ The chat app asks you before it runs each of these.
 | List your watches | `watches` | Each watch and its takes, with each take's folder, so you can name a watch instead of a path. |
 | List the sound inputs | `devices` | To pick the microphone. |
 | Make a problem report | `report` | A zip to attach to an issue (chapter 27). |
-| Read the guide | | The watchmaker's guide the chat app works from. |
+| Read the watchmaker's guide | | What the chat app works from when it helps you test a watch. |
+| Look something up in this guide | `guide` | What the app shows or does, and why, from the guide of your version. Quote the words on your screen. |
 
 It reads your watches while the app is open. Recording into a watch's
 takes is refused while the app has the Watches folder open; close the

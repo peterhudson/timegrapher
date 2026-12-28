@@ -47,7 +47,7 @@ impl TimegrapherApp {
             if let Some(dir) = start.filter(|d| d.is_dir()) {
                 d = d.set_directory(dir);
             }
-            Picker::one(d, Pick::Folder, Self::open_picked)
+            Picker::one(d, Pick::Folder, Self::open_take_tab)
         } else {
             let mut d = rfd::FileDialog::new()
                 .set_title("Open a Recording")
@@ -56,21 +56,9 @@ impl TimegrapherApp {
             if let Some(dir) = here.parent().filter(|d| d.is_dir()) {
                 d = d.set_directory(dir);
             }
-            Picker::one(d, Pick::File, Self::open_picked)
+            Picker::one(d, Pick::File, Self::open_take_tab)
         };
         self.pick(picker);
-    }
-
-    /// Open the recording or folder picked in Open's dialog, or ask first;
-    /// a take another tab has shows that tab.
-    pub(super) fn open_picked(&mut self, p: PathBuf) {
-        if self.goes_to_its_tab(&p) {
-            return;
-        }
-        match self.open_ask_for(&p) {
-            Some(a) => self.bench.keeping.open_ask = Some(a),
-            None => self.open_recording(&p, true),
-        }
     }
 
     /// Load the full-wind test's saved results from a file the user picks,

@@ -1,0 +1,15 @@
+input object
+input.files array
+input.settings object
+input.settings.page string
+input.settings.search null
+schema string
+software object
+software.arch string
+software.build_date string
+software.git_dirty bool
+software.git_hash string
+software.name string
+software.os string
+software.version string
+text string

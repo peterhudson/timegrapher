@@ -1,6 +1,6 @@
 //! The "+" menu (#3259): the microphones no station has, then Open a
 //! Take › each watch's latest takes, then Open a Take From a Folder…; and
-//! Watches' Open in a New Tab.
+//! Watches' Open.
 
 use super::tests::{painted_text, themed};
 use super::*;
@@ -332,10 +332,10 @@ fn a_take_picked_opens_or_shows_its_tab() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
-/// Watches' Open in a New Tab opens the take in a tab of its own, beside
-/// the stations' tabs, and Station 1's tab keeps what it had.
+/// Watches' Open opens the take in a tab of its own, beside the stations'
+/// tabs, and Station 1's tab keeps what it had (#4685).
 #[test]
-fn open_in_a_new_tab_opens_a_take_tab() {
+fn open_in_watches_opens_a_take_tab() {
     let b = base("newtab");
     let mut app = stocked(&b);
     let take = match &app.library {
@@ -346,15 +346,16 @@ fn open_in_a_new_tab_opens_a_take_tab() {
         _ => unreachable!(),
     };
     app.watches_view.view = View::Watches;
-    app.take_action(Some(watches::TakeAction::OpenInTab(take.clone())));
+    app.take_action(Some(watches::TakeAction::Open(take.clone())));
     assert_eq!((app.bench_count(), app.shown_at), (3, 2));
     assert!(app.bench.take_only);
     assert_eq!(app.watches_view.view, View::Bench);
-    assert_eq!(app.take_on_show(), Some(take));
+    assert_eq!(app.take_on_show(), Some(take.clone()));
     assert!(app.bench_at(0).take_on_show().is_none());
-    assert_eq!(watches::OPEN_IN_TAB, (
-        "Open in a New Tab",
-        "Open this take in a tab of its own, beside the stations' tabs. That tab doesn't listen."
-    ));
+    // Back in Watches its row is the one picked, opened or open already.
+    assert_eq!(app.bench.keeping.take_picked, Some(take.clone()));
+    app.bench.keeping.take_picked = None;
+    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    assert_eq!(app.bench.keeping.take_picked, Some(take));
     let _ = std::fs::remove_dir_all(&b);
 }

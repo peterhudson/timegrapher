@@ -1,15 +1,15 @@
 # Chapter 20d: Settings at Test Plans, a plan of five steps on its card,
 # the positions of its last step open. The plan is kept in plans.json.
 output = "test-plan-card.png"
-crop = [95, 102, 1730, 650]
+crop = [95, 102, 1730, 670]
 
 # 1 the name, 2 a step's kind, 3 its wind, 4 its times, 5 a Cycle's
 # Until, 6 the arrows and the cross, 7 the positions and their boxes,
 # 8 the card's foot, 9 New Plan.
-marks = [[1, 255, 143], [2, 181, 349], [3, 322, 205], [4, 385, 236], [5, 88, 379],
-         [6, 765, 205], [7, 669, 525], [8, 685, 565], [9, 1287, 213]]
+marks = [[1, 255, 143], [2, 181, 357], [3, 322, 205], [4, 440, 237], [5, 88, 389],
+         [6, 765, 205], [7, 669, 541], [8, 685, 585], [9, 1287, 213]]
 
-actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 2], ["click", 1070, 73], ["sleep", 2], ["click", 316, 487], ["sleep", 3]]
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 2], ["click", 1070, 73], ["sleep", 2], ["click", 316, 503], ["sleep", 3]]
 
 layout = ["column", [0.55, "TestPlan"], [0.45, "Strip"]]
 

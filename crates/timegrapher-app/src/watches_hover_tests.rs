@@ -636,12 +636,10 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
     );
 }
 
-/// Open greyed out says the real reason first: with no takes, that
-/// there are none, not to stop the Bench; with takes but none picked, to
-/// pick one; only a picked take waits on the Bench (#2007).
+/// Open greyed out with no take picked says the real reason: with no
+/// takes, that there are none; with takes, to pick one (#2007).
 #[test]
 fn open_greyed_out_gives_the_real_reason() {
-    let bench = Some("Stop the take on the Bench first.");
     let mut e = WatchEntry {
         dir: "/nowhere/Unsorted".into(),
         watch: timegrapher_core::library::Watch::new("Unsorted"),
@@ -649,8 +647,7 @@ fn open_greyed_out_gives_the_real_reason() {
         photos: Vec::new(),
         plan_runs: Vec::new(),
     };
-    assert_eq!(open_why(&e, false, bench), Some(NO_TAKES));
-    assert_eq!(open_why(&e, false, None), Some(NO_TAKES));
+    assert_eq!(none_picked(&e), NO_TAKES);
     e.takes.push(Take {
         name: "2026-11-19 06.00".into(),
         bytes: 0,
@@ -669,9 +666,7 @@ fn open_greyed_out_gives_the_real_reason() {
         plan_run: None,
         stand_notes: Vec::new(),
     });
-    assert_eq!(open_why(&e, false, bench), Some("Pick a take first"));
-    assert_eq!(open_why(&e, true, bench), bench);
-    assert_eq!(open_why(&e, true, None), None);
+    assert_eq!(none_picked(&e), "Pick a take first");
 }
 
 /// A Positions Test stopped before any position was measured has no
@@ -1065,7 +1060,7 @@ pub(crate) fn menu_after(
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                act = take_menu(ui, e, &e.takes[0], cx, None).or(act.take());
+                act = take_menu(ui, e, &e.takes[0], cx).or(act.take());
             });
         });
         (out.shapes.into_iter())
@@ -1084,6 +1079,8 @@ pub(crate) fn menu_after(
         .unwrap()
         .1;
     frame(vec![egui::Event::PointerMoved(at)]);
+    // A help bubble is measured in its first frame, and placed in its next.
+    frame(Vec::new());
     for pressed in [true, false] {
         frame(match press {
             true => vec![egui::Event::PointerButton {
@@ -1099,12 +1096,8 @@ pub(crate) fn menu_after(
     (act, texts)
 }
 
-/// The menu of the take the Bench is recording into greys out Keep
-/// Analysis Only, Move To and Delete, saying to press Stop
-/// first, so nobody confirms what is then refused; stopped, each works
-/// (#2870).
-#[test]
-fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
+/// A watch with one take, its sound kept.
+fn one_take() -> WatchEntry {
     let take = Take {
         name: "2026-12-22 08.00".into(),
         bytes: 1_200_000,
@@ -1123,13 +1116,22 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         plan_run: None,
         stand_notes: Vec::new(),
     };
-    let e = WatchEntry {
+    WatchEntry {
         dir: "/nowhere/Pepsi".into(),
         watch: timegrapher_core::library::Watch::new("Pepsi"),
         takes: vec![take],
         photos: Vec::new(),
         plan_runs: Vec::new(),
-    };
+    }
+}
+
+/// The menu of the take the Bench is recording into greys out Keep
+/// Analysis Only, Move To and Delete, saying to press Stop
+/// first, so nobody confirms what is then refused; stopped, each works
+/// (#2870).
+#[test]
+fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
+    let e = one_take();
     let dir = e.take_dir(&e.takes[0]);
     let readings = TakeReadings::default();
     let others = [("id".to_string(), "Reverso".to_string())];
@@ -1212,6 +1214,40 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.contains("Stop")), "{texts:?}");
+}
+
+/// A take's menu opens it while it is recorded, which shows the tab that
+/// has it, and not while its sound is being removed (#4685).
+#[test]
+fn a_takes_menu_opens_it_unless_its_sound_is_being_removed() {
+    let e = one_take();
+    let dir = e.take_dir(&e.takes[0]);
+    let readings = TakeReadings::default();
+    let now = [Recording::on_show(&dir)];
+    let recording = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: Some(&dir),
+        writing: &now,
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+    };
+    let (act, _) = menu_after(&e, &recording, "Open", true);
+    assert_eq!(act, Some(TakeAction::Open(dir.clone())));
+    let removing = TakesContext {
+        keeping: Some((&dir, 0.5)),
+        held: None,
+        writing: &[],
+        ..recording
+    };
+    let (act, _) = menu_after(&e, &removing, "Open", true);
+    assert_eq!(act, None);
 }
 
 /// The hover's figures lines for a Positions Test of `read`, positions
@@ -1617,7 +1653,7 @@ fn a_takes_hover_names_positions_as_chosen() {
             ..Default::default()
         };
         let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| takes_table(ui, &e, &cx, None));
+            egui::CentralPanel::default().show(ctx, |ui| takes_table(ui, &e, &cx));
         });
         drawn = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
@@ -1753,5 +1789,78 @@ fn the_line_for_an_unread_folder_says_why_and_gives_the_folder() {
         frame(vec![press(true)]);
         let (picked, _) = frame(vec![press(false)]);
         assert_eq!(picked, Some(PathBuf::from("Data/Alpha")), "at {x}");
+    }
+}
+
+/// Open and a double click do nothing while the take's sound is being
+/// removed (Vernon 425 on #4704).
+#[test]
+fn open_and_a_double_click_wait_while_a_takes_sound_is_removed() {
+    let e = one_take();
+    let dir = e.take_dir(&e.takes[0]);
+    let readings = TakeReadings::default();
+    for removing in [false, true] {
+        let cx = TakesContext {
+            others: &[],
+            writable: true,
+            keeping: removing.then_some((dir.as_path(), 0.5)),
+            unsorted: false,
+            picked: Some(&dir),
+            on_show: None,
+            held: None,
+            writing: &[],
+            readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
+        };
+        for (what, clicks) in [("Open", 1), ("DU", 2)] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (mut opened, mut time) = (false, 0.0);
+            let mut frame = |events: Vec<egui::Event>| {
+                time += 0.05;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 800.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let a = ui.horizontal(|ui| takes_buttons(ui, &e, &cx)).inner;
+                        let b = takes_table(ui, &e, &cx);
+                        opened |= matches!(a.or(b), Some(TakeAction::Open(_)));
+                    });
+                });
+                (out.shapes.into_iter())
+                    .filter_map(|c| match c.shape {
+                        egui::Shape::Text(s) => Some((
+                            s.galley.text().to_string(),
+                            s.galley.rect.translate(s.pos.to_vec2()).center(),
+                        )),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            frame(Vec::new());
+            let texts = frame(Vec::new());
+            let at = (texts.iter().find(|t| t.0.starts_with(what)))
+                .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+                .1;
+            frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false].repeat(clicks) {
+                frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }]);
+            }
+            assert_eq!(opened, !removing, "{what}, removing {removing}");
+        }
     }
 }

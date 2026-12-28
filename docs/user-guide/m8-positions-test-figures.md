@@ -49,6 +49,13 @@ Di    = r(6H) − r(CH)                                crown left less dial up
 The Largest Difference row gives D for the rate, and the same for the
 amplitude and the beat error (as a size).
 
+**Over other positions than the six,** X and D are over every position the
+test measured, the 45° stops included, and D's row gives their number:
+"Largest Difference over 10 stops". DVH is still the six positions' alone,
+and is there only when all six were in the test. On a take that isn't a
+test, X and D are the six positions' alone, and a 45° stop has a row of its
+own outside them (chapter 20).
+
 **Across two states of wind,** full wind and 24 hours after, with each
 position's change *Δr = r(24 h) − r(full)*:
 

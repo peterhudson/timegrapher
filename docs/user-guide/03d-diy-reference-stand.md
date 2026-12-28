@@ -63,9 +63,10 @@ has a 44 mm spacer on its riser.
 | **Microphone cable** | Brass cap to computer. | It winds with the rotation too. Leave it slack. |
 
 **Rotation range:** with the tilt cable unwound at 6 Down, the reference
-stand's rotation turns from −163.75° to +186.25°, well inside the
-roughly 340° each way it could turn before the tilt cable is taut
-(chapter 3c).
+stand's rotation turns from −163.75° to +186.25°
+([chapter 3c](03c-motorised-stand.md#why-the-stand-never-turns-a-full-turn)),
+well inside the roughly 340° each way it could turn before the tilt cable
+is taut.
 
 ## Giving Each Servo Its Own Bus ID
 

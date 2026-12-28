@@ -75,6 +75,18 @@ has, in this order:
   big figure is corrected, and the hover says by how much and from what
   source.
 
+## What the App Says
+
+In the Rate figure's hover:
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "For now this rate is on the sound card's clock. The recording's own clock (its USB lines) is read once 30 s of sound are in: 12 s so far." | The rate may step at 30 s, when the lines are read. With a correction kept, it says "the correction kept for this input" in place of the sound card's clock. | Wait for 30 s before you write the rate down. |
+| "USB lines corrected the clock (card -12 ppm), moving the rate by -1.0 s/d" | The rate stepped because the clock changed, not the watch. | Nothing. This is the figure the take keeps. |
+| "The USB lines read the card 151 ppm off, more than a sound card's clock should be, so they are not used. …" | The lines are past 100 ppm and there is nothing yet to check them against. | Plug the microphone straight into the computer, or listen for 4 minutes or more. |
+| "The USB lines read the card 151 ppm off, and the computer's clock doesn't agree, so they are not used. …" | Checked against the computer's clock, the lines are wrong. | Plug the microphone straight into the computer. |
+| "This input's clock hasn't been measured, so the rate includes the sound card's own clock error." | No lines, clock log or kept correction. The rate can be a few s/d off. | Listen for 20 minutes or more and keep the correction offered ([chapter 3](03-setting-up-the-microphone.md)). |
+
 ## When You'd Use It
 
 - **Comparing takes from different microphones:** read the corrected

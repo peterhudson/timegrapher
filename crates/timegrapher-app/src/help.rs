@@ -1003,7 +1003,7 @@ pub fn power_reserve(card: &str) -> Vec<String> {
         "- The computer is kept awake whatever Keep Awake is set to. If the system refuses, \
      Settings > General says so under Keep Awake."
             .to_string(),
-        "- The sound is kept, and the position can't change.".to_string(),
+        "- The position can't change.".to_string(),
         "- Stop Test… on the Listen card asks, then ends the test, keeping the run so far."
             .to_string(),
         "- A closed lid or Sleep from a menu still stops the computer.".to_string(),
@@ -1018,8 +1018,8 @@ pub fn power_reserve(card: &str) -> Vec<String> {
         "- Its results are in power-reserve.json: the run time from the first beat heard to \
      the last, in true time, and how it ended."
             .to_string(),
-        "- With Analysis Only, the take is then kept as its analysis alone and its sound \
-     deleted. Every pane reads the take as any other."
+        "- With Analysis Only, the take is kept as its analysis alone: the sound is never \
+     saved. Every pane reads the take as any other."
             .to_string(),
     ]
 }

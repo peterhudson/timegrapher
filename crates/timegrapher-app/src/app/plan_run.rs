@@ -468,12 +468,17 @@ impl TimegrapherApp {
     /// for any step; failing part way, a Cycle until it stops goes on where
     /// it stopped, and any other stops the plan (Hugh 211 on #3415). One
     /// whose time is up while its stand still waits to be told it matches
-    /// its drawing never began, so it stops the plan too (#3869).
+    /// its drawing never began, so it stops the plan too (#3869). So does
+    /// one that heard no beat, by core's rule (`Heard::unheard`, #4687),
+    /// unless Continue ends it: somebody is there.
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
         let reads = self.plan_reads(now);
-        let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
-            plan::next(&r.run, now, &reads) == Next::End(i) || r.continued == Some(i)
+        let (over, continued) = (self.bench.test.plan_run.as_ref()).map_or((false, false), |r| {
+            let over = plan::next(&r.run, now, &reads) == Next::End(i);
+            (over, r.continued == Some(i))
         });
+        let met = over || continued;
+        let unheard = (self.bench.test.reserve.as_ref()).is_some_and(|t| t.unheard(over));
         if met && self.reserve_running() {
             // What is noted here is noted in this step.
             self.plan_doing(Doing::RunDown { i });
@@ -492,10 +497,15 @@ impl TimegrapherApp {
                 // isn't done but its input at fault (Walter 297 on #3861).
                 if self.nothing_heard() && self.input_quiet() {
                     self.input_silent();
+                } else if unheard && !continued {
+                    return self.stop_plan_because(now, plan::words::no_beat_stopped(i));
                 } else {
                     self.plan_ends_reserve();
                 }
             }
+        } else if unheard {
+            self.plan_doing(Doing::RunDown { i });
+            return self.stop_plan_because(now, plan::words::no_beat_stopped(i));
         }
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());

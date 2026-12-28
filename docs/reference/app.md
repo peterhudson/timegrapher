@@ -62,15 +62,17 @@ at least four letters before it ("Stat… 2"; the hover names the station
 in full), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
 show always stays on the row.
 
-A take picked in **+**, or with **Open in a New Tab** in Watches, opens
-in a tab of its own, named for the take. That tab belongs to no station
+A take opened, from **+**, Watches or the File menu, dropped on the window
+or given on the command line, always opens in a tab of its own, named for
+the take, and the stations are left as they are (#4685); only sound found
+unsaved after a crash opens on the tab of the station that recorded it.
+A take's tab belongs to no station
 and never listens: Listen, the tests' New Take and Quick Listen are
 greyed or say so there, and the microphone setup waits for a station's
 tab. Opening a take some tab already shows, or records into, goes to
-that tab, however it is opened: from **+**, Watches or the File menu, or
-dropped on the window. So does opening a recording in that take, or the
-folder of a recording a tab shows; the status line then says which the
-tab has. A take can't be open twice, so no tab saves its masks and
+that tab, however it is opened. So does opening a recording in that take,
+or the folder of a recording a tab shows; the status line then says which
+the tab has. A take can't be open twice, so no tab saves its masks and
 positions over another's. A watch clicked in Watches while a take's tab
 shows opens that watch's page and leaves the tab and its take (#3454).
 A take's tab shows **×** on hover; closing it keeps nothing
@@ -649,8 +651,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   station's tab and sets the test up there. The other four don't ask.
 - **Takes**, with the count, and **Open** and **…** at the right of its
   title, acting on the take picked (greyed out, their hover says the
-  real reason first: "There are no takes here yet", then "Pick a take
-  first", then the Bench's, #2007); then the takes as a table, newest
+  real reason: "There are no takes here yet", or "Pick a take
+  first", #2007); then the takes as a table, newest
   first: Started, Position (such as DU, or DU, CU, or All 6; Power Reserve,
   Positions Test or Dynamic Poise Test for those tests, a test's positions in the row's hover), Length, Rate (s/d), Amplitude (°), Beat Error (ms, its size) and
   Size (MB), each unit on its own line under its title. The figures are the take's own reading of its last
@@ -729,8 +731,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted
   between rows. Clicking a row picks it; double-clicking opens it as
-  Open does, and the take on show is not read again. Open is greyed out
-  while a take runs on the Bench. A Positions Test stopped before any
+  Open does, in a tab of its own, and a take already open is not read
+  again. Open is greyed out while the take's sound is being removed. A Positions Test stopped before any
   position was measured shows a dim "—" for its figures, as it has none
   (#2007).
 - **A test plan's takes** sit under one row of their own (#3062): ⏵
@@ -748,7 +750,7 @@ under it its calibre, beat rate, lift angle and added fields, with
   the row picked, **Open**, or a double click on the row, opens the run
   as one run-down (Open Run-Down, below; #3437). Open is greyed out while
   a bench runs the plan, then on a run with fewer than two Cycle takes,
-  then while a take runs on the Bench, its hover saying which; **…** is
+  its hover saying which; **…** is
   for takes. Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
@@ -760,9 +762,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   and **Delete…**, asking first; one that can't be read shows
   its name and "Can't be shown" instead).
 
-Right-clicking a take, or **…**, offers **Open**, **Open in a New Tab**
-(the take in a tab of its own, beside the stations' tabs; greyed while
-its sound is being removed),
+Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed while its sound is being
+removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Keep Analysis Only…**, **Move To** (the other watches, then
@@ -905,10 +906,12 @@ the calibre sets them: then the watch's are the calibre's, as Edit…
 shows them.
 
 Opening a recording, by **Open Recording…** or **Open Folder…** in the File menu,
-a take's **Open** in the Watches view, or the command line, analyses it whole,
-all at once, which is how a watchmaker looks back through a take.
-Dropping a file or folder on the window opens it too where the desktop
-passes drops to the app (Windows, macOS and X11; not Wayland).
+a take's **Open** in the Watches view, or the command line, analyses it whole
+in a tab of its own, all at once, which is how a watchmaker looks back through a take.
+Dropping a file or folder on the window does as Open… does where the desktop
+passes drops to the app (Windows, macOS and X11; not Wayland), and nothing
+while a question is open. A file that isn't WAV or FLAC, or a folder with
+neither sound nor a kept analysis, is refused without asking where it goes.
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
@@ -1233,7 +1236,8 @@ Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
 the words of its hover ("Pick the watch in Watches first: a plan keeps each
 step's take with it."; #3530), or, while another test runs, "Another test is
 running on this station. Once it ends, New Test sets the plan up." (#3431). A step waiting on its Until says so under its row, with
-**Continue** for Until Continue (also on the status bar). While the plan
+**Continue** for Until Continue (also on the status bar); a position that
+gives no amplitude is named, "no amplitude read in CR yet" (#4689). While the plan
 waits to start a step, its station's stand is listed every 2 s
 (`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
 said under the plan's title, after a warning mark, and on the status bar:
@@ -1256,7 +1260,8 @@ one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
 (any of the ten) and its Until, from core's `plan::until`: for a time (80 h
 at most, as long as a Power Reserve Test runs, #3632), until hours
-after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
+after winding (either typed as hours or as a length, "30 min", or picked
+from the box's ⏷, as Settle and Each Position are, #4686), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
@@ -1308,7 +1313,9 @@ plan stops, saying so. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails, a Cycle ends at the Power Reserve
-Test's time limit with its Until not met (#3421), or a Positions Test or
+Test's time limit with its Until not met (#3421), a Cycle hears no beat in the
+10 min after its stand arrives, or by the time its time is up with a minute
+or more listened to (core's `Heard::unheard`, #4687), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
 kept. It stops too, saying so, when a step's take couldn't be saved
 (#3960). Each step after the first take listens at the beat rate set for the
@@ -1342,13 +1349,13 @@ other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
 ended run's rows, where two or more of its Cycle steps have a take
-(`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`, greyed out
-while a take runs on the Bench. **Open** on the run's row in Watches does the
+(`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`. **Open** on the run's row in Watches does the
 same from the run's file in the watch's folder, so a run opens after another
 plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`),
-never a Positions Test or a Dynamic Poise. It clears the Bench as opening a
-take does, asking first about sound not saved, and writes a Cycle's results
-still waiting for the disk first, opening nothing while they can't be written.
+never a Positions Test or a Dynamic Poise. It opens in a tab of its own, named for the plan, as a
+take does (#4685); a run already open is read again in the tab it has. It writes a Cycle's results
+still waiting for the disk first, and opens nothing while they can't be written
+or while a take of the run is being saved.
 It reads the takes off the window's thread (`plan::run_down::read`: each opened
 whole as every surface opens a take, its visits from its results or, for a
 Cycle in one position cut before they were written, from its session file),
@@ -2706,9 +2713,10 @@ tock share one vertical scale, so a quieter side shows smaller, and every
 grid line is drawn alike.
 Each plot has its own time axis. **Time From: Shared** (the default) draws
 tick and tock on one clock: 0 ms is where a watch in beat would drop, and
-each side sits half the beat error from it, so the two drop lines stand
-the beat error from the drop apart and the two unlock lines the beat error
-from the unlock. **Own Drop** measures each side from its own drop, so both
+each side's times are half the beat error from it. Each plot is fitted to
+its own curve, so the two drops are still drawn at the same place and only
+the grid lines differ; the Paper Strip shows the beat error as a gap.
+**Own Drop** measures each side from its own drop, so both
 drops sit at 0 ms. The two beat errors differ when tick and tock take
 different times from unlock to drop, the imbalance that also gives them
 different amplitudes; the unlock figure is the one tg reports. Above each plot are the beat count, the marks in ms
@@ -3343,7 +3351,7 @@ Listen, New Take, or the name of the recording or saved take), its watch
 (No watch for Quick Listen, No watch picked for a recording or saved
 take with none) and its state
 (Not Started, Listening, Stopped, Opening or Opened), such as "Quick
-Listen · No watch · Listening", "New Take · Pepsi · Not Started" or
+Listen · No watch · Listening", "New Take · Pepsi · Not Started", "Run-down of Morning Check · Opened" or
 "w.wav · No watch picked · Opened". Then, while listening, the input;
 the signal, "signal 12.4×" ("signal —" before there is one; it stays
 through a settle, as it is the sound's own, #2007; rounded down to 0.1×,
@@ -3815,7 +3823,7 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   other watch comes into the take. The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes
   dropped files on (X11, Windows, macOS; not yet Wayland), dropping a file
-  or a folder on the window analyses it. The app asks the device for 48 kHz in as few
+  or a folder on the window opens it in a tab of its own. The app asks the device for 48 kHz in as few
   channels as it offers, mixed to mono, and takes 16-bit samples when the
   device has them.
 - **Input level.** In Settings under Stations: the microphone's gain and a peak meter
@@ -4198,8 +4206,8 @@ copies the session to a new folder of your choosing, which Save Again then
 keeps up to date. Saved into a folder it was saved into before, it goes into
 the same take there, unless that take is open in a tab of its own or was changed since (a mask
 saved in it there, say): then that take stays as it is and a new one is made beside it (#4494). Sound that hasn't been saved is never thrown away
-without asking, except a Quick Listen take's: New Session, opening a
-recording, starting a take of a watch, closing the window and File > Quit
+without asking, except a Quick Listen take's: New Session,
+starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
 without a question, unless a watch is picked, a New Test set up over it
 or its station removed, and the hover on its "Not saved" says so. Closing
@@ -4458,8 +4466,8 @@ shape. It then writes a new folder, named as a saved take with
 `test-marks.json` when there is one, and an `analysis/` folder, and no sound; the message says how much space it
 takes. A folder already there is never written over. While it works, a
 progress bar in the status bar shows how far it has read, with Cancel,
-which leaves nothing written; listening, New Session and opening a
-recording are refused with a message saying it is still keeping the
+which leaves nothing written; listening and New Session
+are refused with a message saying it is still keeping the
 analysis. The session's sound itself stays unsaved: the status bar says
 its analysis is kept, and Save still keeps the sound. The layout is
 in [sessions.md](sessions.md#a-take-kept-as-its-analysis-alone).
@@ -4569,5 +4577,5 @@ as unsaved sound; with the take in its own folder, it says that this is a copy
 of it, or what of the sound the take lacks. The app attempts to leave a
 `RECORDING-ERROR.txt` note there and, with no take saved, reports if even that
 write fails. New
-Session, opening another recording, and quitting leave the faulted folder on
+Session and quitting leave the faulted folder on
 disk. After resolving the storage problem, start a new session.

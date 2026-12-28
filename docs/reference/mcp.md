@@ -110,7 +110,7 @@ That route has not been tried with this server yet.
 | `show_watch` | `watches show` | One watch (any case, spaces at either end ignored), or `Unsorted`: its details and fields, and each take, newest first, with its folder `path` for `run_session`, `long_run` or `check_steadiness`, whether it kept its sound, and the readings the app showed at its end |
 | `list_sound_inputs` | `devices` | The computer's sound inputs |
 | `make_report_bundle` | `report` | A zip for a GitHub issue, saved in your home folder unless told otherwise |
-| `read_guide` | (none) | The watchmaker skill and its pages, for the chat app to read |
+| `read_guide` | (none) | The watchmaker skill and its pages, for the chat app to read before guiding you, and the [user guide](../user-guide/README.md), read or searched, for what the app shows and does |
 
 `analyze_recording`, `tick_tock_profile`, `beat_shape`, `long_run` and
 `check_steadiness` accept the custom calibre names/aliases and wheel
@@ -454,6 +454,14 @@ pages behind it, and instructions to read the skill before guiding anyone.
 The model reads them with the `read_guide` tool, because many chat apps
 leave resources for you to attach yourself. The same pages are also
 resources (`timegrapher://skill/...` and `timegrapher://docs/...`).
+
+`read_guide` also holds the user guide of the version installed, and needs
+no internet. `search` takes the words on the person's screen and gives up
+to eight sections, best first, each with its page, its headings and its
+closest passage. `page` takes that page
+(`07-profile-and-scope#the-scope`), a chapter's number (`7`, `m8`), or
+`user-guide` for the contents. A link in the guide to another chapter is
+a page it takes too. `timegrapher guide` gives the same from the command line.
 
 Some results begin with a few plain lines for the model, before the
 document, about what the numbers alone do not say:

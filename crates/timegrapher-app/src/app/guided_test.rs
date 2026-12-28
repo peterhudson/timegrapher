@@ -136,6 +136,9 @@ pub(super) struct GuidedTest {
     /// The run's takes read as one run-down, from Open Run-Down until
     /// another take or plan is set up (#3272).
     pub(super) run_down: Option<super::run_down_view::RunDownView>,
+    /// Open Run-Down pressed: it opens once the panes are drawn
+    /// ([`TimegrapherApp::dock_ui`]).
+    pub(super) run_down_asked: bool,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -194,6 +197,7 @@ impl Default for GuidedTest {
             set_up_changed: false,
             plan_run: None,
             run_down: None,
+            run_down_asked: false,
         }
     }
 }

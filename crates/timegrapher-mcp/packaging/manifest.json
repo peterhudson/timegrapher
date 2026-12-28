@@ -30,7 +30,7 @@
     }
   },
   "tools": [
-    { "name": "read_guide", "description": "The watchmaker skill and its pages, for the chat app to read before guiding you" },
+    { "name": "read_guide", "description": "The watchmaker skill and its pages, for the chat app to read before guiding you, and the user guide, to look up what the app shows" },
     { "name": "analyze_recording", "description": "Rate, amplitude and beat error of one recording, with charts" },
     { "name": "run_session", "description": "A multi-position test read as one, with its characteristic values and charts, and a Power Reserve take's run" },
     { "name": "check_steadiness", "description": "How the rate, amplitude and beat error move over a long recording, with the statistics and, if asked, the time-frequency maps" },
