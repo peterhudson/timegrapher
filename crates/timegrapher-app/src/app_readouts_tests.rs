@@ -696,7 +696,8 @@ fn the_profiles_marks_keep_off_the_names() {
 
 /// Where the Tick Tock Profile draws the Tick's and the Tock's Drop line:
 /// how far from its own plot's left edge, points, and how many points a ms
-/// takes, with `app` drawn at 1440 by `h`.
+/// takes, with `app` drawn at 1440 by `h`. The Drop must be the only edge
+/// its profiles have: every edge's line may be in one ink.
 fn drops_drawn(app: &mut TimegrapherApp, h: f32) -> ([f32; 2], f64) {
     let ctx = egui::Context::default();
     theme::install(&ctx);
@@ -762,7 +763,11 @@ fn the_shared_clock_draws_the_drops_a_beat_error_apart() {
         app.refresh_trend();
         // Stopped, the profile is the one kept at the end.
         let live = app.bench.recording.live.as_ref().unwrap();
-        let sides = live.tick_profiles().clone();
+        // The Drop is the one edge named, so its line is the one found.
+        let mut sides = live.tick_profiles().clone();
+        for p in sides.iter_mut().flatten() {
+            (p.unlock_ms, p.peak_ms) = (None, None);
+        }
         let span_s = app.bench.take.average_s;
         app.bench.results.sound_history =
             vec![(app.latest_s(), scope_panes::Kept { span_s, sides })];
