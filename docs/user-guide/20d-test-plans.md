@@ -46,7 +46,7 @@ menu), a card for each. Every change is kept at once.
 | 1 | The name | Click it to type another; two plans can't share one. The line under it says how many steps the plan has and when it ends. | To find the plan in the pane's menu. |
 | 2 | The step's kind | **Positions Test**, **Dynamic Poise** or **Cycle** (below). | Tests in positions, or many hours of turning between them. |
 | 3 | **Full Wind** or **24 Hours After** | When a Positions Test runs. | To compare the two winds, put one of each in the plan. |
-| 4 | **Settle** and **Each Position** | The step's own times (a Dynamic Poise's **Each Stop**). A new step copies the app's; after that the plan never reads the app's. A Cycle in one position shows neither, as the watch isn't turned. | Short times for a test, longer ones for a run of days. |
+| 4 | **Settle** and **Each Position** | The step's own times (a Dynamic Poise's **Each Stop**). Type a time ("90 s", "5 min"), or pick a common one with ⏷. A new step copies the app's; after that the plan never reads the app's. A Cycle in one position shows neither, as the watch isn't turned. | Short times for a test, longer ones for a run of days. |
 | 5 | A Cycle's **Until** | What ends it, and its number (below). | To go on at the right moment, not at a guessed hour. |
 | 6 | **↑**, **↓**, **×** | Move the step, or take it out. A plan keeps at least one. | The steps run from the top down. |
 | 7 | The positions | The button says which are picked. It opens the ten positions with a box beside each, under four usual sets: **Dial Up/Down**, **4 Verticals**, **6 Positions** and **10 Positions**. The line under the boxes gives the order the stand goes through them, which is always the same. | To test only the positions you want, such as dial down and crown left. |
@@ -66,8 +66,8 @@ A Cycle's **Until** is one of:
 
 | Until | Ends when |
 | --- | --- |
-| **for a time…** | the hours you type have passed, 80 at most ("30 min" and "1:30" are read too). |
-| **until hours after winding…** | that many hours after Start Plan (at once, if that has passed). |
+| **for a time…** | the hours you type, or pick with ⏷, have passed, 80 at most ("30 min" and "1:30" are read too). |
+| **until hours after winding…** | that many hours, typed or picked, after Start Plan (at once, if that has passed). |
 | **until the verticals average…** | the latest whole visits in the vertical positions picked average at or under the degrees you type (190° to begin with, for a Dynamic Poise next). With one position, or only dial up and dial down, it reads **until it is under…**; one position goes by the average of its last 15 min. |
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. Where one of its positions can't be visited in time, its row says so and **Start Plan** is greyed. |
 | **until Steady** | two half-hour stretches of whole rounds agree: amplitude moving no more than 10° an hour and rate no more than 2 s/d an hour. A pause starts the count again. |
@@ -141,7 +141,7 @@ Every take made so far is kept, whatever ends a plan.
 | The stand moved during a Cycle's visit | Leaves that visit out and goes on to the next position. The step's row says so: "Left out a Dial Down visit: the stand moved during it". |
 | The stand moved more than 2° from a position a Positions Test or Dynamic Poise was measuring | Turns back to that position, settles and measures it again from the start; nothing of the first try is used. The step's row says so: "Turned back to measure Dial Down again: the stand moved during it". If it moves there again, or can't be read, the plan stops, and that position has no figures. |
 | It moved in two of a Cycle's visits in a row, or can't be read | The stand turns no more. A Cycle **until it stops** goes on without it; any other ends the plan. |
-| The stand can't turn the watch, the input or the recording fails, a Cycle reaches 80 h before its Until is met, a Positions Test or Dynamic Poise hears no regular beat in any position, or a 24 Hours After step has no Full Wind test from this run to compare with | Stops, saying why. |
+| The stand can't turn the watch, the input or the recording fails, a Cycle reaches 80 h before its Until is met, a Cycle hears no beat in its first 10 min in position, or none by the time its hours are up, a Positions Test or Dynamic Poise hears no regular beat in any position, or a 24 Hours After step has no Full Wind test from this run to compare with | Stops, saying why. |
 | A step's end can't be noted because the disk is full | Stops, saying why in the pane. Its stop is written once there is room. |
 | Nobody has said whether the stand matches its drawing by the time a Cycle's Until is met | Stops, saying so. The step isn't marked done, and its take names no position. |
 | You changed the last take while the plan waited (its lift angle, say) and didn't save it | Saves the change with that take, then starts the next step. If it can't be saved, the plan stops, and the change stays on the Bench for you to save. |

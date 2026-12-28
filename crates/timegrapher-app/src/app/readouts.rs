@@ -2434,7 +2434,13 @@ impl TimegrapherApp {
                     .desired_width(240.0)
                     .desired_height(14.0)
                     .fill(pal.accent)
-                    .text(RichText::new(batch_words(frac, duration_s.is_some())).small()),
+                    .text(
+                        RichText::new(batch_words(
+                            frac,
+                            duration_s.is_some_and(|d| !all_read(done, d)),
+                        ))
+                        .small(),
+                    ),
             );
         }
         if let Some(k) = &self.wav_keep {
@@ -2723,9 +2729,16 @@ impl TimegrapherApp {
     }
 }
 
+/// Whether all of a take's `duration_s` is read, its files' lengths added up
+/// to within a hundredth of a second.
+fn all_read(done: f64, duration_s: f64) -> bool {
+    done > duration_s - 0.01
+}
+
 /// How far the reading of a take has got, as an open shows it: `Analysing
 /// {label}`, a bar with its %, and the sound read so far of the take's
-/// `duration_s`, with the time left at the pace so far.
+/// `duration_s`, with the time left at the pace so far. Once all of it is
+/// read, what is still done: no 100% and no time left while it waits (#4693).
 fn analysing_lines(
     ui: &mut egui::Ui,
     pal: &theme::Palette,
@@ -2736,6 +2749,7 @@ fn analysing_lines(
 ) {
     ui.label(RichText::new(format!("Analysing {label}")).font(theme::semibold(18.0)));
     let frac = duration_s.map(|d| (done / d.max(1e-9)).clamp(0.0, 1.0));
+    let all_read = duration_s.is_some_and(|d| all_read(done, d));
     // The bar's track in the control colour, to stand out on the card.
     ui.scope(|ui| {
         ui.visuals_mut().extreme_bg_color = pal.control;
@@ -2745,13 +2759,17 @@ fn analysing_lines(
                 .desired_height(16.0)
                 .fill(pal.accent)
                 .text(RichText::new(match frac {
-                    Some(f) => format!("{:.0}%", 100.0 * f),
-                    None => String::new(),
+                    Some(f) if !all_read => format!("{:.0}%", 100.0 * f),
+                    _ => String::new(),
                 })),
         );
     });
     let elapsed = started.elapsed().as_secs_f64();
     let mut line = match duration_s {
+        Some(d) if all_read => format!(
+            "{} of sound read · checking any quiet parts for another watch",
+            length_text(d)
+        ),
         Some(d) => format!(
             "{} of {} of sound analysed",
             length_text(done),
@@ -2760,7 +2778,8 @@ fn analysing_lines(
         None => format!("{} of sound analysed", length_text(done)),
     };
     // Time left at the pace so far, once there is a pace to go by.
-    if let (Some(d), true) = (duration_s, done > 0.0 && elapsed > 3.0) {
+    let paced = done > 0.0 && elapsed > 3.0 && !all_read;
+    if let (Some(d), true) = (duration_s, paced) {
         let left = (d - done).max(0.0) * elapsed / done;
         line += &format!(" · about {} to go", length_text(left));
     }

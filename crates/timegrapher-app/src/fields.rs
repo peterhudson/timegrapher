@@ -278,8 +278,9 @@ pub fn presets(
 
 /// One control `width` wide and a control's height for `value`, typed or
 /// picked: `prefix` and the typed value, with a ▾ inside at the right that
-/// lists `options`. Returns the control's response, and true if the
-/// value changed.
+/// lists `options`. Tab goes from its text to the next control's and passes
+/// the ▾, as every option can be typed (#4695). Returns the control's
+/// response, and true if the value changed.
 #[allow(clippy::too_many_arguments)]
 pub fn combo(
     ui: &mut egui::Ui,
@@ -292,7 +293,7 @@ pub fn combo(
     prefix: &str,
     width: f32,
 ) -> (egui::Response, bool) {
-    let (rect, arrow, mut child) = combo_frame(ui, id_salt, prefix, width);
+    let (rect, arrow, mut child) = combo_frame(ui, id_salt, prefix, width, egui::Sense::CLICK);
     let mut typed = *value;
     let w = child.available_width();
     let mut changed = {
@@ -330,12 +331,14 @@ const ARROW_W: f32 = 24.0;
 
 /// The frame of a field typed or picked, `width` wide and a control's
 /// height, with a ▾ inside at the right: its rect, the ▾'s response, and
-/// a row left of the ▾ for the text, `prefix` already in it.
+/// a row left of the ▾ for the text, `prefix` already in it. Tab stops at
+/// the ▾ where `arrow_sense` is focusable: a beat rate's Auto can't be typed.
 fn combo_frame(
     ui: &mut egui::Ui,
     id_salt: &str,
     prefix: &str,
     width: f32,
+    arrow_sense: egui::Sense,
 ) -> (egui::Rect, egui::Response, egui::Ui) {
     let pal = crate::theme::pal(ui);
     let (rect, _) = ui.allocate_exact_size(
@@ -346,7 +349,7 @@ fn combo_frame(
     let arrow_resp = ui.interact(
         arrow,
         ui.make_persistent_id((id_salt, "options")),
-        egui::Sense::click(),
+        arrow_sense,
     );
     let fill = if arrow_resp.hovered() {
         pal.control_hover
@@ -430,7 +433,7 @@ pub fn rate_field(
     width: f32,
     choices: impl FnOnce(&mut egui::Ui, &mut Option<u32>),
 ) -> (egui::Response, Option<Result<Option<u32>, String>>) {
-    let (rect, arrow, mut child) = combo_frame(ui, id_salt, "", width);
+    let (rect, arrow, mut child) = combo_frame(ui, id_salt, "", width, egui::Sense::click());
     let start = bph.map(|b| b.to_string()).unwrap_or_default();
     let w = child.available_width();
     let typed = typed_framed(&mut child, bph_field_id(id_salt), shown, &start, w, false);
