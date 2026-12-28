@@ -15,7 +15,6 @@ pub(super) fn take_row(
     e: &WatchEntry,
     t: &Take,
     cx: &TakesContext,
-    busy: Option<&str>,
     widths: &[f32],
     step: Option<u32>,
 ) -> Option<TakeAction> {
@@ -69,7 +68,7 @@ pub(super) fn take_row(
     let hover = names.rename(&hover);
     let r = r.on_hover_text(hover);
     let mut act = None;
-    if r.double_clicked() && busy.is_none() {
+    if r.double_clicked() && being_removed(&dir, cx).is_none() {
         act = Some(TakeAction::Open(dir.clone()));
     } else if r.clicked() || r.secondary_clicked() {
         // A right-click picks the row too, so the menu acts on the take
@@ -77,7 +76,7 @@ pub(super) fn take_row(
         act = Some(TakeAction::Pick(dir.clone()));
     }
     r.context_menu(|ui| {
-        if let Some(a) = take_menu(ui, e, t, cx, busy) {
+        if let Some(a) = take_menu(ui, e, t, cx) {
             act = Some(a);
         }
     });

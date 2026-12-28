@@ -10,7 +10,7 @@ use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The first launch asks which microphone; once one is set up (or has
 /// opened), every launch starts Quick Listen, unless Listen When the
-/// App Opens is off. A recording asked for opens instead.
+/// App Opens is off.
 #[test]
 fn the_app_asks_for_a_microphone_once_then_opens_listening() {
     let launch = |s: Settings| {
@@ -42,11 +42,6 @@ fn the_app_asks_for_a_microphone_once_then_opens_listening() {
         (false, false),
         "after Not Now"
     );
-    let mut opening = TimegrapherApp::with_devices(Vec::new(), None);
-    opening.apply_settings(set_up);
-    opening.bench.recording.input = Input::File;
-    opening.at_launch();
-    assert!(!opening.setup_sheet && !opening.bench.recording.listen_pending);
 }
 
 /// Where each text is painted, its top left.

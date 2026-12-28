@@ -129,9 +129,10 @@ keep p₍ᵢ₎ while p₍ᵢ₎ ≤ 0.05 ÷ (m − i + 1); stop at the first th
 ```
 
 A finding is named only when its own test and Holm's both keep it (Holm
-1979). It controls the chance of any false finding at 0.05, and is never
-less powerful than dividing by *m* throughout. On the project's seeded
-steady 2-hour takes, the family names nothing on 192 takes in 200.
+1979). Each test's own bar is *p* under 0.01. The correction controls the
+chance of any false finding at 0.05, and is never less powerful than
+dividing by *m* throughout. [Chapter 9](09-steadiness.md#how-sure-the-tests-are)
+says how often the family names something on steady takes.
 
 ## When You'd Use This
 

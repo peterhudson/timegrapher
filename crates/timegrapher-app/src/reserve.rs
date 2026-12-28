@@ -619,12 +619,11 @@ pub(crate) fn info_lines_in(
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into());
         // Read only while the panel shows: whether its save never finished,
-        // and whether the sound is gone yet.
+        // and whether it is kept as its analysis alone.
         if timegrapher_core::checkpoint::only(p) {
             lines.push(cut_words(&name));
         } else {
-            let alone =
-                (!t.keep_sound).then(|| timegrapher_core::analysis_take::is_analysis_only(p));
+            let alone = !t.keep_sound && timegrapher_core::analysis_take::is_analysis_only(p);
             lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
         }
     }
@@ -732,20 +731,14 @@ fn cut_words(name: &str) -> String {
 }
 
 /// Where the run's take is kept, named `name`, for the run line's hover:
-/// `alone` is none with its sound kept, else whether its beats and
-/// readings are saved and the sound deleted yet (Hugh's wording, 11-04).
-fn kept_words(name: &str, alone: Option<bool>) -> String {
-    match alone {
-        None => format!("Kept as \"{name}\". Every pane reads it like any other take"),
-        Some(false) => format!(
-            "Kept as \"{name}\". Saving its beats and readings; the sound is deleted when \
-             that finishes"
-        ),
-        Some(true) => format!(
-            "Kept as \"{name}\", with its beats and readings only (the sound was deleted). \
-             Every pane reads it like any other take"
-        ),
-    }
+/// with its beats and readings `alone` where it holds no sound (#4713).
+fn kept_words(name: &str, alone: bool) -> String {
+    let only = if alone {
+        ", with its beats and readings only, without sound"
+    } else {
+        ""
+    };
+    format!("Kept as \"{name}\"{only}. Every pane reads it like any other take")
 }
 
 /// Where each of `hours` lies on the charts, hours since the first beat.

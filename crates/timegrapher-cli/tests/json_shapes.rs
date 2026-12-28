@@ -432,6 +432,19 @@ fn calibres_keep_their_fields() {
     let _ = std::fs::remove_dir_all(&config);
 }
 
+#[test]
+fn the_guide_keeps_its_fields() {
+    let config = scratch("guide");
+    let contents = json(&config, &["guide", "--json"]);
+    check("guide", &contents);
+    let found = json(&config, &["guide", "--search", "beat error", "--json"]);
+    check("guide_search", &found);
+    let page = found["sections"][0]["page"].as_str().unwrap();
+    let section = json(&config, &["guide", page, "--json"]);
+    assert_ne!(section["text"], contents["text"]);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
 /// The export the website's calibre pages are built from (#401): its
 /// schema and every field the site's templates read.
 #[test]

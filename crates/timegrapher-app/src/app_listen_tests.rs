@@ -1295,31 +1295,36 @@ fn a_quit_with_a_stop_waiting_saves_the_last_seconds() {
     assert_eq!(h.take_s(), 11.0);
 }
 
-/// A plan run opened while a save is written waits its turn, and stops the
-/// take resumed meanwhile: the microphone is not opened again over it
+/// A plan run opens beside a save under way, which goes on (#4685), but not
+/// while a take of its own is saved, whose files would be read half written
 /// (Vernon 411 on #3496).
 #[test]
-fn a_run_opened_behind_a_save_stops_the_take_resumed_meanwhile() {
+fn a_run_opens_beside_a_save_unless_it_is_of_its_own_take() {
     use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
-    let mut h = held_save("run-behind");
-    h.app.pause();
+    let mut h = held_save("run-beside");
     let plan = Plan {
         name: "Morning Check".into(),
         steps: vec![Step::cycle(RunDownPositions::CycleSix, Until::Stops)],
     };
-    let id = "0123456789abcdef".to_string();
-    let run = Run::new(id, "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
-    h.app.open_run(h.base.clone(), run, false);
-    assert!(h.held(), "waited on the copy");
-    assert!(!h.app.run_down_reading());
-    let _tx = queued_capture(&mut h.app, &h.base);
+    let run = |id: &str| Run::new(id.into(), "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
+    let mut own = run("0123456789abcdef");
+    own.steps[0].take = Some(h.take.file_name().unwrap().to_string_lossy().into());
+    let watch = h
+        .take
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .to_path_buf();
+    h.app.open_run(watch.clone(), own);
+    assert!(h.held() && h.app.bench_count() == 1);
+    let said = h.app.message.clone().expect("why").0;
+    assert!(said.contains("still being saved"), "{said}");
+    h.app.open_run(watch, run("fedcba9876543210"));
+    assert!(h.app.bench.take_only && h.app.run_down_reading());
+    let station = h.app.bench_at(0);
+    assert!(station.running() && station.keeping.saving.is_some());
+    h.app.show_bench(0);
     h.release();
-    // An input opened again would stay opening, to be seen.
-    recording::opening::HOLD_OPEN.with(|h| h.set(true));
-    h.app.run_after_save();
-    assert!(h.app.run_down_reading(), "{:?}", h.app.message);
-    assert!(!h.app.running() && !h.app.opening_input());
-    assert!(h.app.bench.recording.capture.is_none());
 }
 
 /// Each ask that would wait on a save into the take waits its turn

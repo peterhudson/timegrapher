@@ -1634,10 +1634,10 @@ fn a_step_waits_for_a_test_read_again_as_it_was_saved() {
     assert!(b.run().steps[1].began.is_some());
 }
 
-/// The recording at `path`, opened while the plan waits and masked.
+/// The recording at `path`, opened on the plan's tab while it waits, as
+/// sound found unsaved is, and masked.
 fn masked_in_the_wait(b: &mut Bench, path: &Path) {
-    b.app
-        .take_action(Some(watches::TakeAction::Open(path.to_path_buf())));
+    b.app.open_recording(path, true);
     b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
     b.app.put_masked(vec![(2.0, 4.0)]);
     assert!(b.app.marks_unsaved());

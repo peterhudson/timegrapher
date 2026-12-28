@@ -96,8 +96,7 @@ impl TimegrapherApp {
         ui.allocate_rect(full, egui::Sense::hover());
     }
 
-    /// Why a new take can't start or a take be opened from the Watches
-    /// view: the Bench holds one take at a time.
+    /// Why a new take can't start from the Watches view: a station holds one take at a time.
     pub(super) fn watches_busy(&self) -> Option<&'static str> {
         (self.running() || self.bench.recording.batch.is_some())
             .then_some("Stop the take on the Bench first.")
@@ -107,7 +106,6 @@ impl TimegrapherApp {
     /// takes, then its details and photos.
     pub(super) fn watch_side(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        let busy = self.watches_busy();
         let why = self.new_take_why();
         let on = self.new_take_on_words();
         if let Some(e) = self.shown_watch().cloned() {
@@ -164,7 +162,7 @@ impl TimegrapherApp {
             } else if let Some(i) = pressed {
                 self.new_take_on(NEW_TAKES[i].0, None);
             }
-            self.watch_takes_section(ui, &e, busy);
+            self.watch_takes_section(ui, &e);
             watches::title_row(ui, "Details", None, |_| {});
             watches::details_panel(ui, &e.watch);
             watches::title_row(ui, "Photos", None, |_| {});
@@ -183,7 +181,7 @@ impl TimegrapherApp {
             }
         } else if let Some(e) = self.open_group() {
             watches::unsorted_details(ui);
-            self.watch_takes_section(ui, &e, busy);
+            self.watch_takes_section(ui, &e);
         } else {
             ui.add_space(24.0);
             ui.label(
@@ -427,12 +425,7 @@ impl TimegrapherApp {
     }
 
     /// The watch's takes: the title row with Open and "…", then the table.
-    fn watch_takes_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        e: &library::WatchEntry,
-        busy: Option<&'static str>,
-    ) {
+    fn watch_takes_section(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
         self.take_add_row(ui, &e.watch.id);
         let (others, writable) = match &self.library {
             Ok(Some(l)) => (
@@ -478,9 +471,9 @@ impl TimegrapherApp {
         };
         let mut act = None;
         watches::title_row(ui, "Takes", Some(e.takes.len()), |ui| {
-            act = watches::takes_buttons(ui, e, &cx, busy);
+            act = watches::takes_buttons(ui, e, &cx);
         });
-        if let Some(a) = watches::takes_table(ui, e, &cx, busy) {
+        if let Some(a) = watches::takes_table(ui, e, &cx) {
             act = Some(a);
         }
         self.take_action(act);
@@ -504,36 +497,12 @@ impl TimegrapherApp {
                     Some((e.dir.clone(), kept.clone()))
                 });
                 if let Some((dir, kept)) = found {
-                    self.watches_view.view = View::Bench;
                     self.watches_view.plans_open.insert(run);
+                    self.open_run(dir, kept);
                     self.bench.keeping.take_picked = pick;
-                    self.open_run(dir, kept, true);
                 }
             }
-            // The take on show is not read again, unless it has a pick to take up.
-            Some(watches::TakeAction::Open(dir))
-                if self.take_on_show().as_ref() == Some(&dir) && !self.bench.take.pick_unread =>
-            {
-                self.bench.keeping.take_picked = Some(dir);
-                self.watches_view.view = View::Bench;
-            }
-            // Before its watch is picked on this tab.
-            Some(watches::TakeAction::Open(dir)) if self.goes_to_its_tab(&dir) => {
-                self.bench.keeping.take_picked = Some(dir);
-            }
-            Some(watches::TakeAction::Open(dir)) => {
-                // A page looked at while the Bench listened, since stopped.
-                // Over a take to be asked about, the watch
-                // is picked once that is answered (#3565).
-                let asks = self.unsaved_held() && self.needs_save_confirmation();
-                if !asks && !self.pick_shown(self.watches_view.shown()) {
-                    return;
-                }
-                self.watches_view.view = View::Bench;
-                self.bench.keeping.take_picked = Some(dir.clone());
-                self.open_recording(&dir, true);
-            }
-            Some(watches::TakeAction::OpenInTab(dir)) => self.open_take_tab(dir),
+            Some(watches::TakeAction::Open(dir)) => self.open_take_tab(dir),
             Some(watches::TakeAction::Show(dir)) => {
                 if let Err(err) = reveal(&dir) {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));
@@ -1057,7 +1026,7 @@ impl TimegrapherApp {
 
     /// Whether the bench is saving into `take`: a save being written, or
     /// one its Stop has waiting behind that.
-    fn saving_into(&self, take: &Path) -> bool {
+    pub(super) fn saving_into(&self, take: &Path) -> bool {
         let k = &self.bench.keeping;
         let saved = self.bench.session.saved_to();
         k.saving.as_ref().is_some_and(|s| s.dest.starts_with(take))

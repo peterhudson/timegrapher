@@ -104,6 +104,9 @@ named.
 - **A change in the last or first few minutes.** Stretches are at least
   5 minutes long.
 
+**"Too few readings for the CUSUM."** in place of the plot means under
+30 readings of this series: record for longer.
+
 ---
 
 Previous: [Allan Deviation](14-allan-deviation.md) ·

@@ -73,6 +73,9 @@ independent readings give".
 - **The cause.** Wander in the watch, a temperature change and a changing
   contact on the stand all lift the curve alike.
 
+**"Too few readings for the Allan deviation."** in place of the plot means
+under 30 readings of this series: record for longer.
+
 ---
 
 Previous: [Autocorrelation](13-autocorrelation.md) ·
