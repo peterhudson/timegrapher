@@ -125,6 +125,12 @@ pub fn nothing_heard_stopped() -> String {
     format!("{PLAN_STOPPED}\n{}", crate::test_marks::NOTHING_HEARD)
 }
 
+/// The plan stopping at step `i` (from 0), a Cycle that heard no beat
+/// ([`crate::power_reserve::Heard::unheard`], #4687).
+pub fn no_beat_stopped(i: usize) -> String {
+    format!("{PLAN_STOPPED}\nNo beat was heard in step {}.", i + 1)
+}
+
 /// The plan stopping as step `i` (from 0) ended and its take couldn't be
 /// saved (#3960).
 pub fn take_not_saved_stopped(i: usize) -> String {
@@ -583,7 +589,9 @@ pub fn continue_line(note: &str) -> String {
 /// pane and the status bar (Hugh 199 on #3272): "Step 2 waits: amplitude
 /// 41° below full wind, ends at 70°", "Step 4 waits: not Steady yet, 12
 /// of 60 min", "Step 4 waits: the verticals average 196°, Poise starts at
-/// 190°", "Step 3 waits: Note the dial time". None for a step whose Until
+/// 190°", "Step 3 waits: Note the dial time". A position its visits give no
+/// amplitude in is named: "Step 4 waits: no amplitude read in CR yet, Poise
+/// starts at 190°" (#4689). None for a step whose Until
 /// is the clock's or the watch stopping, and for one not running.
 pub fn waiting(
     run: &Run,
@@ -602,6 +610,10 @@ pub fn waiting(
         return None;
     };
     let ps = run.positions(i);
+    let unread = |read: &[Position]| match until::no_amplitude_in(read, i, reads) {
+        Some(p) => format!("no amplitude read in {} yet", p.short_in(names)),
+        None => "no whole visit read yet".into(),
+    };
     let what = match (
         u,
         until::judge(*u, &ps, i, reads, run.wound_unix(), now_unix),
@@ -617,7 +629,10 @@ pub fn waiting(
             let ends = if poise { "Poise starts at" } else { "ends at" };
             match m {
                 Some(m) => format!("{who} {m:.0}°, {ends} {}°", num(*deg)),
-                None => format!("no whole visit read yet, {ends} {}°", num(*deg)),
+                None => {
+                    let unread = unread(&until::verticals_of(&ps));
+                    format!("{unread}, {ends} {}°", num(*deg))
+                }
             }
         }
         (Until::FallenBy { deg }, Some(Judged::Fallen(f))) => match f {
@@ -626,16 +641,20 @@ pub fn waiting(
                 x.max(0.0),
                 num(*deg)
             ),
-            Fall::NotYet => format!(
-                "no whole visit read yet, ends at {}° below full wind",
-                num(*deg)
-            ),
+            Fall::NotYet => format!("{}, ends at {}° below full wind", unread(&ps), num(*deg)),
             Fall::NoReference(p) => format!(
                 "no full-wind reading in {}, so it runs until the watch stops",
                 p.short_in(names)
             ),
         },
-        (Until::Steady, Some(Judged::Steady(s))) => steady_words(s, run),
+        (Until::Steady, Some(Judged::Steady(s))) => {
+            match (s, until::no_amplitude_in(&ps, i, reads)) {
+                (Steadiness::Short { .. }, Some(p)) => {
+                    format!("not Steady yet, no amplitude read in {}", p.short_in(names))
+                }
+                _ => steady_words(s, run),
+            }
+        }
         _ => return None,
     };
     Some(format!("Step {} waits: {what}", i + 1))
