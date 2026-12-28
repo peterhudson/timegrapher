@@ -265,12 +265,14 @@ you through the six positions."; the steps are in the pane's **?**.
    results with its take. With no watch picked, press **Save Results for
    24 Hours…** to save them to a file.
 2. Leave the watch unwound and off the wrist for 24 hours.
-3. With the watch picked in Watches, set **Wind** to **24 Hours After**
+3. Press **New Test**. Do this before you pick the full-wind test: New
+   Test clears one picked or loaded earlier.
+4. With the watch picked in Watches, set **Wind** to **24 Hours After**
    and pick that test in **Compare With**, or load it with **From a
    File…**. With no watch picked, press **Load Full Wind…**. The pane
    shows the test as a Full Wind table.
-4. Press **New Test**, then **Start Test**. It runs the same positions
-   again. The banner names the hours since the full-wind test began.
+5. Press **Start Test**. It runs the same positions again. The banner
+   names the hours since the full-wind test began.
 
 **Compare With** lists only the watch's full-wind tests begun 12 to 36
 hours ago. An older or newer one isn't listed; load its file with **From a
@@ -278,7 +280,7 @@ File…**. The times in that list and beside **Full Wind** are in UTC
 (Coordinated Universal Time), not the computer's own time zone:
 "2026-10-27 18:58 UTC · 6 positions".
 
-With a file loaded, the next test is a 24-hour one. **Remove**, beside
+With a file loaded, the test set up is a 24-hour one. **Remove**, beside
 **Full Wind**, sets the results aside and makes it a full-wind test again.
 
 **Save Results for 24 Hours…** is there only after a full-wind Positions
@@ -322,7 +324,7 @@ What a card shows in a figure's place while a test runs is in
 | "A test plan is running: Stop Plan… on the Listen card ends it." | Why New Test is greyed: the plan has the Bench, between its steps too. | Let the plan end, or stop it. |
 | "24 Hours After measures the positions of the full-wind test it is set against." | Why **Positions** is greyed, once a full-wind test is picked or loaded. | Set **Wind** to Full Wind to pick positions. |
 | "Seamaster has no Full Wind Positions Test from 12 to 36 hours ago." | Why **Start Test** is greyed with **24 Hours After**. | Load the test with **From a File…**, or set **Wind** to Full Wind. |
-| "Pick the full-wind test to compare with, in Compare With." | Why **Start Test** is greyed: none is picked yet. The app never picks for you, even when the list holds only one. | Pick one. |
+| "Pick the full-wind test to compare with, in Compare With." | Why **Start Test** is greyed: none is picked, or one was picked before **New Test**, which clears it. The app never picks for you, even when the list holds only one. | Pick one now. |
 | "This test has typed angles, which are no longer measured" | The full-wind test was made by an earlier version that allowed typed angles, so it can't be run again. | Run a new full-wind test. |
 
 ## What to Look For
