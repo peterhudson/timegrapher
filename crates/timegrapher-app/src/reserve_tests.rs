@@ -186,24 +186,19 @@ fn a_watch_name_with_a_quote_or_a_tab_keeps_its_column() {
 }
 
 /// The run line's hover says only what is true of the take now: kept
-/// with its sound, its beats and readings being saved, or kept with
-/// them alone (Hugh's wording, Walter's walk of #1055).
+/// with its sound, or with its beats and readings alone, never that a
+/// sound was deleted, as Analysis Only saves none (#4713).
 #[test]
 fn the_run_lines_hover_says_how_the_take_is_kept() {
     let name = "2026-10-25 23.17 Power Reserve";
     assert_eq!(
-        kept_words(name, None),
+        kept_words(name, false),
         "Kept as \"2026-10-25 23.17 Power Reserve\". Every pane reads it like any other take"
     );
     assert_eq!(
-        kept_words(name, Some(false)),
-        "Kept as \"2026-10-25 23.17 Power Reserve\". Saving its beats and readings; the \
-         sound is deleted when that finishes"
-    );
-    assert_eq!(
-        kept_words(name, Some(true)),
-        "Kept as \"2026-10-25 23.17 Power Reserve\", with its beats and readings only (the \
-         sound was deleted). Every pane reads it like any other take"
+        kept_words(name, true),
+        "Kept as \"2026-10-25 23.17 Power Reserve\", with its beats and readings only, \
+         without sound. Every pane reads it like any other take"
     );
 }
 
@@ -216,16 +211,17 @@ fn a_run_cut_short_with_analysis_only_says_what_is_kept() {
     let take = std::env::temp_dir().join(format!("tg-reserve-cut-{}", std::process::id()));
     let mut t = finished_run(3);
     (t.keep_sound, t.saved) = (false, Some(take.clone()));
-    let saving = |t: &Test| {
+    let cut = |t: &Test| {
         let hours = t.results.as_ref().unwrap().hours.clone();
         let info = info_lines(t, "Pepsi", &hours).join(" ");
-        assert_ne!(info.contains("is deleted"), info.contains("without sound"));
-        info.contains("is deleted")
+        assert!(!info.contains("deleted"), "{info}");
+        assert_ne!(info.contains("Kept as"), info.contains("without sound"));
+        info.contains("without sound")
     };
     std::fs::create_dir_all(take.join(checkpoint::DIR)).unwrap();
-    assert!(saving(&t), "its sound is there until its analysis is");
+    assert!(!cut(&t), "no analysis there: not said to be without sound");
     std::fs::write(take.join(checkpoint::DIR).join(checkpoint::HEADER), "{}").unwrap();
-    assert!(!saving(&t));
+    assert!(cut(&t));
     let _ = std::fs::remove_dir_all(&take);
 }
 

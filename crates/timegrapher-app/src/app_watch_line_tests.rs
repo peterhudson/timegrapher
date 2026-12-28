@@ -1338,6 +1338,12 @@ fn a_takes_limits_show_once_in_a_chip_with_the_whole_in_its_hover() {
     assert_eq!(chip_words("3% clipped"), "3% Clipped");
     assert_eq!(chip_words("28800 bph heard"), "28800 bph Heard");
     assert_eq!(chip_words("sides named by count"), "Sides Named by Count");
+    // Units and small words as written, "a" too (#4708).
+    assert_eq!(
+        chip_words("USB lines not used: card read 140 ppm off"),
+        "USB Lines Not Used: Card Read 140 ppm Off"
+    );
+    assert_eq!(chip_words("not a standard rate"), "Not a Standard Rate");
     let ctx = themed();
     // Fewer seconds of beats than an analysis asks for: a limit on
     // every reading, said once for the take.

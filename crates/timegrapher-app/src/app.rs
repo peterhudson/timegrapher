@@ -1007,8 +1007,8 @@ fn chip_words(short: &str) -> String {
         .split(' ')
         .enumerate()
         .map(|(n, w)| {
-            let keep = matches!(w, "s" | "bph" | "ms" | "is")
-                || (n > 0 && matches!(w, "of" | "by" | "the"))
+            let keep = matches!(w, "s" | "bph" | "ms" | "ppm" | "is")
+                || (n > 0 && matches!(w, "a" | "of" | "by" | "the"))
                 || w.chars().next().is_none_or(|c| !c.is_alphabetic());
             if keep {
                 w.to_string()
