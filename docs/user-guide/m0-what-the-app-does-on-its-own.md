@@ -11,6 +11,9 @@ Most say so on screen; the rows that don't say "Not said".
 
 ## Steps That Move Figures Already Shown
 
+A figure that jumped by itself, with the watch left alone, may have been
+moved by one of these.
+
 | Step | When | What moves | Where it says so |
 | --- | --- | --- | --- |
 | **A take read again** | When you stop listening, and the first time a new version of the app opens a take or shows it in Watches. | The take's own figures, usually by little. | Not said. [Chapter 23](23-takes-and-sound-files.md#when-an-old-takes-figures-change) |

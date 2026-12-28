@@ -166,6 +166,7 @@ be long. **New Session** depends on the take:
 | "Saving: the sound so far is being copied into its take, so wait until it is done." | A save you asked for is still being written, so this click was dropped. Listening carries on meanwhile. Ask again once **Saving…** has gone. |
 | "Saving: Open Timegrapher can be closed once the sound so far is copied into its take." | You closed the window during a save. It stays open so the take isn't left half copied. If the take was recording into its own folder, the app stops listening and then closes by itself. If the save was one you asked for, or it fails, close the window again once **Saving…** has gone. |
 | "Your watches are still being moved: Open Timegrapher can be closed once it is done." | You closed the window while **Move Watches…** was copying. Close it again afterwards. |
+| "Analysing, 40%", or "Analysing…" where the length isn't known yet | The take you opened is being read from its sound. Its figures and charts appear when it is done. |
 | "Redrawing the charts…" | A setting changed what the charts rest on. The charts on show are the ones before the change, until the new ones are ready. |
 | "Reading takes for the Watches list: 3 left" | The Watches list is working out its figures, one take at a time ([chapter 22](22-watches-view.md#each-rows-figures)). |
 
@@ -215,7 +216,7 @@ no Quit and Edit has only Remove All Masks….
 | **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
 | **Quit** (Ctrl+Q) | Closes the app. The window's own close button does the same. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
 
-**A dimmed item says why** when you rest the pointer on it:
+**A dimmed (greyed out) item says why** when you rest the pointer on it:
 
 | The hover says | What it means |
 | --- | --- |

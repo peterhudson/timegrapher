@@ -186,7 +186,7 @@ the dimmed menu item, and nothing is changed:
 | "This take is still being analysed. Wait for it to finish, then try again." | The take has just been stopped, and is being read whole. Wait. |
 | "This take is being played. Press Stop first." | Press Stop on its tab. |
 | "This take's sound is already being removed. Wait for it to finish, or press Cancel." | Wait: the sound is deleted only once the analysis reads back. |
-| "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one. |
+| "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one, and this copy can change them within a few seconds. |
 
 ## What to Look For
 

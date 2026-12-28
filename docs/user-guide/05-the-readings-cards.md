@@ -212,6 +212,20 @@ Rest the pointer on a figure to see what stands behind it.
   stretch ending at the strip's newest edge, and the hover says so. The
   status bar stays live.
 
+### Checking the Beat Error by Eye
+
+To see the beat error yourself, use either of these panes:
+
+- **Tick Tock Profile:** set **Time From** to **Shared**. The Tick's and the
+  Tock's drops then stand apart by the beat error
+  ([chapter 7](07-profile-and-scope.md)).
+- **Paper Strip:** the gap between the Tick (blue) and the Tock (orange)
+  dots is the beat error ([chapter 6](06-paper-strip.md)).
+
+Both show it timed from the drop. The card's figure is timed from the
+unlock where that is heard, so the two can differ by up to about 0.3 ms.
+The card's hover gives both. Go by the card's.
+
 ### The ±
 
 The **±** beside each figure is how far the reading would likely move on
@@ -297,7 +311,7 @@ full. Most go by themselves.
 | **Position Not Known** | A servo stand hasn't yet turned to a position since the app opened. | Pick a position on the Current Position card. |
 | **No Regular Beat** | Sound is heard, but not at regular intervals ([below](#no-regular-beat-found)). | Check the contact, the level and the input. |
 | **Every 2nd Beat Heard** | At the beat rate set, only the Tick or only the Tock is loud enough. On Auto, one side alone can be read as a watch at half the rate, such as 14400 bph for a 28800 bph watch, with figures. | Move the microphone or turn the watch on it. |
-| **21600 bph Heard** | The beats here come at another beat rate than the one the take is read at: another watch, or a beat rate set wrong. | Set the beat rate to the one named. |
+| **21600 bph Heard** | The beats here come at another beat rate than the one the take is read at: a second watch, or a beat rate set wrong. | For one watch, set the beat rate to the one named. For a second watch, start a new take ([below](#a-second-watch-in-the-same-take)). |
 | **Masked** | This moment is in a masked stretch, and masked time is never read. While listening, a stand turning the watch in a test masks the turn by itself. | On a take that is over, move the strip or unmask it. While a stand turns, wait. |
 | **Not Used for Positions Test**, or **Not Used**; **Before Test** | A guided test's take is open at a moment the test didn't use, such as the watch being turned. | Move the strip to a stretch the test measured. |
 | **Before the Settle** (Rate), beside the figure where "s/d" was | You stopped before the watch had settled in its new position, so the figure is the last one from the position before. | Nothing: it isn't a figure for the new position. |
@@ -306,11 +320,31 @@ full. Most go by themselves.
 | **Too Few Beats in a Row**, or **Too Few Beats** | The take is over. The watch was heard, but masks or breaks leave no run of 10 s to read. | Unmask some of it, or pick another Average Over. |
 | **No Beats Heard** | The take is over, and this stretch holds no beats. | Move the strip to where the watch is heard. |
 | **Tick and Tock Unclear** (Beat Error) | The take is over, and the two sides were never told apart. | Nothing: the rate still stands. |
-| **Out of Range** (Amplitude) | At the lift angle set, too few windows read a possible amplitude on both sides. The hover gives the range. | Check the lift angle first. |
+| **Out of Range** (Amplitude) | At the lift angle set, too few windows read a possible amplitude on both sides. The hover gives the range. | Check the lift angle first: pick the calibre on the Calibre card. If it is right, look at the **Tick Tock Profile**: an Unlock or Drop mark on the wrong sound gives an impossible amplitude, and better contact usually cures it. With both marks right, the amplitude can really be below the range, as on a watch nearly run down. |
 | **Unlock Too Faint** (Amplitude) | The first, quiet sound of the beat can't be told from noise. The rate doesn't need it, so the rate still shows. | Improve the contact, or raise the level. |
 
-[M6](m6-averaging-windows-and-cuts.md) says what is left out where another
-watch's beats are heard.
+### A Second Watch in the Same Take
+
+Start a new take for each watch: press **Stop**, pick the
+second watch on the Calibre card, then press **Listen**. If you put
+a second watch on the stand without doing so, what you see depends on the
+beat rate:
+
+- **Listening, with the beat rate set** (by you or by the calibre): the
+  cards say, for example, **21600 bph Heard** and give no figures for as long
+  as the second watch is there. The app never changes a rate that is set.
+- **Listening on Auto:** the app moves to the second watch's beat rate by
+  itself, usually within seconds, and the cards then read that watch. It can
+  take a minute or more if the watch beats very unevenly
+  ([M1](m1-beats.md)).
+- **In the take, stopped or opened:** on Auto it is read at the rate of the
+  watch heard longest. The other watch's part is left out of the readings,
+  and the cards say **21600 bph Heard** there. Setting the beat rate to 21600
+  reads that part instead, and leaves out the first watch's.
+- **Two watches at the same beat rate** can't be told apart, and are read as
+  one. Nothing on the screen says so.
+
+[M6](m6-averaging-windows-and-cuts.md) gives the rule.
 
 ### Listening
 
