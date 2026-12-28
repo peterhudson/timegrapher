@@ -456,6 +456,22 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The user guide of this version, as Markdown: its contents, a chapter,
+    /// a section, or a search for the words on the app's screen.
+    Guide {
+        /// The chapter, by number or file name ("7", "m8",
+        /// "07-profile-and-scope"), with # and a heading for one section
+        /// ("07-profile-and-scope#the-scope"). Left out: the contents.
+        #[arg(default_value = "", hide_default_value = true)]
+        page: String,
+        /// Find the sections with these words, best first, each with the
+        /// page to ask for and its closest passage.
+        #[arg(long, value_name = "WORDS", conflicts_with = "page")]
+        search: Option<String>,
+        /// Print the text or the sections found as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// The table of calibres: beat rate, lift angle, escape wheel teeth and
     /// the turn of each train wheel, for `--calibre`, with the wheel periods
     /// and calibres added in the app (calibres.json in the settings folder).
@@ -1265,6 +1281,7 @@ fn run(c: Command) -> Result<(), String> {
         }),
         c @ (Command::Synth { .. }
         | Command::Calibres { .. }
+        | Command::Guide { .. }
         | Command::Watches { .. }
         | Command::Devices { .. }
         | Command::Update { .. }) => table_command(c),
@@ -1684,6 +1701,7 @@ fn table_command(c: Command) -> Result<(), String> {
             search,
             json,
         } => calibres_cmd::run(name.as_deref(), search.as_deref(), json),
+        Command::Guide { page, search, json } => run_guide(&page, search.as_deref(), json),
         Command::Watches {
             action,
             library,
@@ -1704,9 +1722,32 @@ fn table_command(c: Command) -> Result<(), String> {
         Command::Devices { json, .. } => run_devices(json),
         Command::Update { json } => update_cmd::run(json),
         _ => {
-            unreachable!("run passes table_command only Synth, Calibres, Watches, Devices, Update")
+            unreachable!(
+                "run passes table_command only Synth, Calibres, Guide, Watches, Devices, Update"
+            )
         }
     }
+}
+
+/// `guide`: a page of the user guide, or what a search of it finds.
+fn run_guide(page: &str, search: Option<&str>, json: bool) -> Result<(), String> {
+    use timegrapher_core::user_guide;
+    let read = || {
+        user_guide::read(page).map_err(|e| format!("{e}; `timegrapher guide` lists the chapters"))
+    };
+    if json {
+        let body = match search {
+            Some(words) => serde_json::json!({ "sections": user_guide::search(words) }),
+            None => serde_json::json!({ "text": read()? }),
+        };
+        let settings = serde_json::json!({ "page": page, "search": search });
+        return output::print("guide", output::input(&[], settings), &body);
+    }
+    match search {
+        Some(words) => print!("{}", user_guide::search_text(words)),
+        None => print!("{}", read()?),
+    }
+    Ok(())
 }
 
 /// `stand`: its action and the controller it names.

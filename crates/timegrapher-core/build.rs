@@ -1,7 +1,9 @@
 //! The engine's identity for readings kept between runs
 //! (`library::ENGINE`): a hash of core's own source, so a kept reading is
 //! worked out again when the code that reads takes changes, even within
-//! one version, and not when only the app or the command line does.
+//! one version, and not when only the app or the command line does. Also
+//! the list of the user guide's pages (`user_guide::PAGES`), so a new page
+//! can't be left out of it.
 
 use std::path::{Path, PathBuf};
 
@@ -30,6 +32,30 @@ fn main() {
         eat(&[0]);
     }
     println!("cargo:rustc-env=TIMEGRAPHER_ENGINE_SOURCE={h:016x}");
+    user_guide();
+}
+
+/// Every page in docs/user-guide, its name and text, in name order.
+fn user_guide() {
+    let dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it");
+    let dir = Path::new(&dir).join("../../docs/user-guide");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let entries = std::fs::read_dir(&dir).expect("the user guide's folder reads");
+    let mut pages: Vec<PathBuf> = entries
+        .map(|e| e.expect("a user guide entry reads").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    pages.sort();
+    let list: Vec<String> = pages
+        .iter()
+        .map(|p| format!("({:?}, include_str!({p:?}))", p.file_stem().unwrap()))
+        .collect();
+    let out = std::env::var("OUT_DIR").expect("cargo sets it");
+    std::fs::write(
+        Path::new(&out).join("user_guide_pages.rs"),
+        format!("&[{}]", list.join(",\n")),
+    )
+    .expect("the list of pages writes");
 }
 
 /// Every file under `dir`.
