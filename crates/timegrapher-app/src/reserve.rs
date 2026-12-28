@@ -93,6 +93,9 @@ pub struct Test {
     pub heard: Heard,
     /// Reads the beats since it began, each only once (#1892).
     hearing: power_reserve::Hearing,
+    /// A beat was heard in it at some time, though another beat rate picked
+    /// since has its beats heard afresh, none yet (Vernon 412 on #4696).
+    beat_heard: bool,
     /// Picks the rates it reads at ([`Test::bph`], [`Test::run_beat_s`]).
     rate: power_reserve::TestRate,
     /// The session's audio seconds when last looked at.
@@ -171,6 +174,7 @@ impl Test {
             began_s,
             heard: power_reserve::heard(&[], 1.0),
             hearing: power_reserve::Hearing::default(),
+            beat_heard: false,
             rate: power_reserve::TestRate::default(),
             now_s: began_s,
             ending: None,
@@ -210,10 +214,17 @@ impl Test {
         }
         let from = beats.partition_point(|b| b.time < self.began_s);
         self.heard = self.hearing.update(&beats[from..], beat_s);
+        self.beat_heard |= self.heard.last_s.is_some();
         self.now_s = now_s;
         let ending = self.heard.ending(now_s, self.began_s)?;
         self.ending = Some(ending);
         Some(ending)
+    }
+
+    /// Whether, as a plan's Cycle, it stops its plan as no beat was heard in
+    /// it, its time `over` or not ([`power_reserve::Heard::unheard`]).
+    pub fn unheard(&self, over: bool) -> bool {
+        self.running() && !self.beat_heard && self.heard.unheard(self.now_s, self.began_s, over)
     }
 
     /// The session's clock has no sound in the stretches `lost`: read as no

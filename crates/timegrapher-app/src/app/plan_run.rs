@@ -478,8 +478,7 @@ impl TimegrapherApp {
             (over, r.continued == Some(i))
         });
         let met = over || continued;
-        let unheard = (self.bench.test.reserve.as_ref())
-            .is_some_and(|t| t.running() && t.heard.unheard(t.now_s, t.began_s, over));
+        let unheard = (self.bench.test.reserve.as_ref()).is_some_and(|t| t.unheard(over));
         if met && self.reserve_running() {
             // What is noted here is noted in this step.
             self.plan_doing(Doing::RunDown { i });

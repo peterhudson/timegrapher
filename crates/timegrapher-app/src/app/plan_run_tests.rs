@@ -4781,6 +4781,31 @@ fn a_cycle_that_never_hears_a_beat_stops_the_plan() {
     }
 }
 
+/// One beat heard is enough to end that rule: another beat rate picked over
+/// 10 min into the Cycle has the beats heard afresh, none yet, and the plan
+/// goes on (Vernon 412 on #4696).
+#[test]
+fn a_beat_rate_picked_in_a_cycle_does_not_stop_the_plan() {
+    let mut b = bench("rate-picked", &[six_for(1.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let t = b.app.bench.test.reserve.as_mut().unwrap();
+    assert!(t.heard.last_s.is_some());
+    // The run began 10 min earlier.
+    t.began_s -= 600.0;
+    b.app.pick_bph(Some(28_800));
+    let mut none_yet = false;
+    for s in 40..52 {
+        hear_run_on(&mut b, s, 1, 0, T0 + s as f64);
+        let t = b.app.bench.test.reserve.as_ref().unwrap();
+        none_yet |= t.heard.last_s.is_none();
+        assert!(b.run().stopped.is_none(), "stopped at {s} s");
+    }
+    assert!(none_yet, "the beats were never heard afresh");
+    assert!(b.app.reserve_running());
+}
+
 /// A Full Wind Positions Test then a 24 Hours After one, the first ended
 /// and the plan waiting for the second's time.
 fn waiting_a_day(tag: &str) -> Bench {
