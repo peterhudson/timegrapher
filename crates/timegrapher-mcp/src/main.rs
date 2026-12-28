@@ -366,8 +366,7 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let args = request.arguments.unwrap_or_default();
         if request.name == guidance::GUIDE_TOOL {
-            let page = args.get("page").and_then(Value::as_str);
-            return Ok(complete::<CallToolResult>(guidance::guide(page))?.into());
+            return Ok(complete::<CallToolResult>(guidance::guide(&args))?.into());
         }
         if request.name == live::TOOL {
             return Ok(complete::<CallToolResult>(live::status())?.into());

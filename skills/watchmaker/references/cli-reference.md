@@ -3,8 +3,8 @@
 `timegrapher --help` and `timegrapher <command> --help` are always
 complete and current; check them when this file and the program disagree.
 
-Commands: `update`, `devices`, `doctor`, `calibres`, `watches`, `record`,
-`analyze`, `shape`, `profile`, `long`, `series`, `session`, `clock`,
+Commands: `guide`, `update`, `devices`, `doctor`, `calibres`, `watches`,
+`record`, `analyze`, `shape`, `profile`, `long`, `series`, `session`, `clock`,
 `train`, `report`, `stand`, `regress`, `synth`. `session` (the
 multi-position report) is documented in the repository's
 `docs/reference/sessions.md`, `series` in `docs/reference/series.md`. How to read what
@@ -14,6 +14,15 @@ gives no verdict, grade, severity, advice or fault name (schema version
 2 of `analyze`, `doctor`, `record`, `series` and `session` removed
 them). docs/reference/agent-interface.md's row for each command is the
 authoritative list of fields; this page covers what an agent reads.
+
+**The user guide** (from version 1.3), for what the app and the commands
+show and do:
+
+```
+timegrapher guide --search WORDS   the sections with these words, best first: each one's page and closest passage
+timegrapher guide PAGE             a chapter ("7", "m8") or a section ("07-profile-and-scope#the-scope"), as Markdown
+timegrapher guide                  the contents: every chapter, with what it covers
+```
 
 **Calibres** (from this version; `timegrapher --help` shows whether a
 build has them):
