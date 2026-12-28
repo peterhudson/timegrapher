@@ -223,8 +223,9 @@ To see the beat error yourself, use either of these panes:
   dots is the beat error ([chapter 6](06-paper-strip.md)).
 
 Both show it timed from the drop. The card's figure is timed from the
-unlock where that is heard, so the two can differ by up to about 0.3 ms.
-The card's hover gives both. Go by the card's.
+unlock where that is heard, so the two can differ
+([chapter 1](01-what-a-timegrapher-measures.md) says why). The card's hover
+gives both. Go by the card's.
 
 ### The ±
 
@@ -343,6 +344,9 @@ beat rate:
   reads that part instead, and leaves out the first watch's.
 - **Two watches at the same beat rate** can't be told apart, and are read as
   one. Nothing on the screen says so.
+- **One watch at half or twice the other's beat rate,** such as 14400 and
+  28800 bph, isn't named either. Its part may say **Every 2nd Beat Heard**,
+  or be read with the first watch's.
 
 [M6](m6-averaging-windows-and-cuts.md) gives the rule.
 
