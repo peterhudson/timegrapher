@@ -106,12 +106,12 @@ a slide, correlation, nothing. Others that passed can follow it.
 | "Rate: 360 10 s readings, median +4.2 s/d, ±1.1 s/d from one reading to the next; no cycle, level change, trend or correlation between readings detected." | Nothing named: a steady series. The ± is how far one reading strays from the next, not how sure the median is. |
 | "Rate repeats every 4 min, 8.21 s/d peak to peak." | A cycle, with its size highest to lowest. A wheel in brackets, "(the fourth wheel)", turns in that time. Chapter 12 shows the cycle. |
 | "…, five turns of a 48 s cycle whose shape changes from turn to turn" | The series repeats every 48 s, but not the same way each time: every fifth turn is alike. |
-| "The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate." | The rate's cycle may come from the amplitude's, by way of the sound. |
+| "The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate." | A swing of amplitude moves the drop, so the beats' timing swings with it even where the watch's rate doesn't. |
 | "The beat timing repeats every 5.0 s, the escape wheel's period, …; 10 s readings are too coarse to show it" | A cycle seen only in the timing of the beats. Periods (chapter 11) and the FFT with **Timing** (chapter 16) show it; Cycle can't. |
 | "Amplitude switches between two levels, 250° and 270°, about every 8 min" | Two states, in turn (chapter 10). |
 | "…; Tick windows fall in two clusters; Tock windows do not", "…; the Tick side changes between the levels; the Tock side does not", "…; the beat error from the unlock jumps between the levels; the one from the drop does not" | Only one side, or only the unlock, changes. So it may be how that sound is read and not the watch: check the marks in the Tick Tock Profile (chapter 7) at both levels. |
 | "Amplitude drops to a low level and back on a cycle" | A short dip that returns regularly. |
-| "Rate shifts level 1 time: −46.0 s/d, then −68.0 s/d" | A step (chapter 15). With four levels or more it gives the range, the first and the last. |
+| "Rate shifts level 1 time: −46.0 s/d, then −68.0 s/d" | A step (chapter 15). With five levels or more it gives the range, the first and the last. |
 | "Rate slides from +5.0 s/d to +1.0 s/d (−0.5 s/d per hour)" | A steady drift. |
 | "Rate changes slowly along a curve: from …, lowest at 6.0 h (…), to … at the end" | A slow change that turns back. The time is the curve's lowest or highest point; nothing happened at that moment. |
 | "Rate shifts level or slides, but its readings move together too much to tell which, so the larger share doesn't decide it: …" | The level changed. The tests can't say whether at once or gradually, and the percentages don't settle it. |
@@ -125,7 +125,8 @@ each ending "this cycle may be noise":
 - "On a take this short with its 2 s windows this correlated …": an
   amplitude or beat error cycle on a take under 2 hours whose windows
   follow each other closely. The search names a cycle in noise about 1
-  time in 27 there, not 1 in 100. A take of over 2 hours settles it.
+  time in 27 there, not 1 in 100. On a take of over 2 hours it is back to
+  about 1 in 100.
 - "The period search has no simulated noise for … of …": the take is
   outside what the search was checked on, so its 1 in 100 isn't known to
   hold.
