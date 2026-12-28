@@ -31,7 +31,7 @@ steadily the watch keeps time, beat by beat.
 | A sudden step in both lines | A jump: a knock, or lost sound. The readings skip it. |
 | Faint grey dots | Beats in the settling time, or masked. They aren't read. |
 | Faint dots where no watch is heard | Sounds that might be beats, but don't come at a steady beat. While listening, the line over the strip says so. They aren't read. |
-| Faint dots in steady lines, after Stop or on an opened take | The watch's own beats, in a stretch too short to hold one whole Average Over: a take of a few seconds, or what lies between two cuts (a mask or a change of position). This alone is no sign of a bad recording, though the strip doesn't say why the dots are faint. A shorter Average Over on the cards draws them in full where it fits the stretch. |
+| Faint dots in steady lines, after Stop or on an opened take | The watch's own beats, in a stretch too short to hold one whole Average Over: a take of a few seconds, or what lies between two cuts (a mask or a change of position). This alone is no sign of a bad recording, though the strip doesn't say why the dots are faint. After a mask, a shorter Average Over on the cards can draw them in full. A take under about 10 s, and the first seconds after the watch is first heard or heard again after a silence, can stay faint at any setting: the app needs about 10 s of the watch first ([M0](m0-what-the-app-does-on-its-own.md)). |
 
 **Good practice:** two parallel lines of dots are the beat error, not a
 fault in the reading: "Occasionally, two parallel lines appear (as in

@@ -196,7 +196,7 @@ In the Charts pane, in place of the charts:
 | "No reading in this take covers a whole 1 min Average Over of the watch: a shorter Average Over charts it." | The take, or every stretch between its cuts, is shorter than Average Over. | Set a shorter Average Over on the cards. |
 | "No reading yet has a figure for the charts turned on.", "No reading in this take has a figure for the charts turned on." | There are readings, but not of the kind shown: an amplitude with no unlock heard, say. | Turn on another chart. The card of the missing reading says why. |
 | "No watch heard yet: the charts begin when one is heard." | At the start of every listen, this shows until the first whole Average Over (10 s at first), even with the watch heard well. After that, no regular beat has been found. | Wait one Average Over. If it stays, see [chapter 6](06-paper-strip.md#what-the-app-says). |
-| "No watch heard in this take: no reading has a figure to chart." | The take is over, and no regular beat was found in it. | See [chapter 6](06-paper-strip.md#what-the-app-says). |
+| "No watch heard in this take: no reading has a figure to chart." | The take is over, and no regular beat was found in it; or it is under about 10 s, too short to judge, and the cards say "Under 10 s Heard". | Record for longer if it was short. Otherwise see [chapter 6](06-paper-strip.md#what-the-app-says). |
 
 In the Distributions pane, "Not enough readings yet" (while listening) and
 "Not enough readings" (a take that is over) stand where a plot has too few
