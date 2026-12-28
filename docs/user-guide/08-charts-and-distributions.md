@@ -191,11 +191,12 @@ In the Charts pane, in place of the charts:
 | --- | --- | --- |
 | "Listen to a watch or open a recording to see its readings here." | There is no take. | Listen, or open one. |
 | "Opening the take: its charts appear once it is read." | A long take is still being read. | Wait. |
-| "The charts begin with the first reading." | Listening has just begun. | Wait one Average Over. |
+| "The charts begin with the first reading." | There is no reading at all yet. While listening, this gives way within seconds to "No watch heard yet…". | Wait. |
 | "No reading yet covers a whole 10 s Average Over of the watch: the charts begin with the first that does." | Every stretch of beats so far is shorter than Average Over. | Wait, or set a shorter Average Over. |
-| "No reading in this take covers a whole 5 min Average Over of the watch: a shorter Average Over charts it." | The take, or every stretch between its cuts, is shorter than Average Over. | Set a shorter Average Over on the cards. |
+| "No reading in this take covers a whole 1 min Average Over of the watch: a shorter Average Over charts it." | The take, or every stretch between its cuts, is shorter than Average Over. | Set a shorter Average Over on the cards. |
 | "No reading yet has a figure for the charts turned on.", "No reading in this take has a figure for the charts turned on." | There are readings, but not of the kind shown: an amplitude with no unlock heard, say. | Turn on another chart. The card of the missing reading says why. |
-| "No watch heard yet: the charts begin when one is heard.", "No watch heard in this take: no reading has a figure to chart." | No regular beat was found. | See [chapter 6](06-paper-strip.md#what-the-app-says). |
+| "No watch heard yet: the charts begin when one is heard." | At the start of every listen, this shows until the first whole Average Over (10 s at first), even with the watch heard well. After that, no regular beat has been found. | Wait one Average Over. If it stays, see [chapter 6](06-paper-strip.md#what-the-app-says). |
+| "No watch heard in this take: no reading has a figure to chart." | The take is over, and no regular beat was found in it. | See [chapter 6](06-paper-strip.md#what-the-app-says). |
 
 In the Distributions pane, "Not enough readings yet" (while listening) and
 "Not enough readings" (a take that is over) stand where a plot has too few

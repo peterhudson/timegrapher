@@ -30,7 +30,8 @@ steadily the watch keeps time, beat by beat.
 | Dots scattered across the lines | Jitter: uneven beats, or a poor sound. |
 | A sudden step in both lines | A jump: a knock, or lost sound. The readings skip it. |
 | Faint grey dots | Beats in the settling time, or masked. They aren't read. |
-| Faint dots, with the legend **Possible Beats** in place of Tick and Tock | Sounds that might be beats, where no regular beat is heard. They aren't read. |
+| Faint dots where no watch is heard | Sounds that might be beats, but don't come at a steady beat. While listening, the line over the strip says so. They aren't read. |
+| Faint dots in steady lines, after Stop or on an opened take | The watch's own beats, in a stretch too short to hold one whole Average Over: a take of a few seconds, or what lies between two cuts (a mask or a change of position). This alone is no sign of a bad recording, though the strip doesn't say why the dots are faint. A shorter Average Over on the cards draws them in full where it fits the stretch. |
 
 **Good practice:** two parallel lines of dots are the beat error, not a
 fault in the reading: "Occasionally, two parallel lines appear (as in

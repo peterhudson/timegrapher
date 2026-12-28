@@ -140,7 +140,7 @@ Test's Full Wind against 24 Hours (chapter 20) gives the figures.
 | "No isochronism curve yet: no reading has both a rate and an amplitude." | The amplitude was not read, so there is nothing to put the rate against. | Look at the Amplitude card: it says why. |
 | "No isochronism curve yet: too few readings. The curve needs at least 3 steps of 2° of amplitude with 10 readings in each; this take's 40 readings fill 1 of them. A longer take gives more." | The take is too short. | Record for longer. |
 | "No isochronism curve yet: the amplitude has not moved enough. It stayed between 268° and 272°. …" | A watch on a steady wind swings the same for a long time. Nothing is wrong. | Let it run down for some hours, or open a Power Reserve take. |
-| "no slope read", in the title line | The amplitude's noise is half or more of its spread, so a slope would mean little. The dots still stand. | A take over a wider range of amplitude, or a clearer sound. |
+| "no slope read", in the title line | The readings' own noise is half or more of the amplitude's variance, so a slope would mean little. The dots still stand. | A take over a wider range of amplitude, or a clearer sound. |
 | "No walk yet: it needs the rate and amplitude over a longer stretch of the take." | Fewer than 3 dots of 5 minutes. | Record for longer. |
 | "Thin: under 60% read", "Off the scale: 1" | In the key: faint dots read from too little, and faint dots outside the plot. | Trust the full dots. |
 | "No amplitude read after 63 h. The rate to 65 h is on the Paper Strip." | The unlock was too faint to time near the end of the run, while the beats still gave a rate. | Read the end of the run on the strip. |

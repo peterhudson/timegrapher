@@ -63,8 +63,11 @@ The words in the Info panel can be selected and copied.
 **The plots don't pan or zoom.** Each fits its whole take. To look closer
 at a stretch, use the Charts or the Paper Strip.
 
-**The line under the toolbar** says what the answer on show was tested
-over, such as "Tested over 1:00:00 of Dial Up beats".
+**The last line of the Info panel** says what the answer on show was
+tested over, such as "Tested over 30:00 of beats". On a take with a change
+of position it names the position too: "Tested over 30:00 of Dial Up
+beats". Until there is an answer, a line under the toolbar says what the
+tests wait for.
 
 ## What the Tests Read
 
