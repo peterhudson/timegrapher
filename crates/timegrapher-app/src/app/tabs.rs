@@ -681,6 +681,18 @@ impl TimegrapherApp {
         self.pick(Picker::one(d, Pick::Folder, Self::open_take_tab));
     }
 
+    /// Open the first file or folder dropped on the window, where the
+    /// desktop passes drops on (not yet on Wayland). While a question is
+    /// open it does nothing: the question is about the tab on show.
+    pub(super) fn open_dropped(&mut self, ctx: &egui::Context) {
+        let path = |i: &egui::InputState| i.raw.dropped_files.iter().find_map(|f| f.path.clone());
+        let free = theme::takes_keys(ctx, egui::LayerId::background());
+        let asking = !free || self.confirm.is_some();
+        if let Some(p) = ctx.input(path).filter(|_| !asking) {
+            self.open_take_tab(p);
+        }
+    }
+
     /// Open `take` in a tab of its own, asking first whether to add one from
     /// outside the watches to the watch picked, or another
     /// ([`Self::open_ask_for`]).

@@ -549,6 +549,13 @@ fn open_adds_a_recording_to_a_watch_asking_only_for_what_is_missing() {
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
 
+    // No sound in it: refused as it opens, never asked where it goes (#4685).
+    let photo = base.join("photos").join("my watch.jpg");
+    std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    std::fs::write(&photo, "a photo").unwrap();
+    assert!(app.open_ask_for(&photo).is_none());
+    assert!(app.open_ask_for(photo.parent().unwrap()).is_none());
+
     // A lone file: its position is in its name, the rest is asked for.
     let lone = base.join("outside").join("pepsi_DU.wav");
     wav(&lone);

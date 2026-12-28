@@ -162,6 +162,21 @@ fn one_station_keeps_the_benchs_words() {
     assert!(app.new_take_why().is_some());
 }
 
+/// With one station, none picked and its inputs listed: New Take on a
+/// take's own tab goes to the station, which listens to the System Default
+/// (#4685).
+#[test]
+fn new_take_from_a_take_tab_starts_on_the_only_station() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.devices_listed = true;
+    let i = app.add_take_bench(Path::new("/nowhere/a take"));
+    app.show_bench(i);
+    assert_eq!((app.shown_station(), app.new_take_why()), (None, None));
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.shown_station(), Some(0));
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+}
+
 /// A watch one station listens to isn't started again on another: New
 /// Take on its page names the station listening.
 #[test]

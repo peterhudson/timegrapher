@@ -70,13 +70,9 @@ impl TimegrapherApp {
                 let test = set_up.map_or("", test_name);
                 Some(format!("{title} has a {test} set up."))
             }
-            _ if (self.shown_station() != Some(s) || self.stations.len() > 1)
-                && self.mic_label(s) == stations::CHOOSE_MIC =>
-            {
-                Some(format!(
-                    "{title} has no microphone. Pick one in Settings › Stations."
-                ))
-            }
+            _ if self.stations.len() > 1 && self.mic_label(s) == stations::CHOOSE_MIC => Some(
+                format!("{title} has no microphone. Pick one in Settings › Stations."),
+            ),
             _ => None,
         }
     }

@@ -1243,3 +1243,46 @@ fn a_take_whose_read_failed_is_opened_again_in_its_tab() {
     read_whole(&mut app);
     assert_eq!(app.take_on_show(), Some(take));
 }
+
+/// A take dropped on the window opens in a tab of its own; while a question
+/// is open the drop does nothing, and the question stays (#4685).
+#[test]
+fn a_drop_while_a_question_is_open_does_nothing() {
+    let mut app = two();
+    let ctx = themed();
+    let drop = |app: &mut TimegrapherApp, take: Option<PathBuf>| {
+        let file = |path| egui::DroppedFile {
+            path: Some(path),
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            dropped_files: take.into_iter().map(file).collect(),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            app.open_dropped(ctx);
+            app.take_tab_settled();
+            app.confirm_dialog(ctx);
+            app.settings_unread_dialog(ctx);
+        });
+    };
+    // Masks not saved, and × pressed.
+    app.bench.take.opened_masks = Some(Vec::new());
+    app.bench.take.masked = vec![(1.0, 2.0)];
+    app.confirm = Some(Confirm::CloseBench);
+    drop(&mut app, None);
+    drop(&mut app, Some(a_take("drop-asked", "Asked")));
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert_eq!(app.confirm, Some(Confirm::CloseBench));
+    // Another sheet, that asks nothing of the take.
+    app.confirm = None;
+    app.settings_unread = Some("unread".into());
+    drop(&mut app, None);
+    drop(&mut app, Some(a_take("drop-sheet", "Sheet")));
+    assert_eq!(app.bench_count(), 1);
+    app.settings_unread = None;
+    drop(&mut app, None);
+    drop(&mut app, Some(a_take("drop", "Dropped")));
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.tab_name(1), "Dropped");
+}

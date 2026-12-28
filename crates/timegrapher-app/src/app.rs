@@ -3387,18 +3387,7 @@ impl eframe::App for TimegrapherApp {
             l.set_known(lift_known, clock_known);
         }
         self.keep_escapement();
-        // A file dropped on the window is opened, where the desktop passes
-        // drops on (not yet on Wayland).
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .collect()
-        });
-        if let Some(p) = dropped.into_iter().next() {
-            self.open_take_tab(p);
-        }
+        self.open_dropped(ctx);
 
         crate::pump::timed("poll", || self.poll());
         self.take_tab_settled();
