@@ -2711,7 +2711,7 @@ profile card switches the edges and the sounds on and off, switches
 and lays the tick above the tock (Stacked) or beside it (Beside). Tick and
 tock share one vertical scale, so a quieter side shows smaller, and every
 grid line is drawn alike.
-Each plot has its own time axis. **Time From: Shared** (the default) draws
+Both plots show the same stretch of time. **Time From: Shared** (the default) draws
 tick and tock on one clock: 0 ms is where a watch in beat would drop, and
 each side sits half the beat error from it, so the two drop lines stand
 the beat error from the drop apart and the two unlock lines the beat error
