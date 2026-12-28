@@ -284,7 +284,7 @@ fit, it reads only **1 limit** or **2 limits**: click it for what they are.
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **1 Faint Side Left Out**, **2 Sides Left Out, Drop Not Distinct** | Beats whose unlock was too faint, or whose drop ran into another sound, are left out ([M4](m4-amplitude-and-lift-angle.md)). | Nothing for a few. For many, improve the contact. |
 | **USB Lines Not Used…** (Rate) | The recording's USB lines read the sound card much further off than a card's clock should be, so they correct nothing ([M0](m0-what-the-app-does-on-its-own.md#what-nothing-corrects)). | Plug the microphone straight into the computer, not into a hub, dock or Thunderbolt device. |
-| **Not A Standard Rate** (Rate) | On Auto, the watch is more than 1000 s/d from every standard beat rate, so no rate in s/d is given. The hover gives the beat rate heard. | Set the beat rate by hand, if you know the movement beats at an unusual one. |
+| **Not a Standard Rate** (Rate) | On Auto, the watch is more than 1000 s/d from every standard beat rate, so no rate in s/d is given. The hover gives the beat rate heard. | Set the beat rate by hand, if you know the movement beats at an unusual one. |
 | **12 s of Noise Left Out Before the Watch** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
 
 ### When a Card Shows Words Instead of a Figure
