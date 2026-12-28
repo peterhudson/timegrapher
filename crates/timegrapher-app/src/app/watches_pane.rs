@@ -439,7 +439,12 @@ impl TimegrapherApp {
             _ => (Vec::new(), false),
         };
         self.want_take_readings(e, ui.ctx());
-        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, _, job)| {
+        // Whichever tab it was started from (#4723); of two, this watch's.
+        let keeps = || self.benches().filter_map(|b| b.keeping.take_keep.as_ref());
+        let here =
+            |k: &&(PathBuf, String, AnalysisSave)| e.takes.iter().any(|t| e.take_dir(t) == k.0);
+        let keeping = keeps().find(here).or_else(|| keeps().next());
+        let keeping = keeping.map(|(t, _, job)| {
             let read = f64::from_bits(job.progress.load(std::sync::atomic::Ordering::Relaxed));
             (
                 t.as_path(),
@@ -531,7 +536,11 @@ impl TimegrapherApp {
                 self.watches_view.take_ask = Some(watches::Ask::Keep { take, bytes, sound });
             }
             Some(watches::TakeAction::MoveTo(take, id)) => self.move_take(&take, &id),
-            Some(watches::TakeAction::CancelKeep) => self.bench.keeping.take_keep = None,
+            Some(watches::TakeAction::CancelKeep(take)) => {
+                for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+                    b.keeping.take_keep.take_if(|(t, ..)| *t == take);
+                }
+            }
             None => {}
         }
     }

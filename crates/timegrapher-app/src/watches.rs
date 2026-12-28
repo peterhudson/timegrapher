@@ -606,7 +606,7 @@ pub enum TakeAction {
     MoveTo(PathBuf, String),
     Delete(PathBuf),
     /// Stop keeping a take as its analysis.
-    CancelKeep,
+    CancelKeep(PathBuf),
     SetWind(PathBuf, Option<f64>),
     /// Note…: open the Take Note window on this take (#2222).
     Note(PathBuf),
@@ -1969,7 +1969,7 @@ fn keeping_bar(ui: &mut egui::Ui, e: &WatchEntry, cx: &TakesContext) -> Option<T
             .on_hover_text("Stop, and keep the take with its sound as it was")
             .clicked()
         {
-            act = Some(TakeAction::CancelKeep);
+            act = Some(TakeAction::CancelKeep(k.to_path_buf()));
         }
     });
     act

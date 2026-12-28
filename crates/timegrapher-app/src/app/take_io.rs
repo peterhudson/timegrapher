@@ -3515,14 +3515,10 @@ pub(super) fn note_moved(dir: &Path, from: &Path, to: &Path) -> bool {
 /// The take kept sound in `dir` was recording into as it went, which
 /// holds all of it but its last few seconds. A take moved or deleted
 /// since, another put in its place or not, leaves this the only copy, kept
-/// as sound never saved, and the note goes so a move takes none with it.
+/// as sound never saved. The note stays: a take not there may be on its way
+/// to another place, which the note is then given (#4725).
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
-    let take = noted_take(dir)?;
-    if take.is_dir() && !timegrapher_core::recorder::is_another_take(dir, &take) {
-        return Some(take);
-    }
-    let _ = std::fs::remove_file(dir.join(timegrapher_core::recorder::STREAMED_TO));
-    None
+    noted_take(dir).filter(|t| t.is_dir() && !timegrapher_core::recorder::is_another_take(dir, t))
 }
 
 /// A take opened from the folder `path` of several sound files, with its

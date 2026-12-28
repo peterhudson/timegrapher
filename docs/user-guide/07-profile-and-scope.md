@@ -29,7 +29,7 @@ readings built on it are wrong too. This is where you check.
 | 2 | **dB Scale** | Shows the level in decibels below the loudest point. Off: linear, as the app measures it. | The quiet unlock shows more clearly in dB. |
 | 3 | **Edges** | The solid Unlock, Drop and Peak lines. | To see where the readings are timed from. |
 | 4 | **Sounds** | The rings where the three sounds rise: Unlock Sound, Impulse Sound and Drop Sound. | To see the beat's anatomy (chapter 1). |
-| 5 | **Time From** | What the times on the grid count from. **Shared:** one clock for both sides, with 0 ms where a watch in beat would drop. **Own Drop:** each side's own drop is at 0 ms. Only the grid lines move: each plot is fitted to its own curve, so the two drops are drawn at the same place either way, whatever the beat error. | Own Drop reads each side's times from its drop. To see the beat error as a gap, use the Paper Strip (chapter 6). |
+| 5 | **Time From** | **Shared:** both sides on one clock, so the drops stand the beat error apart. **Own Drop:** each side from its own drop, both at 0 ms. | Shared shows the beat error as a gap; Own Drop compares the two shapes directly. |
 | 6 | **Export** | Saves the pane as a picture. | |
 
 ### The Plot

@@ -3811,6 +3811,10 @@ fn an_unsaved_copy_follows_its_take_moved_in_the_app() {
     let moved = base.join("Moved");
     app.library = Ok(None);
     std::fs::rename(&root, &moved).unwrap();
+    // Looked at before the move is noted, as another copy of the app
+    // starting just then does (#4725).
+    start(&mut app);
+    assert!(app.last_run.kept[0].streamed_to.is_none());
     app.paths_moved(&root, &moved);
     start(&mut app);
     is_a_copy(&mut app, "the Watches folder moved");
