@@ -33,7 +33,7 @@ menu, hidden until you show it.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 4 | The title line | The plan's name and how many steps it has, and before the start what to do: **New Test** first, then "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." While **Start Plan** is greyed, the line says why instead, and while another test runs, that the plan waits for it. |
-| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. The length after "of" leaves out the time the stand takes to turn, so a step past it reads "2:48 so far"; this is normal. **✓** marks a step done, **▶** the one under way. |
+| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for the step the plan stopped in. The length after "of" leaves out the time the stand takes to turn, so a step past it reads "2:48 so far"; this is normal. **✓** marks a step done, **▶** the one under way. |
 | 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. It starts the plan, and the watch counts as fully wound from then. |
 
 ## Making a Plan
@@ -108,7 +108,6 @@ the plan's title says what:
 
 - no plan kept, or no watch picked;
 - another copy of the app has the Watches folder open;
-- a step with no positions of its own yet;
 - no stand picked for the station, or one that isn't set up yet
   ([chapter 3c](03c-motorised-stand.md));
 - a 24 Hours After step with no Full Wind step before it;
@@ -118,8 +117,9 @@ the plan's title says what:
 ### While It Runs
 
 - **The E-STOP holds the plan.** Press **All Clear…** to go on
-  ([chapter 3c](03c-motorised-stand.md#e-stop-and-all-clear)); a step
-  that hasn't begun reads "After All Clear".
+  ([chapter 3c](03c-motorised-stand.md#e-stop-and-all-clear)); the step
+  whose turn has come reads "After All Clear", and those after it "After
+  step 2" as usual.
 - **Keep the app open.** The plan runs only while the app does. The
   window can be minimised or behind another. With **Keep Awake** on, the
   computer stays awake until the plan ends, between its steps too.
@@ -206,13 +206,12 @@ can't be taken up again: wind the watch and start it anew.
 | "A plan turns the watch: set up a stand on this station first" | The station has no stand paired. | Pair one, or show the tab of the station that has it. |
 | "A plan turns the watch: set up this station's stand first, in Settings > Stations" | The stand is paired, but its Set Up isn't finished. | Press **Set Up…** on the station's card. |
 | "Step 2 needs a Full Wind Positions Test before it in the plan" | A 24 Hours After step compares with one, and there is none. | Add a Full Wind step above it. |
-| "Step 2 needs its positions: choose them in Settings, Test Plans" | The step has no positions picked. | Pick them on the plan's card. |
 | "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU." | A Cycle until it has fallen needs a full-wind figure in each of its positions; DU is Dial Up. | Add a step that visits it early, or drop the position. |
 | "Another test is running on this station. Once it ends, New Test sets the plan up." | A plan can't start over a test. | Wait, or stop the test. |
 | "A test plan is running: Stop Plan… on the Listen card ends it." | **New Test** is greyed while a plan runs, between its steps too. | Wait, or press **Stop Plan…**. |
 | "Never starts: the plan ends when the watch stops" | The step is after a Cycle until it stops. | Move the step above that Cycle. |
 | "Skipped: the verticals had fallen under 150°" | The watch had run down too far for a Dynamic Poise. | Put the step earlier in the plan. |
-| "The plan stopped" and "The input stopped or didn't open." | The microphone was unplugged, or another program had it. | Check the microphone, then start again. |
+| "The plan stopped" and "Input stopped. The sound card refused this input. …" (or another reason after "Input stopped.") | The microphone's sound went: it was unplugged, or another program took it. | Do what the reason says, then start again ([chapter 3](03-setting-up-the-microphone.md#what-the-app-says)). |
 | "The plan stopped" and "No beat was heard in step 3.", or "No regular beat was heard in any position." | The watch had stopped, or wasn't heard. | Check the watch is wound and seated, and the level. |
 | "The plan stopped" and "Step 2's take couldn't be saved. It is still on the Bench." | The disk is full, or the Watches folder can't be written to. | Make room, then save the take from the Bench before anything else. |
 | "The plan stopped" and "The change to the last take couldn't be saved. It is still on the Bench." | You changed the last take while the plan waited, and it couldn't be written. | Save it from the Bench. |
