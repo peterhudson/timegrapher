@@ -30,8 +30,9 @@ pub enum NotIn {
     Seconds,
     /// This much, seconds.
     Lacks(f64),
-    /// Not known: a sound file in the recording folder can't be read, or
-    /// nothing says that the take there is of this recording.
+    /// Not known: a sound file in the recording folder can't be read, one
+    /// in the take holds less than its header says, or nothing says that
+    /// the take there is of this recording.
     Unknown,
 }
 
@@ -57,9 +58,15 @@ pub fn sound_not_in(dir: &Path, take: &Path) -> NotIn {
         };
         let there = take.join(f.file_name().unwrap_or_default());
         // The same hour there, as its WAV or its FLAC.
-        let there_s = ["wav", "flac"]
+        let mut there = ["wav", "flac"].map(|e| there.with_extension(e)).to_vec();
+        there.retain(|t| t.is_file());
+        // Its header's length says nothing of a file cut short (#4728).
+        if there.iter().any(|t| crate::audio::cut_short(t)) {
+            return NotIn::Unknown;
+        }
+        let there_s = there
             .into_iter()
-            .filter_map(|e| crate::take_length::of_files(&[there.with_extension(e)]))
+            .filter_map(|t| crate::take_length::of_files(&[t]))
             .fold(0.0, f64::max);
         lacks_s += (here_s - there_s).max(0.0);
     }

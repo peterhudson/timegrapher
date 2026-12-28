@@ -356,6 +356,17 @@ fn wav_layout<R: std::io::Read + std::io::Seek>(f: &mut R) -> std::io::Result<Op
     }
 }
 
+/// Whether the sound file `path` may hold less sound than its header says:
+/// cut short on disk, or not to be told (#4728). Reads the header, and for a
+/// FLAC its last block ([`crate::flac::reaches_its_end`]), never the sound.
+pub(crate) fn cut_short(path: &Path) -> bool {
+    if !crate::flac::is_wav(path) {
+        return !crate::flac::reaches_its_end(path);
+    }
+    let layout = std::fs::File::open(path).and_then(|mut f| wav_layout(&mut f));
+    !matches!(layout, Ok(Some(w)) if w.end >= w.at + 8 + w.len)
+}
+
 /// Whether a chunk header (four printable characters and a length that
 /// fits in the file) starts at `at`: a tag after the data, not more sound.
 fn chunk_follows<R: std::io::Read + std::io::Seek>(

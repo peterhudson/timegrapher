@@ -317,6 +317,58 @@ fn what_the_take_lacks_is_measured_hour_by_hour() {
     let _ = fs::remove_dir_all(&parent);
 }
 
+/// A take's file cut short on disk still has its whole length in its header
+/// (#4728): the sound left is not said to be in it, as WAV or as FLAC,
+/// wherever it is cut, and is again once the file is whole.
+#[test]
+fn a_take_whose_file_is_cut_short_is_not_said_to_hold_the_sound() {
+    let parent = parent("cut-short");
+    let (left, take) = (parent.join("left"), parent.join("take"));
+    let started = serde_json::json!({"started_utc": "2026-12-22T10:00:00Z"});
+    for dir in [&left, &take] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(take::RECORD), started.to_string()).unwrap();
+    }
+    // Under 128 blocks of 4,096 samples, over that, and over 2,048 of them:
+    // a block's number takes one, two and three bytes.
+    for seconds in [52, 200, 1100] {
+        let sound = crate::audio::Audio {
+            sample_rate: 8000,
+            samples: (0..8000 * seconds)
+                .map(|i| (i as f32 * 0.37).sin() * 0.25)
+                .collect(),
+        };
+        let wav = left.join("audio-001.wav");
+        crate::audio::write_wav(&wav, &sound).unwrap();
+        let flac = crate::flac::flac_path(&wav);
+        crate::flac::encode_wav(&wav, &flac).unwrap();
+        let flac_bytes = fs::read(&flac).unwrap();
+        fs::remove_file(&flac).unwrap();
+        for (name, whole) in [
+            ("audio-001.wav", fs::read(&wav).unwrap()),
+            ("audio-001.flac", flac_bytes),
+        ] {
+            let there = take.join(name);
+            for cut in [
+                whole.len() / 4,
+                whole.len() * 7 / 10,
+                whole.len() * 9 / 10,
+                30,
+                0,
+            ] {
+                fs::write(&there, &whole[..cut]).unwrap();
+                let said = sound_not_in(&left, &take);
+                assert_eq!(said, NotIn::Unknown, "{name}, {seconds} s to {cut} bytes");
+            }
+            fs::write(&there, &whole).unwrap();
+            let said = sound_not_in(&left, &take);
+            assert_eq!(said, NotIn::Seconds, "{name}, {seconds} s whole");
+            fs::remove_file(&there).unwrap();
+        }
+    }
+    let _ = fs::remove_dir_all(&parent);
+}
+
 /// The first hours of a take gone with it (#4167): what was kept of its
 /// positions counts from the first sound still there, once, however often
 /// it is looked at. An hour gone from between two, nobody can say.
