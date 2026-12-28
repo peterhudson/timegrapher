@@ -1381,9 +1381,8 @@ same minute and moved here since (#3932), or a Cycle through several positions c
 were written, whose session file names only the first (`RunDown::unread`); then
 any step at another beat rate (`RunDown::other_rate`); then each position's
 curve over the takes joined, each on its own clock with every seam a cut
-(`joined::join_parts`), read at the run's last Cycle's rate, with no walk. A
-new take or plan set up lets it go. Over a take in a tab of its own, the tab is
-then named for the plan.
+(`joined::join_parts`), read at the run's last Cycle's rate, with no walk. It
+stays until its tab is closed.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for

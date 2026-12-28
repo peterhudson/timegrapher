@@ -185,8 +185,8 @@ tests of their own: open each one's take to read it.
   Walk view is not shown for the joined takes: the
   time between them is taken out.
 
-Opening another take, or setting up a new test or plan, puts the panes
-back on the take.
+The run stays on its tab until you close it with **×**. Another take
+opens in a tab of its own.
 
 ## What It Can't Tell You
 
