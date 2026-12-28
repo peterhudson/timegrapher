@@ -40,7 +40,7 @@ const TIME_W: f32 = NUMBER_W + fields::COMBO_CHROME_W;
 
 /// A Cycle's Each Position times offered, seconds: it turns the watch for
 /// hours or days, so longer ones than a test's ([`MEASURES`]).
-const CYCLE_EACHES: [f64; 6] = [60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0];
+const CYCLE_EACHES: [f64; 7] = [60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0];
 /// Hours offered for a Cycle's Until.
 const CYCLE_HOURS: [f64; 9] = [1.0, 2.0, 4.0, 8.0, 12.0, 24.0, 36.0, 48.0, 72.0];
 
