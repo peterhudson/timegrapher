@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{
-    file_take_under, keep_take_pick, let_go_of_watch, never_saved, unname_take, Library, TakePick,
-    Watch, TAKES,
+    file_take_under, keep_take_pick, let_go_of_watch, never_saved, picked_for_added, picked_rate,
+    unname_take, Library, TakePick, Watch, TAKES,
 };
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
@@ -1255,5 +1255,55 @@ fn a_take_never_saved_gets_a_session_file_with_its_watch() {
     std::fs::write(dir.join(RECORD), "{}").unwrap();
     assert_eq!(file_take_under(&dir, None, &tank, &user), Ok(false));
     assert!(!dir.join(MANIFEST).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A lift angle or a calibre picked goes into the file of a take saved, but
+/// not of one that names a calibre, nor of a guided test's so far: that says
+/// what it was recorded with, and the take gets the watch's settings (#4679).
+#[test]
+fn a_pick_is_kept_for_a_take_saved_not_for_a_tests_so_far() {
+    let dir = scratch("pick-so-far");
+    let mut tank = Watch::new("Tank");
+    tank.calibre = Some("Own Movement".into());
+    let saved = "lift = 52.0\nlift_known = false\n";
+    let so_far = format!("{}{saved}", timegrapher_core::recorder::SO_FAR);
+    let named = format!("calibre = \"Another\"\n{saved}");
+    let lift = "lift = 49.0";
+    for (text, cards, want) in [
+        (saved, lift, true),
+        (&so_far, lift, false),
+        (saved, "calibre = \"Another\"", true),
+        (&named, lift, false),
+    ] {
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let (cards, user) = (toml::from_str(cards).unwrap(), Default::default());
+        let picked = picked_for_added(&dir, &dir, &cards, &tank, &user);
+        assert_eq!(picked, want, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The beat rate on the cards is a pick where the take isn't read at it: on
+/// a take recorded on Auto, also the one Auto heard, which its file gives
+/// (#4692).
+#[test]
+fn a_rate_is_picked_where_the_take_is_not_read_at_it() {
+    let dir = scratch("picked-rate");
+    std::fs::write(dir.join(MANIFEST), "bph = 21600\n").unwrap();
+    let picked = |cards: &str| picked_rate(&dir, &toml::from_str(cards).unwrap());
+    let auto = r#"{"lift_deg": 52.0, "bph": null}"#;
+    for (record, same) in [(None, None), (Some(auto), Some(21_600))] {
+        if let Some(r) = record {
+            std::fs::write(dir.join(RECORD), r).unwrap();
+        }
+        assert_eq!(picked("bph = 21600"), same, "{record:?}");
+        let cards = toml::from_str("bph = 21600").unwrap();
+        let (w, user) = (Watch::new("Tank"), Default::default());
+        let kept = picked_for_added(&dir, &dir, &cards, &w, &user);
+        assert_eq!(kept, same.is_some(), "{record:?}");
+        assert_eq!(picked("bph = 18000"), Some(18_000), "{record:?}");
+        assert_eq!(picked(""), None, "{record:?}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

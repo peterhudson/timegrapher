@@ -19,7 +19,10 @@ repeat that the period search may score too low to list.
 | 4 | The Ljung–Box p-value | One test over the first 10 lags together: the chance of resemblance this strong if the readings were independent. |
 
 When the line falls and then rises back to a peak, the readings
-**repeat**: the peak gets a dot and a note, "repeats at 60 s".
+**repeat**: the peak gets a dot and a note, "repeats at 60 s". The peak
+must stand well outside the band and come back near twice its lag; a peak
+on its own isn't marked. Where no peak does, but the headline's cycle was
+found here, that cycle's lag is marked.
 
 ## How It Is Worked Out
 
@@ -47,7 +50,7 @@ When the line falls and then rises back to a peak, the readings
 | A drop to about 0 after lag 0, then inside the band | Independent readings: each one a fresh draw. |
 | A slow fall over several lags | Each reading follows the last: the watch wanders. The ± allows for it (M7). As in the picture. |
 | A fall and a rise to a peak | The readings repeat at the peak's lag. |
-| A Ljung–Box p under 0.05 | Resemblance across the first 10 lags, beyond chance. The headline names it only if it also passes Holm's correction (chapter 9). |
+| A Ljung–Box p under 0.01 | Resemblance across the first 10 lags, beyond chance. On this test the headline names it only if a lag among them reaches 0.15, + or −, and it also passes Holm's correction (chapter 9). It names correlation too where the Allan deviation is twice or more what independent readings give, whatever this p ([chapter 14](14-allan-deviation.md)). Either way, a cycle, a level change or a trend leads instead where one is found. |
 
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
 from chapter 8: 4317 rate readings, so the band is narrow, ±0.03. The
@@ -67,6 +70,9 @@ why the app's ± allows for it (M7). By the lag-1 resemblance alone, the
   temperature and a slowly changing sound all give the same slow fall.
 - **A repeat faster than two readings.** Lags step by one reading, 10 s
   for the rate.
+
+**"Too few readings for the autocorrelation."** in place of the plot means
+under 30 readings of this series: record for longer.
 
 ---
 

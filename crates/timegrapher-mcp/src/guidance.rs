@@ -1,9 +1,11 @@
 //! The watchmaker skill and the docs an agent reads, served as MCP
 //! resources, and the instructions and prompt that point at them. The
 //! files are compiled in unchanged, so a chat app gets the same guidance
-//! as a shell agent with the skill installed.
+//! as a shell agent with the skill installed. The same tool reads and
+//! searches the user guide (`timegrapher_core::user_guide`).
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use timegrapher_core::user_guide;
 
 pub struct Doc {
     pub uri: &'static str,
@@ -146,12 +148,14 @@ pub fn find(uri: &str) -> Option<&'static Doc> {
     DOCS.iter().find(|d| d.uri == uri)
 }
 
-/// The tool that hands the model the skill and its pages: a model can call
+/// The page that is the user guide's contents.
+const USER_GUIDE: &str = "user-guide";
+
+/// The tool that hands the model the skill, its pages and the user guide: a model can call
 /// a tool, while many chat apps leave resources for the person to attach.
 pub const GUIDE_TOOL: &str = "read_guide";
 
 pub fn guide_definition() -> Value {
-    let pages: Vec<&str> = DOCS.iter().map(|d| d.name).collect();
     let list: Vec<String> = DOCS
         .iter()
         .map(|d| format!("{}: {}", d.name, d.description))
@@ -160,17 +164,29 @@ pub fn guide_definition() -> Value {
         "name": GUIDE_TOOL,
         "title": "Read the Guide",
         "description": format!(
-            "Read the watchmaker skill or one of its pages, as Markdown. Read \"watchmaker\" \
-             before guiding anyone; it says when to read the others. Pages: {}",
+            "Read the watchmaker skill or one of its pages, or the user guide of the app and \
+             command line, as Markdown. Read \"watchmaker\" before guiding anyone; it says when \
+             to read the others. For what the app shows, says or does, search the user guide \
+             with the words on the person's screen, then read the section it names. Pages: {} \
+             {USER_GUIDE}: the user guide's contents, whose chapters are pages too.",
             list.join(" ")
         ),
         "inputSchema": {
             "type": "object",
-            "properties": { "page": {
-                "type": "string",
-                "enum": pages,
-                "description": "The page (watchmaker if left out).",
-            }},
+            "properties": {
+                "page": {
+                    "type": "string",
+                    "description": "The page (watchmaker if left out). A chapter of the user \
+                        guide goes by its number or file name, with # and a heading for one \
+                        section: \"7\", \"07-profile-and-scope#the-scope\".",
+                },
+                "search": {
+                    "type": "string",
+                    "description": "Words to find in the user guide, in place of page. Gives \
+                        the sections with them, best first: each one's page and its closest \
+                        passage.",
+                },
+            },
             "additionalProperties": false,
         },
         "annotations": {
@@ -183,20 +199,48 @@ pub fn guide_definition() -> Value {
     })
 }
 
-/// The page's text, or what pages there are.
-pub fn guide(page: Option<&str>) -> Value {
-    let name = page.unwrap_or("watchmaker");
-    match DOCS.iter().find(|d| d.name == name) {
-        Some(d) => json!({ "content": [{ "type": "text", "text": d.text }] }),
-        None => {
-            let pages: Vec<&str> = DOCS.iter().map(|d| d.name).collect();
-            json!({
-                "content": [{ "type": "text", "text": format!(
-                    "No page {name:?}; the pages are {}.", pages.join(", ")) }],
-                "isError": true,
-            })
-        }
+/// The page's text or what the search finds, or why there is none.
+pub fn guide(args: &Map<String, Value>) -> Value {
+    match guide_text(args) {
+        Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
+        Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
     }
+}
+
+/// [`guide`]'s text. A blank argument counts as left out: some models fill
+/// in every one.
+fn guide_text(args: &Map<String, Value>) -> Result<String, String> {
+    let (mut page, mut search) = (None, None);
+    for (name, v) in args {
+        let slot = match name.as_str() {
+            "page" => &mut page,
+            "search" => &mut search,
+            _ => return Err(format!("{GUIDE_TOOL}: no parameter named {name}")),
+        };
+        *slot = match v {
+            Value::Null => None,
+            Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+            // A chapter by its number.
+            Value::Number(n) if name == "page" => Some(n.to_string()),
+            _ => return Err(format!("{GUIDE_TOOL}: {name} has the wrong type")),
+        };
+    }
+    if let Some(words) = search {
+        return Ok(user_guide::search_text(&words));
+    }
+    let name = page.as_deref().unwrap_or(DOCS[0].name);
+    if let Some(d) = DOCS.iter().find(|d| d.name == name) {
+        return Ok(d.text.to_string());
+    }
+    let chapter = if name == USER_GUIDE { "" } else { name };
+    user_guide::read(chapter).map(str::to_string).map_err(|e| {
+        let pages: Vec<&str> = DOCS.iter().map(|d| d.name).collect();
+        format!(
+            "No page {name:?}: {e}. The user guide's chapters are listed in {USER_GUIDE}; \
+                 the other pages are {}.",
+            pages.join(", ")
+        )
+    })
 }
 
 /// Sent to the chat app when it connects.
@@ -210,6 +254,10 @@ ground rules: ask before changing anything on their \
 computer, never tell anyone to open a watch, rule out the set-up before blaming the watch, \
 and say how sure you are.
 
+When they ask what the timegrapher app shows, says or does, look it up in the user guide \
+of their version before you answer: read_guide with search set to the words on their \
+screen finds the sections, and with page reads one.
+
 The skill names command-line commands; here each is a tool that runs it for you and \
 returns the same JSON (except beat_shape without each 2 s window's figures unless \
 windows is true, tick_tock_profile without its curves unless curves is true, and \
@@ -217,7 +265,7 @@ list_calibres' lists with each calibre's row only; each says so in its projectio
 check_steadiness, long is long_run, profile is tick_tock_profile, shape is beat_shape, \
 doctor --file is check_recording, doctor is check_microphone, devices is \
 list_sound_inputs, calibres is list_calibres (calibres --search is its search), train \
-is work_out_train, watches \
+is work_out_train, guide is read_guide, watches \
 list is list_watches, watches show is show_watch, record is record_position (record \
 --watch with no folder is its watch with no folder) and report is make_report_bundle. Two tools use the microphone, record_position and check_microphone: \
 before each, tell the person how to place the watch and wait until they say it is ready. \
@@ -259,12 +307,32 @@ mod tests {
 
     #[test]
     fn the_guide_hands_over_every_page() {
+        let page = |name: &str| guide(json!({ "page": name }).as_object().unwrap());
         for d in DOCS {
-            assert_eq!(guide(Some(d.name))["content"][0]["text"], d.text);
+            assert_eq!(page(d.name)["content"][0]["text"], d.text);
         }
-        assert_eq!(guide(None)["content"][0]["text"], DOCS[0].text);
-        assert_eq!(guide(Some("nope"))["isError"], true);
+        assert_eq!(guide(&Map::new())["content"][0]["text"], DOCS[0].text);
+        assert_eq!(page("nope")["isError"], true);
         assert_eq!(guide_definition()["annotations"]["readOnlyHint"], true);
+    }
+
+    /// A blank argument is one left out, and what the tool can't take is
+    /// refused, never answered with the skill (#4706).
+    #[test]
+    fn the_guides_arguments_are_checked() {
+        let ask = |args: Value| guide_text(args.as_object().unwrap());
+        let chapter = ask(json!({ "page": "7" }));
+        assert!(chapter.is_ok());
+        assert_eq!(ask(json!({ "page": "7", "search": " " })), chapter);
+        assert_eq!(ask(json!({ "page": "7", "search": null })), chapter);
+        assert_eq!(ask(json!({ "page": 7 })), chapter);
+        assert_eq!(ask(json!({ "page": "" })), ask(json!({})));
+        let found = ask(json!({ "search": "beat error" }));
+        assert_eq!(ask(json!({ "page": "", "search": "beat error" })), found);
+        let refused = |args| ask(args).unwrap_err();
+        assert!(refused(json!({ "search": 5 })).ends_with("search has the wrong type"));
+        assert!(refused(json!({ "page": ["7"] })).ends_with("page has the wrong type"));
+        assert!(refused(json!({ "serch": "x" })).ends_with("no parameter named serch"));
     }
 
     #[test]

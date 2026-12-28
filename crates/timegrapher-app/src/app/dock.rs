@@ -35,6 +35,11 @@ impl TimegrapherApp {
         }
         mend_tabs(&mut panes, dragged);
         self.bench.panes_view.panes = panes;
+        // It shows another tab, which would take these panes while they
+        // were out of the bench (Walter 305 on #4704).
+        if std::mem::take(&mut self.bench.test.run_down_asked) {
+            self.open_run_down();
+        }
     }
 
     /// A "Hid …" note goes once its pane shows again (#3367).

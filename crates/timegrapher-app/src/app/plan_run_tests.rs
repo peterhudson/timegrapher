@@ -204,7 +204,8 @@ impl Bench {
     }
 
     pub(in crate::app) fn run(&self) -> &timegrapher_core::plan::Run {
-        &self.app.bench.test.plan_run.as_ref().unwrap().run
+        let mut runs = self.app.benches().filter_map(|b| b.test.plan_run.as_ref());
+        &runs.next().unwrap().run
     }
 
     pub(in crate::app) fn turns(&self) -> Vec<String> {
@@ -3480,7 +3481,7 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
         "the reading line"
     );
     assert!(b.app.repaint_every().is_some(), "drawn once it is read");
-    // The Bench is clear beside it: no take, and no test's results.
+    // Its tab is clear beside it: no take, and no test's results.
     assert!(b.app.bench.recording.live.is_none() && b.app.take_held().is_none());
     assert!(b.app.bench.test.reserve.is_none());
     let (held, root) = run_down_holds(&mut b);
@@ -3508,13 +3509,22 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
         iso.iter().all(|p| p.walk.is_none()),
         "no walk over joined takes"
     );
+    let id = b.run().id().to_string();
     let by_button = run_down_figures(&b.app);
     // Read, it holds them no more.
     assert_eq!(b.app.take_busy(&held, false), None);
     assert_eq!(b.app.move_wait(&root), None);
-    // Opening one of its takes lets the run-down go: the panes show that
+    // Asked for again, its tab shows, and it is read again.
+    let tab = b.app.shown_at;
+    b.app.show_bench(0);
+    b.app.open_run_down();
+    assert_eq!((b.app.shown_at, b.app.run_down_reading()), (tab, true));
+    run_down_waited(&mut b.app);
+    // One of its takes opens beside it, and the panes there show that
     // take's own results (Vernon 363 on #3295), the positions line back.
-    b.app.open_recording(&held, false);
+    b.app
+        .take_action(Some(watches::TakeAction::Open(held.clone())));
+    assert!(b.app.bench_at(tab).test.run_down.is_some());
     assert!(b.app.run_down_read().is_none());
     assert!(b.app.reserve_positions_shown());
     let own = b
@@ -3526,14 +3536,13 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
         .and_then(|t| t.results.as_ref());
     assert_eq!(own, Some(&run_down_results(&b, 0)));
     b.app.stop();
-    // So does a new take.
-    b.app.open_run_down();
-    assert!(b.app.run_down_reading());
+    b.app.show_bench(tab);
     let why = b.app.no_run_table();
     b.app.new_session();
     assert!(b.app.bench.test.run_down.is_none());
     says_it_has_no_table(why, &b.app);
     opens_the_same_from_watches(&mut b, &by_button);
+    a_run_open_shows_marks_saved_since(&mut b, &held, &id);
 }
 
 /// Copy and Save as CSV say `why` they are greyed with a run-down on show,
@@ -3549,10 +3558,35 @@ fn run_down_figures(a: &TimegrapherApp) -> String {
     format!("{} {:?} {:?}", r.caption, r.hours, r.by_position)
 }
 
+/// Masks saved in one of the run's takes since it was read show once the
+/// run is opened again, in the tab it has (Vernon 425 on #4704).
+fn a_run_open_shows_marks_saved_since(b: &mut Bench, take: &Path, id: &str) {
+    let (before, tab) = (run_down_figures(&b.app), b.app.shown_at);
+    let id = id.to_string();
+    b.app
+        .take_action(Some(watches::TakeAction::Open(take.to_path_buf())));
+    b.until_within(T0 + H + 30.0, "the take read", 120, |a| {
+        a.bench.recording.batch.is_none()
+    });
+    b.app.set_masked(vec![(4.0, 20.0)]);
+    b.app.save_marks();
+    let tabs = b.app.bench_count();
+    b.app.watches_view.view = View::Watches;
+    b.app.take_action(Some(watches::TakeAction::OpenRun {
+        run: id,
+        pick: None,
+    }));
+    assert_eq!((b.app.bench_count(), b.app.shown_at), (tabs, tab));
+    assert_eq!(b.app.watches_view.view, View::Bench);
+    let status = format!("Run-down of {} · Opening", b.app.tab_name(tab));
+    assert_eq!(b.app.status_words(), status);
+    run_down_waited(&mut b.app);
+    assert_ne!(run_down_figures(&b.app), before, "still as before the mask");
+}
+
 /// The run opened from its row in Watches, in an app that never ran it,
 /// gives what Open Run-Down gave where it ran (`by_button`); the row is
-/// picked and its takes show. Masks not saved on the Bench are asked about
-/// first (#3437).
+/// picked and its takes show (#3437). The station is left as it is (#4685).
 fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
     let id = b.run().id().to_string();
     let fresh = TimegrapherApp::with_devices(Vec::new(), None);
@@ -3576,30 +3610,29 @@ fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
         assert_eq!(b.app.bench.keeping.take_picked, pick);
         assert_eq!(b.app.watches_view.plans_open.contains(&id), pick.is_some());
     }
+    // Masks not saved, a test set up: the station keeps them, unasked.
     b.app.bench.take.opened_masks = Some(Vec::new());
     b.app.bench.take.masked = vec![(1.0, 2.0)];
-    // A test set up and a Quick Listen before it: both let go.
     b.app.bench.test.test_ready = Some(NewTake::PowerReserve);
-    b.app.bench.recording.quick_listen = true;
-    b.app.bench.take.watch.clear();
     b.app.take_action(Some(watches::TakeAction::OpenRun {
         run: id.clone(),
         pick: Some(file.clone()),
     }));
-    let asked = b.app.confirm.take().expect("asked about the masks");
-    assert!(matches!(asked, Confirm::OpenRun { .. }));
-    assert!(b.app.bench.test.run_down.is_none(), "not until answered");
-    b.app.confirmed(asked, &egui::Context::default());
-    assert!(b.app.run_down_reading());
+    assert_eq!((b.app.confirm.clone(), b.app.shown_at), (None, 1));
+    assert!(b.app.bench.take_only && b.app.run_down_reading());
+    let station = b.app.bench_at(0);
+    assert_eq!(station.take.masked, [(1.0, 2.0)]);
+    assert_eq!(station.test.test_ready, Some(NewTake::PowerReserve));
     assert_eq!(b.app.watches_view.view, View::Bench);
     assert_eq!(b.app.bench.keeping.take_picked, Some(file));
     assert!(b.app.watches_view.plans_open.contains(&id));
-    assert!(b.app.bench.take.masked.is_empty(), "the Bench cleared");
-    assert_eq!(b.app.bench.test.test_ready, None);
-    assert_eq!(b.app.bench.take.watch, "W", "the run's watch on the Bench");
+    assert_eq!(b.app.bench.take.watch, "W", "the run's watch on its tab");
     assert_eq!(b.app.watches_view.watch_open, Some(watch), "and picked");
     run_down_waited(&mut b.app);
     assert_eq!(run_down_figures(&b.app), by_button);
+    let name = b.app.tab_name(1);
+    let status = format!("Run-down of {name} · Opened");
+    assert_eq!(b.app.status_words(), status, "never New Take");
 }
 
 /// The last Cycle's results refused by the disk are written before the run
@@ -3631,14 +3664,15 @@ fn opens_once_its_results_are_written(b: &mut Bench) {
     let other = b.app.add_station_on(None);
     b.app.show_station(other);
     assert_ne!(b.app.shown_at, at);
-    b.app.open_run(dir, run, true);
+    b.app.open_run(dir, run);
     assert!(results.is_file(), "written first");
-    b.app.new_session();
+    b.app.bench.test.run_down = None;
+    b.app.take_tab_settled();
     b.app.show_bench(at);
 }
 
-/// Open Run-Down pressed on the Test Plan pane: greyed while a take runs on
-/// the Bench, then opening the run.
+/// Open Run-Down pressed on the Test Plan pane while the station listens:
+/// the run opens in a tab of its own, and the station goes on (#4685).
 fn opens_by_its_button(b: &mut Bench) {
     let ctx = egui::Context::default();
     crate::app::theme::install(&ctx);
@@ -3661,7 +3695,7 @@ fn opens_by_its_button(b: &mut Bench) {
                 ..Default::default()
             };
             let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| a.plan_pane(ui));
+                egui::CentralPanel::default().show(ctx, |ui| a.dock_ui(ui));
             });
             at = (out.shapes.iter())
                 .find_map(|s| match &s.shape {
@@ -3675,10 +3709,24 @@ fn opens_by_its_button(b: &mut Bench) {
     };
     let (capture, _tx) = quiet_input(&b.base.join("busy"));
     b.app.bench.recording.capture = Some(capture);
-    press(&mut b.app);
-    assert!(!b.app.run_down_reading(), "greyed while a take runs");
-    b.app.bench.recording.capture = None;
-    press(&mut b.app);
+    let at = b.app.shown_at;
+    b.app.show_pane(Pane::TestPlan, true);
+    let panes = |a: &TimegrapherApp, i: usize| {
+        let tiles = &a.bench_at(i).panes_view.panes.tiles;
+        Pane::ALL.map(|p| pane_visible(tiles, p))
+    };
+    let before = panes(&b.app, at);
+    // Twice: the second press shows the tab that has the run.
+    for _ in 0..2 {
+        b.app.show_bench(at);
+        press(&mut b.app);
+        assert!(b.app.bench.take_only && b.app.run_down_reading());
+        assert!(b.app.bench_at(at).running(), "it stopped");
+        let tab = b.app.shown_at;
+        assert_eq!(panes(&b.app, at), before, "the station's panes");
+        assert_eq!(panes(&b.app, tab), before, "laid out as the station's");
+    }
+    b.app.with_bench(at, |a| a.bench.recording.capture = None);
 }
 
 /// The plan's row as the Test Plan pane words it at `now`.
@@ -4637,7 +4685,173 @@ fn a_cycle_until_it_stops_reads_no_visits() {
     assert_eq!(heard("stops-here", here(), plan::Until::Stops), 0);
     assert_eq!(heard("stops-two", two(), plan::Until::Stops), 0);
     assert!(heard("on-here", here(), plan::Until::Continue) > 0);
+    assert!(heard("for-here", here(), plan::Until::ForH { h: 1.0 }) > 0);
     assert!(heard("for-two", two(), plan::Until::ForH { h: 1.0 }) > 0);
+}
+
+/// A plan of `cycle` then `then`.
+fn cycle_then(cycle: Step, then: Step) -> Plan {
+    Plan {
+        name: "Then".into(),
+        steps: vec![cycle, then],
+    }
+}
+
+/// A Cycle in one position for a time keeps the readings the same Cycle
+/// until Continue does, to the bit, for the steps after it (#4688). One
+/// shorter than a stretch keeps none, and the plan goes on.
+#[test]
+fn a_cycle_in_one_position_for_a_time_keeps_its_readings() {
+    let kept = |tag: &str, until: plan::Until, stretch: Option<f64>| {
+        let here = Step::cycle(RunDownPositions::One("CH".into()), until);
+        let mut b = bench(
+            tag,
+            &[cycle_then(here, Step::positions_test(Wind::FullWind))],
+        );
+        b.app.start_plan_at(T0);
+        if let Some(s) = stretch {
+            b.run_held_for(2.0, s);
+        }
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 71, 0, T0);
+        b.app.plan_continue();
+        b.until_within(T0 + 72.0, "the next step began", 120, |a| {
+            a.guided_running()
+        });
+        let r = b.app.bench.test.plan_run.as_ref().unwrap();
+        (r.reads.iter())
+            .map(|r| (r.amplitude_deg, r.rate_s_per_day))
+            .collect::<Vec<_>>()
+    };
+    let hour = plan::Until::ForH { h: 0.02 };
+    let held = kept("held-for", hour, Some(10.0));
+    assert!(held.len() >= 5, "{held:?}");
+    assert!(held.iter().all(|r| r.0.is_some() && r.1.is_some()));
+    let on = kept("held-on", plan::Until::Continue, Some(10.0));
+    assert_eq!(held, on);
+    assert_eq!(kept("held-short", hour, None), []);
+}
+
+/// What those readings decide (#4688): Dial Up for a time, then until it
+/// has fallen 70°, ends at the fall; Crown Left held to 130° leaves the
+/// Dynamic Poise after it skipped, though it was at 280° before.
+#[test]
+fn a_hold_leaves_the_steps_after_it_their_readings() {
+    let hold = |code: &str| {
+        Step::cycle(
+            RunDownPositions::One(code.into()),
+            plan::Until::ForH { h: 0.02 },
+        )
+    };
+    let kept = |b: &Bench, i: usize| b.run().steps[i].take.is_some();
+    let begin = |tag: &str, code: &str, then: Step, deg: f64| {
+        let mut b = bench(tag, &[cycle_then(hold(code), then)]);
+        b.app.start_plan_at(T0);
+        b.run_held_for(2.0, 10.0);
+        b.until(T0, "the hold began", |a| a.reserve_running());
+        hear_until_at(&mut b, deg, 72, T0, |_| false);
+        b
+    };
+    let fallen = Step::cycle(
+        RunDownPositions::One("CH".into()),
+        plan::Until::FallenBy { deg: 70.0 },
+    );
+    let mut b = begin("hold-fall", "CH", fallen, 280.0);
+    let now = T0 + 73.0;
+    b.until_within(now, "the fall's step began", 120, |a| {
+        a.plan_step() == Some(1) && a.reserve_running()
+    });
+    assert!(kept(&b, 0));
+    let ended = |a: &TimegrapherApp| !a.reserve_running();
+    // Past the 2 h a full-wind reading may be taken in.
+    assert!(
+        hear_until_at(&mut b, 190.0, 90, T0 + 3.0 * H, ended),
+        "never ended at the fall: {:?}",
+        b.app.plan_waits()
+    );
+    let mut b = begin("hold-poise", "6H", Step::dynamic_poise(), 130.0);
+    b.until_within(now, "the poise step decided", 120, |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.steps[1].began.is_some()
+    });
+    let skipped = b.run().steps[1].skipped_deg;
+    assert!(skipped.is_some_and(|d| d < 150.0), "{skipped:?}");
+}
+
+/// A plan's Cycle that hears no first beat stops the plan, saying so, its
+/// take kept: 10 min after its stand arrived, whatever its Until, or once
+/// its time is up. One whose time is up before it has listened a minute is
+/// done, and one until Continue ends as pressed (Norm 268 on #4687).
+#[test]
+fn a_cycle_that_never_hears_a_beat_stops_the_plan() {
+    let cycled = |until: plan::Until| {
+        let step = Step::cycle(RunDownPositions::CycleSix, until).timed(5.0, 20.0);
+        cycle_then(step, Step::positions_test(Wind::FullWind))
+    };
+    let under = plan::Until::VerticalsAtOrUnder { deg: 190.0 };
+    let hours = |h: f64| plan::Until::ForH { h };
+    for (tag, until, slow_s, runs_s) in [
+        ("unheard-stops", plan::Until::Stops, 0, 600),
+        ("unheard-under", under, 30, 600),
+        ("unheard-for", hours(0.1), 0, 360),
+    ] {
+        let mut b = bench(tag, &[cycled(until)]);
+        let release = Arc::new(AtomicBool::new(slow_s == 0));
+        open_fakes_holding(&b.log, CorePosition::CH, &release);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 0, slow_s, T0);
+        release.store(true, Ordering::Relaxed);
+        // The run is read every 2 s.
+        hear_run_on(&mut b, slow_s, 0, runs_s - 3, T0 + slow_s as f64);
+        assert!(b.app.reserve_running(), "{tag}: stopped early");
+        let on = slow_s + runs_s - 3;
+        hear_run_on(&mut b, on, 0, 12, T0 + on as f64);
+        assert!(!b.app.reserve_running(), "{tag}: still waiting");
+        let said = stopped_after_first(&mut b, T0 + 700.0);
+        assert_eq!(said, "The plan stopped\nNo beat was heard in step 1.");
+        let rows = b.app.running_rows_at(T0 + 700.0).unwrap().rows;
+        assert_eq!(rows[0].mark, None, "{tag}: never a tick");
+    }
+    let soon = plan::Until::HoursAfterWind { h: 0.01 };
+    for (tag, until, silent_s) in [
+        ("unheard-soon", soon, 40),
+        ("unheard-on", plan::Until::Continue, 90),
+    ] {
+        let mut b = bench(tag, &[cycled(until)]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 0, silent_s, T0);
+        b.app.plan_continue();
+        let now = T0 + silent_s as f64;
+        b.until_within(now, "the next step began", 120, |a| a.guided_running());
+        assert!(b.run().steps[0].take.is_some() && b.run().stopped.is_none());
+    }
+}
+
+/// One beat heard is enough to end that rule: another beat rate picked over
+/// 10 min into the Cycle has the beats heard afresh, none yet, and the plan
+/// goes on (Vernon 412 on #4696).
+#[test]
+fn a_beat_rate_picked_in_a_cycle_does_not_stop_the_plan() {
+    let mut b = bench("rate-picked", &[six_for(1.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    let t = b.app.bench.test.reserve.as_mut().unwrap();
+    assert!(t.heard.last_s.is_some());
+    // The run began 10 min earlier.
+    t.began_s -= 600.0;
+    b.app.pick_bph(Some(28_800));
+    let mut none_yet = false;
+    for s in 40..52 {
+        hear_run_on(&mut b, s, 1, 0, T0 + s as f64);
+        let t = b.app.bench.test.reserve.as_ref().unwrap();
+        none_yet |= t.heard.last_s.is_none();
+        assert!(b.run().stopped.is_none(), "stopped at {s} s");
+    }
+    assert!(none_yet, "the beats were never heard afresh");
+    assert!(b.app.reserve_running());
 }
 
 /// A Full Wind Positions Test then a 24 Hours After one, the first ended
@@ -4696,7 +4910,7 @@ fn a_waiting_plans_next_take_goes_into_its_own_watch() {
         ("unsorted", |a, _, _| a.unsorted_clicked()),
         ("opened", |a, seiko, take| {
             a.list_pick(seiko.into());
-            a.take_action(Some(watches::TakeAction::Open(take.into())));
+            a.open_recording(take, true);
         }),
     ];
     for (way, pick) in ways {

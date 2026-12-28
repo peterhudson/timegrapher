@@ -733,6 +733,48 @@ fn takes_in(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map_or(Vec::new(), |d| d.flatten().map(|e| e.path()).collect())
 }
 
+/// A lift angle picked for a Quick Listen saved in a folder, and not saved
+/// there yet, stays when that folder is added to a watch, and Save Again
+/// keeps it. With none picked the watch's is taken, also where only the
+/// watch's own beat rate was picked (#4679).
+#[test]
+fn a_lift_picked_after_a_save_stays_when_the_take_is_added_to_a_watch() {
+    type Pick = fn(&mut TimegrapherApp);
+    let cases: [(&str, Pick, f64); 3] = [
+        ("add-picked", |a| a.pick_lift(49.0), 49.0),
+        ("add-bare", |_| (), 46.0),
+        ("add-rate", |a| a.pick_bph(Some(28_800)), 46.0),
+    ];
+    for (tag, pick, want) in cases {
+        let (mut app, base, _capture) = listening(tag);
+        let mut tank = library::Watch::new("Tank");
+        tank.calibre = Some("Own Movement".into());
+        (tank.lift, tank.bph) = (Some(46.0), Some(28_800));
+        let Ok(Some(lib)) = &mut app.library else {
+            unreachable!()
+        };
+        lib.add(&tank).unwrap();
+        app.stop_listening();
+        app.save_into(&base.join("Elsewhere"));
+        app.wait_for_save();
+        pick(&mut app);
+        let from = takes_in(&base.join("Elsewhere")).remove(0);
+        app.start_take_add(from, tank.id.clone(), false);
+        for save in [false, want == 49.0] {
+            if save {
+                app.save_again();
+                app.wait_for_save();
+            }
+            let take = app.bench_take().unwrap();
+            assert!(take.starts_with(takes_of(&app, "Tank")), "{tag}");
+            let (m, _) = read_manifest(&take).unwrap().expect("a session file");
+            assert_eq!((m.lift, m.lift_known), (Some(want), Some(true)), "{tag}");
+            assert_eq!(app.bench.take.lift_deg, want, "{tag}: the card");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Quick Listen saved in a folder, stopped, then kept in a watch: the
 /// take is in that watch, listed, its sound whole, and later saves go into
 /// it there, while the folder's copy stays as it was saved (#4667). Asked
@@ -1253,31 +1295,36 @@ fn a_quit_with_a_stop_waiting_saves_the_last_seconds() {
     assert_eq!(h.take_s(), 11.0);
 }
 
-/// A plan run opened while a save is written waits its turn, and stops the
-/// take resumed meanwhile: the microphone is not opened again over it
+/// A plan run opens beside a save under way, which goes on (#4685), but not
+/// while a take of its own is saved, whose files would be read half written
 /// (Vernon 411 on #3496).
 #[test]
-fn a_run_opened_behind_a_save_stops_the_take_resumed_meanwhile() {
+fn a_run_opens_beside_a_save_unless_it_is_of_its_own_take() {
     use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
-    let mut h = held_save("run-behind");
-    h.app.pause();
+    let mut h = held_save("run-beside");
     let plan = Plan {
         name: "Morning Check".into(),
         steps: vec![Step::cycle(RunDownPositions::CycleSix, Until::Stops)],
     };
-    let id = "0123456789abcdef".to_string();
-    let run = Run::new(id, "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
-    h.app.open_run(h.base.clone(), run, false);
-    assert!(h.held(), "waited on the copy");
-    assert!(!h.app.run_down_reading());
-    let _tx = queued_capture(&mut h.app, &h.base);
+    let run = |id: &str| Run::new(id.into(), "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
+    let mut own = run("0123456789abcdef");
+    own.steps[0].take = Some(h.take.file_name().unwrap().to_string_lossy().into());
+    let watch = h
+        .take
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .to_path_buf();
+    h.app.open_run(watch.clone(), own);
+    assert!(h.held() && h.app.bench_count() == 1);
+    let said = h.app.message.clone().expect("why").0;
+    assert!(said.contains("still being saved"), "{said}");
+    h.app.open_run(watch, run("fedcba9876543210"));
+    assert!(h.app.bench.take_only && h.app.run_down_reading());
+    let station = h.app.bench_at(0);
+    assert!(station.running() && station.keeping.saving.is_some());
+    h.app.show_bench(0);
     h.release();
-    // An input opened again would stay opening, to be seen.
-    recording::opening::HOLD_OPEN.with(|h| h.set(true));
-    h.app.run_after_save();
-    assert!(h.app.run_down_reading(), "{:?}", h.app.message);
-    assert!(!h.app.running() && !h.app.opening_input());
-    assert!(h.app.bench.recording.capture.is_none());
 }
 
 /// Each ask that would wait on a save into the take waits its turn
@@ -1437,11 +1484,10 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
         "{said:?}"
     );
     // Vernon's HOLD: with the take gone, the copy is the only one, and
-    // everything says so; the note goes, so a move takes none with it.
+    // everything says so.
     std::fs::remove_dir_all(&take).unwrap();
     app.last_run.kept = kept_sounds(&left);
     assert_eq!(app.last_run.kept[0].streamed_to, None);
-    assert!(!copy.join(note).exists());
     let said = delete_says(&ctx, &mut app);
     assert!(
         said.iter()

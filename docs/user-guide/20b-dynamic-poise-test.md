@@ -34,10 +34,10 @@ once round, 12 ± 2° each way, so part of the wave may be isochronism."
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **View** | **Plot**, **Dial** and **Balance**, each on or off: the rate along a line, the hour at the top across it; round a watch face turned as the watch sits in the stand, the stop being read, or last read, at the top (12H when none is), further out when faster; and the balance seen from the back (below). Those on sit side by side, the Dial and the Balance square, where the pane is wide enough, else one over the other. With all off, the table and the words stand alone. Kept between runs. | Plot to read the numbers; Dial to see at a glance which side of the watch is fast; Balance to see where to correct, as the balance lies on the bench. |
-| | **Balance**, **Screw Count** and **Record Trial…** | While Balance is on, with a watch: the balance's kind, its count of screws, nuts or weights, and a trial correction (see The Balance, Seen From the Back, below). | To set the balance as it really is, and record a correction. |
-| | **New Test** | Sets the test up on a clear Bench at 9H at the top, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. | To begin. |
-| | **Wind** | With a watch picked in Watches: **Full Wind** (Start Test sets the watch's wind to now) or **Let Down** (its wind is left as it is). Kept with the take. | To test the same balance at two amplitudes. |
-| | **Compare With** | With a watch picked: **None**, or one of the watch's Dynamic Poise tests at the other wind, newest first, such as "2026-11-29 10.02 · 8 positions · 258–268°"; or **From a File…**. Kept with the take, so it opens again with the comparison. | To see whether one heavy spot explains both (below). |
+| | **Balance**, **Screw Count** (**Nut Count**, **Weight Count**) and **Record Trial…** | There only while the Balance view is on and the test has a watch: the balance's kind, its count of screws, nuts or weights, and a trial correction (see [The Balance, Seen From the Back](#the-balance-seen-from-the-back)). | To set the balance as it really is, and record a correction. |
+| | **New Test** | Sets the test up on a clear Bench at 9H at the top, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. A take holds one test, so after a test New Test starts a new take. | To begin. |
+| | **Wind** | With a watch picked in Watches: **Full Wind** (Start Test sets the watch's wind to now) or **Let Down** (its wind is left as it is). Kept with the take. Changing it clears **Compare With**, whose list is of tests at the other wind. | To test the same balance at two amplitudes. |
+| | **Compare With** | With a watch picked: **None**, or one of the watch's Dynamic Poise tests at the other wind, newest first, such as "2026-11-29 10.02 · 8 positions · 258–268°"; or **From a File…**. Kept with the take, so it opens again with the comparison. Each test is read again in the background, one at a time, so its positions and amplitudes appear in the list a little after its name. A test stopped before its first position was measured isn't listed. | To see whether one heavy spot explains both (below). |
 | | **Settle** and **Each Position** | The seconds the watch settles after each turn, and the seconds each position is measured. Every guided test shares these two (chapter 20): changing them here changes them in the Positions Test and the Complication Test too. | Longer gives a smaller ± (M7), which the fit needs. |
 | | **Save as Text…** | A plain-text report, lined up to read: the watch and how it was read, the table, the fit in full and the notes. | To keep, print or send. |
 | | **Copy** | The watch, its calibre, the table, and the fit in words, with tabs between the columns. | To paste into a spreadsheet or a message. |
@@ -66,7 +66,14 @@ same test up for the watch picked there, and saves the take into it
 5. The order is 9H, 7H30, 6H, 4H30, 3H, 1H30, 12H, 10H30: the same way
    round each time, as the Positions Test turns the watch.
 6. After the eighth, the test reads the eight together and stops
-   listening, as Stop does.
+   listening, as Stop does. As after a Positions Test, the figures can then
+   change a little as the saved sound is read again, and the last position
+   can still be measured again
+   ([chapter 20](20-positions-test.md#running-a-test)).
+
+**The eight positions are fixed.** Unlike the Positions Test, this pane has
+no menu to leave some out. A test you stop early still gives the wave, once
+five positions are in with no gap of more than 180°.
 
 On the Paper Strip (mark 8), each position's name sits over the stretch
 it was measured in, with **Settling** over the time after each turn.
@@ -101,14 +108,17 @@ With a test in **Compare With**, the pane shows both:
   range, the lower on the left, each with **Rate** and **Amplitude**, and
   one **Average** row. From Average and Beat Error are in Info and Copy.
 - **Over the picture**, one line per wave, the lower amplitude first,
-  each with its key: a filled point and solid line, or a hollow point and
-  dashed line. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
+  each with its key: a filled point and solid line for the lower amplitude,
+  a hollow point and dashed line for the higher. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
   at the top".
 - **The heavy spot's rows**, over the pictures, give the answer once,
   in two rows:
   **Heavy spot**, its place where one heavy spot explains both waves and
   is clear of the noise, else **Not stated**; and **Two Amplitudes**,
   whether one heavy spot fits both waves, or why they can't be compared.
+  It reads "one heavy spot fits both waves", "one heavy spot does not fit
+  both waves" or "can't compare: …"
+  ([What the App Says](#what-the-app-says)).
 - **Plot and Dial** draw both tests at one scale, each wave with its own
   dotted mean where its stops go evenly round, and without the Fastest
   names, which the lines give.
@@ -184,34 +194,48 @@ picked in Watches (chapter 22):
   balance its sources describe (a Rolex 3135, for example, has four
   nuts), a watch you haven't set one for starts from that kind and
   count; drag them to where they really are, and from then on the
-  watch keeps its own.
-- **Screw Count**, for a balance with screws, from 2 to 24. Setting it
-  spaces the screws evenly; drag each screw round the rim to where it
-  really is, with the balance at rest and in beat, as it sits in the
-  watch. They are numbered 1 onwards, clockwise from the one nearest
-  12H, and the one or two nearest the heavy spot are filled.
+  watch keeps its own. Any other watch starts from Plain Rim, which says
+  nothing about its real balance.
+- **Screw Count**, for a balance with screws, from 2 to 24; it is named
+  **Nut Count** for nuts and **Weight Count** for turning weights. Setting
+  it spaces them evenly, and puts back any you had dragged; drag each one
+  round the rim to where it really is, with the balance at rest and in
+  beat, as it sits in the watch. They are numbered 1 onwards, clockwise
+  from the one nearest 12H, and the one or two nearest the heavy spot are
+  filled.
+- **Timing Screw**: right-click a screw and tick it for a screw that sets
+  the rate rather than the poise. It is drawn as a square, and "a
+  correction never uses it". Only a balance with screws has them, and two
+  screws must be left to correct the poise on. Setting **Screw Count**
+  clears them.
 - **Record Trial…**: after a test that names a heavy spot, and once it
   is kept, records the trial correction you then make. Its dialog shows
   the balance again: click it for **Where** (it starts at the heavy spot,
   on the nearest screw), and pick **What** was done there (**Removed** on
-  a plain rim; **Turned In** or **Turned Out** on screws; and **Washer
-  Added** or **Washer Removed** with washers). **Record** keeps it with
+  a plain rim; **Turned In** or **Turned Out** on screws; **Washer Added**
+  or **Washer Removed** with washers; **Moved In** or **Moved Out** on
+  nuts; and **Slot Turned Out** or **Slot Turned In** on turning
+  weights). **Record** keeps it with
   the test's take.
 
 The next Dynamic Poise Test of the watch is set against that trial: the
 test before it, the trial, and this test give how much the trial moved
 the heavy spot, and so how much more is needed and where. On a plain rim
 the drawing marks the place and the amount still to come off; on screws,
-the one or two screws to work and which way, each with a level from
-**Very Small** to **Very Large**. The heavy spot's rows end with the short
+nuts and weights, the one or two to work and which way, each with a level
+from **Very Small** to **Very Large**. The places are where the parts were
+when the trial was made, so they can't be dragged while an amount is
+shown. The heavy spot's rows end with the short
 answer ("Still needed: …"), and Info gives it in full with its range.
 Where no amount can be given, the row says why in a few words: "none clear
 of the noise" (the trial took the heavy spot off, as far as the test can
-tell), "trial not seen" (make a larger trial at the same place) or "can't
-say"; hold the pointer over the balance, or open Info, for the whole
+tell), "trial not seen" (make a larger trial at the same place; on turning
+weights a half turn is as much as one weight can give, so test again) or
+"can't say"; hold the pointer over the balance, or open Info, for the whole
 sentence.
 
-Record Trial… needs the test kept in the watch's own takes, not in
+**Record Trial…** is greyed, with the reason in its hover, until the test
+names a heavy spot, has ended, and is kept in the watch's own takes, not in
 Unsorted: move it there first. One trial is kept with each test; recording
 another replaces it.
 
@@ -234,6 +258,26 @@ screw later doesn't change it.
   spot is stated only where the amplitude makes the direction clear.
 - **Weighted by each position's ±,** so a noisy position counts for
   less, and the wave's ± comes from the fit.
+
+## What the App Says
+
+The words a guided test's banner and table share with the Positions Test
+are in [chapter 20](20-positions-test.md#what-the-app-says).
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Amplitude now 221 ± 1°: near 219.5°, where poise barely moves the rate" | The first position's amplitude so far is in the band where the heavy spot isn't stated. | Stop, let the watch down or wind it fully, and start again. |
+| "At 3H the amplitude is 214°, near 219.5°, where poise barely moves the rate. Heavy spot not stated." | One position in the band is enough to withhold the heavy spot. The wave is still right. | Test again with every position under 203° or over 239°. |
+| "Heavy spot not stated: a position has no amplitude." | The amplitude wasn't found in every position. | Check the signal ([chapter 5](05-the-readings-cards.md#when-a-card-shows-words-instead-of-a-figure)), then measure again. |
+| "Heavy spot not stated: its wave is not clear of the noise." | The heavy spot is too small to tell from the readings' own scatter. That may mean a well poised balance. | For a finer answer, raise **Each Position**. |
+| "Heavy spot not stated: no ± to test it by." | The positions were measured too briefly for a ±. Info says how long each needs. | Raise **Each Position**. |
+| "Needs no gap over 180° round the dial to fit; this take has a gap of 225°" | Five positions or more are in, but all on one side of the dial. | Measure some on the other side. |
+| "can't compare: the amplitudes are too alike to compare" | The two tests ran at nearly the same amplitude, so they can't tell poise from the rest. | Let the watch run down further, or wind it fully, and test again. |
+| "can't compare: the positions scatter more than their ± allow" | Something other than a smooth wave moved the rates: a disturbed position, or a change between them. | Measure all eight positions in each test again. |
+| "can't compare: a position is near 219.5°" | One of the tests has a position in the band. | Run that test further from 219.5°. |
+| "Couldn't read the test to compare with: …" | The take picked in **Compare With** couldn't be read; the words after say why. | Pick another, or open that take to see. |
+| "The trial acted 40° from the place you entered, so the place given follows where it acted." | The watch changed as if the trial was elsewhere on the rim. | Check the trial's place and the screws' places on the drawing. |
+| "The range reaches 0, so no removal is offered. Re-test with more positions." | On a plain rim, the amount still to come off may be nothing, and metal can't be put back. | Test again before you remove any more. |
 
 ## When You'd Use This
 

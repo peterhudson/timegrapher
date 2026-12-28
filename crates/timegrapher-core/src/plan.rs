@@ -534,28 +534,6 @@ impl Step {
         }
     }
 
-    /// The one position a Cycle holds, where it names one.
-    pub fn held(&self) -> Option<Position> {
-        match self {
-            Step::Cycle {
-                positions: RunDownPositions::One(p),
-                ..
-            } => Position::parse(p),
-            _ => None,
-        }
-    }
-
-    /// Whether the step holds one named position until a time, by the
-    /// clock: a Cycle of [`RunDownPositions::One`] for some hours, or
-    /// until hours after the wind, as a Hold a Position step was.
-    pub fn holds(&self) -> bool {
-        self.held().is_some()
-            && matches!(
-                self.until(),
-                Some(Until::ForH { .. } | Until::HoursAfterWind { .. })
-            )
-    }
-
     fn check(&self) -> Result<(), String> {
         let (settle_s, each_s) = self.timings();
         if !(settle_s.is_finite() && settle_s >= 0.0) {

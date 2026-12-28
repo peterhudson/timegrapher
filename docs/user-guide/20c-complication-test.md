@@ -19,10 +19,10 @@ icon bar and the View menu.
 
 | Control | What it does | Why you'd use it |
 | --- | --- | --- |
-| **New Test** | Sets the test up on a clear Bench, in the position on the Current Position card, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. | To begin. |
+| **New Test** | Sets the test up on a clear Bench, in the position on the Current Position card, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. A take holds one test, so after a test New Test starts a new take. | To begin. |
 | **Settle** and **Each Stretch** | The seconds the watch settles after each switch, and the seconds each stretch is measured. Every guided test shares these two: changing them here changes them in the Positions Test and Dynamic Poise too. | Longer gives a smaller ± (M7). The rate's ± needs about five minutes of take in all. |
 | **Series** (three icons) | Turns each plot on or off: Rate, Amplitude, Beat Error. The plots left on share the room; with all three off, the table and its words stand alone. | To give one plot the whole height. |
-| **Copy** | The watch, the position, the table and the findings, with tabs between the columns. | To paste into a spreadsheet or a message. |
+| **Copy** | The watch, the position, the table and the findings, with tabs between the columns. This pane has no Save as CSV… or Save as Text…: Copy is how its figures leave the app. | To paste into a spreadsheet or a message. |
 | **Export…** | Saves the pane as a picture, PNG or SVG. | For a service record or a report. |
 | **Info** (i, at the right) | How On less Off and its ± are worked out, and when a change is named. | To check the method. |
 
@@ -33,34 +33,51 @@ same test up for the watch picked there, and saves the take into it
 ## Running a Test
 
 1. Put the watch on the stand in the position you want, and set the
-   Current Position card to it. The test stays in that position.
+   Current Position card to it. The test stays in that position,
+   and measures only that one.
 2. **New Test**, then **Start Test** on the Listen card, with the
    complication **off**. The banner reads "Complication Off (1 of 3)".
 3. When the first stretch is done, the banner says "Turn the
    complication on". Start the chronograph, then press **Start On
-   Measurement**.
+   Measurement**. The app can't hear whether the complication is on: it
+   takes your word when you press the button.
 4. When On is done, stop the chronograph and press **Start Off
    Measurement**.
 5. After the second Off, the test reads the three together and stops
    listening, as Stop does.
 
 Each stretch settles, then is measured. On the Paper Strip the time the
-test doesn't use is marked **Not Used for Complication Test**.
+test doesn't use is marked **Not Used for Complication Test**. **Pause**
+and **Restart** work as in the Positions Test
+([chapter 20](20-positions-test.md#running-a-test)), but the last Off can't
+be measured again once the test has ended: run a new test instead.
 
 **Stopped early:** the stretches measured in full keep their rows, also when
 the take is opened again. There is no On less Off without the second Off.
+The question **Stop Test…** asks says which are kept: "The 2 stretches
+measured so far (Off, On) are kept. On less Off is worked out only once the
+last Off is measured."
+
+**A stand** doesn't turn the watch during this test, as it stays in one
+position. **Start Test** is greyed until a turn from the Current Position
+card has ended.
 
 ## The Results
 
 | Part | What it shows |
 | --- | --- |
-| The table | A row for each stretch, **Off**, **On** and **Off**, with **Amplitude** (°) first, then **Rate** (s/d) and **Beat Error** (ms). Then **On less Off**, each with its ±. |
+| The table | A row for each stretch, **Off**, **On** and **Off**, with **Amplitude** (°) first, then **Rate** (s/d) and **Beat Error** (ms). Then **On less Off**, the change in each, with its ± where it has one. The stretches' own rows give no ±: hover a stretch to read its ± in the plots' titles. |
 | The plots | Three plots on one time axis (min:s): Amplitude, Rate, Beat Error. Each stretch is a point at its middle, with a bar for its ± where it has one. Each plot's scale gives bare numbers, with its unit on its own line above them. A dashed line joins the two Offs; a ring on it marks where On would sit with the complication off; a bracket runs from the ring to On: the change. A track over the plots names each stretch, lighter while it settles. Hovering a stretch, on the plots or in the table, draws one line down every plot at its middle, gives its figure with its ± in each plot's title, and outlines its row in the table. |
 | Each plot's title | Its finding in words, such as "Amplitude · 5 ± 1° lower with the complication on". When the change is within twice its ± of zero, or rounds to 0: "no clear change", with the figure and ±. |
 
 **No ± yet.** A ± needs enough readings near the stretch, and the rate's
 needs about five minutes of take. Until then its title gives the figure
 and "no ± yet (too few readings)", and no verdict.
+
+**On its take opened again** the pane shows the test as it ended, the table,
+the plots and On less Off, read from the saved sound. The command
+line and the MCP server give no average over the three stretches, as On and
+Off are two states of the watch.
 
 ## How On less Off Is Worked Out
 
@@ -120,6 +137,17 @@ the noise, or to show at all, not proof of none.
 - **Servicing a chronograph:** before and after, to see whether the drop
   with it running has come down.
 - **A watch that loses amplitude, or stops, with the chronograph on.**
+
+## What the App Says
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "When it's on, press Start On Measurement. Until then the strip reads Not Used for Complication Test." | The first Off is measured. The test waits for you to start the complication. | Start it, then press the button. |
+| "no clear change, −1 ± 1°" in a plot's title | The change is within twice its ±, or rounds to 0. It isn't proof that nothing changed. | For a smaller ±, raise **Each Stretch** and run it again. |
+| "no ± yet (too few readings)" | The stretches were too short for a ±, so the app won't say whether the change is real. | Raise **Each Stretch**: the rate's ± needs about five minutes of take in all. |
+| "no ± (readings repeat exactly)" | Most readings in a row were exactly the same, so there is no scatter to take a ± from, and no verdict. | Nothing: more readings won't give one. |
+| "The test was stopped before anything was measured." | Stop Test came before the first stretch was measured in full. | Run a new test. |
+| "The watch's position isn't known. Pick where it is on the Current Position card." | Why **Start Test** is greyed: the test runs in the card's position, and the card has none. | Pick the position on the card. |
 
 ## What It Can't Tell You
 

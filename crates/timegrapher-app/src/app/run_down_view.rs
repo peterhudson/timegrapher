@@ -6,7 +6,7 @@
 
 use super::bench::Bench;
 use super::watches_view::Picked;
-use super::{Confirm, Pane, TimegrapherApp};
+use super::{Pane, TimegrapherApp, View};
 use crate::reserve;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -23,6 +23,10 @@ pub(super) const RUN_DOWN_READING: &str =
 const RESULTS_UNWRITTEN: &str = "The run can't be opened yet\n\
      The last Power Reserve results couldn't be written into their take. Check the disk, then try again.";
 
+/// Why a run can't be opened while a take of it is being saved.
+const RUN_SAVING: &str =
+    "A take of this run is still being saved. Wait for that, then open the run again.";
+
 /// The run-down asked for: being read, or read.
 pub(super) enum RunDownView {
     Reading(Reading),
@@ -37,12 +41,21 @@ impl RunDownView {
             RunDownView::Shown(s) => &s.plan,
         }
     }
+
+    /// The run's id.
+    fn run(&self) -> &str {
+        match self {
+            RunDownView::Reading(r) => &r.id,
+            RunDownView::Shown(s) => &s.id,
+        }
+    }
 }
 
 /// A run-down being read off the window's thread.
 pub(super) struct Reading {
     rx: Receiver<Result<RunDown, String>>,
     plan: String,
+    id: String,
     /// What the Power Reserve pane says meanwhile ([`run_down::reading`]).
     pub(super) line: String,
     /// The takes it holds open till it is read ([`run_down::take_dirs`]).
@@ -56,14 +69,20 @@ pub(super) struct Reading {
 /// A run-down read, as the Power Reserve pane draws it.
 pub(super) struct Shown {
     plan: String,
+    id: String,
     pub(super) read: RunDown,
     pub(super) hours: Vec<timegrapher_core::power_reserve::Hour>,
 }
 
 impl Shown {
-    fn of(plan: String, read: RunDown) -> Shown {
+    fn of(plan: String, id: String, read: RunDown) -> Shown {
         let hours = read.hours.iter().map(|p| p.hour.clone()).collect();
-        Shown { plan, read, hours }
+        Shown {
+            plan,
+            id,
+            read,
+            hours,
+        }
     }
 
     /// Its hours' places and words, their positions in `names`.
@@ -99,59 +118,52 @@ impl TimegrapherApp {
     pub(super) fn open_run_down(&mut self) {
         if let Some(r) = self.bench.test.plan_run.as_ref() {
             let (dir, run) = (r.watch_dir().to_path_buf(), r.run.clone());
-            self.open_run(dir, run, true);
+            self.open_run(dir, run);
         }
     }
 
     /// Open the ended run `run`, kept in the watch folder `dir`, as one
-    /// run-down: the Bench cleared as opening a take clears it, so no pane
-    /// shows an older take beside it, with `ask` its unsaved sound asked
-    /// about first; then the run's takes read off the window's thread, the
-    /// Power Reserve pane brought into view on the next frame to say so
-    /// (Hugh 199 on #3295; [`Self::run_down_follow`]).
-    pub(super) fn open_run(&mut self, dir: PathBuf, run: Run, ask: bool) {
-        let (d, r) = (dir.clone(), run.clone());
-        if self.behind_save(move |a| a.open_run(d, r, ask)) || self.analysis_save_busy() {
-            return;
+    /// run-down in a tab of its own (#4685), or again in the tab that has
+    /// it, as a take of it may have been masked since (Vernon 425 on #4704):
+    /// the run's takes read off the window's thread, the Power Reserve pane
+    /// brought into view on the next frame to say so (Hugh 199 on #3295;
+    /// [`Self::run_down_follow`]).
+    pub(super) fn open_run(&mut self, dir: PathBuf, run: Run) {
+        let id = run.id();
+        let open = (0..self.bench_count()).find(|&i| {
+            let r = self.bench_at(i).test.run_down.as_ref();
+            r.is_some_and(|r| r.run() == id)
+        });
+        if let Some(i) = open {
+            self.show_bench(i);
+            self.watches_view.view = View::Bench;
+            if self.run_down_reading() {
+                return;
+            }
         }
-        if ask
-            && (self.bench.session.mic() || self.marks_unsaved())
-            && self.needs_save_confirmation()
-        {
-            let run = Box::new(run);
-            self.confirm = Some(Confirm::OpenRun { dir, run });
-            return;
+        let takes = run_down::take_dirs(&dir, &run.plan, &run);
+        let saving = |a: &mut Self| takes.iter().any(|t| a.saving_into(t)).then_some(());
+        if self.any_bench(saving).is_some() {
+            return self.info_msg(RUN_SAVING.into());
         }
         // A Cycle's results still waiting to be written (#2718) would be
-        // let go with the Bench, and its take read without them (Felix 66
-        // on #3295).
+        // left out of its take as read (Felix 66 on #3295).
         if !self.reserve_written_now() {
             return self.error(RESULTS_UNWRITTEN.into());
         }
-        self.leave_ready_test();
-        self.bench.recording.quick_listen = false;
-        // Stopped first: a new session carries on listening, and a take
-        // resumed while this waited on a save would take the run's place.
-        self.stop();
-        self.new_session();
+        if open.is_none() {
+            self.show_new_take_tab(&dir);
+        }
         // Its watch may be only looked at in Watches, another picked.
         let of = |l: &Library| {
-            l.watches
-                .iter()
-                .find(|e| e.dir == dir)
-                .map(|e| e.watch.id.clone())
+            let e = l.watches.iter().find(|e| e.dir == dir)?;
+            Some(e.watch.id.clone())
         };
-        if let Some(id) = self
-            .library
-            .as_ref()
-            .ok()
-            .and_then(|l| l.as_ref().and_then(of))
-        {
+        if let Some(id) = (self.library.as_ref().ok()).and_then(|l| l.as_ref().and_then(of)) {
             self.pick_shown(Picked::watch(id));
         }
-        let plan = run.plan.name.clone();
+        let (plan, id) = (run.plan.name.clone(), id.to_string());
         let line = run_down::reading(&plan);
-        let takes = run_down::take_dirs(&dir, &run.plan, &run);
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let _ = tx.send(run_down::read(&dir, &run.plan, &run));
@@ -159,6 +171,7 @@ impl TimegrapherApp {
         self.bench.test.run_down = Some(RunDownView::Reading(Reading {
             rx,
             plan,
+            id,
             line,
             takes,
             reveal: true,
@@ -199,9 +212,9 @@ impl TimegrapherApp {
         if let Some(RunDownView::Reading(r)) = &self.bench.test.run_down {
             match r.rx.try_recv() {
                 Ok(Ok(read)) => {
-                    let plan = r.plan.clone();
+                    let (plan, id) = (r.plan.clone(), r.id.clone());
                     self.bench.test.run_down =
-                        Some(RunDownView::Shown(Box::new(Shown::of(plan, read))));
+                        Some(RunDownView::Shown(Box::new(Shown::of(plan, id, read))));
                 }
                 Ok(Err(e)) => {
                     self.bench.test.run_down = None;

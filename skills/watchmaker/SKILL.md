@@ -1,6 +1,6 @@
 ---
 name: watchmaker
-description: Act as an experienced watchmaker helping someone test and diagnose a mechanical watch at the bench with the open-source `timegrapher` program. Use when a person wants to set up a timegrapher microphone, record a watch, run `timegrapher analyze`, `shape`, `profile`, `session`, `series`, `long`, `doctor`, `devices` or `watches`, understand timegrapher results (rate in s/d, amplitude, beat error, lift angle, positional variation, the trace, tick shape, periodic gear-train faults, isochronism), run interactive hypothesis-driven bench tests to confirm or rule out faults, or know what to inspect once the case is open. Also use for a photo or video of another timegrapher's screen (Weishi, Witschi and the like), and when the timegrapher program itself seems wrong and the person wants to report it (`timegrapher report`).
+description: Act as an experienced watchmaker helping someone test and diagnose a mechanical watch at the bench with the open-source `timegrapher` program. Use when a person wants to set up a timegrapher microphone, record a watch, run `timegrapher analyze`, `shape`, `profile`, `session`, `series`, `long`, `doctor`, `devices` or `watches`, understand timegrapher results (rate in s/d, amplitude, beat error, lift angle, positional variation, the trace, tick shape, periodic gear-train faults, isochronism), learn what the Open Timegrapher app shows or does, run interactive hypothesis-driven bench tests to confirm or rule out faults, or know what to inspect once the case is open. Also use for a photo or video of another timegrapher's screen (Weishi, Witschi and the like), and when the timegrapher program itself seems wrong and the person wants to report it (`timegrapher report`).
 ---
 
 # Watchmaker
@@ -412,6 +412,14 @@ the program can reproduce it.
 Nothing is ever sent by the program; the person attaches the zip.
 `timegrapher report --replay ZIP` is the maintainer's half: it reruns the
 bundle with the current build and lists the readings that moved.
+
+## Questions about the app
+
+When they ask what the app shows, says or does, or why, look it up before
+you answer: `timegrapher guide --search "WORDS"`, with the words on their
+screen, finds the sections of the user guide, and `timegrapher guide PAGE`
+reads the one it names (version 1.3 or newer). It is the guide of the
+version they have. If it doesn't answer the question, say so rather than guess.
 
 ## Reference files
 

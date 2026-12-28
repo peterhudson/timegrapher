@@ -361,6 +361,43 @@ fn stream_info(flac: &Path) -> Option<(Format, u64, u64)> {
     Some((format, block, x & 0xf_ffff_ffff))
 }
 
+/// Whether the FLAC `flac` goes on to the last block of the length its
+/// stream info names, as one cut short on disk doesn't (#4728): that
+/// block's header is in as many bytes at the file's end as a block takes.
+/// Not for a stream info that can't be read or gives no length.
+pub(crate) fn reaches_its_end(flac: &Path) -> bool {
+    use std::io::Read;
+    let Some((format, block, frames)) = stream_info(flac).filter(|i| i.1 > 0 && i.2 > 0) else {
+        return false;
+    };
+    let ch = u64::from(format.channels);
+    let most = plain_bits(block * ch, u64::from(format.bits_per_sample), 1) / 8 + 1;
+    let mut end = Vec::new();
+    let read = File::open(flac).and_then(|mut f| {
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(most)))?;
+        f.read_to_end(&mut end)
+    });
+    let last = block_number((frames - 1) / block);
+    // A block starts with 14 set bits, two bytes of its format, its number.
+    read.is_ok()
+        && end
+            .windows(4 + last.len())
+            .any(|w| w[..2] == [0xff, 0xf8] && w[4..] == last)
+}
+
+/// The number `n` of a block as its header holds it: coded as UTF-8 codes
+/// a character, on to 36 bits.
+fn block_number(n: u64) -> Vec<u8> {
+    if n < 0x80 {
+        return vec![n as u8];
+    }
+    let more = (1..6).find(|m| n >> (5 * m + 6) == 0).unwrap_or(6);
+    let first = (0xff_u64 << (7 - more)) as u8 | (n >> (6 * more)) as u8;
+    let rest = (0..more).rev().map(|i| 0x80 | (n >> (6 * i)) as u8 & 0x3f);
+    std::iter::once(first).chain(rest).collect()
+}
+
 /// Whether the FLAC `flac` is bigger than its samples would be written
 /// plain, as flacenc wrote some blocks of loud 24-bit sound before
 /// [`encode`] checked each block's size (a 12:53 take kept in 40 GB).
@@ -700,6 +737,47 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A whole FLAC reaches its end (#4728) however big its last block is, as
+    /// loud 24-bit noise is stored nearly plain, and however long that block
+    /// is: a file of whole blocks, one sample more, and one less.
+    #[test]
+    fn a_whole_flac_reaches_its_end() {
+        let dir = scratch("whole");
+        let f = dir.join("audio-001.flac");
+        let format = Format {
+            sample_rate: 48_000,
+            channels: 2,
+            bits_per_sample: 24,
+        };
+        for frames in [8191, 8192, 8193] {
+            let mut x = 1u32;
+            let mut noise = std::iter::repeat_with(|| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as i32 >> 8
+            })
+            .take(frames * 2);
+            let mut out = File::create(&f).unwrap();
+            let next = |buf: &mut Vec<i32>, most| {
+                buf.extend(noise.by_ref().take(most));
+                Ok(())
+            };
+            assert_eq!(encode(format, &mut out, next).unwrap(), frames as u64);
+            assert!(reaches_its_end(&f), "{frames} samples");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An hour at 96 kHz has blocks whose number takes four bytes.
+    #[test]
+    fn a_blocks_number_is_coded_as_a_character_is() {
+        for n in [0, 0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x1_0000, 0x10_ffff] {
+            let c = char::from_u32(n).unwrap().to_string();
+            assert_eq!(block_number(n.into()), c.as_bytes(), "{n:#x}");
+        }
     }
 
     #[test]

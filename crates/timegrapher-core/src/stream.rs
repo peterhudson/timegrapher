@@ -17,6 +17,7 @@ use crate::dsp::envelope;
 use crate::escapement::Escapement;
 use crate::profile;
 use crate::templates::Template;
+use crate::whine::Canceller;
 use serde::Serialize;
 use std::path::Path;
 
@@ -721,7 +722,7 @@ pub fn analyze_files(
 pub fn analyze_files_peak(
     paths: &[&Path],
     cfg: &StreamConfig,
-    progress: impl FnMut(f64),
+    mut progress: impl FnMut(f64),
 ) -> Result<(BeatLog, f32), AudioError> {
     let Some(first) = paths.first() else {
         return Err(AudioError::Unsupported("no files given".into()));
@@ -740,25 +741,90 @@ pub fn analyze_files_peak(
         }
     }
     let mut peak = 0f32;
-    let mut log = analyze_fed(
-        info.sample_rate,
-        cfg,
-        prepare_threads(),
+    let mut cutter = Cutter::new(f64::from(info.sample_rate), cfg);
+    let threads = prepare_threads();
+    cutter.ahead = (threads + 1) * crate::whine::BLOCK_S as usize * info.sample_rate as usize;
+    // The filter's states on the way, for the looks after it to start from.
+    let (states_tx, states) = std::sync::mpsc::channel();
+    if let Some((c, _)) = &mut cutter.whine {
+        c.keep_states(states_tx);
+    }
+    let (st, total) = read_fed(
+        (State::new(info.sample_rate, cfg), cutter),
+        threads,
         |push| {
-            feed_parts(paths, &mut |block| {
+            decoded_ahead(paths, &mut |block| {
                 peak = block.iter().fold(peak, |m, v| m.max(v.abs()));
                 push(block)
             })
-            .map(|_| ())
         },
-        progress,
+        &mut progress,
+        |_| {},
+        Default::default(),
     )?;
-    let whine = cfg.analysis.usb_whine;
-    let feed: crate::other_rate::Feed = &|spans, take| feed_spans(paths, spans, whine, take);
-    crate::other_rate::find_and_leave_out(&mut log, cfg, feed, &|from, cfg| {
-        analyze_files_from(paths, info.sample_rate, from, cfg)
-    })?;
+    let mut log = st.finish(info.sample_rate, total);
+    let states: Vec<Canceller> = states.try_iter().collect();
+    look_for_others(&mut log, paths, cfg, &states, progress)?;
     Ok((log, peak))
+}
+
+/// Another watch looked for in `log`, just read from `paths`
+/// ([`crate::other_rate::find_and_leave_out`]), on a thread of its own:
+/// this one tells `progress` meanwhile that all is read, so that a caller
+/// who stops the reading there, by unwinding, stops the looks too (#4701).
+fn look_for_others(
+    log: &mut BeatLog,
+    paths: &[&Path],
+    cfg: &StreamConfig,
+    states: &[Canceller],
+    mut progress: impl FnMut(f64),
+) -> Result<(), AudioError> {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    struct Stop<'a>(&'a AtomicBool);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Relaxed);
+        }
+    }
+    let (read_s, sample_rate) = (log.duration_s, log.sample_rate);
+    let stopped = AtomicBool::new(false);
+    let going = || !stopped.load(Relaxed);
+    let whine = (cfg.analysis.usb_whine, states);
+    let feed: crate::other_rate::Feed =
+        &|spans, take| feed_spans(paths, spans, whine, &going, take);
+    std::thread::scope(|sc| {
+        let (done, waits) = std::sync::mpsc::channel::<()>();
+        let looks = sc.spawn(move || {
+            let _done = done;
+            crate::other_rate::find_and_leave_out(log, cfg, feed, &|from, cfg| {
+                analyze_files_from(paths, sample_rate, from, cfg, &going)
+            })
+        });
+        let _stop = Stop(&stopped);
+        let every = std::time::Duration::from_millis(100);
+        progress(read_s);
+        while waits.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            progress(read_s);
+        }
+        (looks.join()).unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
+}
+
+/// [`feed_parts`], the files decoded on a thread of their own while `push`
+/// works on the sound before.
+fn decoded_ahead(paths: &[&Path], push: &mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(64);
+    std::thread::scope(|sc| {
+        let decoder = sc.spawn(move || {
+            feed_parts(paths, &mut |block| tx.send(block.to_vec()).is_ok()).map(|_| ())
+        });
+        for block in rx {
+            if !push(&block) {
+                break;
+            }
+        }
+        decoder.join().expect("the decoding thread panicked")
+    })
 }
 
 /// The recording `paths` from sample `from` on, cut at the breaks it lists,
@@ -768,6 +834,7 @@ fn analyze_files_from(
     sample_rate: u32,
     from: usize,
     cfg: &StreamConfig,
+    going: &(dyn Fn() -> bool + Sync),
 ) -> Result<BeatLog, AudioError> {
     let fed = |push: &mut dyn FnMut(&[f32]) -> bool| {
         let mut before = from;
@@ -776,7 +843,7 @@ fn analyze_files_from(
             before -= skip;
             // An empty block is a break.
             let wanted = before == 0 && (skip == 0 || skip < block.len());
-            !wanted || push(&block[skip..])
+            going() && (!wanted || push(&block[skip..]))
         };
         feed_parts(paths, &mut later).map(|_| ())
     };
@@ -797,6 +864,17 @@ pub fn feed_parts(
     paths: &[&Path],
     push: &mut dyn FnMut(&[f32]) -> bool,
 ) -> Result<Vec<usize>, AudioError> {
+    feed_reached(paths, &|_| true, &mut |_, block| push(block))
+}
+
+/// [`feed_parts`], each block with the sample it starts at, but for the
+/// files `reached` doesn't want the samples of, which are skipped unread
+/// where their header gives their length.
+fn feed_reached(
+    paths: &[&Path],
+    reached: &dyn Fn(std::ops::Range<usize>) -> bool,
+    push: &mut dyn FnMut(usize, &[f32]) -> bool,
+) -> Result<Vec<usize>, AudioError> {
     let Some(first) = paths.first() else {
         return Ok(Vec::new());
     };
@@ -809,12 +887,22 @@ pub fn feed_parts(
             break;
         }
         let from = read;
+        if let Some(n) = (audio::info(path)
+            .ok()
+            .and_then(|i| i.frames)
+            .map(|n| n as usize))
+        .filter(|&n| !reached(from..from + n))
+        {
+            read += n;
+            lens.push(n);
+            continue;
+        }
         audio::stream(path, 1 << 16, |block| {
             let mut rest = block;
             while wanted && !rest.is_empty() {
                 while let Some(&c) = next.peek().filter(|&&c| c <= read) {
                     if c == read {
-                        wanted = push(&[]);
+                        wanted = push(read, &[]);
                     }
                     next.next();
                 }
@@ -823,7 +911,7 @@ pub fn feed_parts(
                     _ => rest.len(),
                 };
                 let (part, later) = rest.split_at(n);
-                wanted = wanted && push(part);
+                wanted = wanted && push(read, part);
                 read += n;
                 rest = later;
             }
@@ -1229,6 +1317,12 @@ struct Cutter {
     /// as it came, while one is set ([`AnalysisConfig::usb_whine`]): the
     /// engine's one intake, ahead of every chunk (Norm on #3015).
     whine: Option<(crate::whine::Canceller, Vec<f32>)>,
+    /// Sound waiting for the filter until there is `ahead` of it, samples,
+    /// so that its blocks are searched side by side
+    /// ([`crate::whine::Canceller::look_ahead`], #4693); 0 where sound is
+    /// read as it comes in, and none waits.
+    waiting: Vec<f32>,
+    ahead: usize,
 }
 
 impl Cutter {
@@ -1243,6 +1337,8 @@ impl Cutter {
             total: 0,
             breaks: Vec::new(),
             whine: (cfg.analysis.usb_whine.canceller(fs)).map(|n| (n, Vec::new())),
+            waiting: Vec::new(),
+            ahead: 0,
         }
     }
 
@@ -1263,6 +1359,31 @@ impl Cutter {
     }
 
     fn push(&mut self, block: &[f32], out: &mut impl FnMut(Prepared)) {
+        if self.ahead == 0 || self.whine.is_none() {
+            return self.take(block, out);
+        }
+        self.waiting.extend_from_slice(block);
+        if block.is_empty() || self.waiting.len() >= self.ahead {
+            self.take_waiting(out);
+        }
+        if block.is_empty() {
+            self.take(block, out);
+        }
+    }
+
+    /// The sound waiting, filtered and cut.
+    fn take_waiting(&mut self, out: &mut impl FnMut(Prepared)) {
+        let waiting = std::mem::take(&mut self.waiting);
+        if let Some((c, _)) = &mut self.whine {
+            c.look_ahead(&waiting);
+        }
+        for b in waiting.chunks(1 << 16) {
+            self.take(b, out);
+        }
+    }
+
+    /// [`Cutter::push`], `block` filtered at once.
+    fn take(&mut self, block: &[f32], out: &mut impl FnMut(Prepared)) {
         if block.is_empty() {
             // A listed break ([`feed_parts`]).
             self.breaks.push(self.total);
@@ -1300,7 +1421,8 @@ impl Cutter {
 
     /// The last chunk, if any sound is left, running to the end; the
     /// samples read in all.
-    fn finish(self, out: &mut impl FnMut(Prepared)) -> usize {
+    fn finish(mut self, out: &mut impl FnMut(Prepared)) -> usize {
+        self.take_waiting(out);
         if self.total > self.next {
             let from = self.next.saturating_sub(self.margin);
             out(self.chunk(from, self.buf0 + self.buf.len(), f64::INFINITY));
@@ -1597,21 +1719,29 @@ pub fn heard_span(
     usb_whine: crate::whine::UsbWhine,
 ) -> Result<Vec<f32>, AudioError> {
     let mut sound = Vec::with_capacity(to.saturating_sub(from));
-    feed_spans(paths, &[(from, to)], usb_whine, &mut |_, b| {
-        sound.extend_from_slice(b)
-    })?;
+    feed_spans(
+        paths,
+        &[(from, to)],
+        (usb_whine, &[]),
+        &|| true,
+        &mut |_, b| sound.extend_from_slice(b),
+    )?;
     Ok(sound)
 }
 
 /// The stretches `spans` (samples, start and end, in time order) of the
 /// take `paths` as [`heard_span`] gives one, all in one pass: `take` is
 /// given each block with the number of its stretch, a block in two
-/// stretches once for each. With the filter off, a file no stretch
-/// reaches into whose header gives its length is skipped unread.
+/// stretches once for each. With the filter on, each stretch is filtered
+/// from the last of `states` before it, the filter's own on its way through
+/// the take ([`Canceller::keep_states`]), or from the take's first sample.
+/// A file nothing is wanted of whose header gives its length is skipped
+/// unread. An error once `going` says no.
 pub(crate) fn feed_spans(
     paths: &[&Path],
     spans: &[(usize, usize)],
-    usb_whine: crate::whine::UsbWhine,
+    (usb_whine, states): (crate::whine::UsbWhine, &[Canceller]),
+    going: &(dyn Fn() -> bool + Sync),
     take: &mut dyn FnMut(usize, &[f32]),
 ) -> Result<(), AudioError> {
     let (Some(first), Some(end)) = (paths.first(), spans.iter().map(|s| s.1).max()) else {
@@ -1626,10 +1756,15 @@ pub(crate) fn feed_spans(
             }
         }
         *pos += b.len();
-        *pos < end
+        *pos < end && going()
     };
+    let told = || match going() {
+        true => Ok(()),
+        false => Err(AudioError::Unsupported("the reading was stopped".into())),
+    };
+    told()?;
     let fs = f64::from(audio::info(first)?.sample_rate);
-    let Some(mut whine) = usb_whine.canceller(fs) else {
+    let Some(whine) = usb_whine.canceller(fs) else {
         for path in paths {
             if pos >= end {
                 break;
@@ -1644,18 +1779,58 @@ pub(crate) fn feed_spans(
                 continue;
             }
             audio::stream_while(path, 1 << 16, |b| give(b, &mut pos))?;
+            told()?;
         }
         return Ok(());
     };
-    feed_parts(paths, &mut |b| {
+    // What to filter: from each state to the end of the last stretch
+    // reached from it, one after another.
+    let mut runs: Vec<(Canceller, usize)> = Vec::new();
+    let mut spans = spans.to_vec();
+    spans.sort_unstable();
+    for (from, to) in spans {
+        let before = states[..states.partition_point(|s| s.at() <= from)].last();
+        match (runs.last_mut(), before) {
+            // Filtered already up to there or past it.
+            (Some(last), before) if before.is_none_or(|s| s.at() <= last.1) => {
+                last.1 = last.1.max(to);
+            }
+            (_, before) => runs.push((before.unwrap_or(&whine).clone(), to)),
+        }
+    }
+    let starts: Vec<(usize, usize)> = runs.iter().map(|r| (r.0.at(), r.1)).collect();
+    let reached = |file: std::ops::Range<usize>| {
+        (starts.iter()).any(|&(from, to)| from < file.end && to > file.start)
+    };
+    let mut runs = runs.into_iter().peekable();
+    feed_reached(paths, &reached, &mut |mut at, mut b| loop {
+        while runs.next_if(|r| r.1 <= at).is_some() {}
+        let Some((whine, to)) = runs.peek_mut() else {
+            return false;
+        };
+        if at < whine.at() {
+            // Not yet: its own state comes at `whine.at()`.
+            let skip = b.len().min(whine.at() - at);
+            (at, b) = (at + skip, &b[skip..]);
+            if b.is_empty() {
+                return true;
+            }
+        }
         if b.is_empty() {
             whine.cut_here();
-            return pos < end;
+            return true;
         }
-        let filtered = whine.filtered(b);
-        give(&filtered, &mut pos)
+        let (now, later) = b.split_at(b.len().min(*to - at));
+        pos = at;
+        if !give(&whine.filtered(now), &mut pos) {
+            return false;
+        }
+        (at, b) = (at + now.len(), later);
+        if b.is_empty() {
+            return true;
+        }
     })?;
-    Ok(())
+    told()
 }
 
 /// Samples `span` of a recording at `sample_rate` Hz read with `cfg` as a
@@ -2077,6 +2252,201 @@ mod tests {
         assert!(read((100_000, 200_000)).unwrap() == whole[100_000..200_000]);
         assert!(read((250_000, 350_000)).is_err());
         std::fs::remove_file(&path).ok();
+    }
+
+    /// A watch heard through USB lines for `s` seconds, in two files from
+    /// `edge_s` on, with a break listed at `break_s`: its folder, its sample
+    /// rate and its files.
+    fn whine_take(
+        name: &str,
+        (s, edge_s): (usize, usize),
+        break_s: f64,
+    ) -> (std::path::PathBuf, u32, [std::path::PathBuf; 2]) {
+        use crate::synth::{generate, SynthConfig};
+        let dir = std::env::temp_dir().join(format!("tg-whine-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let synth = SynthConfig {
+            duration_s: s as f64,
+            ..Default::default()
+        };
+        let mut audio = generate(&synth, |_| 270.0, |_| 0.0);
+        let fs = audio.sample_rate as usize;
+        for (i, v) in audio.samples.iter_mut().enumerate() {
+            let t = std::f64::consts::TAU * i as f64 / fs as f64 * (1.0 + 20e-6);
+            let lines = (4..=7).map(|k| 0.004 * (1000.0 * f64::from(k) * t).sin());
+            *v += lines.sum::<f64>() as f32;
+        }
+        let (a, b) = audio.samples.split_at(edge_s * fs);
+        let paths = [("audio-001.wav", a), ("audio-002.wav", b)].map(|(name, x)| {
+            let part = audio::Audio {
+                samples: x.to_vec(),
+                sample_rate: audio.sample_rate,
+            };
+            audio::write_wav(&dir.join(name), &part).unwrap();
+            dir.join(name)
+        });
+        let json = serde_json::json!({
+            "sample_rate": fs,
+            "segments": ["audio-001.wav", "audio-002.wav"],
+            "breaks": [{"audio_s": break_s, "gap_s": 0.0}],
+        });
+        std::fs::write(dir.join("session.json"), json.to_string()).unwrap();
+        (dir, audio.sample_rate, paths)
+    }
+
+    /// A reading stopped once all is read, by unwinding from its progress as
+    /// a cancelled open does, stops the looks for another watch too: they
+    /// end before they name the one there is (#4701).
+    #[test]
+    fn a_reading_stopped_during_the_looks_ends_them() {
+        use crate::synth::{generate, SynthConfig};
+        use crate::whine::UsbWhine;
+        let watch = |bph, duration_s| {
+            let synth = SynthConfig {
+                bph,
+                duration_s,
+                ..Default::default()
+            };
+            generate(&synth, |_| 270.0, |_| 0.0)
+        };
+        let mut audio = watch(28_800, 60.0);
+        audio.samples.extend(watch(21_600, 40.0).samples);
+        let path = std::env::temp_dir().join(format!("tg-stop-looks-{}.wav", std::process::id()));
+        audio::write_wav(&path, &audio).unwrap();
+        for usb_whine in [UsbWhine::Off, UsbWhine::V2] {
+            let mut cfg = StreamConfig::default();
+            cfg.analysis.bph = Some(28_800);
+            cfg.analysis.usb_whine = usb_whine;
+            let whole = analyze_files(&[&path], &cfg, |_| {}).unwrap();
+            assert_eq!(whole.other_rates.len(), 1, "{usb_whine:?}");
+            let read = || {
+                let fed =
+                    |push: &mut dyn FnMut(&[f32]) -> bool| feed_parts(&[&path], push).map(|_| ());
+                analyze_fed(audio.sample_rate, &cfg, 2, fed, |_| {}).unwrap()
+            };
+            let mut log = read();
+            look_for_others(&mut log, &[&path], &cfg, &[], |_| {}).unwrap();
+            assert!(format!("{log:?}") == format!("{whole:?}"), "the looks");
+            let mut log = read();
+            let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // Not at the first telling: later ones must come too.
+                let mut told = 0;
+                look_for_others(&mut log, &[&path], &cfg, &[], |_| {
+                    told += 1;
+                    if told == 2 {
+                        std::panic::resume_unwind(Box::new("stopped"));
+                    }
+                })
+            }));
+            assert!(stopped.is_err());
+            assert!(log.other_rates.is_empty(), "{usb_whine:?}: looked on");
+        }
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A damaged file in a take read with the files decoded ahead is an
+    /// error, not a take cut short (Vernon 425 on #4697).
+    #[test]
+    fn a_damaged_file_decoded_ahead_is_an_error() {
+        let (dir, _, files) = whine_take("damaged", (10, 5), 0.0);
+        let paths = files.each_ref().map(|p| p.as_path());
+        let cfg = StreamConfig::default();
+        assert!(analyze_files(&paths, &cfg, |_| {}).is_ok());
+        let bytes = std::fs::read(paths[1]).unwrap();
+        std::fs::write(paths[1], &bytes[..bytes.len() / 2]).unwrap();
+        assert!(analyze_files(&paths, &cfg, |_| {}).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Stretches read from a filter state kept on the way hold the sound the
+    /// whole take read from its first sample does, to the bit: at the start,
+    /// in the middle, over a file join and a listed break, one in another,
+    /// out of order and to the end. A file before the state is not read.
+    #[test]
+    fn stretches_read_from_a_kept_filter_state_hold_the_same_sound() {
+        use crate::whine::UsbWhine;
+        let (dir, sample_rate, files) = whine_take("states", (260, 130), 195.5);
+        let paths = files.each_ref().map(|p| p.as_path());
+        let fs = sample_rate as usize;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut whole = UsbWhine::V2.canceller(sample_rate.into()).unwrap();
+        whole.keep_states(tx);
+        let mut all: Vec<f32> = Vec::new();
+        feed_parts(&paths, &mut |b| {
+            match b.is_empty() {
+                true => whole.cut_here(),
+                false => all.extend(whole.filtered(b)),
+            }
+            true
+        })
+        .unwrap();
+        drop(whole);
+        let states: Vec<Canceller> = rx.iter().collect();
+        assert_eq!(states.len(), 5, "one a minute, the first at 0");
+        let same = |spans: &[(usize, usize)]| {
+            let mut got = vec![Vec::new(); spans.len()];
+            feed_spans(
+                &paths,
+                spans,
+                (UsbWhine::V2, &states),
+                &|| true,
+                &mut |i, b| got[i].extend_from_slice(b),
+            )
+            .unwrap();
+            for (&(from, to), got) in spans.iter().zip(got) {
+                assert!(got == all[from..to], "{from} to {to}");
+            }
+        };
+        let end = all.len();
+        same(&[(0, 5 * fs), (70 * fs, 75 * fs + 7)]);
+        same(&[(128 * fs, 133 * fs), (194 * fs, 200 * fs), (199 * fs, end)]);
+        same(&[(250 * fs, end), (65 * fs, 90 * fs), (70 * fs, 72 * fs)]);
+        for s in &states {
+            same(&[(s.at(), s.at() + 1)]);
+            // Two in one decoded block, from two states.
+            let before = s.at() - 9_000;
+            same(&[(before, before + 4_000), (s.at() + 10, s.at() + 4_000)]);
+        }
+        same(&[(0, end)]);
+        // From just after the listed break, and in the warm-up after it.
+        let cut = (195.5 * fs as f64) as usize;
+        same(&[(cut, cut + 3 * fs)]);
+        same(&[(cut + fs / 2, cut + 3 * fs)]);
+        // The first file's sound another's of its length: none is read from it.
+        let blank = audio::Audio {
+            samples: vec![0.5; 130 * fs],
+            sample_rate,
+        };
+        audio::write_wav(paths[0], &blank).unwrap();
+        same(&[(190 * fs, 210 * fs), (240 * fs, end)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A take's files read through the USB whine filter, the filter's
+    /// blocks searched ahead side by side, read as the same sound with
+    /// each block searched when it is whole, to the bit: over a file join
+    /// and a listed break (#4693).
+    #[test]
+    fn files_read_through_the_whine_filter_ahead_read_the_same() {
+        let (dir, sample_rate, paths) = whine_take("ahead", (90, 40), 57.3);
+        let paths = paths.each_ref().map(|p| p.as_path());
+        assert_eq!(crate::breaks::listed_cuts(&paths, 48_000).len(), 1);
+        let mut cfg = StreamConfig::default();
+        let read = |cfg: &StreamConfig| analyze_files(&paths, cfg, |_| {}).unwrap();
+        let off = format!("{:?}", read(&cfg));
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let as_whole = analyze_fed(
+            sample_rate,
+            &cfg,
+            2,
+            |push| feed_parts(&paths, push).map(|_| ()),
+            |_| {},
+        )
+        .unwrap();
+        let ahead = format!("{:?}", read(&cfg));
+        assert!(ahead == format!("{as_whole:?}"), "the same log");
+        assert!(ahead != off, "the filter is on");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A clipped take read through the USB whine filter (#3015) counts

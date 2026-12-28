@@ -65,7 +65,7 @@ fn help_shows_the_check_and_its_result_even_during_a_startup_check() {
 }
 
 /// Click the painted label, so the test uses the menu's actual hit target.
-fn click_text(out: &egui::FullOutput, label: &str) -> Vec<egui::Event> {
+pub(in crate::app) fn click_text(out: &egui::FullOutput, label: &str) -> Vec<egui::Event> {
     let pos = out
         .shapes
         .iter()

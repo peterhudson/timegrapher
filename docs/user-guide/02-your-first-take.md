@@ -89,7 +89,7 @@ this time." ([Witschi 2025](https://www.witschi.com/wp-content/uploads/firmwares
 
 - The cards read the last **10 s** of beats unless you change **Average
   Over** on the Listen card. Some movement in the last digit is normal.
-- **At 30 s the Rate can step,** with a USB microphone: the app reads
+- **At 30 s the Rate can step** (jump once), with a USB microphone: the app reads
   the sound card's clock from the recording and puts every reading on
   it, the strip's dots already drawn included. A card 12 ppm off moves
   the rate by about 1 s/d. The Rate figure's hover says by how much

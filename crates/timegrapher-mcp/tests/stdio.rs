@@ -831,6 +831,14 @@ fn the_view_skill_and_prompt(c: &mut Client, tools: &Value) {
         .as_str()
         .unwrap()
         .contains("Ground rules"));
+    // The user guide: a search of the words on the screen names a section,
+    // and that page is the section.
+    let text = |v: Value| v["content"][0]["text"].as_str().unwrap().to_string();
+    let found = text(c.call("read_guide", json!({ "search": "beat error" })));
+    let page = found.lines().next().unwrap();
+    assert!(text(c.call("read_guide", json!({ "page": page }))).starts_with('#'));
+    let contents = text(c.call("read_guide", json!({ "page": "user-guide" })));
+    assert_eq!(contents, timegrapher_core::user_guide::read("").unwrap());
     let prompt = c.request(
         "prompts/get",
         json!({ "name": "test_my_watch", "arguments": { "watch": "ETA 2824-2" } }),

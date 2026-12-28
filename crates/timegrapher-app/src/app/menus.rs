@@ -531,7 +531,8 @@ impl TimegrapherApp {
 
     /// The question Open asks for `path`, when there are watches to add it
     /// to and it isn't in them already. None means open it straight away
-    /// (a recording that can't be read says why when opened).
+    /// (a recording that can't be read, or a file or folder with no sound,
+    /// says why when opened).
     pub(super) fn open_ask_for(&self, path: &Path) -> Option<OpenAsk> {
         let Ok(Some(l)) = &self.library else {
             return None;
@@ -551,6 +552,9 @@ impl TimegrapherApp {
             read_manifest(&inner).ok()?
         };
         let files = recordings_in(&inner).unwrap_or_default();
+        if !files.iter().any(|f| timegrapher_core::take::is_sound(f)) {
+            return None;
+        }
         let named =
             position_in_name(&inner).or_else(|| files.first().and_then(|f| position_in_name(f)));
         let dir = if inner.is_dir() {
@@ -650,4 +654,4 @@ impl TimegrapherApp {
 
 #[cfg(test)]
 #[path = "../app_menus_tests.rs"]
-mod tests;
+pub(super) mod tests;

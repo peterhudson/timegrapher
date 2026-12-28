@@ -45,7 +45,7 @@ stays with its own watch, and so does a test plan until it ends. To keep a Quick
 | 8 | **Edit…** | The same form as New Watch, filled in. | To change a detail, add a field, or set the calibre. |
 | 9 | **Add Photos…** | Copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
 | 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Power Reserve Test**, **Complication Test** or **Test Plan** (several tests on a stand, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
-| 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open takes it to the Bench, read whole. |
+| 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open reads it whole, in a tab of its own. |
 | 12 | A take | Click to pick it; double-click to open it. **Stand Fault** (a reading the motorised stand flagged; hover for its note), **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one, Stand Fault first. In a narrow window the tags that don't fit are left out (hover the row for them), but Stand Fault always shows. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
 | 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
 | 14 | **Details** | The added fields and the notes. | |
@@ -65,7 +65,7 @@ is still being timed.
 | 2 | Where New Take starts | The station and its microphone: here "On Station 2 · Stand Mic 2 (alsa:stand2)", the microphone named as its menu names it. | To check which microphone the watch must sit on before you start. |
 | 3 | **New Take** | Starts there, and that station's tab shows. | |
 
-- **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the station on show may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
+- **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the only station may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
 - **Greyed New Take** says why at the right of its row: "No station is
   free. Stop a take, or pick a microphone in +.", or "Station 1 is
   listening to this watch." when a station is already timing it,
@@ -79,11 +79,29 @@ is still being timed.
   station picked opens and the test or plan is set up there. The other
   New Take buttons take the first free station.
 
-**Each row's figures** are the take's own: its last position, all of it
+## Each Row's Figures
+
+Each row's figures are the take's own: its last position, all of it
 (a take kept in ten-minute files included), read from its sound on the
-take's clock, as the Bench reads the whole take. A take is read the first time the list shows it
-(about a minute for 9 hours of sound), its row blank until then, and the
-figures are then kept. A take still being recorded is read once it stops. A Positions Test's row gives the mean of its
+take's clock, as the Bench reads the whole take.
+
+- **They can differ from the cards at Stop.** The cards then read only
+  the last Average Over (10 s unless changed), not the whole take. Opened,
+  the take's cards at its end give, in the hover, the whole take as the row has it.
+- **A blank row is still being read.** A take is read the first time the
+  list shows it, about a minute for 9 hours of sound, one take at a time.
+  The status bar says "Reading takes for the Watches list: 3 left". The
+  figures are then kept.
+- **After an update every row can go blank again.** A new version of the
+  app reads each take again with its own methods, so the figures of an old
+  take can also move a little ([chapter
+  23](23-takes-and-sound-files.md#when-an-old-takes-figures-change)).
+- **A dash** ("—") on a take that is over means the take was read and gives no figure. Rest the
+  pointer on the row for why.
+- **A take still being recorded** says **Recording** and has dashes in its
+  row. It is read once it stops.
+
+A Positions Test's row gives the mean of its
 positions, as its table does. A Power Reserve Test's gives its run time
 as its Length and a dim "—" for the figures, which are hour by hour in
 the take. A Complication Test's shows the same "—", its figures being
@@ -120,8 +138,7 @@ can be deleted.
 
 Right-click a take, or press **…** over the table.
 
-- **Open**: on the Bench, read whole. Greyed out while a take runs there.
-- **Open in a New Tab**: in a tab of its own, beside the stations' tabs.
+- **Open**: read whole, in a tab of its own beside the stations' tabs.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
@@ -151,13 +168,33 @@ while the take was in it, check the take's: it can keep the old ones.
 A take kept as its analysis alone takes only the new watch's name, and
 keeps what it was measured with.
 
+## When a Take Is Busy
+
+A take can't be moved, deleted or have its sound removed while something
+is using its files. A move you ask for while the take is being saved or
+read isn't refused: it waits, and the status bar says that the take
+"moves to Diver once its figures are read", or "once it is saved".
+Anything else says why not, in the status bar or as you rest the pointer on
+the dimmed menu item, and nothing is changed:
+
+| The app says | What to do |
+| --- | --- |
+| "This take is still being recorded. Press Stop first." With several stations: "Station 2 is still recording this take. Press Stop there first." | Stop it on the station named. |
+| "This take is still being saved. Wait for that, then try again." | Wait a moment. |
+| "This take is being read for the Watches list. Wait for its figures, then try again." | Wait until its row has its figures. |
+| "This take is still being analysed. Wait for it to finish, or press Cancel." | The take is open in a tab that is still reading it. Wait, or press Cancel there. |
+| "This take is still being analysed. Wait for it to finish, then try again." | The take has just been stopped, and is being read whole. Wait. |
+| "This take is being played. Press Stop first." | Press Stop on its tab. |
+| "This take's sound is already being removed. Wait for it to finish, or press Cancel." | Wait: the sound is deleted only once the analysis reads back. |
+| "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one, and this copy can change them within a few seconds. |
+
 ## What to Look For
 
 | What you see | What it can mean |
 | --- | --- |
 | A rate that moves from one take to the next in the same position | A change in the watch, or in the wind, the temperature or the stand. Open both to compare. |
 | A row marked Incomplete | Sound files are missing, often a copy or sync not finished. Nothing is changed or repaired. |
-| A blank row | The take is still being read. |
+| A blank row | The take is still being read, for the first time or again after an update. |
 | A row of dashes | The take gives no figures. Rest the pointer on the row to see why. |
 
 **Good practice:** compare takes only in the same position, state of

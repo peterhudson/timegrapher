@@ -163,7 +163,7 @@ fn a_take_that_cant_be_opened_leaves_the_microphones_session() {
     app.bench.session.listen();
     let _ = app.bench.session.pause(10.0);
     app.mask(4.0, 6.0);
-    app.open_picked(PathBuf::from("/nowhere/take.wav"));
+    app.open_take_tab(PathBuf::from("/nowhere/take.wav"));
     assert!(
         app.message.as_ref().is_some_and(|m| m.1),
         "{:?}",
@@ -185,7 +185,7 @@ fn a_take_that_cant_be_opened_leaves_the_microphone_opening() {
     app.start_microphone();
     HOLD_OPEN.with(|h| h.set(false));
     assert!(app.opening_input());
-    app.open_picked(PathBuf::from("/nowhere/take.wav"));
+    app.open_take_tab(PathBuf::from("/nowhere/take.wav"));
     assert!(app.message.as_ref().is_some_and(|m| m.1));
     let (capture, _tx) = quiet_input(&base);
     app.opened_with(capture);
@@ -240,12 +240,13 @@ fn a_question_closed_leaves_what_is_on_show() {
         ..Default::default()
     };
     let cancel = |app: &mut TimegrapherApp| {
-        app.open_picked(other.clone());
+        app.open_take_tab(other.clone());
         assert!(app.bench.keeping.open_ask.is_some(), "asked");
         for input in [Default::default(), Default::default(), outside()] {
             let _ = ctx.run(input, |ctx| app.open_ask_dialog(ctx));
         }
         assert!(app.bench.keeping.open_ask.is_none(), "closed");
+        app.take_tab_settled();
     };
 
     let mut app = synthetic(10.0, 0.0);
@@ -267,18 +268,21 @@ fn a_question_closed_leaves_what_is_on_show() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A take opened from Watches over unsaved sound asks first, and Cancel
-/// there leaves the microphone's session on the strip too (#3576).
+/// A take opened from Watches beside unsaved sound asks nothing, and leaves
+/// the microphone's session on its tab (#3576, #4685).
 #[test]
-fn a_take_of_watches_asked_about_leaves_the_microphones_session() {
+fn a_take_of_watches_leaves_the_microphones_session() {
     let (mut app, base) = save_failure_fixture("open-asked");
     for at in 2..20 {
         super::tests::append_save_test_second(&mut app, at);
     }
     let _ = app.bench.session.pause(19.0);
-    app.take_action(Some(watches::TakeAction::Open(base.join("take"))));
-    assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+    good_take(&base.join("other"));
+    app.take_action(Some(watches::TakeAction::Open(base.join("other"))));
+    assert_eq!((app.shown_at, app.confirm.clone()), (1, None));
+    app.show_bench(0);
     assert!(app.bench.session.mic() && !app.mic_session_set_aside());
+    assert!(app.unsaved_s() > 0.0, "still to be saved");
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -17,7 +17,8 @@ Everything but a pull request is a full run of every package and check.
 A pull request is a light run
 only when every file it changes is edited or added in place (never a
 deletion or rename) and is either Markdown that nothing compiles in and no
-test reads, or a user-guide asset in LIGHT_ASSETS: a screenshot or drawing in
+test reads, or a page of the user guide (core compiles it in as text, and its
+tests hold it to no more than the link check below does), or a user-guide asset in LIGHT_ASSETS: a screenshot or drawing in
 docs/user-guide/images/, or a figure's description in guide-figures/figures/,
 which only guide-figures/make.py reads, by hand. The Markdown is never the
 watchmaker skill, packaging, a page core's calibre tests read (the root
