@@ -199,6 +199,7 @@ fn lines_side_by_side_give_what_one_by_one_gives() {
             let want = (f64::from(v) - g * est) as f32;
             assert_eq!(got.to_bits(), want.to_bits(), "{fs} Hz, sample {since}");
         }
+        assert_eq!(format!("{:?}", c.lines), format!("{:?}", one.lines));
     }
 }
 
@@ -518,6 +519,8 @@ fn a_followers_warm_up_is_summed_as_it_comes() {
     }
     assert!(c.running());
     assert!(c.warming.is_none());
+    c.filtered(&x[warm..]);
+    assert!(c.gathered.is_empty(), "nor does it while it runs");
 }
 
 /// A cut during the warm-up starts it again (Vernon 228 on #3028): the

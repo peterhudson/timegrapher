@@ -2339,6 +2339,20 @@ mod tests {
         std::fs::remove_file(&path).ok();
     }
 
+    /// A damaged file in a take read with the files decoded ahead is an
+    /// error, not a take cut short (Vernon 425 on #4697).
+    #[test]
+    fn a_damaged_file_decoded_ahead_is_an_error() {
+        let (dir, _, files) = whine_take("damaged", (10, 5), 0.0);
+        let paths = files.each_ref().map(|p| p.as_path());
+        let cfg = StreamConfig::default();
+        assert!(analyze_files(&paths, &cfg, |_| {}).is_ok());
+        let bytes = std::fs::read(paths[1]).unwrap();
+        std::fs::write(paths[1], &bytes[..bytes.len() / 2]).unwrap();
+        assert!(analyze_files(&paths, &cfg, |_| {}).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Stretches read from a filter state kept on the way hold the sound the
     /// whole take read from its first sample does, to the bit: at the start,
     /// in the middle, over a file join and a listed break, one in another,
