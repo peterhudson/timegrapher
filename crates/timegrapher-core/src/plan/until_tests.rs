@@ -1014,7 +1014,22 @@ fn waiting_words_name_the_position_with_no_amplitude() {
         says(under, &codes, &faint(1)),
         "Step 1 waits: the verticals average 256°, ends at 190°"
     );
-    // Dial Up alone doesn't enter the verticals' mean, so isn't named.
+    // Heard in one round, so not named, though the later ones gave none.
+    let some = says(Until::Steady, &codes, &faint(1));
+    assert!(some.ends_with("min read, more rounds needed"), "{some}");
+    // Dial Up alone doesn't enter the verticals' mean, nor does a visit cut
+    // short count: neither is named.
+    for (code, whole) in [("DU", true), ("CR", false)] {
+        let one = visits(0, &[(code, 0.0)], 0.1).into_iter().map(|r| Read {
+            amplitude_deg: None,
+            whole,
+            ..r
+        });
+        assert_eq!(
+            says(under, &codes, &one.collect::<Vec<_>>()),
+            "Step 1 waits: no whole visit read yet, ends at 190°"
+        );
+    }
     let mut flat = faint(10);
     let du = flat.iter_mut().filter(|r| r.position == p("DU"));
     du.for_each(|r| r.amplitude_deg = None);
