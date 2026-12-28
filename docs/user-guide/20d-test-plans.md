@@ -46,7 +46,7 @@ menu), a card for each. Every change is kept at once.
 | 1 | The name | Click it to type another; two plans can't share one. The line under it says how many steps the plan has and when it ends. | To find the plan in the pane's menu. |
 | 2 | The step's kind | **Positions Test**, **Dynamic Poise** or **Cycle** (below). | Tests in positions, or many hours of turning between them. |
 | 3 | **Full Wind** or **24 Hours After** | When a Positions Test runs. | To compare the two winds, put one of each in the plan. |
-| 4 | **Settle** and **Each Position** | The step's own times (a Dynamic Poise's **Each Stop**). A new step copies the app's; after that the plan never reads the app's. A Cycle in one position shows neither, as the watch isn't turned. | Short times for a test, longer ones for a run of days. |
+| 4 | **Settle** and **Each Position** | The step's own times (a Dynamic Poise's **Each Stop**). Type a time ("90 s", "5 min"), or pick a common one with ⏷. A new step copies the app's; after that the plan never reads the app's. A Cycle in one position shows neither, as the watch isn't turned. | Short times for a test, longer ones for a run of days. |
 | 5 | A Cycle's **Until** | What ends it, and its number (below). | To go on at the right moment, not at a guessed hour. |
 | 6 | **↑**, **↓**, **×** | Move the step, or take it out. A plan keeps at least one. | The steps run from the top down. |
 | 7 | The positions | The button says which are picked. It opens the ten positions with a box beside each, under four usual sets: **Dial Up/Down**, **4 Verticals**, **6 Positions** and **10 Positions**. The line under the boxes gives the order the stand goes through them, which is always the same. | To test only the positions you want, such as dial down and crown left. |
@@ -66,8 +66,8 @@ A Cycle's **Until** is one of:
 
 | Until | Ends when |
 | --- | --- |
-| **for a time…** | the hours you type have passed, 80 at most ("30 min" and "1:30" are read too). |
-| **until hours after winding…** | that many hours after Start Plan (at once, if that has passed). |
+| **for a time…** | the hours you type, or pick with ⏷, have passed, 80 at most ("30 min" and "1:30" are read too). |
+| **until hours after winding…** | that many hours, typed or picked, after Start Plan (at once, if that has passed). |
 | **until the verticals average…** | the latest whole visits in the vertical positions picked average at or under the degrees you type (190° to begin with, for a Dynamic Poise next). With one position, or only dial up and dial down, it reads **until it is under…**; one position goes by the average of its last 15 min. |
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. Where one of its positions can't be visited in time, its row says so and **Start Plan** is greyed. |
 | **until Steady** | two half-hour stretches of whole rounds agree: amplitude moving no more than 10° an hour and rate no more than 2 s/d an hour. A pause starts the count again. |
