@@ -1298,6 +1298,10 @@ fn a_rate_is_picked_where_the_take_is_not_read_at_it() {
             std::fs::write(dir.join(RECORD), r).unwrap();
         }
         assert_eq!(picked("bph = 21600"), same, "{record:?}");
+        let cards = toml::from_str("bph = 21600").unwrap();
+        let (w, user) = (Watch::new("Tank"), Default::default());
+        let kept = picked_for_added(&dir, &dir, &cards, &w, &user);
+        assert_eq!(kept, same.is_some(), "{record:?}");
         assert_eq!(picked("bph = 18000"), Some(18_000), "{record:?}");
         assert_eq!(picked(""), None, "{record:?}");
     }
