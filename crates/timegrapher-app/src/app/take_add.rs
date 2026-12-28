@@ -186,25 +186,50 @@ impl TimegrapherApp {
     /// The take just added at `to`, where core gives it its watch's settings
     /// ([`library::added_takes_settings`]), saved with them as one moved
     /// there is, and read again where it is on show (#4398, #4647). Any
-    /// other keeps its own. Why not, where its session file couldn't be
-    /// written.
+    /// other keeps its own, and so does one with something picked for it on
+    /// the cards, not in its file yet: it goes in now (#4679). Why not,
+    /// where its session file couldn't be written.
     fn file_added(&mut self, to: &Path) -> Option<String> {
         let watch = match &self.library {
             Ok(Some(l)) => l.watch_of(to)?.watch.clone(),
             _ => return None,
         };
-        if !library::added_takes_settings(to, &watch, &self.cal.user) {
+        let picked = self.picked_for(to, &watch);
+        if picked.is_none() && !library::added_takes_settings(to, &watch, &self.cal.user) {
             return None;
         }
-        let under = library::file_take_under(to, None, &watch, &self.cal.user);
+        let written = if let Some((take, m)) = &picked {
+            let pick = library::TakePick {
+                calibre: m.calibre.as_deref(),
+                lift: m.lift.zip(m.lift_known),
+                bph: m.bph.map(Some),
+            };
+            library::keep_take_pick(take, &pick, &self.cal.user).map(|_| true)
+        } else {
+            library::file_take_under(to, None, &watch, &self.cal.user)
+        };
         self.scan_library();
-        self.read_moved_everywhere(to, None, &watch, &under);
-        let e = under.err()?;
+        if picked.is_none() {
+            self.read_moved_everywhere(to, None, &watch, &written);
+        }
+        let e = written.err()?;
         Some(format!(
             "\"{}\" is in {} now, but its session file couldn't be written: {e}",
             file_name(to),
             watch.name
         ))
+    }
+
+    /// The take on show of the one just added at `to`, on the bench that has
+    /// it, and what its cards say, where something was picked there that its
+    /// session file lacks ([`library::picked_for_added`]).
+    fn picked_for(&mut self, to: &Path, w: &library::Watch) -> Option<(PathBuf, Manifest)> {
+        self.any_bench(|a| {
+            let take = a.bench_take().filter(|t| t.starts_with(to))?;
+            let m = a.settings_now();
+            let dir = take_dir(&take)?.to_path_buf();
+            library::picked_for_added(to, &dir, &m, w, &a.cal.user).then_some((dir, m))
+        })
     }
 
     /// The folder of the take opened, when it is one (with its session

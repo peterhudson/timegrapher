@@ -878,7 +878,11 @@ cleared the next time the watches are opened, an hour on (#1970). A take never
 saved, as **Unsaved Take Found…** opens, is saved as the watch's as it goes
 in: it gets a `session.toml` with its positions, as recorded, and the
 watch's calibre, lift angle and beat rate, where the watch has them
-(#4398). A saved take keeps its own.
+(#4398). So does a saved one with no calibre, only an assumed lift angle and
+no other beat rate (#4647). A take keeps a calibre, lift angle or beat rate
+its session file gives. Where that names no calibre and has no lift angle, or
+only an assumed one, what was picked on the cards before the take was added
+goes into the file (#4679).
 
 **Open Recording…** or **Open Folder…** in the File menu first asks where
 the recording goes (when there are watches and it isn't in them already):
