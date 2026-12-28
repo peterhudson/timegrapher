@@ -187,8 +187,9 @@ impl TimegrapherApp {
     /// ([`library::added_takes_settings`]), saved with them as one moved
     /// there is, and read again where it is on show (#4398, #4647). Any
     /// other keeps its own, and so does one with something picked for it on
-    /// the cards, not in its file yet: it goes in now (#4679). Why not,
-    /// where its session file couldn't be written.
+    /// the cards, not in its file yet: it goes in now (#4679), a beat rate
+    /// only where that was picked, as a folder's takes are written alike
+    /// (#4692). Why not, where its session file couldn't be written.
     fn file_added(&mut self, to: &Path) -> Option<String> {
         let watch = match &self.library {
             Ok(Some(l)) => l.watch_of(to)?.watch.clone(),
@@ -202,7 +203,7 @@ impl TimegrapherApp {
             let pick = library::TakePick {
                 calibre: m.calibre.as_deref(),
                 lift: m.lift.zip(m.lift_known),
-                bph: m.bph.map(Some),
+                bph: library::picked_rate(take, m).map(Some),
             };
             library::keep_take_pick(take, &pick, &self.cal.user).map(|_| true)
         } else {

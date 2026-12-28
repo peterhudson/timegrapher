@@ -2886,11 +2886,11 @@ pub fn watch_fills_in(m: &Manifest, w: &Watch) -> bool {
 /// Whether `cards`, what the app says of the take in `shown`, have something
 /// picked that goes into its session file as `take` is added to the watch
 /// `w`: that take, or the folder that lists it (#4679). They name a calibre,
-/// have a known lift angle, or a beat rate that is neither the file's nor the
-/// watch's. Not where `take` or one it lists has a calibre, a lift angle that
-/// isn't only assumed or another beat rate of its own, as all are written
-/// alike ([`keep_take_pick`]); nor for one never saved ([`never_saved`]),
-/// whose cards say what it was recorded with.
+/// have a known lift angle, or a beat rate picked ([`picked_rate`]) that isn't
+/// the watch's. Not where `take` or one it lists has a calibre, a lift angle
+/// that isn't only assumed or another beat rate of its own, as all are
+/// written alike ([`keep_take_pick`]); nor for one never saved
+/// ([`never_saved`]), whose cards say what it was recorded with.
 pub fn picked_for_added(
     take: &Path,
     shown: &Path,
@@ -2905,11 +2905,20 @@ pub fn picked_for_added(
     let Ok(file) = manifest_of(shown) else {
         return false;
     };
-    let rate = cards.bph.is_some() && ![file.bph, w.take_bph(user)].contains(&cards.bph);
+    let rate = picked_rate(shown, cards);
+    let rate = rate.is_some() && rate != w.take_bph(user);
     let alike = |m: &Manifest| !own(m) && [None, file.bph, cards.bph].contains(&m.bph);
     (own(cards) || rate)
         && !never_saved(take)
         && (added_folders(take).iter()).all(|d| manifest_of(d).is_ok_and(|m| alike(&m)))
+}
+
+/// The beat rate `cards` say, where it was picked for the take in `shown`:
+/// not the one its session file has it read at (#4692). None on Auto.
+pub fn picked_rate(shown: &Path, cards: &Manifest) -> Option<u32> {
+    let file = manifest_of(shown).ok()?.bph;
+    let read_at = file.filter(|_| !crate::set_rate::recorded_on_auto(shown));
+    cards.bph.filter(|&b| Some(b) != read_at)
 }
 
 /// The take in `take` and those it lists, which are written with it
