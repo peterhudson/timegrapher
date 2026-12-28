@@ -258,6 +258,29 @@ fn the_blocks_searched_ahead_are_the_ones_used() {
     assert_eq!(c.ratio(), Some(1.0 + 21.5e-6));
 }
 
+/// A state kept on the way ([`Canceller::keep_states`]) runs on to the same
+/// samples, to the bit, one kept with a step of r named by one block and
+/// not yet by a second among them (#4701).
+#[test]
+fn a_kept_state_runs_on_to_the_same_samples() {
+    let mut x = whined(28_800, 3.0, 60.0, 20.0, 0.003, 48_000);
+    x.extend(whined(28_800, 3.0, 45.0, 60.0, 0.003, 48_000));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut c = Canceller::new(FS);
+    c.keep_states(tx);
+    let all = c.filtered(&x);
+    drop(c);
+    let kept: Vec<Canceller> = rx.iter().collect();
+    let at: Vec<usize> = kept.iter().map(|c| c.at() / 48_000).collect();
+    assert_eq!(at, [10, 70]);
+    assert_eq!(kept[1].step.map(|s| s.1), Some(1), "half confirmed");
+    for mut c in kept {
+        assert!(c.gathered.is_empty() && c.states.is_none());
+        let from = c.at();
+        assert!(c.filtered(&x[from..]) == all[from..], "from {from}");
+    }
+}
+
 /// After a break, nothing is taken out for its first
 /// [`USB_WHINE_WARM_S`]; then the subtraction ramps in over
 /// [`USB_WHINE_RAMP_S`], and the lines are down 20 dB within the second

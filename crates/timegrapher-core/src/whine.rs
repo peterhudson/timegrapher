@@ -25,6 +25,7 @@
 use realfft::num_complex::Complex;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
+use std::sync::mpsc::Sender;
 
 /// The filter a take's beats are read through, as its session file keeps
 /// it: absent is off, so a take kept before it reads as it did.
@@ -129,6 +130,10 @@ const FLOOR_HZ: f64 = 400.0;
 /// bph).
 const COMB_HZ: [f64; 9] = [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0];
 
+/// A canceller asked to keep its state ([`Canceller::keep_states`]) does so
+/// this far apart, seconds.
+const STATE_EVERY_S: f64 = 60.0;
+
 /// The phasors are set again from their phases this often, samples.
 const RESYNC: u64 = 4096;
 
@@ -221,6 +226,9 @@ pub struct Canceller {
     /// Whether r is found from the sound ([`Canceller::new`]), or only
     /// given ([`Canceller::following`]).
     seeks: bool,
+    /// Where its state goes every [`STATE_EVERY_S`], and from which sample
+    /// on the next does ([`Canceller::keep_states`]).
+    states: Option<(Sender<Canceller>, u64)>,
 }
 
 impl Canceller {
@@ -242,6 +250,7 @@ impl Canceller {
             step: None,
             ahead: Vec::new(),
             seeks: true,
+            states: None,
         }
     }
 
@@ -274,6 +283,33 @@ impl Canceller {
                 self.warm_again();
             }
         }
+    }
+
+    /// Send its state to `to` every [`STATE_EVERY_S`] or so from now on: run
+    /// on from one, the sound after it comes out as it does here, with none
+    /// before it filtered again (#4693).
+    pub(crate) fn keep_states(&mut self, to: Sender<Canceller>) {
+        self.states = Some((to, self.at));
+    }
+
+    /// Keep the state where one is due and no block is part gathered, which
+    /// is most of what a state holds.
+    fn keep_state(&mut self) {
+        let due = |s: &(_, u64)| self.at >= s.1 && self.gathered.is_empty();
+        let Some((to, _)) = self.states.take_if(|s| due(s)) else {
+            return;
+        };
+        let mut state = self.clone();
+        state.ahead = Vec::new();
+        // Refused only where no one wants them any more.
+        if to.send(state).is_ok() {
+            self.states = Some((to, self.at + (STATE_EVERY_S * self.fs) as u64));
+        }
+    }
+
+    /// The samples taken in so far.
+    pub(crate) fn at(&self) -> usize {
+        self.at as usize
     }
 
     /// The r in use, the USB frame clock against the sound card's, once
@@ -338,6 +374,7 @@ impl Canceller {
             self.take_out(now, from);
             if self.gathered.len() == self.block {
                 self.track();
+                self.keep_state();
             }
             x = later;
         }
@@ -452,6 +489,7 @@ impl Canceller {
             l.advance(self.at);
         }
         self.after_gathered();
+        self.keep_state();
     }
 
     /// Once the block, or the warm-up, is whole: the lines found, or
