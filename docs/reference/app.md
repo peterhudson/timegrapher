@@ -750,7 +750,7 @@ under it its calibre, beat rate, lift angle and added fields, with
   the row picked, **Open**, or a double click on the row, opens the run
   as one run-down (Open Run-Down, below; #3437). Open is greyed out while
   a bench runs the plan, then on a run with fewer than two Cycle takes,
-  then while a take runs on the Bench, its hover saying which; **…** is
+  its hover saying which; **…** is
   for takes. Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
@@ -1345,13 +1345,13 @@ other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
 ended run's rows, where two or more of its Cycle steps have a take
-(`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`, greyed out
-while a take runs on the Bench. **Open** on the run's row in Watches does the
+(`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`. **Open** on the run's row in Watches does the
 same from the run's file in the watch's folder, so a run opens after another
 plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`),
-never a Positions Test or a Dynamic Poise. It clears the Bench as opening a
-take does, asking first about sound not saved, and writes a Cycle's results
-still waiting for the disk first, opening nothing while they can't be written.
+never a Positions Test or a Dynamic Poise. It opens in a tab of its own, named for the plan, as a
+take does (#4685); a run already open shows its tab. It writes a Cycle's results
+still waiting for the disk first, and opens nothing while they can't be written
+or while a take of the run is being saved.
 It reads the takes off the window's thread (`plan::run_down::read`: each opened
 whole as every surface opens a take, its visits from its results or, for a
 Cycle in one position cut before they were written, from its session file),
@@ -3346,7 +3346,7 @@ Listen, New Take, or the name of the recording or saved take), its watch
 (No watch for Quick Listen, No watch picked for a recording or saved
 take with none) and its state
 (Not Started, Listening, Stopped, Opening or Opened), such as "Quick
-Listen · No watch · Listening", "New Take · Pepsi · Not Started" or
+Listen · No watch · Listening", "New Take · Pepsi · Not Started", "Run-down of Morning Check · Pepsi · Opened" or
 "w.wav · No watch picked · Opened". Then, while listening, the input;
 the signal, "signal 12.4×" ("signal —" before there is one; it stays
 through a settle, as it is the sound's own, #2007; rounded down to 0.1×,

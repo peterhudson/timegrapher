@@ -57,6 +57,7 @@ fn a_run_opened_from_the_starting_layout_shows_its_plot() {
     let line = run_down::reading("Down");
     app.bench.test.run_down = Some(RunDownView::Reading(Reading {
         rx,
+        id: String::new(),
         plan: "Down".into(),
         line: line.clone(),
         takes: Vec::new(),
@@ -119,6 +120,7 @@ fn a_run_read_behind_another_tab_lets_its_takes_go() {
     let (tx, rx) = channel();
     app.bench.test.run_down = Some(RunDownView::Reading(Reading {
         rx,
+        id: String::new(),
         plan: "Down".into(),
         line: run_down::reading("Down"),
         takes: vec![take.clone()],

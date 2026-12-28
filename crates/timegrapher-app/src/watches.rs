@@ -1389,14 +1389,8 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
 }
 
 /// The watch's takes as a table, newest first: a click picks a row, a
-/// double click opens it, a right click offers the rest. `busy` is why a
-/// plan run can't be opened. Nothing is inserted between rows.
-pub fn takes_table(
-    ui: &mut egui::Ui,
-    e: &WatchEntry,
-    cx: &TakesContext,
-    busy: Option<&str>,
-) -> Option<TakeAction> {
+/// double click opens it, a right click offers the rest. Nothing is inserted between rows.
+pub fn takes_table(ui: &mut egui::Ui, e: &WatchEntry, cx: &TakesContext) -> Option<TakeAction> {
     let pal = theme::pal(ui);
     if e.takes.is_empty() {
         panel(ui, |ui| {
@@ -1423,7 +1417,7 @@ pub fn takes_table(
                 TakesRow::Take(i) => take_row(ui, e, &e.takes[i], cx, &widths, None),
                 TakesRow::Plan(g) => {
                     let open = plans::shown_open(e, &g, cx);
-                    let mut a = plans::plan_row(ui, e, &g, cx, busy, &widths);
+                    let mut a = plans::plan_row(ui, e, &g, cx, &widths);
                     for &i in g.takes.iter().filter(|_| open) {
                         let t = &e.takes[i];
                         let step = t.plan_run.as_ref().map(|l| l.step);
@@ -3057,7 +3051,7 @@ mod tests {
                 };
                 let out = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        takes_table(ui, &e, &cx, None);
+                        takes_table(ui, &e, &cx);
                     });
                 });
                 texts = out

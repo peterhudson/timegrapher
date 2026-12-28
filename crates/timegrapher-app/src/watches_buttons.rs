@@ -23,14 +23,9 @@ pub(super) fn none_picked(e: &WatchEntry) -> &'static str {
 /// The Takes title row's Open and "…", acting on the picked take: greyed
 /// out with none picked, and Open while the take's sound is being removed.
 /// On a plan run picked, Open opens it as one run-down
-/// ([`plans::run_why`] says why not, `busy` with the station on show) and
+/// ([`plans::run_why`] says why not) and
 /// "…" is greyed out (#3437).
-pub fn takes_buttons(
-    ui: &mut egui::Ui,
-    e: &WatchEntry,
-    cx: &TakesContext,
-    busy: Option<&str>,
-) -> Option<TakeAction> {
+pub fn takes_buttons(ui: &mut egui::Ui, e: &WatchEntry, cx: &TakesContext) -> Option<TakeAction> {
     let mut act = None;
     let picked = picked_take(e, cx);
     let r = ui.add_enabled(picked.is_some(), theme::secondary(ui, "…"));
@@ -48,7 +43,7 @@ pub fn takes_buttons(
     }
     let run = plans::picked_run(e, cx);
     let (why, hint) = match &run {
-        Some(g) => (plans::run_why(e, g, cx, busy), OPEN_RUN_DOWN_HINT),
+        Some(g) => (plans::run_why(e, g, cx), OPEN_RUN_DOWN_HINT),
         None => {
             let why = picked.map_or(Some(none_picked(e)), |t| being_removed(&e.take_dir(t), cx));
             (why, OPEN_HINT)

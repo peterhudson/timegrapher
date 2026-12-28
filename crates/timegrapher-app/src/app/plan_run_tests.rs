@@ -204,7 +204,8 @@ impl Bench {
     }
 
     pub(in crate::app) fn run(&self) -> &timegrapher_core::plan::Run {
-        &self.app.bench.test.plan_run.as_ref().unwrap().run
+        let mut runs = self.app.benches().filter_map(|b| b.test.plan_run.as_ref());
+        &runs.next().unwrap().run
     }
 
     pub(in crate::app) fn turns(&self) -> Vec<String> {
@@ -3480,7 +3481,7 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
         "the reading line"
     );
     assert!(b.app.repaint_every().is_some(), "drawn once it is read");
-    // The Bench is clear beside it: no take, and no test's results.
+    // Its tab is clear beside it: no take, and no test's results.
     assert!(b.app.bench.recording.live.is_none() && b.app.take_held().is_none());
     assert!(b.app.bench.test.reserve.is_none());
     let (held, root) = run_down_holds(&mut b);
@@ -3512,9 +3513,16 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
     // Read, it holds them no more.
     assert_eq!(b.app.take_busy(&held, false), None);
     assert_eq!(b.app.move_wait(&root), None);
-    // Opening one of its takes lets the run-down go: the panes show that
+    // Asked for again, its tab shows, not read twice.
+    let tab = b.app.shown_at;
+    b.app.show_bench(0);
+    b.app.open_run_down();
+    assert_eq!((b.app.shown_at, b.app.run_down_reading()), (tab, false));
+    // One of its takes opens beside it, and the panes there show that
     // take's own results (Vernon 363 on #3295), the positions line back.
-    b.app.open_recording(&held, false);
+    b.app
+        .take_action(Some(watches::TakeAction::Open(held.clone())));
+    assert!(b.app.bench_at(tab).test.run_down.is_some());
     assert!(b.app.run_down_read().is_none());
     assert!(b.app.reserve_positions_shown());
     let own = b
@@ -3526,9 +3534,7 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
         .and_then(|t| t.results.as_ref());
     assert_eq!(own, Some(&run_down_results(&b, 0)));
     b.app.stop();
-    // So does a new take.
-    b.app.open_run_down();
-    assert!(b.app.run_down_reading());
+    b.app.show_bench(tab);
     let why = b.app.no_run_table();
     b.app.new_session();
     assert!(b.app.bench.test.run_down.is_none());
@@ -3551,8 +3557,7 @@ fn run_down_figures(a: &TimegrapherApp) -> String {
 
 /// The run opened from its row in Watches, in an app that never ran it,
 /// gives what Open Run-Down gave where it ran (`by_button`); the row is
-/// picked and its takes show. Masks not saved on the Bench are asked about
-/// first (#3437).
+/// picked and its takes show (#3437). The station is left as it is (#4685).
 fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
     let id = b.run().id().to_string();
     let fresh = TimegrapherApp::with_devices(Vec::new(), None);
@@ -3576,30 +3581,29 @@ fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
         assert_eq!(b.app.bench.keeping.take_picked, pick);
         assert_eq!(b.app.watches_view.plans_open.contains(&id), pick.is_some());
     }
+    // Masks not saved, a test set up: the station keeps them, unasked.
     b.app.bench.take.opened_masks = Some(Vec::new());
     b.app.bench.take.masked = vec![(1.0, 2.0)];
-    // A test set up and a Quick Listen before it: both let go.
     b.app.bench.test.test_ready = Some(NewTake::PowerReserve);
-    b.app.bench.recording.quick_listen = true;
-    b.app.bench.take.watch.clear();
     b.app.take_action(Some(watches::TakeAction::OpenRun {
         run: id.clone(),
         pick: Some(file.clone()),
     }));
-    let asked = b.app.confirm.take().expect("asked about the masks");
-    assert!(matches!(asked, Confirm::OpenRun { .. }));
-    assert!(b.app.bench.test.run_down.is_none(), "not until answered");
-    b.app.confirmed(asked, &egui::Context::default());
-    assert!(b.app.run_down_reading());
+    assert_eq!((b.app.confirm.clone(), b.app.shown_at), (None, 1));
+    assert!(b.app.bench.take_only && b.app.run_down_reading());
+    let station = b.app.bench_at(0);
+    assert_eq!(station.take.masked, [(1.0, 2.0)]);
+    assert_eq!(station.test.test_ready, Some(NewTake::PowerReserve));
     assert_eq!(b.app.watches_view.view, View::Bench);
     assert_eq!(b.app.bench.keeping.take_picked, Some(file));
     assert!(b.app.watches_view.plans_open.contains(&id));
-    assert!(b.app.bench.take.masked.is_empty(), "the Bench cleared");
-    assert_eq!(b.app.bench.test.test_ready, None);
-    assert_eq!(b.app.bench.take.watch, "W", "the run's watch on the Bench");
+    assert_eq!(b.app.bench.take.watch, "W", "the run's watch on its tab");
     assert_eq!(b.app.watches_view.watch_open, Some(watch), "and picked");
     run_down_waited(&mut b.app);
     assert_eq!(run_down_figures(&b.app), by_button);
+    let name = b.app.tab_name(1);
+    let status = format!("Run-down of {name} · W · Opened");
+    assert_eq!(b.app.status_words(), status, "never New Take");
 }
 
 /// The last Cycle's results refused by the disk are written before the run
@@ -3631,14 +3635,15 @@ fn opens_once_its_results_are_written(b: &mut Bench) {
     let other = b.app.add_station_on(None);
     b.app.show_station(other);
     assert_ne!(b.app.shown_at, at);
-    b.app.open_run(dir, run, true);
+    b.app.open_run(dir, run);
     assert!(results.is_file(), "written first");
-    b.app.new_session();
+    b.app.bench.test.run_down = None;
+    b.app.take_tab_settled();
     b.app.show_bench(at);
 }
 
-/// Open Run-Down pressed on the Test Plan pane: greyed while a take runs on
-/// the Bench, then opening the run.
+/// Open Run-Down pressed on the Test Plan pane while the station listens:
+/// the run opens in a tab of its own, and the station goes on (#4685).
 fn opens_by_its_button(b: &mut Bench) {
     let ctx = egui::Context::default();
     crate::app::theme::install(&ctx);
@@ -3675,10 +3680,11 @@ fn opens_by_its_button(b: &mut Bench) {
     };
     let (capture, _tx) = quiet_input(&b.base.join("busy"));
     b.app.bench.recording.capture = Some(capture);
+    let at = b.app.shown_at;
     press(&mut b.app);
-    assert!(!b.app.run_down_reading(), "greyed while a take runs");
-    b.app.bench.recording.capture = None;
-    press(&mut b.app);
+    assert!(b.app.bench.take_only && b.app.run_down_reading());
+    assert!(b.app.bench_at(at).running(), "it stopped");
+    b.app.with_bench(at, |a| a.bench.recording.capture = None);
 }
 
 /// The plan's row as the Test Plan pane words it at `now`.

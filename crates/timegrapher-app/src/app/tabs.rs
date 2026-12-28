@@ -706,9 +706,8 @@ impl TimegrapherApp {
     /// and one whose read failed is read again on its own ([`Self::tab_with`],
     /// [`Bench::take_not_read`]): one bench per take.
     pub(super) fn open_in_tab(&mut self, take: PathBuf, ask: Option<OpenAsk>) {
-        let back = (self.shown_at, self.watches_view.view);
-        self.watches_view.view = View::Bench;
         if let Some((i, held)) = self.tab_with(&take) {
+            self.watches_view.view = View::Bench;
             self.show_tab_with(i, &take, &held);
             self.bench.keeping.take_picked = Some(held);
             return;
@@ -718,18 +717,27 @@ impl TimegrapherApp {
             b.take_only && b.take_not_read().as_ref() == Some(&take)
         });
         if let Some(i) = unread {
+            self.watches_view.view = View::Bench;
             self.show_bench(i);
             return self.open_recording(&take, true);
         }
-        let i = self.add_take_bench(&take);
-        self.show_bench(i);
-        self.bench.back_to = Some(back);
+        self.show_new_take_tab(&take);
         self.bench.keeping.take_picked = Some(take.clone());
         match ask {
             Some(a) => self.bench.keeping.open_ask = Some(a),
             None => self.open_recording(&take, true),
         }
         self.take_tab_settled();
+    }
+
+    /// Add a tab for `take` alone and show it, to go back to the tab and
+    /// view on show if it opens nothing.
+    pub(super) fn show_new_take_tab(&mut self, take: &Path) {
+        let back = (self.shown_at, self.watches_view.view);
+        self.watches_view.view = View::Bench;
+        let i = self.add_take_bench(take);
+        self.show_bench(i);
+        self.bench.back_to = Some(back);
     }
 
     /// The tab that already has the take at `path`, showing it or saving

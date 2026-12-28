@@ -423,12 +423,6 @@ enum Confirm {
         /// Just Open It's: no watch stays picked once it opens.
         no_watch: bool,
     },
-    /// Open an ended plan run, kept in the watch folder `dir`, as one
-    /// run-down (#3437).
-    OpenRun {
-        dir: PathBuf,
-        run: Box<timegrapher_core::plan::Run>,
-    },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
     /// The × on the bench on show's tab (#1862, M8): it is recording, or

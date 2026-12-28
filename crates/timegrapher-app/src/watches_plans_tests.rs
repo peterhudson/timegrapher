@@ -93,19 +93,13 @@ impl Shown {
 struct Table {
     ctx: egui::Context,
     width: f32,
-    /// Why nothing can be opened, if the Bench is busy.
-    busy: Option<String>,
 }
 
 impl Table {
     fn new() -> Self {
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        Table {
-            ctx,
-            width: 1000.0,
-            busy: None,
-        }
+        Table { ctx, width: 1000.0 }
     }
 
     fn frame(&self, e: &WatchEntry, cx: &TakesContext, events: Vec<egui::Event>) -> Shown {
@@ -120,7 +114,7 @@ impl Table {
         };
         let out = self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                act = takes_table(ui, e, cx, self.busy.as_deref());
+                act = takes_table(ui, e, cx);
             });
         });
         let texts = (out.shapes.iter())
@@ -349,13 +343,12 @@ fn two_cycles(tag: &str) -> Lib {
 /// first click alone (Hugh 213 on #3437).
 #[test]
 fn a_picked_run_opens_or_says_why_not() {
-    const BUSY: &str = "Stop the take on the Bench first.";
     let readings = TakeReadings::default();
     let none = BTreeSet::new();
     let running = [RUN.to_string()];
     let cycles = two_cycles("opens");
     let tests = lib("tests-only");
-    let check = |l: &Lib, runs: bool, busy: Option<&str>, why: Option<&str>| {
+    let check = |l: &Lib, runs: bool, why: Option<&str>| {
         let e = l.lib.find("W").unwrap();
         let file = run_file(e);
         let mut c = cx(e, &none, &readings);
@@ -364,25 +357,23 @@ fn a_picked_run_opens_or_says_why_not() {
         }
         assert!(plans::picked_run(e, &c).is_none());
         // The first click of two picks it; the second opens it, or not.
-        let mut t = Table::new();
-        t.busy = busy.map(str::to_string);
+        let t = Table::new();
         let at = t.frame(e, &c, Vec::new()).at("Morning Check");
         assert_eq!(t.click(e, &c, at, egui::PointerButton::Primary), picks(e));
         c.picked = Some(&file);
         let g = plans::picked_run(e, &c).expect("the run picked");
         assert!(picked_take(e, &c).is_none(), "one pick at a time");
-        assert_eq!(plans::run_why(e, &g, &c, busy), why);
+        assert_eq!(plans::run_why(e, &g, &c), why);
         let opens = why.is_none().then(|| TakeAction::OpenRun {
             run: RUN.into(),
             pick: Some(file.clone()),
         });
         assert_eq!(t.click(e, &c, at, egui::PointerButton::Primary), opens);
     };
-    check(&cycles, false, None, None);
-    check(&cycles, false, Some(BUSY), Some(BUSY));
-    check(&cycles, true, Some(BUSY), Some(plans::STILL_RUNNING));
-    check(&tests, false, Some(BUSY), Some(plans::TOO_FEW_CYCLES));
-    check(&tests, true, None, Some(plans::STILL_RUNNING));
+    check(&cycles, false, None);
+    check(&cycles, true, Some(plans::STILL_RUNNING));
+    check(&tests, false, Some(plans::TOO_FEW_CYCLES));
+    check(&tests, true, Some(plans::STILL_RUNNING));
 }
 
 /// The title row's Open on a picked run opens the run, its hover saying
@@ -416,7 +407,7 @@ fn title_row(l: &Lib, why: Option<&str>) {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                act = ui.horizontal(|ui| takes_buttons(ui, e, &c, None)).inner;
+                act = ui.horizontal(|ui| takes_buttons(ui, e, &c)).inner;
             });
         });
         let texts: Vec<String> = (out.shapes.iter())
@@ -553,7 +544,7 @@ fn a_long_name_wraps_between_words_when_the_tags_are_long() {
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                takes_table(ui, e, &c, None);
+                takes_table(ui, e, &c);
             });
         },
     );

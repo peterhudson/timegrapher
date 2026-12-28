@@ -450,11 +450,11 @@ fn a_take_tab_waits_on_a_question_asked_on_it() {
     assert_eq!((app.bench_count(), app.shown_at), (1, 0));
 }
 
-/// A plan run opened from Watches with a take's own tab on show takes the
-/// take's place there: the tab stays, named for the plan, and goes as a
-/// take's does once the run-down is let go (#3437).
+/// A plan run opened with a take's own tab on show gets a tab of its own
+/// beside it (#4685), named for the plan, and goes as a take's does once the
+/// run-down is let go (#3437).
 #[test]
-fn a_run_opened_over_a_take_tab_keeps_the_tab() {
+fn a_run_opened_beside_a_take_tab_gets_its_own() {
     use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
     let mut app = two();
     let take = a_take("run", "Beside");
@@ -466,17 +466,17 @@ fn a_run_opened_over_a_take_tab_keeps_the_tab() {
     };
     let id = "0123456789abcdef".to_string();
     let run = Run::new(id, "w", &plan, "2026-12-11T08:00:00Z", None).unwrap();
-    app.open_run(take, run, true);
+    app.open_run(take, run);
     app.take_tab_settled();
-    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
-    assert_eq!(app.tab_name(1), "Morning Check");
+    assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+    assert_eq!(app.tab_name(2), "Morning Check");
     assert_eq!(
-        app.tab_hint(1),
+        app.tab_hint(2),
         "Morning Check is a run-down in a tab of its own. It doesn't listen."
     );
     app.new_session();
     app.take_tab_settled();
-    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
 }
 
 /// Stop while a take is still being read whole keeps nothing of it, on

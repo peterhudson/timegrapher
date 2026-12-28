@@ -2669,6 +2669,13 @@ impl TimegrapherApp {
         let line = |ui: &mut egui::Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).color(pal.text_secondary)).wrap());
         };
+        if self.bench.test.run_down.is_some() {
+            return line(
+                ui,
+                "This tab shows a test plan's run: see its Power Reserve and Isochronism \
+                 panes. To see a take's beats, open it from the Watches view.",
+            );
+        }
         if self.mic_session_set_aside() {
             line(
                 ui,

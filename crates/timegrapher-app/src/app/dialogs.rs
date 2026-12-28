@@ -132,7 +132,6 @@ impl TimegrapherApp {
                 | Confirm::ReserveStart
                 | Confirm::PickWatch(_)
                 | Confirm::Open { .. }
-                | Confirm::OpenRun { .. }
                 | Confirm::Microphone
                 | Confirm::QuickListen
                 | Confirm::CloseToListen(_),
@@ -467,7 +466,6 @@ impl TimegrapherApp {
                 self.pause();
                 self.line_pick(id, true)
             }
-            Confirm::OpenRun { dir, run } => self.open_run(dir, *run, false),
             Confirm::Open { path, no_watch } => self.open_recording_as(&path, false, no_watch),
             Confirm::Microphone => self.listen_after_ask(),
             Confirm::QuickListen => self.quick_listen(true),
@@ -1411,7 +1409,6 @@ pub(super) fn confirm_title(what: &Confirm) -> &'static str {
         Confirm::PickWatch(_) => "Start a new take without saving?",
         Confirm::Quit => "Quit without saving?",
         Confirm::Open { .. } => "Open the recording without saving?",
-        Confirm::OpenRun { .. } => "Open the run without saving?",
         Confirm::Microphone | Confirm::QuickListen => "Start listening without saving?",
         Confirm::CloseToListen(_) => "Close the recording and listen?",
         Confirm::CloseBench => "Close this tab without saving?",

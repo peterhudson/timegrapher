@@ -1653,7 +1653,7 @@ fn a_takes_hover_names_positions_as_chosen() {
             ..Default::default()
         };
         let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| takes_table(ui, &e, &cx, None));
+            egui::CentralPanel::default().show(ctx, |ui| takes_table(ui, &e, &cx));
         });
         drawn = (out.shapes.iter())
             .filter_map(|c| match &c.shape {
@@ -1831,8 +1831,8 @@ fn open_and_a_double_click_wait_while_a_takes_sound_is_removed() {
                 };
                 let out = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let a = ui.horizontal(|ui| takes_buttons(ui, &e, &cx, None)).inner;
-                        let b = takes_table(ui, &e, &cx, None);
+                        let a = ui.horizontal(|ui| takes_buttons(ui, &e, &cx)).inner;
+                        let b = takes_table(ui, &e, &cx);
                         opened |= matches!(a.or(b), Some(TakeAction::Open(_)));
                     });
                 });

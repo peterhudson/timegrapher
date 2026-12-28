@@ -155,7 +155,7 @@ can be read as one run-down, from the wind to the stop. In the Watches
 view, click the plan's row, then **Open** at the right of the Takes title,
 or double-click the row. This works on any earlier run too. Right after
 the plan ends, **Open Run-Down** under its rows in the Test Plan pane does
-the same.
+the same. Either way the run opens in a tab of its own, named for the plan.
 
 Only the Cycle steps are joined. Positions Tests and Dynamic Poises stay
 tests of their own: open each one's take to read it.
