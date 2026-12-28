@@ -332,16 +332,23 @@ a second watch on the stand without doing so, what you see depends on the
 beat rate:
 
 - **Listening, with the beat rate set** (by you or by the calibre): the
-  cards say, for example, **21600 bph Heard** and give no figures for as long
-  as the second watch is there. The app never changes a rate that is set.
+  cards give no figures for as long as the second watch is there. They say
+  **Finding the Beat**, **Waiting for Beats** or **No Regular Beat**, and
+  don't name the second watch's rate. The app never changes a rate that is
+  set.
 - **Listening on Auto:** the app moves to the second watch's beat rate by
   itself, usually within seconds, and the cards then read that watch. It can
   take a minute or more if the watch beats very unevenly
   ([M1](m1-beats.md)).
 - **In the take, stopped or opened:** on Auto it is read at the rate of the
-  watch heard longest. The other watch's part is left out of the readings,
-  and the cards say **21600 bph Heard** there. Setting the beat rate to 21600
-  reads that part instead, and leaves out the first watch's.
+  watch heard longest, and the other watch's part is left out of the
+  readings. Where that part comes last, the Paper Strip and the charts end
+  before it and the cards keep the first watch's last figures. Where it
+  comes earlier, the cards say **21600 bph Heard** there. The Rate's hover
+  names the part left out: "From 31.8 s to 2:36 beats were heard at 21600
+  bph, not at the beat rate the take is read at, so they are left out of the
+  readings." Setting the beat rate to 21600 reads that part instead, and
+  leaves out the first watch's.
 - **Two watches at the same beat rate** can't be told apart, and are read as
   one. Nothing on the screen says so.
 - **One watch at half or twice the other's beat rate,** such as 14400 and
