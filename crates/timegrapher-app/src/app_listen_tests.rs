@@ -1484,11 +1484,10 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
         "{said:?}"
     );
     // Vernon's HOLD: with the take gone, the copy is the only one, and
-    // everything says so; the note goes, so a move takes none with it.
+    // everything says so.
     std::fs::remove_dir_all(&take).unwrap();
     app.last_run.kept = kept_sounds(&left);
     assert_eq!(app.last_run.kept[0].streamed_to, None);
-    assert!(!copy.join(note).exists());
     let said = delete_says(&ctx, &mut app);
     assert!(
         said.iter()

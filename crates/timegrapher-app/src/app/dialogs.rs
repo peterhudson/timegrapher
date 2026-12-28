@@ -1170,7 +1170,7 @@ impl TimegrapherApp {
                 .clicked();
         });
         // A take being moved is at neither place for a moment: looked at
-        // then, it would be called gone, and its note go with it.
+        // then, it would be called gone.
         if (open || delete) && self.moving_refuses(to) {
             return;
         }
