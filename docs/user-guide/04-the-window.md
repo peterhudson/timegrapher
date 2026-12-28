@@ -138,23 +138,26 @@ pointer on it for where the take is.
 | --- | --- | --- |
 | **Saved** | While listening, the take records into its own folder every 5 s. Stopped, all of it is kept. | Nothing. |
 | **Not saved** on a Quick Listen | The sound is kept only until you listen again, choose New Session or quit, and those don't ask. | Save it, if you want it. |
-| **Not saved** on a watch's take | The last save into its folder failed, or the folder no longer holds the take. The sound is still held by the app, which tries again within a minute. | Check the drive: connected, and not full. |
+| **Not saved** on a watch's take | The last save into its folder failed, or the folder no longer holds the take. The sound is still held by the app. While listening, it tries again within a minute. | Check the drive: connected, and not full. Once listening has stopped, press **Save**. |
+| **Not saved** all through a Power Reserve Test with **Analysis Only** | Nothing is wrong. The test's readings are kept as it goes, without its sound, and become a take when the test ends ([chapter 21](21-power-reserve-test.md)). | Nothing. |
 | **The last 12 s not saved** | The take was saved once, and sound came after. | **Save Again** adds it. |
 | **Settings not saved** | The sound is saved, but the lift angle, the calibre or a position was changed since. | **Save Again**. |
 | **Not saved; its analysis kept** | Save Analysis Only… kept the readings. The sound itself is not saved. | Save, if you want the sound too. |
 | **Can't be saved** | The take's folder was moved or deleted, and it held the only copy of the earlier hours. | Put the folder back where it was. The rest of the sound is offered again at the next start. |
 | **Recording stopped; recovery files retained** | Writing the sound failed. What was heard until then is kept. | Click the red notice at the right for why. |
 
-**While a save is being written** the app doesn't refuse what you ask for.
-It keeps it, and does it once the save is done. A first save of a long
-take can copy a whole hour of sound, so the wait can be long.
+**While a save is being written** the app keeps some requests and does them
+once the save is done: Save, Save As, opening a take, picking a watch, New
+Take and Quick Listen. **New Session** isn't kept: ask again after the save. A
+first save of a long take can copy a whole hour of sound, so the wait can
+be long.
 
 | The status bar says | What it means |
 | --- | --- |
 | "Saving into its take: this goes ahead once it is written." | What you just clicked (such as opening a take, picking another watch or starting a new take) is waiting for the save, and then happens by itself. Don't click again. |
 | "Saving into its take: wait until it is written." | Something is already waiting for the save, so this second request was dropped. Ask again afterwards. |
-| "Saving: the sound so far is being copied into its take, so wait until it is done." | The same, for a save you asked for. Listening carries on meanwhile. |
-| "Saving: Open Timegrapher can be closed once the sound so far is copied into its take." | You closed the window during a save. It stays open so the take isn't left half copied. Close it again once **Saving…** has gone. |
+| "Saving: the sound so far is being copied into its take, so wait until it is done." | A save you asked for is still being written, so this click was dropped. Listening carries on meanwhile. Ask again once **Saving…** has gone. |
+| "Saving: Open Timegrapher can be closed once the sound so far is copied into its take." | You closed the window during a save. It stays open so the take isn't left half copied. If the take was recording into its own folder, the app stops listening and then closes by itself. If the save was one you asked for, or it fails, close the window again once **Saving…** has gone. |
 | "Your watches are still being moved: Open Timegrapher can be closed once it is done." | You closed the window while **Move Watches…** was copying. Close it again afterwards. |
 | "Redrawing the charts…" | A setting changed what the charts rest on. The charts on show are the ones before the change, until the new ones are ready. |
 | "Reading takes for the Watches list: 3 left" | The Watches list is working out its figures, one take at a time ([chapter 22](22-watches-view.md#each-rows-figures)). |

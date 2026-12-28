@@ -288,7 +288,7 @@ full. Most go by themselves.
 | **Not Listening** | The app hears no microphone and no take is open. | Press **Listen**, or open a take. |
 | **Waiting for Beats** | The microphone is open, but no beat has been heard yet. | Check that the watch runs and touches the microphone, and that the right input is picked. |
 | **Listening** | Under 10 s of sound since Listen or a break: too soon to tell a watch from noise ([below](#listening)). | Wait. |
-| **Finding the Beat** | A regular beat has just begun to be heard. | Wait, up to 20 s. |
+| **Finding the Beat** | A regular beat has just begun to be heard. | Wait: up to 20 s, or the Average Over where that is longer (a minute at 60 s). |
 | **Waiting for More Beats**, or **More Beats** | Beats are heard, but this card needs more of them than the other cards do. | Wait. |
 | **Waiting for Tick and Tock** (Beat Error) | The two sides aren't told apart yet, and the beat error is the difference between them. | Wait. |
 | **Settling, 20 s** | The watch was just moved. Nothing is read until the count ends. | Wait, and leave the watch alone. |
@@ -298,7 +298,7 @@ full. Most go by themselves.
 | **No Regular Beat** | Sound is heard, but not at regular intervals ([below](#no-regular-beat-found)). | Check the contact, the level and the input. |
 | **Every 2nd Beat Heard** | Only the Tick or only the Tock is loud enough. | Move the microphone or turn the watch on it. |
 | **21600 bph Heard** | The beats here come at another beat rate than the one the take is read at: another watch, or a beat rate set wrong. | Set the beat rate to the one named. |
-| **Masked** | This moment is in a masked stretch, and masked time is never read. | Move the strip, or unmask it. |
+| **Masked** | This moment is in a masked stretch, and masked time is never read. While listening, a stand turning the watch in a test masks the turn by itself. | On a take that is over, move the strip or unmask it. While a stand turns, wait. |
 | **Not Used for Positions Test**, or **Not Used**; **Before Test** | A guided test's take is open at a moment the test didn't use, such as the watch being turned. | Move the strip to a stretch the test measured. |
 | **Before the Settle**, under a figure | You stopped before the watch had settled in its new position, so the figure is the last one from the position before. | Nothing: it isn't a figure for the new position. |
 | **Ended in Settle** | The take was stopped before the watch had settled in its new position. | Move the strip back to the position before. |
@@ -344,8 +344,8 @@ such as a silent watch, they say **Waiting for Beats**.
 When you put a watch on the stand after the app has been listening to
 the room, its first seconds are judged together with the noise before
 them. So while a regular beat is first heard, the cards say **Finding
-the Beat**, not No Regular Beat, for up to 20 s, until the time
-they judge holds only the watch.
+the Beat**, not No Regular Beat, until the time they judge holds only the
+watch: up to 20 s, or the Average Over where that is longer.
 
 ## Compact Readings
 

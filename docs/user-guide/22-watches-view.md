@@ -180,7 +180,8 @@ Anything else says why not, and nothing is changed:
 | "This take is still being recorded. Press Stop first." With several stations: "Station 2 is still recording this take. Press Stop there first." | Stop it on the station named. |
 | "This take is still being saved. Wait for that, then try again." | Wait a moment. |
 | "This take is being read for the Watches list. Wait for its figures, then try again." | Wait until its row has its figures. |
-| "This take is still being analysed. Wait for it to finish, then try again." | Wait until its tab has finished reading it, or close the tab. |
+| "This take is still being analysed. Wait for it to finish, or press Cancel." | The take is open in a tab that is still reading it. Wait, or press Cancel there. |
+| "This take is still being analysed. Wait for it to finish, then try again." | The take has just been stopped, and is being read whole. Wait. |
 | "This take is being played. Press Stop first." | Press Stop on its tab. |
 | "This take's sound is already being removed. Wait for it to finish, or press Cancel." | Wait: the sound is deleted only once the analysis reads back. |
 | "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one. |

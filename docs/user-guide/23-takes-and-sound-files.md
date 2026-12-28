@@ -141,8 +141,10 @@ these steps work them out again:
 | **Stopped listening** | A take's own figures are read again from the start, on the clock found from all of it, so they can differ a little from the last ones shown live. |
 
 A take kept as its analysis alone has no sound to read again. Its beats and
-amplitudes stay as the version that made it found them, in every later
-version.
+the amplitudes of its short windows stay as they were first found. The rate
+and the other figures are worked out from those each time, so a later
+version can still move them a little. Moved to another watch, it takes only
+that watch's name.
 
 ## What Is in a Take
 
