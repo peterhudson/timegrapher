@@ -3763,6 +3763,35 @@ fn an_unsaved_copy_whose_take_has_gone_is_never_called_a_copy() {
     }
 }
 
+/// The take's sound cut short on disk, its header still giving all of it
+/// (#4728): the unsaved sound is the only whole recording, and is never
+/// called a copy, at the start or under the question already open.
+#[test]
+fn unsaved_sound_whose_take_is_cut_short_is_never_called_a_copy() {
+    let base = std::env::temp_dir().join(format!("otg-cut-short-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (left, take) = left_with_its_take(&app, &base);
+    app.last_run.kept = kept_sounds(&base.join("unsaved"));
+    kept_says(&mut app, Some("Delete Copy…"));
+    let sound = take.join("audio-001.wav");
+    let whole = std::fs::metadata(&sound).unwrap().len();
+    let file = std::fs::OpenOptions::new().write(true).open(&sound);
+    file.unwrap().set_len(whole / 4).unwrap();
+    kept_says(&mut app, Some("Delete"));
+    assert!(left.is_dir(), "deleted under the old words");
+    let said = kept_says(&mut app, None);
+    assert!(said.contains("may lack some of its sound"), "{said}");
+    assert!(said.contains("This is the only copy of it"), "{said}");
+    app.last_run.kept_delete_ask = None;
+    app.last_run.kept = kept_sounds(&base.join("unsaved"));
+    let said = kept_says(&mut app, None);
+    assert!(said.contains("may lack some of its sound"), "{said}");
+    assert!(!said.contains("Delete Copy"), "{said}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take moved in the app, to another watch or with the whole Watches
 /// folder, is still the one the unsaved sound is a copy of (#4532): in the
 /// notice, in the question, and at the next start, Later pressed or not.
