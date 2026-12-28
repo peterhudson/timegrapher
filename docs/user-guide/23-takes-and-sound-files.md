@@ -96,6 +96,12 @@ where it goes:
   and **Started**.
 - **Just Open It** opens it where it is, not in your watches.
 
+With this question on show, dropping another file on the window does
+nothing: answer it first. A file or a folder with no WAV or FLAC in it is
+refused before the question, unless it is a take kept as its analysis alone,
+which opens. A folder that holds several takes isn't opened as one: the
+message lists them, and asks you to open one.
+
 A take already in your watches opens as its own watch's, whichever watch
 was picked, so a lift angle set then goes to the right one.
 
@@ -120,6 +126,23 @@ cache folder, so a take opens again in seconds. The copy is used only
 for the same files (each one's place on disk, length, modified time and
 samples taken through it), the same settings and the same build;
 anything else, a take moved or renamed included, reads the sound again.
+
+### When an Old Take's Figures Change
+
+The sound in a take never changes. The figures are worked out from it, and
+these steps work them out again:
+
+| What you did | What can move |
+| --- | --- |
+| **Updated the app** | Every take is read again by the new version's methods, the first time the Watches list shows it or you open it. A change is usually small. The release notes say what was changed. |
+| **Set another lift angle, calibre or beat rate** on the take | The amplitude follows the lift angle; every figure follows the beat rate. |
+| **Moved or filed it** under another watch | It takes that watch's calibre, lift angle and beat rate ([chapter 22](22-watches-view.md#a-takes-menu)). |
+| **Masked a stretch**, or painted a position | Only what is left is read. |
+| **Stopped listening** | A take's own figures are read again from the start, on the clock found from all of it, so they can differ a little from the last ones shown live. |
+
+A take kept as its analysis alone has no sound to read again. Its beats and
+amplitudes stay as the version that made it found them, in every later
+version.
 
 ## What Is in a Take
 

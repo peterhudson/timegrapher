@@ -83,8 +83,11 @@ can be timed at once, each in its own tab.
 - **A take you open** always gets a tab of its own, from **+**, Watches
   or the File menu alike. It belongs to no station and never listens:
   Listen, the tests and Quick Listen wait for a station's tab. Rest the pointer on it
-  to see **×**, which closes it. It is not opened again at the next
-  start.
+  to see **×**, which closes it. Closing it takes nothing from the take on
+  disk: a take still being read just stops being read. Only masks or
+  positions you changed and haven't saved are asked about. The tab is not
+  opened again at the next start.
+- **A take already open** isn't opened twice: its tab shows instead.
 - **A narrow window** cuts the tab names, keeping their last word and
   at least four letters before it ("Stat… 2"); tabs that don't fit are listed first in **+**, which then
   says how many ("+ 2"). The tab on show always stays in the row.
@@ -128,6 +131,34 @@ Every other pane starts hidden.
   Beats** ([Chips](05-the-readings-cards.md#chips)).
 - The latest message, such as "Analysed the whole recording".
 
+**Whether the take is saved** is said in one of these ways. Rest the
+pointer on it for where the take is.
+
+| The status bar says | What it means | What to do |
+| --- | --- | --- |
+| **Saved** | While listening, the take records into its own folder every 5 s. Stopped, all of it is kept. | Nothing. |
+| **Not saved** on a Quick Listen | The sound is kept only until you listen again, choose New Session or quit, and those don't ask. | Save it, if you want it. |
+| **Not saved** on a watch's take | The last save into its folder failed, or the folder no longer holds the take. The sound is still held by the app, which tries again within a minute. | Check the drive: connected, and not full. |
+| **The last 12 s not saved** | The take was saved once, and sound came after. | **Save Again** adds it. |
+| **Settings not saved** | The sound is saved, but the lift angle, the calibre or a position was changed since. | **Save Again**. |
+| **Not saved; its analysis kept** | Save Analysis Only… kept the readings. The sound itself is not saved. | Save, if you want the sound too. |
+| **Can't be saved** | The take's folder was moved or deleted, and it held the only copy of the earlier hours. | Put the folder back where it was. The rest of the sound is offered again at the next start. |
+| **Recording stopped; recovery files retained** | Writing the sound failed. What was heard until then is kept. | Click the red notice at the right for why. |
+
+**While a save is being written** the app doesn't refuse what you ask for.
+It keeps it, and does it once the save is done. A first save of a long
+take can copy a whole hour of sound, so the wait can be long.
+
+| The status bar says | What it means |
+| --- | --- |
+| "Saving into its take: this goes ahead once it is written." | What you just clicked (such as opening a take, picking another watch or starting a new take) is waiting for the save, and then happens by itself. Don't click again. |
+| "Saving into its take: wait until it is written." | Something is already waiting for the save, so this second request was dropped. Ask again afterwards. |
+| "Saving: the sound so far is being copied into its take, so wait until it is done." | The same, for a save you asked for. Listening carries on meanwhile. |
+| "Saving: Open Timegrapher can be closed once the sound so far is copied into its take." | You closed the window during a save. It stays open so the take isn't left half copied. Close it again once **Saving…** has gone. |
+| "Your watches are still being moved: Open Timegrapher can be closed once it is done." | You closed the window while **Move Watches…** was copying. Close it again afterwards. |
+| "Redrawing the charts…" | A setting changed what the charts rest on. The charts on show are the ones before the change, until the new ones are ready. |
+| "Reading takes for the Watches list: 3 left" | The Watches list is working out its figures, one take at a time ([chapter 22](22-watches-view.md#each-rows-figures)). |
+
 **On the right, notices:** a short phrase for each thing that needs you.
 
 | Notice | Means |
@@ -140,6 +171,8 @@ Every other pane starts hidden.
 | **Unsaved Take Found…** | Sound from an earlier session wasn't saved, or a Power Reserve Test with Analysis Only (chapter 21). Click to open, move or delete it. |
 | **Open Timegrapher 0.2.0 Available…** (with the version found) | A newer version is published. Click for its download page. |
 
+- A message longer than the room is cut with "…". Rest the pointer on it
+  to read it whole.
 - The status bar never repeats a card's figures.
 - Nothing appears above the readings, so the window never moves under
   the pointer.
@@ -170,7 +203,17 @@ no Quit and Edit has only Remove All Masks….
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |
 | **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
-| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
+| **Quit** (Ctrl+Q) | Closes the app. The window's own close button does the same. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
+
+**A dimmed item says why** when you rest the pointer on it:
+
+| The hover says | What it means |
+| --- | --- |
+| "Keep this recording in a watch with Save on the Listen card" | File's Save is for a take you listened to. An opened recording is kept with the Listen card's **Save**. |
+| "Nothing to save: this recording stays where it is on disk" | The opened take is already on disk, and opening it changed nothing. |
+| "Saving to … as it records: nothing to save again" | The take saves itself. There is no Save to press. |
+| "Stop listening first: the whole take's sound is read again" | **Save Analysis Only…** needs the take to be over. |
+| "This tab shows only its take. To close it, use × on the tab." | **New Session** is for a station's tab, not for an opened take's. |
 
 ### Edit
 
@@ -188,7 +231,8 @@ no Quit and Edit has only Remove All Masks….
 - **Test Plan**, **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**.
 - **Reset Panes.**
 
-In Watches, all but Bench and Watches are dimmed.
+In Watches, all but Bench and Watches are dimmed: the panes belong to a
+bench.
 
 ### Watches
 
