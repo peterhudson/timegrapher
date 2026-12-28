@@ -137,13 +137,9 @@ you press nothing between positions.
 1. Put the watch in the clamp, then **New Test** and **Start Test** as
    above. The Current Position card says where the stand is until **Start
    Test** turns it.
-2. The first time the stand moves since the app opened, or since it
-   lost track of the stand, the app draws the stand where its servos
-   are and asks whether it matches. Check the three things it lists,
-   then press **Yes, It Matches** and keep the silver tube and the
-   cradle locked from then on, even while you change the watch. **No, Open Set Up** moves nothing and opens Set Up
-   at Match. One Yes covers every test and plan after it, until the app
-   restarts, finds the controller unplugged, or a move goes wrong.
+2. If the app asks whether the stand matches its drawing, check the stand
+   and press **Yes, It Matches**; the stand turns nothing until then
+   ([chapter 3c](03c-motorised-stand.md#when-the-app-asks-if-the-stand-matches)).
 3. The stand turns the watch to the first position before the test
    begins. The banner says "The stand is turning the watch to Dial
    Up. It settles there, then is measured."
@@ -301,14 +297,14 @@ saved figures, and Watches lists it as a Positions Test.
 ## What the App Says
 
 What a card shows in a figure's place while a test runs is in
-[chapter 5](05-the-readings-cards.md).
+[chapter 5](05-the-readings-cards.md#when-a-card-shows-words-instead-of-a-figure).
 
 | The app says | What it means | What to do |
 | --- | --- | --- |
 | "Turn the watch to it, then press Start CL Measurement. Until then the strip marks it Not Used." | The position before is measured. The test waits, for as long as you need. | Turn the watch, then press the button. |
 | "Reading them together and keeping the take…" | The last position is measured and the test is ending by itself. | Wait. |
 | "Reading…" or "Catching up…" in a position's row | The app is still working through sound already recorded, so the row lags the watch. No sound is lost. | Wait. |
-| "Waiting…" in a position's row | The stand won't move until you say it matches its drawing. | Answer the question on the screen ([above](#on-a-motorised-stand)). |
+| "Waiting…" in a position's row | The stand won't move until you say it matches its drawing. | Answer the question on the screen ([chapter 3c](03c-motorised-stand.md#when-the-app-asks-if-the-stand-matches)). |
 | "Analysing the saved take: these figures may change." | The test has ended and its positions are being read again from the saved sound. | Wait before you copy the figures. |
 | "Analysing the saved take: wait for its figures" | Why **Save as CSV…**, **Save as Text…** and **Copy** are greyed just after a test. | Wait. |
 | "These are the figures heard while listening: the saved take couldn't be analysed again (…). Opened again, the take may read differently." | The second reading failed; the brackets say why. The first figures stay. | Open the take again from Watches to read it afresh. |

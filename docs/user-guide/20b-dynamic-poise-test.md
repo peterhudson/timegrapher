@@ -268,7 +268,7 @@ are in [chapter 20](20-positions-test.md#what-the-app-says).
 | --- | --- | --- |
 | "Amplitude now 221 ± 1°: near 219.5°, where poise barely moves the rate" | The first position's amplitude so far is in the band where the heavy spot isn't stated. | Stop, let the watch down or wind it fully, and start again. |
 | "At 3H the amplitude is 214°, near 219.5°, where poise barely moves the rate. Heavy spot not stated." | One position in the band is enough to withhold the heavy spot. The wave is still right. | Test again with every position under 203° or over 239°. |
-| "Heavy spot not stated: a position has no amplitude." | The amplitude wasn't found in every position. | Check the signal ([chapter 5](05-the-readings-cards.md)), then measure again. |
+| "Heavy spot not stated: a position has no amplitude." | The amplitude wasn't found in every position. | Check the signal ([chapter 5](05-the-readings-cards.md#when-a-card-shows-words-instead-of-a-figure)), then measure again. |
 | "Heavy spot not stated: its wave is not clear of the noise." | The heavy spot is too small to tell from the readings' own scatter. That may mean a well poised balance. | For a finer answer, raise **Each Position**. |
 | "Heavy spot not stated: no ± to test it by." | The positions were measured too briefly for a ±. Info says how long each needs. | Raise **Each Position**. |
 | "Needs no gap over 180° round the dial to fit; this take has a gap of 225°" | Five positions or more are in, but all on one side of the dial. | Measure some on the other side. |
