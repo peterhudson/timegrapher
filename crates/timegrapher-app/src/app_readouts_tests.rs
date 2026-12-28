@@ -694,6 +694,103 @@ fn the_profiles_marks_keep_off_the_names() {
     }
 }
 
+/// Where the Tick Tock Profile draws the Tick's and the Tock's Drop line:
+/// how far from its own plot's left edge, points, and how many points a ms
+/// takes, with `app` drawn at 1440 by `h`. The Drop must be the only edge
+/// its profiles have: every edge's line may be in one ink.
+fn drops_drawn(app: &mut TimegrapherApp, h: f32) -> ([f32; 2], f64) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut shapes = Vec::new();
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, h),
+            )),
+            ..Default::default()
+        };
+        shapes = ctx.run(input, |ctx| app.panels(ctx)).shapes;
+    }
+    let ink = theme::palette(ctx.style().visuals.dark_mode).drop;
+    let side = |k: usize| {
+        let (plot, _) = ctx
+            .data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new(("profile plot", k))))
+            .expect("the profile is drawn");
+        let time = ctx
+            .data(|d| {
+                d.get_temp::<std::ops::RangeInclusive<f64>>(egui::Id::new(("profile plot time", k)))
+            })
+            .unwrap();
+        let line = shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::LineSegment { points, stroke }
+                if stroke.color == ink
+                    && points[0].x == points[1].x
+                    && plot.expand(1.0).contains(points[1]) =>
+            {
+                Some(points[0].x - plot.left())
+            }
+            _ => None,
+        });
+        let per_ms = plot.width() as f64 / (time.end() - time.start());
+        (line.expect("a Drop line"), per_ms)
+    };
+    let ((tick, a), (tock, b)) = (side(0), side(1));
+    assert!((a - b).abs() < 1e-6, "one scale: {a} {b}");
+    ([tick, tock], a)
+}
+
+/// On Time From: Shared the Tick's and the Tock's Drop lines are drawn the
+/// beat error from the drop apart, the Tick's to the right where it comes
+/// late, stacked or beside, on a short pane or a tall one; on Own Drop both
+/// are at one place (#4720).
+#[test]
+fn the_shared_clock_draws_the_drops_a_beat_error_apart() {
+    // A take starts with its Tick the late one, so the Tick comes early
+    // only where the beat error has since crossed zero.
+    for (beat_error_drift_ms_per_s, late) in [(0.0, true), (-0.2, false)] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "syn".into());
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            beat_error_ms: 3.2,
+            beat_error_drift_ms_per_s,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
+        app.poll();
+        app.refresh_trend();
+        // Stopped, the profile is the one kept at the end.
+        let live = app.bench.recording.live.as_ref().unwrap();
+        // The Drop is the one edge named, so its line is the one found.
+        let mut sides = live.tick_profiles().clone();
+        for p in sides.iter_mut().flatten() {
+            (p.unlock_ms, p.peak_ms) = (None, None);
+        }
+        let span_s = app.bench.take.average_s;
+        app.bench.results.sound_history =
+            vec![(app.latest_s(), scope_panes::Kept { span_s, sides })];
+        let read = app.bench.results.trend.last().unwrap().beat_error_ms;
+        let read = read.expect("a beat error from the drop");
+        assert!(read.abs() > 1.5 && (read > 0.0) == late, "{read}");
+        for (beside, h) in [(false, 1000.0), (false, 1440.0), (true, 1000.0)] {
+            app.bench.panes_view.sound_opts.side_by_side = beside;
+            for (shared, apart_ms) in [(true, read), (false, 0.0)] {
+                app.bench.panes_view.sound_opts.shared_clock = shared;
+                let ([tick, tock], per_ms) = drops_drawn(&mut app, h);
+                let drawn = (tick - tock) as f64 / per_ms;
+                // The pane's reading may be the one a second before the last,
+                // 0.2 ms from it where the beat error drifts.
+                assert!(
+                    (drawn - apart_ms).abs() < 0.25,
+                    "beside {beside}, {h} high, shared {shared}: {drawn} ms for {apart_ms}"
+                );
+            }
+        }
+    }
+}
+
 /// In Quick Listen, a calibre picked while listening, at the beat rate
 /// Auto already found, adds to the take: the beats and the strip's
 /// readings heard so far stay. A calibre at another rate starts the
