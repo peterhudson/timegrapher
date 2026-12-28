@@ -61,7 +61,9 @@ Plug the controller into the computer and switch on the servos' power.
 The app looks for stands every few seconds, without opening or moving
 one. When a stand no station has is plugged in, it opens the pairing screen.
 Close the screen once, and it stays closed for that stand the next time you
-start the app. **Find Stands** opens it again (below).
+start the app. **Find Stands** opens it again (below). A stand on a
+**Check tile** (below) is asked about at every start until Find Pairs has
+checked it.
 
 **With one stand and one free microphone** there is nothing to find: the
 screen shows the two together already, and nothing moves. Press **Pair
@@ -100,15 +102,14 @@ A microphone with no station that hears a stand gets a new station.
 - **A Check tile** is for a stand the app has paired before but can't
   tell from another just like it. Find Pairs checks which is which.
 - **A watch's take goes on.** Find Pairs leaves its microphone alone,
-  but stops a Quick Listen. On a Check tile whose station is timing a
-  watch, **Stop and Find** stops that take first.
-- **"No free microphone to listen on."** Plug one in, or stop a watch's
-  take.
+  but stops a Quick Listen, and doesn't start it again. **Pair and Set
+  Up** stops a Quick Listen on that station too. On a Check tile whose
+  station is timing a watch, **Stop and Find** stops that take first.
 
 **To open the screen yourself**, press **Find Stands** in **Settings >
 Stations**. If it finds none, it says "No stand found" and why, such as
-only one servo answering. "Couldn't look for every stand" means a stand's
-USB port couldn't be opened, for example because another program is using
+"Only one servo answers on … (bus ID 1); a stand has two." "Couldn't look
+for every stand" means a stand's USB port couldn't be opened, for example because another program is using
 it. The app asks about that stand again the next time it starts.
 
 ### Naming the Stand
@@ -162,8 +163,9 @@ Up** and the station's name, with the steps across the middle, **1
 Which Motor · 2 Match · 3 Try It**: those done and the one under way in
 the accent colour, those to come light grey. In a narrow window it says
 "Step 2 of 3" instead. **Close**, at the top right, leaves at any step
-and keeps what is done. Whenever Set Up closes, the servos' torque goes
-off where the stand is.
+and keeps what is done. A click outside the sheet stops a stand that is
+moving; with none moving, it closes Set Up as **Close** does. Whenever
+Set Up closes, the servos' torque goes off where the stand is.
 
 **The servos move only from the app.** Never turn the head or a servo by
 hand, even with the power off. Only the two manual joints are turned by
@@ -193,6 +195,10 @@ A new stand on the same bus IDs as one already set up starts at
 Match with its motors copied, and says which station's stand they came
 from ("Motors copied from Station 2."). **Ask me instead** goes back to
 Which Motor.
+
+**On a stand already set up,** other answers here than last time undo its
+Set Up: close the sheet before Try It's end and the stand is not set up,
+though it was before.
 
 ### 2. Match
 
@@ -269,6 +275,36 @@ that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Which Motor** sets the stand up again from the start.
 
+## When the App Asks if the Stand Matches
+
+Before a stand turns the watch for the first time since the app started,
+the app asks "Does Station 1's stand match its drawing?". It asks
+whatever was to turn it: a test, a test plan, or a position picked on the
+Current Position card. It is normal, and asked once for each stand. The
+app asks again only if it loses track of the stand, such as when the
+controller was unplugged, a turn or a Find Pairs wiggle failed, an E-STOP
+stopped it part way through a turn, or it was turned by hand past the end
+of its range.
+
+**Why it asks:** the servos report their own angles, but nothing on the
+stand senses its two manual joints, the silver tube and the cradle. If
+one has been turned by hand, every position would be wrong and the app
+couldn't tell.
+
+Check the real stand against the drawing, and the three lines beside it:
+
+- "The stand is where the drawing shows it."
+- "The silver tube and the cradle are locked."
+- "The lead from the rotation servo to the tilt servo runs free."
+
+Then:
+
+- **Yes, It Matches** lets the stand turn. Keep the silver tube and the
+  cradle locked from then on, even while you change the watch, since the
+  app might not ask again until it restarts.
+- **No, Open Set Up** turns nothing. What was to turn the stand stops,
+  and Set Up opens at Match.
+
 ## When the Position Isn't Known
 
 The app can't know where a stand is until it turns. After you open the
@@ -296,6 +332,10 @@ Not Known**, and the strip hatches the time. Figures start once the
 position is known and the watch has settled. What was heard before
 stays out of every figure. A take saved before you pick names no
 position.
+
+**A position picked with the ‹ › buttons, or Ctrl + arrow keys (Cmd +
+arrow keys on a Mac),** doesn't turn the stand at once: it waits
+1.5 s after the last step, so you can step past several. **Enter**, or a pick from the menu, turns it at once.
 
 ## The Stand Pane
 
@@ -354,7 +394,11 @@ station with no servo stand its icon and its View menu item are greyed
 ## E-STOP and All Clear
 
 **Esc**, anywhere in the app, is the E-STOP: every stand on every
-station stops where it is and stays held. A jog button or key still held
+station stops where it is and stays held. That is all **Esc** does:
+it closes none of the app's own menus or sheets, and with no stand
+paired it does nothing. The red **Stop** button on the
+Current Position card of a stand that is turning does the same as
+**Esc**. A jog button or key still held
 down does nothing more until you let go and press it again. Takes keep recording. The
 status bar shows a red **E-STOP** chip; click it, or the held station's
 red **All Clear…** button, for **All Clear**. Untick any stand to
@@ -378,8 +422,10 @@ A row can be ticked once the app has read back where its stand stopped:
 | The row says | What it means | What to do |
 | --- | --- | --- |
 | **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
-| **Not known** | The stand couldn't be read back. | Open **Set Up…** first. |
+| **Not known**, and "The stand couldn't be read back (…). Set Up first" | The app doesn't know where the stand is, and won't turn it. | Open **Set Up…** first. |
 | **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. If Set Up had moved the watch, **Resume** stops listening. |
+| "Not yet at Dial Up", "Between Dial Up and Dial Down" | The stand was stopped part way through a turn. | **Resume** asks again if the stand matches its drawing, then finishes the turn. |
+| "Free listen: nothing to resume" | The station runs no test, and its stand wasn't turning. | **Resume** lets the stand turn again. |
 
 Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
 moves, and nothing is paired. While any stand is held, Find Pairs, a
@@ -397,6 +443,26 @@ moves nothing, and the sheet says so: "The rotation goes no further this
 way: past here the stand can't tell its angle. Press Anticlockwise to go
 back." After Match the tilt also jogs no further than 95° either way,
 and the sheet says that too, as it does at any limit a servo keeps.
+
+## What the App Says
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "No free microphone to listen on. Plug one in, or stop a watch's take." | Find Pairs needs a microphone no watch's take is using. | Plug one in, or stop a take. |
+| "Left out USB PnP Sound Device: it sent no sound." | That microphone sent nothing while Find Pairs listened, so it couldn't be matched to a stand. | Unplug it and plug it in again, then **Wiggle Again**. |
+| "Couldn't wiggle: …" | The stand didn't move, for the reason given. | Check its power and cables, then **Wiggle Again**. |
+| "Held by E-STOP. To find pairs, click Not Now, then All Clear…" | A stand is held, so none is moved. | Do what it says, then **Find Stands**. |
+| "Held by E-STOP: All Clear first" | In a greyed control's hover: it waits for All Clear. | Press **All Clear…** in the status bar. |
+| "In use: stop the test or plan, or wait for the stand to stop turning" | The Stand menu can't change under a test or a turn. | Stop the test, or wait. |
+| "The motor on bus ID 2 didn't move. Check the controller cable, the tilt cable and the controller's power, then press Move It Again." | Set Up told that servo to turn, and it didn't. | Do what it says. |
+| "Couldn't open the stand: …" | The controller's USB port didn't open: it is unplugged, or another program has it. | Plug it in, or close the other program. |
+| "the stand isn't set up yet: Set Up was never done, or was closed before Match. Open Set Up and finish Match" | The stand has no 6 down to turn from. | Finish **Set Up…**. |
+| "nobody has said the stand matches its drawing since the app started or last lost track of it" | The question above wasn't answered with Yes. | Start the test again and press **Yes, It Matches**. |
+| "the stand's tilt servo stopped at …, short of …: something may be in its way. The stand stopped with its torque off" | The servo couldn't finish its turn. The position is **Not known** now. | Clear the cable or whatever is in its way, then pick a position. |
+| "the stand's rotation servo came to rest at …, more than 2° from … where it was sent, so the stand stopped with its torque off" | The head sagged or was pushed once it arrived. | Check the clamp and the bolts, then pick a position. |
+| "the stand's tilt servo is outside its limits" | It was turned past them, such as by hand. | Open **Set Up…** ([A Stand Outside Its Limits](#a-stand-outside-its-limits)). |
+| "its controller isn't connected (…)" | The controller is unplugged or has no USB power. | Plug it in. The app finds it by itself. |
+| "it stopped answering" | The servos no longer reply. | Check their power supply and cables. |
 
 ---
 
