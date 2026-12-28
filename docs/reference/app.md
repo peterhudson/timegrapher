@@ -2713,9 +2713,10 @@ tock share one vertical scale, so a quieter side shows smaller, and every
 grid line is drawn alike.
 Each plot has its own time axis. **Time From: Shared** (the default) draws
 tick and tock on one clock: 0 ms is where a watch in beat would drop, and
-each side sits half the beat error from it, so the two drop lines stand
-the beat error from the drop apart and the two unlock lines the beat error
-from the unlock. **Own Drop** measures each side from its own drop, so both
+each side's times are half the beat error from it. Each plot is fitted to
+its own curve, so the two drops are still drawn at the same place and only
+the grid lines differ; the Paper Strip shows the beat error as a gap.
+**Own Drop** measures each side from its own drop, so both
 drops sit at 0 ms. The two beat errors differ when tick and tock take
 different times from unlock to drop, the imbalance that also gives them
 different amplitudes; the unlock figure is the one tg reports. Above each plot are the beat count, the marks in ms
