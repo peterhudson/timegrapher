@@ -38,9 +38,9 @@ hour are marked in grey instead.
 (chapter 9) names another cycle than the strongest line here. The search
 scores how surely a period repeats; the headline goes by how much of the
 readings' variation the cycle explains when folded. The statistics line
-in Info gives both shares. Neither is given where the strongest line is too
-fast for the readings to show: under 30 s for the rate, under 6 s for the
-amplitude and the beat error. That is common, as the escape wheel's line
+in Info gives both shares. Neither is given for the rate
+where the strongest line is under 30 s, too fast for its 10 s readings to
+show. That is common, as the escape wheel's line
 often is the strongest.
 
 ## Mesh Lines
