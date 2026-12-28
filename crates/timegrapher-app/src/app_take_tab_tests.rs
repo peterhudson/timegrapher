@@ -5,6 +5,7 @@
 use super::benches_tests::{closes, quit_answer};
 use super::tests::{painted_text, themed};
 use super::*;
+use crate::app::menus::tests::click_text;
 use crate::app::menus::MenuCommand;
 use crate::app::recording::opening::OpenFor;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -1295,4 +1296,120 @@ fn a_drop_while_a_question_is_open_does_nothing() {
     drop(&mut app, Some(a_take("drop", "Dropped")));
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
     assert_eq!(app.tab_name(1), "Dropped");
+}
+
+/// Keep Analysis Only at work on `take`, never done.
+fn keep_held(take: &Path) -> Option<(PathBuf, String, AnalysisSave)> {
+    let job = AnalysisSave {
+        rx: std::sync::mpsc::channel().1,
+        progress: Default::default(),
+        cancel: Default::default(),
+        total_s: 20.0,
+    };
+    Some((take.to_path_buf(), String::new(), job))
+}
+
+/// Watches shows a take's sound being removed, with Cancel, whichever tab
+/// is on show, and doesn't open the take (#4723): so too with another
+/// watch's take at work on the tab on show. Cancel ends that take's alone.
+#[test]
+fn watches_shows_a_keep_started_on_another_tab() {
+    for other in [false, true] {
+        let (mut app, take) = take_in_watches(&format!("keep-bar-{other}"));
+        app.hidden[0].keeping.take_keep = keep_held(&take);
+        app.bench.keeping.take_keep = keep_held(Path::new("elsewhere")).filter(|_| other);
+        app.unsorted_clicked();
+        app.take_action(Some(watches::TakeAction::Pick(take.clone())));
+        let ctx = themed();
+        let mut frame = |events| {
+            let screen = egui::Vec2::new(1000.0, 800.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.watch_side(ui));
+            })
+        };
+        frame(vec![]);
+        let shown = frame(vec![]);
+        assert!(painted_text(&shown).contains("Keeping its analysis"));
+        frame(click_text(&shown, "Open"));
+        let shown = frame(vec![]);
+        frame(click_text(&shown, "Cancel"));
+        let after = painted_text(&frame(vec![]));
+        assert!(!after.contains("Keeping its analysis"), "{after}");
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+        assert_eq!(app.watches_view.view, View::Bench, "Open did nothing");
+        assert!(app.hidden[0].keeping.take_keep.is_none());
+        assert_eq!(app.bench.keeping.take_keep.is_some(), other);
+        let _ = std::fs::remove_dir_all(take.ancestors().nth(3).unwrap());
+    }
+}
+
+/// × on the tab Keep Analysis Only was started from doesn't end it: it goes
+/// on from another tab, the window drawing on by itself, until the take's
+/// sound is gone (#4723).
+#[test]
+fn a_keep_goes_on_once_its_tab_is_closed() {
+    let (mut app, other) = take_in_watches("keep-closed");
+    let take = other.with_file_name("Kept");
+    timegrapher_core::recorder::rename_settled(&a_take("keep-closed-take", "Kept"), &take).unwrap();
+    let toml = "bph = 28800\n\n[[recording]]\nfile = '.'\n";
+    std::fs::write(take.join("session.toml"), toml).unwrap();
+    app.scan_library();
+    app.start_take_keep(take.clone());
+    app.close_tab(1);
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    app.station_tabs_settled();
+    app.show_bench(1);
+    let began = Instant::now();
+    while app.benches().any(|b| b.keeping.take_keep.is_some()) {
+        assert!(app.repaint_every().is_some(), "drawn on by itself");
+        assert!(began.elapsed().as_secs() < 120, "still at work");
+        app.tend_hidden_benches();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = app.message.clone().unwrap().0;
+    assert!(
+        said.starts_with("Removed the sound from \"Kept\""),
+        "{said}"
+    );
+    assert!(!take.join("du.wav").exists());
+    let _ = std::fs::remove_dir_all(other.ancestors().nth(3).unwrap());
+}
+
+/// It goes on from a tab with no such work of its own, not only the one
+/// then on show; with none, the status bar says that it stopped (#4723).
+#[test]
+fn a_keep_whose_tab_closes_never_takes_anothers_place() {
+    for free in [true, false] {
+        let mut app = two();
+        app.station_tabs_settled();
+        app.open_take_tab(a_take(&format!("keep-full-{free}"), "Beside"));
+        read_whole(&mut app);
+        app.message = None;
+        for (i, take) in ["one", "two", "three"].into_iter().enumerate() {
+            let keep = keep_held(Path::new(take)).filter(|_| i > 0 || !free);
+            app.with_bench(i, |a| a.bench.keeping.take_keep = keep);
+        }
+        app.close_tab(2);
+        let kept: Vec<_> = (0..app.bench_count())
+            .map(|i| {
+                app.bench_at(i)
+                    .keeping
+                    .take_keep
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .clone()
+            })
+            .collect();
+        let first = if free { "three" } else { "one" };
+        assert_eq!(kept, [Path::new(first), Path::new("two")]);
+        let said = app.message.take().map(|m| m.0);
+        let stopped = "\"three\" keeps its sound: Keep Analysis Only stopped as its tab closed.";
+        assert_eq!(said.as_deref(), (!free).then_some(stopped));
+    }
 }

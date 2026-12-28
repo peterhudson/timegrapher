@@ -971,13 +971,30 @@ impl TimegrapherApp {
         self.bench_exit(answered);
         self.show_bench(if i > 0 { i - 1 } else { 1 });
         let h = self.hidden_index(i);
-        self.hidden.remove(h);
+        let gone = self.hidden.remove(h);
         if self.shown_at > i {
             self.shown_at -= 1;
+        }
+        if let Some(keep) = gone.keeping.take_keep {
+            self.keep_goes_on(keep);
         }
         applog::info(&format!("bench closed for {name}"));
         if let Some(s) = station.filter(|&s| removing == Some(s)) {
             self.remove_station(s);
+        }
+    }
+
+    /// Keep Analysis Only's work on a take goes on from another tab once
+    /// the one it was started from closes (#4723); with none free, it stops
+    /// and the status bar says so.
+    fn keep_goes_on(&mut self, keep: (PathBuf, String, AnalysisSave)) {
+        let mut tabs = std::iter::once(&mut self.bench).chain(&mut self.hidden);
+        match tabs.find(|b| b.keeping.take_keep.is_none()) {
+            Some(b) => b.keeping.take_keep = Some(keep),
+            None => self.info_msg(format!(
+                "\"{}\" keeps its sound: Keep Analysis Only stopped as its tab closed.",
+                file_name(&keep.0)
+            )),
         }
     }
 }

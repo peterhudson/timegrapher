@@ -824,7 +824,8 @@ still do. Its beat rate can't be changed either, as its beats were read at
 that rate: a pick says "This take was kept without its sound, so its beat
 rate can't be changed." and changes nothing, and the lift angle can be
 changed as on any take (#4079). It then reads the sound once more in the background, with
-progress and **Cancel** under the table, writes the analysis beside the
+progress and **Cancel** under the table, whichever tab is on show (closing
+the tab it was started from doesn't stop it, #4723), writes the analysis beside the
 take, checks it reads back and opens as a take does, and only then puts it in the take's place
 and deletes the sound; a take whose session file holds a value no reader
 accepts, such as a lift of 95°, is refused before anything is written, the
