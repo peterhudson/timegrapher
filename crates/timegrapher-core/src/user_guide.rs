@@ -113,6 +113,10 @@ pub fn search(words: &str) -> Vec<Found> {
             above.push((s.level, s.title));
             let headings: Vec<&str> = above.iter().map(|(_, t)| t.as_str()).collect();
             let body = &text[s.start..s.end];
+            // A heading alone: the sections under it carry its words.
+            if passages(body).is_empty() {
+                continue;
+            }
             let found = Found {
                 page: match s.level {
                     1 => page.to_string(),
@@ -388,6 +392,21 @@ mod tests {
             let found = &search(name)[0];
             let whole = terms(&format!("{} {}", read(&found.page).unwrap(), found.heading));
             assert!(spaced(&whole).contains(&spaced(&terms(name))), "{name}");
+        }
+    }
+
+    /// What a search gives always has something to read, and is never the
+    /// contents, which holds every chapter's title.
+    #[test]
+    fn a_chapters_title_finds_text_not_the_contents() {
+        for (page, text) in PAGES.iter().filter(|(page, _)| *page != CONTENTS) {
+            let title = &sections(text)[0].title;
+            let found = search(title);
+            assert!(!found.is_empty(), "{page}");
+            for f in found {
+                assert!(!f.text.is_empty(), "{title}: {}", f.page);
+                assert!(!f.page.starts_with(CONTENTS), "{title}: {}", f.page);
+            }
         }
     }
 

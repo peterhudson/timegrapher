@@ -326,6 +326,7 @@ mod tests {
         assert_eq!(ask(json!({ "page": "7", "search": " " })), chapter);
         assert_eq!(ask(json!({ "page": "7", "search": null })), chapter);
         assert_eq!(ask(json!({ "page": 7 })), chapter);
+        assert_eq!(ask(json!({ "page": "" })), ask(json!({})));
         let found = ask(json!({ "search": "beat error" }));
         assert_eq!(ask(json!({ "page": "", "search": "beat error" })), found);
         let refused = |args| ask(args).unwrap_err();
