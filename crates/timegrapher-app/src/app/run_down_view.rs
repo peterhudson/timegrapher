@@ -123,7 +123,8 @@ impl TimegrapherApp {
     }
 
     /// Open the ended run `run`, kept in the watch folder `dir`, as one
-    /// run-down in a tab of its own (#4685), or show the tab that has it:
+    /// run-down in a tab of its own (#4685), or again in the tab that has
+    /// it, as a take of it may have been masked since (Vernon 425 on #4704):
     /// the run's takes read off the window's thread, the Power Reserve pane
     /// brought into view on the next frame to say so (Hugh 199 on #3295;
     /// [`Self::run_down_follow`]).
@@ -136,7 +137,9 @@ impl TimegrapherApp {
         if let Some(i) = open {
             self.show_bench(i);
             self.watches_view.view = View::Bench;
-            return;
+            if self.run_down_reading() {
+                return;
+            }
         }
         let takes = run_down::take_dirs(&dir, &run.plan, &run);
         let saving = |a: &mut Self| takes.iter().any(|t| a.saving_into(t)).then_some(());
@@ -148,7 +151,9 @@ impl TimegrapherApp {
         if !self.reserve_written_now() {
             return self.error(RESULTS_UNWRITTEN.into());
         }
-        self.show_new_take_tab(&dir);
+        if open.is_none() {
+            self.show_new_take_tab(&dir);
+        }
         // Its watch may be only looked at in Watches, another picked.
         let of = |l: &Library| {
             let e = l.watches.iter().find(|e| e.dir == dir)?;

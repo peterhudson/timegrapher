@@ -3509,15 +3509,17 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
         iso.iter().all(|p| p.walk.is_none()),
         "no walk over joined takes"
     );
+    let id = b.run().id().to_string();
     let by_button = run_down_figures(&b.app);
     // Read, it holds them no more.
     assert_eq!(b.app.take_busy(&held, false), None);
     assert_eq!(b.app.move_wait(&root), None);
-    // Asked for again, its tab shows, not read twice.
+    // Asked for again, its tab shows, and it is read again.
     let tab = b.app.shown_at;
     b.app.show_bench(0);
     b.app.open_run_down();
-    assert_eq!((b.app.shown_at, b.app.run_down_reading()), (tab, false));
+    assert_eq!((b.app.shown_at, b.app.run_down_reading()), (tab, true));
+    run_down_waited(&mut b.app);
     // One of its takes opens beside it, and the panes there show that
     // take's own results (Vernon 363 on #3295), the positions line back.
     b.app
@@ -3540,6 +3542,7 @@ fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
     assert!(b.app.bench.test.run_down.is_none());
     says_it_has_no_table(why, &b.app);
     opens_the_same_from_watches(&mut b, &by_button);
+    a_run_open_shows_marks_saved_since(&mut b, &held, &id);
 }
 
 /// Copy and Save as CSV say `why` they are greyed with a run-down on show,
@@ -3553,6 +3556,32 @@ fn says_it_has_no_table(why: &str, a: &TimegrapherApp) {
 fn run_down_figures(a: &TimegrapherApp) -> String {
     let r = &a.run_down_read().unwrap().read;
     format!("{} {:?} {:?}", r.caption, r.hours, r.by_position)
+}
+
+/// Masks saved in one of the run's takes since it was read show once the
+/// run is opened again, in the tab it has (Vernon 425 on #4704).
+fn a_run_open_shows_marks_saved_since(b: &mut Bench, take: &Path, id: &str) {
+    let (before, tab) = (run_down_figures(&b.app), b.app.shown_at);
+    let id = id.to_string();
+    b.app
+        .take_action(Some(watches::TakeAction::Open(take.to_path_buf())));
+    b.until_within(T0 + H + 30.0, "the take read", 120, |a| {
+        a.bench.recording.batch.is_none()
+    });
+    b.app.set_masked(vec![(4.0, 20.0)]);
+    b.app.save_marks();
+    let tabs = b.app.bench_count();
+    b.app.watches_view.view = View::Watches;
+    b.app.take_action(Some(watches::TakeAction::OpenRun {
+        run: id,
+        pick: None,
+    }));
+    assert_eq!((b.app.bench_count(), b.app.shown_at), (tabs, tab));
+    assert_eq!(b.app.watches_view.view, View::Bench);
+    let status = format!("Run-down of {} · Opening", b.app.tab_name(tab));
+    assert_eq!(b.app.status_words(), status);
+    run_down_waited(&mut b.app);
+    assert_ne!(run_down_figures(&b.app), before, "still as before the mask");
 }
 
 /// The run opened from its row in Watches, in an app that never ran it,
@@ -3602,7 +3631,7 @@ fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
     run_down_waited(&mut b.app);
     assert_eq!(run_down_figures(&b.app), by_button);
     let name = b.app.tab_name(1);
-    let status = format!("Run-down of {name} · W · Opened");
+    let status = format!("Run-down of {name} · Opened");
     assert_eq!(b.app.status_words(), status, "never New Take");
 }
 
@@ -3666,7 +3695,7 @@ fn opens_by_its_button(b: &mut Bench) {
                 ..Default::default()
             };
             let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| a.plan_pane(ui));
+                egui::CentralPanel::default().show(ctx, |ui| a.dock_ui(ui));
             });
             at = (out.shapes.iter())
                 .find_map(|s| match &s.shape {
@@ -3681,9 +3710,22 @@ fn opens_by_its_button(b: &mut Bench) {
     let (capture, _tx) = quiet_input(&b.base.join("busy"));
     b.app.bench.recording.capture = Some(capture);
     let at = b.app.shown_at;
-    press(&mut b.app);
-    assert!(b.app.bench.take_only && b.app.run_down_reading());
-    assert!(b.app.bench_at(at).running(), "it stopped");
+    b.app.show_pane(Pane::TestPlan, true);
+    let panes = |a: &TimegrapherApp, i: usize| {
+        let tiles = &a.bench_at(i).panes_view.panes.tiles;
+        Pane::ALL.map(|p| pane_visible(tiles, p))
+    };
+    let before = panes(&b.app, at);
+    // Twice: the second press shows the tab that has the run.
+    for _ in 0..2 {
+        b.app.show_bench(at);
+        press(&mut b.app);
+        assert!(b.app.bench.take_only && b.app.run_down_reading());
+        assert!(b.app.bench_at(at).running(), "it stopped");
+        let tab = b.app.shown_at;
+        assert_eq!(panes(&b.app, at), before, "the station's panes");
+        assert_eq!(panes(&b.app, tab), before, "laid out as the station's");
+    }
     b.app.with_bench(at, |a| a.bench.recording.capture = None);
 }
 

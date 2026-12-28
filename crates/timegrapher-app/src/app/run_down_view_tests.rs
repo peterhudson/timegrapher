@@ -66,6 +66,8 @@ fn a_run_opened_from_the_starting_layout_shows_its_plot() {
     app.run_down_follow();
     let text = draw(&mut app);
     assert!(text.contains(&line), "{text}");
+    let strip = "This tab shows a test plan's run";
+    assert!(text.contains(strip), "{text}");
     let reading = row_h(&app, Pane::PowerReserve);
     assert!(reading + 1.0 >= before, "shrunk: {before} to {reading}");
     app.reveal_pane(Pane::Isochronism);

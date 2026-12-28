@@ -1349,7 +1349,7 @@ ended run's rows, where two or more of its Cycle steps have a take
 same from the run's file in the watch's folder, so a run opens after another
 plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`),
 never a Positions Test or a Dynamic Poise. It opens in a tab of its own, named for the plan, as a
-take does (#4685); a run already open shows its tab. It writes a Cycle's results
+take does (#4685); a run already open is read again in the tab it has. It writes a Cycle's results
 still waiting for the disk first, and opens nothing while they can't be written
 or while a take of the run is being saved.
 It reads the takes off the window's thread (`plan::run_down::read`: each opened
@@ -3346,7 +3346,7 @@ Listen, New Take, or the name of the recording or saved take), its watch
 (No watch for Quick Listen, No watch picked for a recording or saved
 take with none) and its state
 (Not Started, Listening, Stopped, Opening or Opened), such as "Quick
-Listen · No watch · Listening", "New Take · Pepsi · Not Started", "Run-down of Morning Check · Pepsi · Opened" or
+Listen · No watch · Listening", "New Take · Pepsi · Not Started", "Run-down of Morning Check · Opened" or
 "w.wav · No watch picked · Opened". Then, while listening, the input;
 the signal, "signal 12.4×" ("signal —" before there is one; it stays
 through a settle, as it is the sound's own, #2007; rounded down to 0.1×,

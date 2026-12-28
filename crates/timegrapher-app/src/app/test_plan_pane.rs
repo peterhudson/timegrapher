@@ -258,13 +258,10 @@ impl TimegrapherApp {
                     }
                     if self.run_down_offered() {
                         ui.add_space(8.0);
-                        let open = ui
+                        self.bench.test.run_down_asked = ui
                             .button(run_down::OPEN_RUN_DOWN)
                             .on_hover_text(run_down::OPEN_RUN_DOWN_HINT)
                             .clicked();
-                        if open {
-                            self.open_run_down();
-                        }
                     }
                     return;
                 }

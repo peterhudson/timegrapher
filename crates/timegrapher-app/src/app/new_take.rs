@@ -172,7 +172,7 @@ impl TimegrapherApp {
             } else {
                 "Opened"
             };
-            return format!("Run-down of {} · {named} · {state}", r.plan());
+            return format!("Run-down of {} · {state}", r.plan());
         }
         let quick = self.bench.recording.quick_listen || file.is_none() && named.is_empty();
         let name =
