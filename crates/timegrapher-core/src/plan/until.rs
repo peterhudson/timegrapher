@@ -14,9 +14,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::EACH_POSITION_S;
 use crate::breaks::Break;
 use crate::escapement::Escapement;
-use crate::power_reserve::{cycle, Heard, Pause, Visit, LIMIT_S};
+use crate::power_reserve::{cycle, Heard, Pause, Visit, LIMIT_S, STOP_AFTER_S};
 use crate::session::Position;
 use crate::stream::BeatLog;
 
@@ -221,6 +222,18 @@ pub fn spans(
 }
 
 impl Heard {
+    /// Whether a plan's Cycle, its run begun at `began_s` (its stand in the
+    /// first position), stops its plan at `now_s` as no beat was heard in
+    /// it: none in [`STOP_AFTER_S`] of sound listened to, as after a last
+    /// beat, or, its time `over`, in [`EACH_POSITION_S`]: one over as it
+    /// begins hardly listened (Norm 268 on #4687). Never once a beat was
+    /// heard: [`Heard::stopped`] decides from there. A Power Reserve Test
+    /// started by hand waits on.
+    pub fn unheard(&self, now_s: f64, began_s: f64, over: bool) -> bool {
+        let least_s = if over { EACH_POSITION_S } else { STOP_AFTER_S };
+        self.last_s.is_none() && self.listened_s(began_s, now_s) >= least_s
+    }
+
     /// [`spans`] of a run whose beats these are, still being heard: sound
     /// lost ([`Heard::lost`]) isn't measured. A stretch of one position
     /// that lost any isn't whole; a visit the stand turns from is kept that
@@ -470,6 +483,20 @@ fn latest(reads: &[Read], p: Position, m: usize, fig: fn(&Read) -> Option<f64>) 
         .filter_map(fig)
         .take(m)
         .collect()
+}
+
+/// The first of `positions` that step `step` visited whole and read no
+/// amplitude in, in any of its visits: what an Until that needs every
+/// position's waits for (#4689).
+pub(super) fn no_amplitude_in(
+    positions: &[Position],
+    step: usize,
+    reads: &[Read],
+) -> Option<Position> {
+    let own = |p| (reads.iter()).filter(move |r| r.step == step && r.whole && r.position == p);
+    let faint =
+        |&p: &Position| own(p).next().is_some() && own(p).all(|r| r.amplitude_deg.is_none());
+    positions.iter().copied().find(faint)
 }
 
 fn amplitude(r: &Read) -> Option<f64> {

@@ -134,7 +134,6 @@ fn a_hold_for_a_time_ends_after_it_and_until_24_h_ends_at_once_when_past() {
     let until = Step::hold("CL", None);
     assert_eq!(until.ends_unix(at(2.0), at(0.0)), Some(at(24.0)));
     assert_eq!(until.ends_unix(at(25.0), at(0.0)), Some(at(25.0)));
-    assert_eq!(until.held(), Some(Position::H6));
     assert_eq!(Step::dynamic_poise().ends_unix(at(2.0), at(0.0)), None);
 }
 

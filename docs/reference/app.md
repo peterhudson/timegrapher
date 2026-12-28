@@ -1233,7 +1233,8 @@ Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
 the words of its hover ("Pick the watch in Watches first: a plan keeps each
 step's take with it."; #3530), or, while another test runs, "Another test is
 running on this station. Once it ends, New Test sets the plan up." (#3431). A step waiting on its Until says so under its row, with
-**Continue** for Until Continue (also on the status bar). While the plan
+**Continue** for Until Continue (also on the status bar); a position that
+gives no amplitude is named, "no amplitude read in CR yet" (#4689). While the plan
 waits to start a step, its station's stand is listed every 2 s
 (`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
 said under the plan's title, after a warning mark, and on the status bar:
@@ -1256,7 +1257,8 @@ one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
 (any of the ten) and its Until, from core's `plan::until`: for a time (80 h
 at most, as long as a Power Reserve Test runs, #3632), until hours
-after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
+after winding (either typed as hours or as a length, "30 min", or picked
+from the box's ⏷, as Settle and Each Position are, #4686), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
@@ -1308,7 +1310,9 @@ plan stops, saying so. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails, a Cycle ends at the Power Reserve
-Test's time limit with its Until not met (#3421), or a Positions Test or
+Test's time limit with its Until not met (#3421), a Cycle hears no beat in the
+10 min after its stand arrives, or by the time its time is up with a minute
+or more listened to (core's `Heard::unheard`, #4687), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
 kept. It stops too, saying so, when a step's take couldn't be saved
 (#3960). Each step after the first take listens at the beat rate set for the

@@ -125,8 +125,7 @@ impl TimegrapherApp {
         let Step::Cycle { until, .. } = step else {
             return None;
         };
-        let read = !step.holds() && *until != until::Until::Stops;
-        read.then(|| CycleStep {
+        (*until != until::Until::Stops).then(|| CycleStep {
             i,
             each_s: step.timings().1,
             positions: r.run.positions(i),

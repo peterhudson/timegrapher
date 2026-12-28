@@ -25,6 +25,7 @@
 use realfft::num_complex::Complex;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
+use std::sync::mpsc::Sender;
 
 /// The filter a take's beats are read through, as its session file keeps
 /// it: absent is off, so a take kept before it reads as it did.
@@ -129,6 +130,10 @@ const FLOOR_HZ: f64 = 400.0;
 /// bph).
 const COMB_HZ: [f64; 9] = [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0];
 
+/// A canceller asked to keep its state ([`Canceller::keep_states`]) does so
+/// this far apart, seconds.
+const STATE_EVERY_S: f64 = 60.0;
+
 /// The phasors are set again from their phases this often, samples.
 const RESYNC: u64 = 4096;
 
@@ -215,9 +220,15 @@ pub struct Canceller {
     warming: Option<Sums>,
     /// A step of r named by the blocks in a row so far, and how many.
     step: Option<(f64, usize)>,
+    /// What [`Canceller::look_ahead`] found: a block's first sample, and
+    /// the r it names.
+    ahead: Vec<(u64, Option<f64>)>,
     /// Whether r is found from the sound ([`Canceller::new`]), or only
     /// given ([`Canceller::following`]).
     seeks: bool,
+    /// Where its state goes every [`STATE_EVERY_S`], and from which sample
+    /// on the next does ([`Canceller::keep_states`]).
+    states: Option<(Sender<Canceller>, u64)>,
 }
 
 impl Canceller {
@@ -237,7 +248,9 @@ impl Canceller {
             gathered: Vec::new(),
             warming: None,
             step: None,
+            ahead: Vec::new(),
             seeks: true,
+            states: None,
         }
     }
 
@@ -270,6 +283,33 @@ impl Canceller {
                 self.warm_again();
             }
         }
+    }
+
+    /// Send its state to `to` every [`STATE_EVERY_S`] or so from now on: run
+    /// on from one, the sound after it comes out as it does here, with none
+    /// before it filtered again (#4693).
+    pub(crate) fn keep_states(&mut self, to: Sender<Canceller>) {
+        self.states = Some((to, self.at));
+    }
+
+    /// Keep the state where one is due and no block is part gathered, which
+    /// is most of what a state holds.
+    fn keep_state(&mut self) {
+        let due = |s: &(_, u64)| self.at >= s.1 && self.gathered.is_empty();
+        let Some((to, _)) = self.states.take_if(|s| due(s)) else {
+            return;
+        };
+        let mut state = self.clone();
+        state.ahead = Vec::new();
+        // Refused only where no one wants them any more.
+        if to.send(state).is_ok() {
+            self.states = Some((to, self.at + (STATE_EVERY_S * self.fs) as u64));
+        }
+    }
+
+    /// The samples taken in so far.
+    pub(crate) fn at(&self) -> usize {
+        self.at as usize
     }
 
     /// The r in use, the USB frame clock against the sound card's, once
@@ -317,9 +357,114 @@ impl Canceller {
     }
 
     /// Filter `x`, the next samples of the stream, in place.
-    pub fn run(&mut self, x: &mut [f32]) {
-        for v in x {
-            *v = self.sample(*v);
+    pub fn run(&mut self, mut x: &mut [f32]) {
+        while !x.is_empty() {
+            let Mode::Running { from } = self.mode else {
+                self.before_running(x[0]);
+                x = &mut x[1..];
+                continue;
+            };
+            // Up to the block's end; a follower searches no block.
+            let mut n = x.len();
+            if self.seeks {
+                n = n.min(self.block - self.gathered.len());
+                self.gathered.extend_from_slice(&x[..n]);
+            }
+            let (now, later) = x.split_at_mut(n);
+            self.take_out(now, from);
+            if self.gathered.len() == self.block {
+                self.track();
+                self.keep_state();
+            }
+            x = later;
+        }
+    }
+
+    /// The lines taken out of `x`, all of it while running since `from`.
+    /// They are worked side by side in arrays, so the compiler takes
+    /// several at once; their sum keeps the lines' order, so it is the
+    /// same to the bit as line by line (#4693).
+    fn take_out(&mut self, mut x: &mut [f32], from: u64) {
+        const N: usize = LINE_COUNT as usize;
+        while !x.is_empty() {
+            // Up to the sample where the phasors are set again.
+            let n = ((RESYNC - self.at % RESYNC) as usize).min(x.len());
+            let (now, later) = x.split_at_mut(n);
+            // A place with no line (at half the sample rate or over)
+            // stays 0.
+            let of = |f: fn(&Line) -> f64| -> [f64; N] {
+                std::array::from_fn(|k| self.lines.get(k).map_or(0.0, f))
+            };
+            let (mut p_re, mut p_im) = (of(|l| l.p.re), of(|l| l.p.im));
+            let (mut a_re, mut a_im) = (of(|l| l.a.re), of(|l| l.a.im));
+            let (w_re, w_im) = (of(|l| l.w.re), of(|l| l.w.im));
+            let (mut phase, step) = (of(|l| l.phase), of(|l| l.step));
+            for (v, since) in now.iter_mut().zip(self.at - from..) {
+                let mut each = [0.0; N];
+                for k in 0..N {
+                    each[k] = 2.0 * (a_re[k] * p_re[k] - a_im[k] * p_im[k]);
+                }
+                let x = f64::from(*v);
+                let est: f64 = each.iter().sum();
+                let g = self.mu * (x - est);
+                for k in 0..N {
+                    a_re[k] += g * p_re[k];
+                    a_im[k] += g * -p_im[k];
+                    let re = p_re[k] * w_re[k] - p_im[k] * w_im[k];
+                    p_im[k] = p_re[k] * w_im[k] + p_im[k] * w_re[k];
+                    p_re[k] = re;
+                    // Each is under 1, so this is their sum's fraction.
+                    let on = phase[k] + step[k];
+                    phase[k] = if on >= 1.0 { on - 1.0 } else { on };
+                }
+                let ramp = if since >= self.ramp {
+                    1.0
+                } else {
+                    0.5 - 0.5 * (PI * since as f64 / self.ramp as f64).cos()
+                };
+                *v = (x - ramp * est) as f32;
+            }
+            self.at += n as u64;
+            for (k, l) in self.lines.iter_mut().enumerate() {
+                l.p = Complex::new(p_re[k], p_im[k]);
+                l.a = Complex::new(a_re[k], a_im[k]);
+                l.phase = phase[k];
+                if self.at.is_multiple_of(RESYNC) {
+                    l.resync();
+                }
+            }
+            x = later;
+        }
+    }
+
+    /// Search the whole blocks of `x`, the stream's next samples, for r
+    /// now, side by side over the machine's cores, for [`Canceller::run`]
+    /// to use as it comes to each (#4693). Nothing it gives changes: a
+    /// block's search rests on that block's sound alone, and a block that
+    /// comes to start elsewhere (after a step of r) is searched then.
+    pub fn look_ahead(&mut self, x: &[f32]) {
+        // Where the block being gathered starts, or will after the
+        // warm-up, before or after the next sample.
+        let warm_left = match self.mode {
+            Mode::Warming => self.warm - self.warming.as_ref().map_or(0, |w| w.n),
+            _ => 0,
+        };
+        let sound: Vec<f32> = (self.gathered.iter())
+            .chain(x.iter().skip(warm_left))
+            .copied()
+            .collect();
+        let start = self.at + warm_left as u64 - self.gathered.len() as u64;
+        let blocks: Vec<&[f32]> = sound.chunks_exact(self.block).collect();
+        let found = crate::cores::on_every_core(&blocks, |b| estimate(b, self.fs));
+        self.ahead = (start..).step_by(self.block).zip(found).collect();
+    }
+
+    /// r as the block just gathered names it.
+    fn named(&self) -> Option<f64> {
+        let start = self.at - self.gathered.len() as u64;
+        match self.ahead.iter().find(|a| a.0 == start) {
+            Some(a) => a.1,
+            None => estimate(&self.gathered, self.fs),
         }
     }
 
@@ -330,9 +475,9 @@ impl Canceller {
         y
     }
 
-    fn sample(&mut self, v: f32) -> f32 {
+    /// The next sample `v` while seeking or warming: nothing is taken out.
+    fn before_running(&mut self, v: f32) {
         self.at += 1;
-        let x = f64::from(v);
         // The warm-up is summed as it comes; a follower searches no block.
         if matches!(self.mode, Mode::Warming) {
             let n = self.lines.len();
@@ -340,53 +485,28 @@ impl Canceller {
         } else if self.seeks {
             self.gathered.push(v);
         }
-        let y = match self.mode {
-            Mode::Seeking | Mode::Warming => {
-                for l in &mut self.lines {
-                    l.advance(self.at);
-                }
-                self.after_gathered();
-                x
-            }
-            Mode::Running { from } => {
-                let est: f64 = self.lines.iter().map(|l| 2.0 * (l.a * l.p).re).sum();
-                let e = x - est;
-                for l in &mut self.lines {
-                    l.a += self.mu * e * l.p.conj();
-                    l.advance(self.at);
-                }
-                let since = self.at - 1 - from;
-                let g = if since >= self.ramp {
-                    1.0
-                } else {
-                    0.5 - 0.5 * (PI * since as f64 / self.ramp as f64).cos()
-                };
-                if self.gathered.len() == self.block {
-                    self.track();
-                }
-                x - g * est
-            }
-        };
-        y as f32
+        for l in &mut self.lines {
+            l.advance(self.at);
+        }
+        self.after_gathered();
+        self.keep_state();
     }
 
     /// Once the block, or the warm-up, is whole: the lines found, or
     /// their amplitudes fitted.
     fn after_gathered(&mut self) {
         match self.mode {
-            Mode::Seeking if self.gathered.len() == self.block => {
-                match estimate(&self.gathered, self.fs) {
-                    Some(r) => {
-                        self.r = Some(r);
-                        self.lines = Self::freqs(self.fs, r)
-                            .into_iter()
-                            .map(|f| Line::new(f, self.fs))
-                            .collect();
-                        self.warm_on_gathered();
-                    }
-                    None => self.gathered.clear(),
+            Mode::Seeking if self.gathered.len() == self.block => match self.named() {
+                Some(r) => {
+                    self.r = Some(r);
+                    self.lines = Self::freqs(self.fs, r)
+                        .into_iter()
+                        .map(|f| Line::new(f, self.fs))
+                        .collect();
+                    self.warm_on_gathered();
                 }
-            }
+                None => self.gathered.clear(),
+            },
             Mode::Warming if self.warming.as_ref().is_some_and(|w| w.n == self.warm) => {
                 let sums = self.warming.take().expect("summed");
                 self.warm_on(sums);
@@ -428,7 +548,7 @@ impl Canceller {
     /// near, or steps where [`STEP_BLOCKS`] in a row name one further,
     /// the amplitudes then fitted again as after a break.
     fn track(&mut self) {
-        let found = estimate(&self.gathered, self.fs);
+        let found = self.named();
         self.gathered.clear();
         let (Some(new), Some(r)) = (found, self.r) else {
             self.step = None;

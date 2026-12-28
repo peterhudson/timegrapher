@@ -171,6 +171,117 @@ fn any_block_size_gives_the_same_samples() {
     assert!(whole.iter().zip(&x).any(|(a, b)| a != b));
 }
 
+/// The lines worked side by side ([`Canceller::take_out`]) give what each
+/// line in turn gives, to the bit, through the ramp, the phasors set again
+/// and, at 11,025 Hz, fewer lines than places (#4693).
+#[test]
+fn lines_side_by_side_give_what_one_by_one_gives() {
+    for (fs, lines) in [(48_000, 8), (44_100, 8), (11_025, 5)] {
+        let x = whined(28_800, 3.0, 19.0, 20.0, 0.003, fs);
+        let (first, rest) = x.split_at(10 * fs as usize);
+        let mut c = Canceller::new(f64::from(fs));
+        c.filtered(first);
+        assert!(c.running() && c.count() == lines);
+        let mut one = c.clone();
+        let got = c.filtered(rest);
+        for (since, (&v, got)) in rest.iter().zip(&got).enumerate() {
+            one.at += 1;
+            let est: f64 = one.lines.iter().map(|l| 2.0 * (l.a * l.p).re).sum();
+            for l in &mut one.lines {
+                l.a += one.mu * (f64::from(v) - est) * l.p.conj();
+                l.advance(one.at);
+            }
+            let g = if since as u64 >= one.ramp {
+                1.0
+            } else {
+                0.5 - 0.5 * (PI * since as f64 / one.ramp as f64).cos()
+            };
+            let want = (f64::from(v) - g * est) as f32;
+            assert_eq!(got.to_bits(), want.to_bits(), "{fs} Hz, sample {since}");
+        }
+        assert_eq!(format!("{:?}", c.lines), format!("{:?}", one.lines));
+    }
+}
+
+/// Blocks searched ahead ([`Canceller::look_ahead`]) give the same sound,
+/// to the bit, as each searched when it is whole, whatever is looked over
+/// at once: over a cold start, a break and a step of r, which moves where
+/// the blocks after it start (#4693).
+#[test]
+fn blocks_searched_ahead_give_the_same_samples() {
+    let first = whined(28_800, 3.0, 25.0, 20.0, 0.003, 48_000);
+    let mut second = whined(28_800, 3.0, 24.0, 20.0, 0.003, 48_000);
+    second.extend(whined(28_800, 3.0, 50.0, 60.0, 0.003, 48_000));
+    let run = |ahead: Option<usize>| {
+        let mut c = Canceller::new(FS);
+        let mut out = Vec::new();
+        for part in [&first, &second] {
+            for x in part.chunks(ahead.unwrap_or(65_536)) {
+                if ahead.is_some() {
+                    c.look_ahead(x);
+                }
+                out.extend(c.filtered(x).iter().map(|v| v.to_bits()));
+            }
+            c.cut_here();
+        }
+        let r = c.ratio().expect("found");
+        assert!(((r - 1.0) * 1e6 - 60.0).abs() < 0.5, "r stepped: {r}");
+        out
+    };
+    let want = run(None);
+    for seconds in [7, 20, 100] {
+        assert!(run(Some(seconds * 48_000)) == want, "{seconds} s ahead");
+    }
+}
+
+/// The blocks searched ahead are the ones the canceller comes to, before
+/// it runs, while it runs and after a break: else every one would be
+/// searched twice.
+#[test]
+fn the_blocks_searched_ahead_are_the_ones_used() {
+    let x = whined(28_800, 3.0, 35.0, 20.0, 0.003, 48_000);
+    let block = (BLOCK_S * FS) as u64;
+    let starts = |c: &Canceller| c.ahead.iter().map(|a| a.0).collect::<Vec<_>>();
+    let mut c = Canceller::new(FS);
+    c.look_ahead(&x);
+    assert_eq!(starts(&c), [0, block, 2 * block]);
+    c.filtered(&x);
+    c.look_ahead(&x);
+    assert_eq!(starts(&c), [3, 4, 5, 6].map(|k| k * block));
+    // After a break, from the end of the warm-up.
+    c.cut_here();
+    let from = c.at + (USB_WHINE_WARM_S * FS) as u64;
+    c.look_ahead(&x);
+    assert_eq!(starts(&c), [0, 1, 2].map(|k| from + k * block));
+    // What was found is what is used.
+    c.ahead[0].1 = Some(1.0 + 21.5e-6);
+    c.filtered(&x[..12 * 48_000]);
+    assert_eq!(c.ratio(), Some(1.0 + 21.5e-6));
+}
+
+/// A state kept on the way ([`Canceller::keep_states`]) runs on to the same
+/// samples, to the bit, one kept with a step of r named by one block and
+/// not yet by a second among them (#4701).
+#[test]
+fn a_kept_state_runs_on_to_the_same_samples() {
+    let mut x = whined(28_800, 3.0, 60.0, 20.0, 0.003, 48_000);
+    x.extend(whined(28_800, 3.0, 45.0, 60.0, 0.003, 48_000));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut c = Canceller::new(FS);
+    c.keep_states(tx);
+    let all = c.filtered(&x);
+    drop(c);
+    let kept: Vec<Canceller> = rx.iter().collect();
+    let at: Vec<usize> = kept.iter().map(|c| c.at() / 48_000).collect();
+    assert_eq!(at, [10, 70]);
+    assert_eq!(kept[1].step.map(|s| s.1), Some(1), "half confirmed");
+    for mut c in kept {
+        assert!(c.gathered.is_empty() && c.states.is_none());
+        let from = c.at();
+        assert!(c.filtered(&x[from..]) == all[from..], "from {from}");
+    }
+}
+
 /// After a break, nothing is taken out for its first
 /// [`USB_WHINE_WARM_S`]; then the subtraction ramps in over
 /// [`USB_WHINE_RAMP_S`], and the lines are down 20 dB within the second
@@ -408,6 +519,8 @@ fn a_followers_warm_up_is_summed_as_it_comes() {
     }
     assert!(c.running());
     assert!(c.warming.is_none());
+    c.filtered(&x[warm..]);
+    assert!(c.gathered.is_empty(), "nor does it while it runs");
 }
 
 /// A cut during the warm-up starts it again (Vernon 228 on #3028): the
