@@ -887,7 +887,7 @@ fn read_take(
 }
 
 /// How far through the sound the beats have been found, said every tenth
-/// of the way on a terminal (in place) or as lines.
+/// of the way on a terminal (in place) or as lines, the end once.
 struct Progress {
     tty: bool,
     last: f64,
@@ -906,7 +906,7 @@ impl Progress {
     /// `done` of `total`, each written by `fmt` and followed by `unit`.
     fn at(&mut self, done: f64, total: Option<f64>, fmt: impl Fn(f64) -> String, unit: &str) {
         let step = if unit == "%" { 10.0 } else { 600.0 };
-        if done - self.last >= step || total.is_some_and(|t| done >= t) {
+        if done - self.last >= step || total.is_some_and(|t| done >= t && self.last < t) {
             self.last = done;
             let msg = match total {
                 _ if unit == "%" => format!("analysed {}%", fmt(done)),
@@ -2296,5 +2296,24 @@ mod csv_time_tests {
             clock.map(400.0) - clock.map(100.0) > 329.0,
             "the log carries the pause"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Told again and again that all is read, as while another watch is
+    /// looked for (#4701), the end is said once.
+    #[test]
+    fn the_end_of_the_sound_is_said_once() {
+        for (total, unit) in [(100.0, "%"), (3600.0, "min")] {
+            let mut p = super::Progress::new();
+            let mut said = |done: f64| {
+                p.said = false;
+                p.at(done, Some(total), |d| d.to_string(), unit);
+                p.said
+            };
+            assert!(said(total), "{unit}: the end");
+            assert!(!said(total), "{unit}: said again");
+        }
     }
 }

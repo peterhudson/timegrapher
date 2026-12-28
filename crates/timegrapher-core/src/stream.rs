@@ -2329,8 +2329,13 @@ mod tests {
             assert!(format!("{log:?}") == format!("{whole:?}"), "the looks");
             let mut log = read();
             let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // Not at the first telling: later ones must come too.
+                let mut told = 0;
                 look_for_others(&mut log, &[&path], &cfg, &[], |_| {
-                    std::panic::resume_unwind(Box::new("stopped"))
+                    told += 1;
+                    if told == 2 {
+                        std::panic::resume_unwind(Box::new("stopped"));
+                    }
                 })
             }));
             assert!(stopped.is_err());
@@ -2398,6 +2403,9 @@ mod tests {
         same(&[(250 * fs, end), (65 * fs, 90 * fs), (70 * fs, 72 * fs)]);
         for s in &states {
             same(&[(s.at(), s.at() + 1)]);
+            // Two in one decoded block, from two states.
+            let before = s.at() - 9_000;
+            same(&[(before, before + 4_000), (s.at() + 10, s.at() + 4_000)]);
         }
         same(&[(0, end)]);
         // From just after the listed break, and in the warm-up after it.
