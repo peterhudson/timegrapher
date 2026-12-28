@@ -79,11 +79,29 @@ is still being timed.
   station picked opens and the test or plan is set up there. The other
   New Take buttons take the first free station.
 
-**Each row's figures** are the take's own: its last position, all of it
+## Each Row's Figures
+
+Each row's figures are the take's own: its last position, all of it
 (a take kept in ten-minute files included), read from its sound on the
-take's clock, as the Bench reads the whole take. A take is read the first time the list shows it
-(about a minute for 9 hours of sound), its row blank until then, and the
-figures are then kept. A take still being recorded is read once it stops. A Positions Test's row gives the mean of its
+take's clock, as the Bench reads the whole take.
+
+- **They can differ from the cards at Stop.** The cards then read only
+  the last Average Over (10 s unless changed), not the whole take. Opened,
+  the take's cards at its end give, in the hover, the whole take as the row has it.
+- **A blank row is still being read.** A take is read the first time the
+  list shows it, about a minute for 9 hours of sound, one take at a time.
+  The status bar says "Reading takes for the Watches list: 3 left". The
+  figures are then kept.
+- **After an update every row can go blank again.** A new version of the
+  app reads each take again with its own methods, so the figures of an old
+  take can also move a little ([chapter
+  23](23-takes-and-sound-files.md#when-an-old-takes-figures-change)).
+- **A dash** ("—") on a take that is over means the take was read and gives no figure. Rest the
+  pointer on the row for why.
+- **A take still being recorded** says **Recording** and has dashes in its
+  row. It is read once it stops.
+
+A Positions Test's row gives the mean of its
 positions, as its table does. A Power Reserve Test's gives its run time
 as its Length and a dim "—" for the figures, which are hour by hour in
 the take. A Complication Test's shows the same "—", its figures being
@@ -150,13 +168,33 @@ while the take was in it, check the take's: it can keep the old ones.
 A take kept as its analysis alone takes only the new watch's name, and
 keeps what it was measured with.
 
+## When a Take Is Busy
+
+A take can't be moved, deleted or have its sound removed while something
+is using its files. A move you ask for while the take is being saved or
+read isn't refused: it waits, and the status bar says that the take
+"moves to Diver once its figures are read", or "once it is saved".
+Anything else says why not, in the status bar or as you rest the pointer on
+the dimmed menu item, and nothing is changed:
+
+| The app says | What to do |
+| --- | --- |
+| "This take is still being recorded. Press Stop first." With several stations: "Station 2 is still recording this take. Press Stop there first." | Stop it on the station named. |
+| "This take is still being saved. Wait for that, then try again." | Wait a moment. |
+| "This take is being read for the Watches list. Wait for its figures, then try again." | Wait until its row has its figures. |
+| "This take is still being analysed. Wait for it to finish, or press Cancel." | The take is open in a tab that is still reading it. Wait, or press Cancel there. |
+| "This take is still being analysed. Wait for it to finish, then try again." | The take has just been stopped, and is being read whole. Wait. |
+| "This take is being played. Press Stop first." | Press Stop on its tab. |
+| "This take's sound is already being removed. Wait for it to finish, or press Cancel." | Wait: the sound is deleted only once the analysis reads back. |
+| "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one, and this copy can change them within a few seconds. |
+
 ## What to Look For
 
 | What you see | What it can mean |
 | --- | --- |
 | A rate that moves from one take to the next in the same position | A change in the watch, or in the wind, the temperature or the stand. Open both to compare. |
 | A row marked Incomplete | Sound files are missing, often a copy or sync not finished. Nothing is changed or repaired. |
-| A blank row | The take is still being read. |
+| A blank row | The take is still being read, for the first time or again after an update. |
 | A row of dashes | The take gives no figures. Rest the pointer on the row to see why. |
 
 **Good practice:** compare takes only in the same position, state of

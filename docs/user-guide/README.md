@@ -7,6 +7,26 @@ Open Timegrapher states measured facts. It doesn't grade a watch or say what
 is wrong with it. Interpreting the facts is the watchmaker's job; this
 guide explains what each fact means and where it can mislead.
 
+## Finding an Answer
+
+For anyone answering a question from this guide, a person or an AI
+(artificial intelligence) assistant:
+
+- **Search for the app's own words.** Names of controls are in bold, and
+  messages are quoted as the app shows them. A figure inside a message,
+  such as the "6 s" in "6 s of Beats", is an example.
+- **Words where a figure should be,** such as "Waiting for Beats":
+  [chapter 5](05-the-readings-cards.md#when-a-card-shows-words-instead-of-a-figure).
+  A chip beside a card's name: [Chips](05-the-readings-cards.md#chips), in
+  the same chapter.
+- **A message along the bottom of the window:** [the status
+  bar](04-the-window.md#the-status-bar), in chapter 4.
+- **A figure that moved, or differs between two places:** [What the App Does
+  on Its Own](m0-what-the-app-does-on-its-own.md), and [When an Old Take's
+  Figures Change](23-takes-and-sound-files.md#when-an-old-takes-figures-change).
+- **The guide is for one version of the app.** The copy that opens from
+  **Help > User Guide** is the one for the app you have.
+
 ## Contents
 
 **Start**

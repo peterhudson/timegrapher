@@ -81,6 +81,10 @@ maker, and **Custom**, your own calibres.
   with **Edit…** on the watch, in the Watches view. A watch whose calibre
   isn't in the table reads **No Calibre**; Lift and the beat rate set on
   the card are then saved to the watch.
+- **While listening,** the Watch line can't change to another watch, as the
+  readings so far are of this one. Its menu says "Stop listening to pick
+  another watch". A Quick Listen can still be given its watch:
+  the menu then says "Keep this take in a watch: listening goes on".
 
 ### Why the Lift Angle Matters
 
@@ -168,7 +172,7 @@ for a take opened, or "Wind not given" until it is set.
 | 11 | Sparkline | The reading over the take so far, in the reading's colour. |
 | 12 | **?** | The card's help: hover for a line, click for the whole explanation. |
 | 13 | **Amplitude** | The balance's swing, in whole degrees: the average of the Tick and Tock swings. |
-| 14 | **Beat Error** | The size of the beat error, in ms. |
+| 14 | **Beat Error** | The size of the beat error, in ms. It has no sign, because which side is the Tick is the app's label, not the watch's. |
 
 These cards have no controls: each is its figure. [Chapter 1](01-what-a-timegrapher-measures.md) says what each measures;
 [M2](m2-rate.md), [M4](m4-amplitude-and-lift-angle.md) and
@@ -200,9 +204,23 @@ Rest the pointer on a figure to see what stands behind it.
   amplitude and beat error over every window, and the range the 10 s
   rates covered (5th to 95th percentile). The command line's
   `timegrapher session` reads the same.
+- **At Stop** the cards still read only the last Average Over, not the whole
+  take. The same take's row in Watches is all of its last position, read
+  again from the start. The two can differ, by most on a long take, and
+  neither is wrong. The row's hover says so.
 - **With the strip moved back** off the newest beats, the cards read the
   stretch ending at the strip's newest edge, and the hover says so. The
   status bar stays live.
+
+### Checking the Beat Error by Eye
+
+Look at the Paper Strip: the gap between the Tick (blue) and the Tock
+(orange) dots is the beat error ([chapter 6](06-paper-strip.md)).
+
+It shows it timed from the drop. The card's figure is timed from the
+unlock where that is heard, so the two can differ
+([chapter 1](01-what-a-timegrapher-measures.md) says why). The card's hover
+gives both. Go by the card's.
 
 ### The ±
 
@@ -218,6 +236,8 @@ a repeat under the same conditions: its standard error.
   amplitude's and beat error's ± appear after about a minute and the
   rate's after about 5 min of beats. The Rate figure's hover counts them
   until then: "± after 5 min of beats: it needs 30 rates of 10 s each, and has 12.".
+- **No ±** beside a figure means there aren't enough short readings for one
+  yet. It doesn't mean the figure is exact.
 - [M7, The ± and Correlated Readings](m7-the-plus-minus.md) explains it
   in full.
 
@@ -244,7 +264,8 @@ and the [optical comparisons and their limits](../research/validation.md#optical
 A chip names, as a plain fact, something the ± can't show. One that
 limits a single reading is in that card's title row; one that limits them
 all is in the status bar. Its hover gives the whole sentence; with several, the chip shows
-the first and how many more ("12 s of Beats +1").
+the first and how many more ("12 s of Beats +1"). Where even that doesn't
+fit, it reads only **1 limit** or **2 limits**: click it for what they are.
 
 | Chip | Means | What to do |
 | --- | --- | --- |
@@ -262,12 +283,74 @@ the first and how many more ("12 s of Beats +1").
 | **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: the Unlock's Signs Disagree Beyond Their Spread**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **1 Faint Side Left Out**, **2 Sides Left Out, Drop Not Distinct** | Beats whose unlock was too faint, or whose drop ran into another sound, are left out ([M4](m4-amplitude-and-lift-angle.md)). | Nothing for a few. For many, improve the contact. |
+| **USB Lines Not Used…** (Rate) | The recording's USB lines read the sound card much further off than a card's clock should be, so they correct nothing ([M0](m0-what-the-app-does-on-its-own.md#what-nothing-corrects)). | Plug the microphone straight into the computer, not into a hub, dock or Thunderbolt device. |
+| **Not A Standard Rate** (Rate) | On Auto, the watch is more than 1000 s/d from every standard beat rate, so no rate in s/d is given. The hover gives the beat rate heard. | Set the beat rate by hand, if you know the movement beats at an unusual one. |
 | **12 s of Noise Left Out Before the Watch** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
 
-On a stopped or opened take, a card may show **21600 bph Heard** where its
-figure would be: the beats there are another watch's, at a beat rate
-other than the take's. To read that watch, set the beat rate to its own in
-the opened take. [M6](m6-averaging-windows-and-cuts.md) says what is left out.
+### When a Card Shows Words Instead of a Figure
+
+A card with no figure it can support shows words in its place, and
+never a guess. Rest the pointer on them for the reason in
+full. Most go by themselves.
+
+| The card says | What it means | What to do |
+| --- | --- | --- |
+| **Not Listening** | The app hears no microphone and no take is open. | Press **Listen**, or open a take. |
+| **Waiting for Beats** | The microphone is open, but no beat has been heard yet. | Check that the watch runs and touches the microphone, and that the right input is picked. |
+| **Listening** | Under 10 s of sound since Listen or a break: too soon to tell a watch from noise ([below](#listening)). | Wait. |
+| **Finding the Beat** | A regular beat has just begun to be heard. | Wait: up to 20 s, or the Average Over where that is longer (a minute at 60 s). |
+| **Waiting for More Beats**, or **More Beats** | Beats are heard, but this card needs more of them than the other cards do. | Wait. |
+| **Waiting for Tick and Tock** (Beat Error) | The two sides aren't told apart yet, and the beat error is the difference between them. | Wait. |
+| **Settling, 20 s** | The watch was just moved. Nothing is read until the count ends. | Wait, and leave the watch alone. |
+| **Waiting for Start** | A test is set up. The figures begin with the test. | Press **Start Test**. |
+| **Analysing** | A take is being read from its sound. | Wait. The progress is shown. |
+| **Position Not Known** | A servo stand hasn't yet turned to a position since the app opened. | Pick a position on the Current Position card. |
+| **No Regular Beat** | Sound is heard, but not at regular intervals ([below](#no-regular-beat-found)). | Check the contact, the level and the input. |
+| **Every 2nd Beat Heard** | At the beat rate set, only the Tick or only the Tock is loud enough. On Auto, one side alone can be read as a watch at half the rate, such as 14400 bph for a 28800 bph watch, with figures. | Move the microphone or turn the watch on it. |
+| **21600 bph Heard** | The beats here come at another beat rate than the one the take is read at: a second watch, or a beat rate set wrong. | For one watch, set the beat rate to the one named. For a second watch, start a new take ([below](#a-second-watch-in-the-same-take)). |
+| **Masked** | This moment is in a masked stretch, and masked time is never read. While listening, a stand turning the watch in a test masks the turn by itself. | On a take that is over, move the strip or unmask it. While a stand turns, wait. |
+| **Not Used for Positions Test**, or **Not Used**; **Before Test** | A guided test's take is open at a moment the test didn't use, such as the watch being turned. | Move the strip to a stretch the test measured. |
+| **Before the Settle** (Rate), beside the figure where "s/d" was | You stopped before the watch had settled in its new position, so the figure is the last one from the position before. | Nothing: it isn't a figure for the new position. |
+| **Ended in Settle** | The take was stopped before the watch had settled in its new position. | Move the strip back to the position before. |
+| **Under 10 s Heard**, or **Under 10 s** | The take is over, and had less than 10 s of sound since its start or its last break. | Take a longer one. |
+| **Too Few Beats in a Row**, or **Too Few Beats** | The take is over. The watch was heard, but masks or breaks leave no run of 10 s to read. | Unmask some of it, or pick another Average Over. |
+| **No Beats Heard** | The take is over, and this stretch holds no beats. | Move the strip to where the watch is heard. |
+| **Tick and Tock Unclear** (Beat Error) | The take is over, and the two sides were never told apart. | Nothing: the rate still stands. |
+| **Out of Range** (Amplitude) | At the lift angle set, too few windows read a possible amplitude on both sides. The hover gives the range. | Check the lift angle first: pick the calibre on the Calibre card. If it is right, look at the **Tick Tock Profile**: an Unlock or Drop mark on the wrong sound gives an impossible amplitude, and better contact usually cures it. With both marks right, the amplitude can really be below the range, as on a watch nearly run down. |
+| **Unlock Too Faint** (Amplitude) | The first, quiet sound of the beat can't be told from noise. The rate doesn't need it, so the rate still shows. | Improve the contact, or raise the level. |
+
+### A Second Watch in the Same Take
+
+Start a new take for each watch: press **Stop**, pick the
+second watch on the Calibre card, then press **Listen**. If you put
+a second watch on the stand without doing so, what you see depends on the
+beat rate:
+
+- **Listening, with the beat rate set** (by you or by the calibre): the
+  cards give no figures for as long as the second watch is there. They say
+  **Finding the Beat**, **Waiting for Beats** or **No Regular Beat**, and
+  don't name the second watch's rate. The app never changes a rate that is
+  set.
+- **Listening on Auto:** the app moves to the second watch's beat rate by
+  itself, usually within seconds, and the cards then read that watch. It can
+  take a minute or more if the watch beats very unevenly
+  ([M1](m1-beats.md)).
+- **In the take, stopped or opened:** on Auto it is read at the rate of the
+  watch heard longest, and the other watch's part is left out of the
+  readings. Where that part comes last, the Paper Strip and the charts end
+  before it and the cards keep the first watch's last figures. Where it
+  comes earlier, the cards say **21600 bph Heard** there. The Rate's hover
+  names the part left out: "From 31.8 s to 2:36 beats were heard at 21600
+  bph, not at the beat rate the take is read at, so they are left out of the
+  readings." Setting the beat rate to 21600 reads that part instead, and
+  leaves out the first watch's.
+- **Two watches at the same beat rate** can't be told apart, and are read as
+  one. Nothing on the screen says so.
+- **One watch at half or twice the other's beat rate,** such as 14400 and
+  28800 bph, isn't named either. Its part may say **Every 2nd Beat Heard**,
+  or be read with the first watch's.
+
+[M6](m6-averaging-windows-and-cuts.md) gives the rule.
 
 ### Listening
 
@@ -276,10 +359,6 @@ can't yet tell a watch from the stand's noise. Masked seconds don't
 count toward the 10 s. The figures show there only when the beats' sound
 already shows a watch. When it can't tell yet, the cards show no figures, only **Listening**.
 Where a settle is running, the cards say **Settling** instead.
-
-On a stopped take or an opened recording, **Too Few Beats in a Row**
-means the watch was heard, but masks or breaks leave no run of 10 s to
-read. Unmask some of it, or pick another Average Over.
 
 ### No Regular Beat Found
 
@@ -296,9 +375,6 @@ such as a silent watch, they say **Waiting for Beats**.
   its beat rate, or bring the microphone closer.
 - **What to check:** that the watch is running and on the microphone,
   the input, and the level.
-- **28800 bph Heard** instead means the watch was heard at another beat
-  rate than the one set, on a stopped take or an opened recording. The
-  hover names both; set the beat rate to the one heard.
 - **Every 2nd Beat Heard** means the beats between are not heard, so
   there are no figures, though the Paper Strip still draws the ones that
   are. Either the Tick or the Tock is too quiet: bring the microphone closer
@@ -308,8 +384,8 @@ such as a silent watch, they say **Waiting for Beats**.
 When you put a watch on the stand after the app has been listening to
 the room, its first seconds are judged together with the noise before
 them. So while a regular beat is first heard, the cards say **Finding
-the Beat**, not No Regular Beat, for up to 20 s, until the time
-they judge holds only the watch.
+the Beat**, not No Regular Beat, until the time they judge holds only the
+watch: up to 20 s, or the Average Over where that is longer.
 
 ## Compact Readings
 

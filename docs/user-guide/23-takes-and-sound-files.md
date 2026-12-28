@@ -96,6 +96,13 @@ where it goes:
   and **Started**.
 - **Just Open It** opens it where it is, not in your watches.
 
+With this question on show, dropping another file on the window does
+nothing: answer it first. A file or a folder with no WAV or FLAC in it is
+refused before the question, unless it is a take kept as its analysis alone,
+which opens. The refusal is a red notice at the right of the status bar:
+click it for the whole message. A folder that holds several takes isn't opened as one: the
+message lists them, and asks you to open one.
+
 A take already in your watches opens as its own watch's, whichever watch
 was picked, so a lift angle set then goes to the right one.
 
@@ -121,6 +128,25 @@ for the same files (each one's place on disk, length, modified time and
 samples taken through it), the same settings and the same build;
 anything else, a take moved or renamed included, reads the sound again.
 
+### When an Old Take's Figures Change
+
+The sound in a take never changes. The figures are worked out from it, and
+these steps work them out again:
+
+| What you did | What can move |
+| --- | --- |
+| **Updated the app** | Every take is read again by the new version's methods, the first time the Watches list shows it or you open it. A change is usually small. The release notes say what was changed. |
+| **Set another lift angle, calibre or beat rate** on the take | The amplitude follows the lift angle; every figure follows the beat rate. |
+| **Moved or filed it** under another watch | It takes that watch's calibre, lift angle and beat rate ([chapter 22](22-watches-view.md#a-takes-menu)). |
+| **Masked a stretch**, or painted a position | Only what is left is read. |
+| **Stopped listening** | A take's own figures are read again from the start, on the clock found from all of it, so they can differ a little from the last ones shown live. |
+
+A take kept as its analysis alone has no sound to read again. Its beats and
+the amplitudes of its short windows stay as they were first found. The rate
+and the other figures are worked out from those each time, so a later
+version can still move them a little. Moved to another watch, it takes only
+that watch's name.
+
 ## What Is in a Take
 
 Each take is a folder, named by when it started (`2026-10-20 14.32`), with
@@ -137,6 +163,8 @@ renamed. A recording added as a take has its one position in its name
 | `session.json` | The watch the take was begun on, position, lift angle, beat rate, input, start and end, position changes, and any break, such as the computer sleeping. |
 | `session.toml` | What `timegrapher session` reads: the watch, calibre, lift angle, beat rate, and each stretch in one position with its start and end. |
 | `poise-test.json` | Only after a Dynamic Poise Test: marks the take as one, so the Watches list names the test. |
+| `poise-trial.json` | Only where you recorded a trial correction after a Dynamic Poise Test: what was changed, and where ([chapter 20b](20b-dynamic-poise-test.md)). |
+| `power-reserve.json` | Only after a Power Reserve Test: how long the watch ran and how the run ended ([chapter 21](21-power-reserve-test.md)). |
 | `positions-test.json` | Only after a Positions Test: its results, for the test 24 hours later, or, for that test, its results with the full-wind ones it was set against (chapter 20). |
 | `test-marks.json` | Only after a guided test: what the test marked each stretch (Before Test, Settling, Not Used), so the strip shows the test as it ran when you open the take again. |
 
