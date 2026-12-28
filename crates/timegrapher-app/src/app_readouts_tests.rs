@@ -3547,7 +3547,7 @@ fn batch_of(seconds: f64) -> Batch {
 #[test]
 fn an_opening_take_all_read_says_what_it_still_waits_for() {
     let drawn = |done: f64| {
-        let mut app = synthetic(14.0, 0.0);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let mut b = batch_of(2.0 * 3600.0);
         b.started = Instant::now() - std::time::Duration::from_secs(60);
         b.progress = std::sync::Arc::new(done.to_bits().into());
