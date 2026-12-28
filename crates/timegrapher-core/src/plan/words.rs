@@ -256,11 +256,10 @@ pub fn until_kind(until: Until, verticals: bool) -> &'static str {
 }
 
 /// The words after a Cycle's Until field, whose box holds the number with
-/// its unit ("24 h", "70°"): "after winding", "from full wind"; none for
-/// the others.
+/// its unit: "70°" "from full wind"; none for the others, whose menu says
+/// it all ("until hours after winding", #4686).
 pub fn until_after(until: Until) -> Option<&'static str> {
     match until {
-        Until::HoursAfterWind { .. } => Some("after winding"),
         Until::FallenBy { .. } => Some("from full wind"),
         _ => None,
     }

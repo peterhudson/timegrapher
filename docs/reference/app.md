@@ -1252,7 +1252,8 @@ one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
 (any of the ten) and its Until, from core's `plan::until`: for a time (80 h
 at most, as long as a Power Reserve Test runs, #3632), until hours
-after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
+after winding (either typed as hours or as a length, "30 min", or picked
+from the box's ⏷, as Settle and Each Position are, #4686), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After

@@ -34,7 +34,18 @@ const LINE_2_GAP: f32 = 8.0;
 const ROW_NUMBER_W: f32 = 12.0;
 const NUMBER_W: f32 = 48.0;
 const NOTE_W: f32 = 120.0;
-const TIMING_W: f32 = 48.0;
+/// A time typed or picked: as much room for its text as a number's box, and
+/// the ⏷.
+const TIME_W: f32 = NUMBER_W + fields::COMBO_CHROME_W;
+
+/// A Cycle's Each Position times offered, seconds: it turns the watch for
+/// hours or days, so longer ones than a test's ([`MEASURES`]).
+const CYCLE_EACHES: [f64; 6] = [60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0];
+/// Hours offered for a Cycle's Until.
+const CYCLE_HOURS: [f64; 9] = [1.0, 2.0, 4.0, 8.0, 12.0, 24.0, 36.0, 48.0, 72.0];
+
+const TIME_HINT: &str = "Type a time, such as 90 s or 5 min, or pick one with ⏷";
+const HOURS_HINT: &str = "Type a time, such as 36 h or 30 min, or pick one with ⏷";
 
 /// The picker's hover on a step with no positions yet.
 const PICK_HINT: &str = "The positions the stand turns the watch through in this step";
@@ -420,6 +431,9 @@ fn step_row(
     let indent = ROW_NUMBER_W + ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = LINE_2_GAP;
+        // As tall as its time fields from the start, so the menu and labels
+        // before one are centred on it.
+        ui.set_min_height(theme::CONTROL_H);
         ui.add_space(indent);
         if let Step::Cycle { until, note, .. } = step {
             until_group(ui, (c, i), until, note, verticals);
@@ -463,33 +477,42 @@ fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
 fn timing_fields(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
     let (mut settle, mut each) = step.timings();
     let each_name = each_name(step);
+    let eaches: &[f64] = match step {
+        Step::Cycle { .. } => &CYCLE_EACHES,
+        _ => &MEASURES,
+    };
     // 8 within a group, 16 between groups (Hugh 199): none before
     // Settle where it starts the line.
     if matches!(step, Step::Cycle { .. }) {
         ui.add_space(LINE_2_GAP);
     }
     ui.label("Settle");
-    let a = fields::entry(
-        ui,
-        &format!("plan {c} step {i} settle"),
-        &mut settle,
-        guided::SETTLE_RANGE,
-        &DURATION,
-        TIMING_W,
-    );
+    let id = format!("plan {c} step {i} settle");
+    let times = (&DURATION, &SETTLES[..], TIME_HINT);
+    let a = time_field(ui, &id, &mut settle, guided::SETTLE_RANGE, times);
     ui.add_space(LINE_2_GAP);
     ui.label(each_name);
-    let b = fields::entry(
-        ui,
-        &format!("plan {c} step {i} each"),
-        &mut each,
-        guided::MEASURE_RANGE,
-        &DURATION,
-        TIMING_W,
-    );
+    let id = format!("plan {c} step {i} each");
+    let times = (&DURATION, eaches, TIME_HINT);
+    let b = time_field(ui, &id, &mut each, guided::MEASURE_RANGE, times);
     if a || b {
         *step = step.clone().timed(settle, each);
     }
+}
+
+/// A time typed, or picked from the common ones its ⏷ lists, as the Paper
+/// Strip's Length is ([`fields::combo`]); whether it changed.
+fn time_field(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    (format, options, hint): (&Format, &[f64], &str),
+) -> bool {
+    let show = format.show;
+    let (field, changed) = fields::combo(ui, id, value, range, format, options, show, "", TIME_W);
+    field.on_hover_text(hint);
+    changed
 }
 
 /// The name of a step's time in each position: Each Stop for a Dynamic
@@ -669,18 +692,15 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
     let (Some(mut v), Some(range)) = (until.value(), until.value_range()) else {
         return;
     };
-    let format = match until {
-        Until::ForH { .. } | Until::HoursAfterWind { .. } => &HOURS,
-        _ => &DEGREES,
+    let id = format!("plan {c} step {i} until");
+    let changed = match until {
+        Until::ForH { .. } | Until::HoursAfterWind { .. } => {
+            let times = (&HOURS, &CYCLE_HOURS[..], HOURS_HINT);
+            time_field(ui, &id, &mut v, range, times)
+        }
+        _ => fields::entry(ui, &id, &mut v, range, &DEGREES, NUMBER_W),
     };
-    if fields::entry(
-        ui,
-        &format!("plan {c} step {i} until"),
-        &mut v,
-        range,
-        format,
-        NUMBER_W,
-    ) {
+    if changed {
         *until = until.with_value(v);
     }
     if let Some(after) = words::until_after(*until) {
