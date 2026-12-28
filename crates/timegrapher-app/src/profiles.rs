@@ -1441,6 +1441,20 @@ mod tests {
         for x in time(&long) {
             assert!(*x.start() < -50.0, "{x:?}");
         }
+        // One side alone, or the two cut on different windows: both plots
+        // show the whole of what there is.
+        let (l, s) = (long[0].clone(), short[0].clone());
+        for ps in [
+            [l.clone(), None],
+            [None, l.clone()],
+            [l.clone(), s.clone()],
+            [s, l],
+        ] {
+            time(&[None, None]);
+            let at = time(&ps);
+            assert_eq!(at[0], at[1]);
+            assert!(*at[0].start() < -50.0, "{at:?}");
+        }
         // None again, then long: long once more.
         time(&[None, None]);
         for x in time(&long) {
