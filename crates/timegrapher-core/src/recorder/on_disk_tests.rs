@@ -360,6 +360,11 @@ fn a_take_whose_file_is_cut_short_is_not_said_to_hold_the_sound() {
                 let said = sound_not_in(&left, &take);
                 assert_eq!(said, NotIn::Unknown, "{name}, {seconds} s to {cut} bytes");
             }
+            // A WAV cut by its last sample alone, 2 bytes, can be told.
+            if name.ends_with(".wav") {
+                fs::write(&there, &whole[..whole.len() - 2]).unwrap();
+                assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
+            }
             fs::write(&there, &whole).unwrap();
             let said = sound_not_in(&left, &take);
             assert_eq!(said, NotIn::Seconds, "{name}, {seconds} s whole");

@@ -739,6 +739,47 @@ mod tests {
         out
     }
 
+    /// A whole FLAC reaches its end (#4728) however big its last block is, as
+    /// loud 24-bit noise is stored nearly plain, and however long that block
+    /// is: a file of whole blocks, one sample more, and one less.
+    #[test]
+    fn a_whole_flac_reaches_its_end() {
+        let dir = scratch("whole");
+        let f = dir.join("audio-001.flac");
+        let format = Format {
+            sample_rate: 48_000,
+            channels: 2,
+            bits_per_sample: 24,
+        };
+        for frames in [8191, 8192, 8193] {
+            let mut x = 1u32;
+            let mut noise = std::iter::repeat_with(|| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as i32 >> 8
+            })
+            .take(frames * 2);
+            let mut out = File::create(&f).unwrap();
+            let next = |buf: &mut Vec<i32>, most| {
+                buf.extend(noise.by_ref().take(most));
+                Ok(())
+            };
+            assert_eq!(encode(format, &mut out, next).unwrap(), frames as u64);
+            assert!(reaches_its_end(&f), "{frames} samples");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An hour at 96 kHz has blocks whose number takes four bytes.
+    #[test]
+    fn a_blocks_number_is_coded_as_a_character_is() {
+        for n in [0, 0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x1_0000, 0x10_ffff] {
+            let c = char::from_u32(n).unwrap().to_string();
+            assert_eq!(block_number(n.into()), c.as_bytes(), "{n:#x}");
+        }
+    }
+
     #[test]
     fn a_wav_kept_as_flac_is_gone_once_its_flac_checks() {
         let dir = scratch("keep");
