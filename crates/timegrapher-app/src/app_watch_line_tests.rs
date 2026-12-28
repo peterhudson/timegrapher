@@ -186,7 +186,7 @@ fn the_watches_view_is_the_watches_content_in_the_whole_window() {
 
 /// Find in Watches… shows the Watches view's list with the search
 /// field ready to type in, what it held selected so typing replaces
-/// it; Open on a take there goes to the Bench.
+/// it.
 #[test]
 fn find_in_watches_readies_the_search() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);

@@ -1198,6 +1198,16 @@ fn a_take_opened_leaves_the_station_listening() {
     }
 }
 
+/// With two stations kept, a take given on the command line opens after both
+/// (Vernon 425 on #4704).
+#[test]
+fn a_take_on_the_command_line_opens_after_every_station() {
+    let set = two().settings();
+    let app = TimegrapherApp::new(Some(a_take("launch-two", "Launch")), Some(set));
+    assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+    assert!(app.bench.take_only);
+}
+
 /// A take given on the command line opens in a tab of its own, after the
 /// stations' (#4685); one that can't be read says so and leaves the first
 /// station's tab on show, not listening.

@@ -911,7 +911,7 @@ in a tab of its own, all at once, which is how a watchmaker looks back through a
 Dropping a file or folder on the window does as Open… does where the desktop
 passes drops to the app (Windows, macOS and X11; not Wayland), and nothing
 while a question is open. A file that isn't WAV or FLAC, or a folder with
-none, is refused without asking where it goes.
+neither sound nor a kept analysis, is refused without asking where it goes.
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other

@@ -1279,7 +1279,7 @@ fn answer_with_save(app: &mut TimegrapherApp) {
 /// is never named after, or filed in, a watch clicked in Watches, whether
 /// clicked once it stopped or while it listened (#3489). New Take on that
 /// watch's page says Save… keeps it in Unsorted Takes, and it does; the
-/// new take is the watch's. So does a take opened there.
+/// new take is the watch's.
 #[test]
 fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
     for (tag, listening, unsorted_first) in [

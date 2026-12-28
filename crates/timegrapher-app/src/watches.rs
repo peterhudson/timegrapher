@@ -53,7 +53,7 @@ pub const HELP: &[&str] = &[
      run-down.",
     "- The reading is worked out the first time it is shown, then kept.",
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
-     it on the Bench, and the take already on show is not read again.",
+     it in a tab of its own, or goes to the tab that already has it.",
     "- Right-clicking it, or …, offers Keep Analysis Only… (keeping what was measured and \
      deleting the sound, to save space), Move To, Set Wind, Note… and Delete….",
     "- Note… keeps a note of your own with the take, such as work done on the watch. It shows \

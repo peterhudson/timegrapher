@@ -1154,7 +1154,7 @@ fn what_opens_dialog_picks_is_opened_or_asked_about() {
     app.open_from_menu(false);
     let app = answer(app, Pick::File, vec![wav.clone()]);
     assert_eq!(app.bench.recording.file_path, wav.display().to_string());
-    assert_eq!(app.bench.recording.input, Input::File);
+    assert!(app.bench.take_only, "in a tab of its own");
     assert!(app.bench.keeping.open_ask.is_none());
     assert!(app.bench.recording.batch.is_some(), "it is being read");
     // Let go of the library, or the next copy finds it held.

@@ -350,7 +350,12 @@ fn open_in_watches_opens_a_take_tab() {
     assert_eq!((app.bench_count(), app.shown_at), (3, 2));
     assert!(app.bench.take_only);
     assert_eq!(app.watches_view.view, View::Bench);
-    assert_eq!(app.take_on_show(), Some(take));
+    assert_eq!(app.take_on_show(), Some(take.clone()));
     assert!(app.bench_at(0).take_on_show().is_none());
+    // Back in Watches its row is the one picked, opened or open already.
+    assert_eq!(app.bench.keeping.take_picked, Some(take.clone()));
+    app.bench.keeping.take_picked = None;
+    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    assert_eq!(app.bench.keeping.take_picked, Some(take));
     let _ = std::fs::remove_dir_all(&b);
 }

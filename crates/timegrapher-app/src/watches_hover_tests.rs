@@ -1791,3 +1791,76 @@ fn the_line_for_an_unread_folder_says_why_and_gives_the_folder() {
         assert_eq!(picked, Some(PathBuf::from("Data/Alpha")), "at {x}");
     }
 }
+
+/// Open and a double click do nothing while the take's sound is being
+/// removed (Vernon 425 on #4704).
+#[test]
+fn open_and_a_double_click_wait_while_a_takes_sound_is_removed() {
+    let e = one_take();
+    let dir = e.take_dir(&e.takes[0]);
+    let readings = TakeReadings::default();
+    for removing in [false, true] {
+        let cx = TakesContext {
+            others: &[],
+            writable: true,
+            keeping: removing.then_some((dir.as_path(), 0.5)),
+            unsorted: false,
+            picked: Some(&dir),
+            on_show: None,
+            held: None,
+            writing: &[],
+            readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
+        };
+        for (what, clicks) in [("Open", 1), ("DU", 2)] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (mut opened, mut time) = (false, 0.0);
+            let mut frame = |events: Vec<egui::Event>| {
+                time += 0.05;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 800.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let a = ui.horizontal(|ui| takes_buttons(ui, &e, &cx, None)).inner;
+                        let b = takes_table(ui, &e, &cx, None);
+                        opened |= matches!(a.or(b), Some(TakeAction::Open(_)));
+                    });
+                });
+                (out.shapes.into_iter())
+                    .filter_map(|c| match c.shape {
+                        egui::Shape::Text(s) => Some((
+                            s.galley.text().to_string(),
+                            s.galley.rect.translate(s.pos.to_vec2()).center(),
+                        )),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            frame(Vec::new());
+            let texts = frame(Vec::new());
+            let at = (texts.iter().find(|t| t.0.starts_with(what)))
+                .unwrap_or_else(|| panic!("{what}: {texts:?}"))
+                .1;
+            frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false].repeat(clicks) {
+                frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }]);
+            }
+            assert_eq!(opened, !removing, "{what}, removing {removing}");
+        }
+    }
+}
