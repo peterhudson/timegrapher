@@ -2517,8 +2517,41 @@ fn a_click_on_stop_behind_settings_only_closes_settings() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Listen is blue, and Stop is grey in its place, while the input opens
+/// too: blue there only ever means press to start (#4733).
+#[test]
+fn listen_is_blue_and_stop_is_grey() {
+    use super::recording::opening::HOLD_OPEN;
+    let (mut app, base) = save_failure_fixture("stop-grey");
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let fill = |app: &mut TimegrapherApp| {
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.listen_buttons(ui, false));
+        });
+        let button = Vec2::splat(LISTEN_BUTTON);
+        let first = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.rect.size() == button => Some(r.fill),
+            _ => None,
+        });
+        first.expect("no button drawn")
+    };
+    let p = theme::DARK;
+    assert_eq!(fill(&mut app), p.accent, "Listen");
+    let _tx = queued_capture(&mut app, &base);
+    assert!(app.running() && app.bench.session.mic());
+    assert_eq!(fill(&mut app), p.control, "Stop");
+    app.bench.recording.capture = None;
+    HOLD_OPEN.with(|h| h.set(true));
+    app.quick_listen(false);
+    assert!(app.opening_input(), "{:?}", app.message);
+    assert_eq!(fill(&mut app), p.control, "Stop, as the input opens");
+    HOLD_OPEN.with(|h| h.set(false));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// For #2108's test: the recording in `base` opened, with `pepsi` (in
-/// the library at `root`) picked when `watch`; ▶ pressed, and the
+/// the library at `root`) picked when `watch`; Listen pressed, and the
 /// question drawn: the app, what it says, and the context drawn in.
 fn listen_pressed_over_opened(
     base: &Path,
@@ -2578,7 +2611,7 @@ fn listen_pressed_over_opened(
     (app, said, ctx)
 }
 
-/// Listen (▶) beside a recording opened, with nothing unsaved in it,
+/// Listen beside a recording opened, with nothing unsaved in it,
 /// asks before closing it (#2108): its hover says so, the question
 /// names the recording and what starts, waits for an answer, and Esc
 /// (as Cancel) leaves the recording on show. Close and Listen closes it

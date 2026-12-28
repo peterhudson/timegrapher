@@ -26,8 +26,8 @@ angle 53°), part let down, at 156° to 176° amplitude, with **Each
 Position** at 60 s, opened again from its folder and shown in Dial view.
 Its wave is 6.9 ± 0.4 s/d each way, fastest near 12H30 at the top. With
 the amplitude below 219.5°, the heavy spot hangs lowest at the same
-hour: "12H30 at the top, 8 ± 4°" (M13). Info adds "Amplitude also changes
-once round, 12 ± 2° each way, so part of the wave may be isochronism."
+hour: "12H30 at the top, 12 ± 4°" (M13). Info adds "Amplitude also changes
+once round, 8 ± 2° each way, so part of the wave may be isochronism."
 
 ## The Toolbar
 

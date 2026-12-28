@@ -477,7 +477,7 @@ impl TimegrapherApp {
             if self.ready_test() == Some(NewTake::Positions) {
                 if theme::tool_word_button(
                     ui,
-                    Icon::Back,
+                    Icon::Cross,
                     "Cancel Test",
                     "Leave the test set up, with nothing started or kept",
                     false,
@@ -487,7 +487,7 @@ impl TimegrapherApp {
                 }
             } else if theme::tool_word_button(
                 ui,
-                Icon::Listen,
+                Icon::Plus,
                 "New Test",
                 &format!(
                     "Set a Positions Test up on a clear Bench: wind the watch, then press Start \

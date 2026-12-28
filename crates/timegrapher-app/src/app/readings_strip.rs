@@ -1,6 +1,6 @@
 //! The readings at the top of the Bench ("Top of the Window", #1000,
 //! part 3): pinned, the full cards in the layout, as always; unpinned, a
-//! strip 44 pt tall saying the position, the watch, ▶ with the take's
+//! strip 44 pt tall saying the position, the watch, Listen with the take's
 //! length, and the three figures, which opens the full cards over the
 //! panes on a click, so nothing below them moves. They close when the
 //! pointer leaves them. The pin, at the strip's right end,
@@ -101,7 +101,7 @@ impl TimegrapherApp {
     }
 
     /// The strip in `rect`, unless its cards are open over it; a click
-    /// anywhere but ▶ opens them.
+    /// anywhere but Listen opens them.
     fn strip(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let ctx = ui.ctx().clone();
         if !is_open(&ctx) {
@@ -115,7 +115,7 @@ impl TimegrapherApp {
                 ui.painter()
                     .rect_filled(c, egui::CornerRadius::same(theme::CARD_RADIUS), pal.card);
             }
-            // The strip first, so ▶, drawn after, takes its own clicks.
+            // The strip first, so Listen, drawn after, takes its own clicks.
             let strip = ui.interact(rect, ui.id().with("readings strip"), egui::Sense::click());
             self.strip_cells(ui, cells);
             // Over the watch cell with no watch, the strip's one hover
@@ -171,7 +171,7 @@ impl TimegrapherApp {
     }
 
     /// The strip's cards, each in the place of the card it stands for:
-    /// the position, the watch, ▶ with the take's length, and the three
+    /// the position, the watch, Listen with the take's length, and the three
     /// figures. Each says what fits, from all of it down to its figure.
     fn strip_cells(&mut self, ui: &mut egui::Ui, cells: [egui::Rect; 6]) {
         let inner = |c: egui::Rect| c.shrink2(Vec2::new(SPACE + 4.0, 0.0));
@@ -192,7 +192,7 @@ impl TimegrapherApp {
             false => fit(ui, inner(cells[0]), &named),
         }
         fit(ui, inner(cells[5]), &self.watch_pieces());
-        // Listen: ▶, then the take's length and state.
+        // Listen, then the take's length and state.
         let listen = inner(cells[1]);
         let mut go = ui.new_child(
             egui::UiBuilder::new()

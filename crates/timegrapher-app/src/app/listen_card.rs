@@ -267,9 +267,10 @@ impl TimegrapherApp {
     /// hover where it isn't shown beside it.
     pub(super) fn listen_go(&mut self, ui_b: &mut egui::Ui, length_hint: Option<&str>) {
         let pal = theme::pal(ui_b);
-        let icon = |icon| {
+        // Blue is for starting only: Stop is grey, as Stop Test… is.
+        let icon = |icon, starts| {
             move |ui: &mut egui::Ui| {
-                theme::icon_button(ui, icon, LISTEN_BUTTON, 8, pal.accent, true, false)
+                theme::icon_button(ui, icon, LISTEN_BUTTON, 8, pal.accent, starts, false)
             }
         };
         let was_listen = self.bench.recording.listen_tap.take();
@@ -280,7 +281,7 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            if pressed(&go_button(ui_b, true, icon(Icon::Stop)).on_hover_text(hint)) {
+            if pressed(&go_button(ui_b, true, icon(Icon::Stop, false)).on_hover_text(hint)) {
                 self.stop_opening();
             }
         } else if self.plan_running() {
@@ -305,7 +306,7 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            if pressed(&go_button(ui_b, true, icon(Icon::Stop)).on_hover_text(hint)) {
+            if pressed(&go_button(ui_b, true, icon(Icon::Stop, false)).on_hover_text(hint)) {
                 self.stop_listening();
             }
         } else {
@@ -327,7 +328,7 @@ impl TimegrapherApp {
             let armed = tap.1;
             let refused = self.listen_refused();
             let can = !self.running() && self.bench.recording.batch.is_none() && refused.is_none();
-            let listen = go_button(ui_b, can, icon(Icon::Listen)).on_hover_text(hint);
+            let listen = go_button(ui_b, can, icon(Icon::Record, true)).on_hover_text(hint);
             // A take's own tab, or a watch another station listens to,
             // says why it doesn't listen.
             let listen = match refused {
@@ -336,8 +337,8 @@ impl TimegrapherApp {
             };
             if pressed(&listen) && armed {
                 if closes {
-                    // A ▶ beside a recording opened reads as playing it:
-                    // closing it is asked about first (#2108).
+                    // Listen beside a recording opened can read as playing
+                    // it: closing it is asked about first (#2108).
                     self.confirm = Some(Confirm::CloseToListen(watch.is_some()));
                 } else if watch.is_some() {
                     self.new_take(NewTake::Listen, false);

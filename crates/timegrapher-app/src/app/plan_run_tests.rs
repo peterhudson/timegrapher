@@ -736,9 +736,9 @@ fn the_status_bar_and_title_name_the_plan_and_its_step() {
         timegrapher_core::plan::words::running_title(b.run(), "W")
     );
     assert!(rows.title.ends_with(", wound fully"), "{}", rows.title);
-    // The step under way: ▶, how far through it is of its length, and a
+    // The step under way: marked, how far through it is of its length, and a
     // bar; the rest after the step before, or due 24 h after the wind.
-    assert_eq!(rows.rows[0].mark, Some("▶"));
+    assert!(rows.rows[0].now);
     assert!(rows.rows[0].progress.is_some());
     let states: Vec<_> = rows.rows.iter().map(|r| r.state.clone()).collect();
     assert!(
@@ -756,6 +756,62 @@ fn the_status_bar_and_title_name_the_plan_and_its_step() {
         "{states:?}"
     );
     b.app.stop_plan_at(T0 + 120.0);
+}
+
+/// Each step's row has one mark: ✓ in its number's place once done, the
+/// number on a blue disc for the one running, the number alone for the
+/// rest, so every name starts at the same place (#4733).
+#[test]
+fn each_step_has_one_mark_and_the_one_running_is_on_a_disc() {
+    let mut b = bench("marks", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    let log = Arc::clone(&b.log);
+    b.until(T0, "the stand turned to Dial Up", |_| {
+        log.lock().unwrap().iter().any(|l| l.starts_with("turn"))
+    });
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 600.0, "the second test began", |a| a.guided_running());
+
+    let ctx = crate::app::tests::themed();
+    let mut out = egui::FullOutput::default();
+    for _ in 0..2 {
+        out = ctx.run(crate::app::tests::screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| b.app.plan_pane(ui));
+        });
+    }
+    let texts: Vec<_> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let steps = &b.run().plan.steps;
+    let names: Vec<_> = (steps.iter())
+        .map(timegrapher_core::plan::words::step_name)
+        .collect();
+    let rows: Vec<_> = (texts.iter()).filter(|t| names.contains(&&*t.0)).collect();
+    assert_eq!(rows.len(), 4, "{texts:?}");
+    assert!(rows.iter().all(|r| r.1.left() == rows[0].1.left()));
+    let marks: Vec<_> = (rows.iter())
+        .map(|(_, name)| {
+            let on_row =
+                |r: &egui::Rect| r.right() <= name.left() && name.y_range().contains(r.center().y);
+            let words: Vec<_> = (texts.iter().filter(|t| on_row(&t.1)))
+                .map(|t| t.0.as_str())
+                .collect();
+            let disc = out.shapes.iter().any(|c| {
+                matches!(&c.shape, egui::Shape::Circle(d)
+                    if d.fill == theme::DARK.accent && name.y_range().contains(d.center.y))
+            });
+            (words.join(" "), disc)
+        })
+        .collect();
+    let want = [("✓", false), ("2", true), ("3", false), ("4", false)];
+    assert_eq!(marks, want.map(|(w, d)| (w.to_string(), d)));
+    b.app.stop_plan_at(T0 + 700.0);
 }
 
 /// [`held_full_kept`], run until the 24 h step is due.

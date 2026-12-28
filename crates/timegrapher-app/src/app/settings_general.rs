@@ -145,7 +145,7 @@ impl TimegrapherApp {
             let hint = "Start listening to the microphone as soon as the app opens, for the \
                         watch on the stand. Off, Listen on the Listen card starts it.";
             g.icon_row(
-                theme::Icon::Listen,
+                theme::Icon::Record,
                 "Listen When the App Opens",
                 theme::Caption::Text(match self.listen_at_open {
                     true => "On: listening starts as the app opens.",

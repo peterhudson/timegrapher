@@ -16,8 +16,10 @@ use timegrapher_core::session::Position as CorePosition;
 /// line, rather than at the row's right (the spec: at 2560 and 1000 it
 /// sits at the right; below 1000 it moves under, never cut).
 pub(super) const STATE_BESIDE_MIN_W: f32 = 1000.0;
-/// The room a row gives its number and mark, points.
+/// The room a row gives its number, points, and the disc under the number
+/// of the step running now, across.
 const NUMBER_W: f32 = 40.0;
+const DISC: f32 = 18.0;
 /// The gap between a row's name and its state, points.
 const STATE_GAP: f32 = 24.0;
 /// A step's name, and its settings and state under it, points.
@@ -211,7 +213,7 @@ impl TimegrapherApp {
             if self.ready_test() == Some(NewTake::TestPlan) {
                 if theme::tool_word_button(
                     ui,
-                    Icon::Back,
+                    Icon::Cross,
                     "Cancel Test",
                     "Leave the plan set up, with nothing started or kept",
                     false,
@@ -221,7 +223,7 @@ impl TimegrapherApp {
                 }
             } else if theme::tool_word_button(
                 ui,
-                Icon::Listen,
+                Icon::Plus,
                 "New Test",
                 "Set the plan up on a clear Bench, then press Start Plan on the Listen card",
                 true,
@@ -312,6 +314,7 @@ impl TimegrapherApp {
                         settings: words::settings_line(&p.steps[i], names),
                         state: plan::row_before_start(p, i).map(words::row_state),
                         mark: None,
+                        now: false,
                         progress: None,
                         left_out: Vec::new(),
                     })
@@ -327,8 +330,10 @@ pub(super) struct StepRow {
     pub(super) name: String,
     pub(super) settings: String,
     pub(super) state: Option<String>,
-    /// While a plan runs: ✓ for a step done, ▶ for the one now.
+    /// While a plan runs: ✓ for a step done, in its number's place.
     pub(super) mark: Option<&'static str>,
+    /// The step running now: its number is on a blue disc.
+    pub(super) now: bool,
     /// The step running now, where its length is known: how far through.
     pub(super) progress: Option<f32>,
     /// The visits a Cycle left out, or the positions a test's stand turned
@@ -352,9 +357,8 @@ pub(super) struct RunningRows {
     pub(super) warns: bool,
 }
 
-/// A step done, and the step running now.
+/// A step done.
 const DONE_MARK: &str = "✓";
-const NOW_MARK: &str = "▶";
 
 impl TimegrapherApp {
     /// The run on this bench, its title line and each step's row, at now;
@@ -381,24 +385,25 @@ impl TimegrapherApp {
                     },
                     s => s,
                 });
-                let (mark, progress) = match state {
-                    Some(plan::RowState::Done { .. }) => (Some(DONE_MARK), None),
+                let done = matches!(state, Some(plan::RowState::Done { .. }));
+                let (now, progress) = match state {
                     Some(plan::RowState::Now {
                         elapsed_s,
                         length_s,
                     }) => (
-                        Some(NOW_MARK),
+                        true,
                         length_s
                             .filter(|l| *l > 0.0)
                             .map(|l| (elapsed_s / l).clamp(0.0, 1.0) as f32),
                     ),
-                    _ => (None, None),
+                    _ => (false, None),
                 };
                 StepRow {
                     name: words::step_name(&steps[i]).to_string(),
                     settings: words::settings_line(&steps[i], names),
                     state: state.map(words::row_state),
-                    mark,
+                    mark: done.then_some(DONE_MARK),
+                    now,
                     progress,
                     left_out: words::left_out_lines(&r.run, i, names),
                 }
@@ -484,6 +489,22 @@ fn text_w(ui: &egui::Ui, text: &str, pt: f32) -> f32 {
         .x
 }
 
+/// A row's one mark: the step's number, white on a blue disc for the step
+/// running now, or ✓ in its place once done.
+fn step_number(ui: &mut egui::Ui, n: usize, r: &StepRow) {
+    let pal = theme::pal(ui);
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(DISC), egui::Sense::hover());
+    let text = RichText::new(r.mark.map_or_else(|| n.to_string(), str::to_string));
+    let text = if r.now {
+        ui.painter()
+            .circle_filled(rect.center(), DISC / 2.0, pal.accent);
+        text.font(theme::semibold(12.5)).color(pal.on_accent)
+    } else {
+        text.color(pal.text_secondary)
+    };
+    ui.put(rect, egui::Label::new(text).extend());
+}
+
 /// The steps, one row each: its number, then its name over its settings,
 /// and its state at the right ([`state_beside`]) or under them, all
 /// wrapping rather than cut.
@@ -512,14 +533,11 @@ fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
                 ui.set_width(avail);
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(NUMBER_W, 18.0),
+                        egui::vec2(NUMBER_W, DISC),
                         egui::Layout::left_to_right(egui::Align::Min),
                         |ui| {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
-                            if let Some(m) = r.mark {
-                                ui.label(RichText::new(m).color(pal.text_secondary));
-                            }
+                            ui.add_space(6.0);
+                            step_number(ui, i + 1, r);
                         },
                     );
                     let name_w =

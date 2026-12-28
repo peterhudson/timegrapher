@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 95] = [
+const ALL: [Icon; 82] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -36,25 +36,19 @@ const ALL: [Icon; 95] = [
     Icon::Plan,
     Icon::Microphone,
     Icon::Settings,
-    Icon::Listen,
+    Icon::Record,
+    Icon::Plus,
+    Icon::Cross,
     Icon::Stop,
     Icon::Save,
     Icon::Headphones,
     Icon::Pencil,
-    Icon::DialUp,
-    Icon::DialDown,
-    Icon::CrownUp,
-    Icon::CrownDown,
-    Icon::CrownLeft,
-    Icon::CrownRight,
     Icon::Export,
     Icon::Bucket,
     Icon::Wheel,
     Icon::Mesh,
     Icon::Copy,
     Icon::SaveTable,
-    Icon::Calipers,
-    Icon::Tape,
     Icon::RateLine,
     Icon::Rails,
     Icon::Truing,
@@ -69,29 +63,22 @@ const ALL: [Icon; 95] = [
     Icon::OneClock,
     Icon::TwoClocks,
     Icon::Notes,
-    Icon::Trace,
     Icon::Drum,
-    Icon::Traces,
     Icon::Stopwatch,
     Icon::Pin,
     Icon::Gears,
-    Icon::Roll,
     Icon::ProbLine,
     Icon::SCurve,
     Icon::TwoSeconds,
     Icon::BarrelIn,
     Icon::Barrel24,
     Icon::BarrelOut,
-    Icon::Hourglass,
     Icon::Wave,
     Icon::Sheet,
     Icon::Search,
-    Icon::Sort,
     Icon::WatchBox,
     Icon::NewWatch,
     Icon::Back,
-    Icon::Screwdriver,
-    Icon::NewPhoto,
     Icon::Funnel,
     Icon::Fit,
     Icon::Highlighter,
@@ -215,10 +202,14 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::Settings => {
             r#"<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.4"/><path stroke-width="2.6" d="M18.5 12h2.6M16.6 16.6l1.8 1.8M12 18.5v2.6M7.4 16.6l-1.8 1.8M5.5 12H2.9M7.4 7.4L5.6 5.6M12 5.5V2.9M16.6 7.4l1.8-1.8"/>"#
         }
-        // A play mark: Listen.
-        Icon::Listen => r#"<path fill="currentColor" d="M7.5 4.8L19 12 7.5 19.2z"/>"#,
-        // A square: Stop.
-        Icon::Stop => r#"<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>"#,
+        // A filled circle, the standard sign for recording (IEC 60417-5547): Listen.
+        Icon::Record => r#"<circle cx="12" cy="12" r="7" fill="currentColor"/>"#,
+        // A plus: New Test.
+        Icon::Plus => r#"<path d="M12 4.5v15M4.5 12h15"/>"#,
+        // A cross: Cancel Test.
+        Icon::Cross => r#"<path d="M6 6l12 12M18 6L6 18"/>"#,
+        // A square, its corners square (IEC 60417-5110B): Stop.
+        Icon::Stop => r#"<rect x="6" y="6" width="12" height="12" fill="currentColor"/>"#,
         // A floppy disk, its body, label and shutter: Save.
         Icon::Save => {
             r#"<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><path d="M8 20v-6h8v6"/>"#
@@ -231,30 +222,6 @@ fn drawing(icon: Icon) -> &'static str {
         // A pencil, its point down to the left: a name you can change
         // (#3258).
         Icon::Pencil => r#"<path d="M16.5 3.5l4 4L8 20H4v-4z"/><path d="M14 6l4 4"/>"#,
-        // The positions, the watch head on a timegrapher's stand: lying,
-        // tilted so its top shows, the crystal's dome and 12 o'clock's
-        // mark for dial up, the case back's ring and the dome below for
-        // dial down; standing, face-on, its 12 o'clock mark and crown
-        // where they are. The crown is the solid block, bigger than the
-        // 12's thin mark; no lugs.
-        Icon::DialUp => {
-            r#"<ellipse cx="12" cy="9.5" rx="8" ry="3.4"/><path d="M4 9.5v1.6a8 3.4 0 0 0 16 0V9.5"/><path d="M6.6 8.6a6 2.2 0 0 1 10.8 0" stroke-width="1.1"/><path d="M12 6.9v1.1"/><rect x="20.4" y="8.6" width="2.4" height="3.2" rx=".7" fill="currentColor" stroke="none"/><path d="M8.5 15.2L9.5 17.4H14.5L15.5 15.2"/><path d="M12 17.4V21M7.5 21.5H16.5"/>"#
-        }
-        Icon::DialDown => {
-            r#"<ellipse cx="12" cy="8.5" rx="8" ry="3.4"/><path d="M4 8.5v1.6a8 3.4 0 0 0 16 0V8.5"/><ellipse cx="12" cy="8.5" rx="4.6" ry="1.8" stroke-width="1.1"/><path d="M7 12.6Q12 16.4 17 12.6" stroke-width="1.1"/><rect x="1.2" y="7.6" width="2.4" height="3.2" rx=".7" fill="currentColor" stroke="none"/><path d="M8.5 16.2L9.5 18H14.5L15.5 16.2"/><path d="M12 18V21M7.5 21.5H16.5"/>"#
-        }
-        Icon::CrownUp => {
-            r#"<circle cx="12" cy="8.4" r="5.2"/><path d="M8 8.4L9.6 8.4"/><rect x="10.2" y="0.7" width="3.6" height="2" rx=".7" fill="currentColor" stroke="none"/><path d="M8.8 17.6L9.6 19H14.4L15.2 17.6"/><path d="M12 19V21M7.5 21.5H16.5"/>"#
-        }
-        Icon::CrownDown => {
-            r#"<circle cx="12" cy="8.4" r="5.2"/><path d="M16 8.4L14.4 8.4"/><rect x="10.2" y="14.1" width="3.6" height="2" rx=".7" fill="currentColor" stroke="none"/><path d="M8.8 17.6L9.6 19H14.4L15.2 17.6"/><path d="M12 19V21M7.5 21.5H16.5"/>"#
-        }
-        Icon::CrownLeft => {
-            r#"<circle cx="12" cy="8.4" r="5.2"/><path d="M12 12.4L12 10.8"/><rect x="4.3" y="6.6" width="2" height="3.6" rx=".7" fill="currentColor" stroke="none"/><path d="M8.8 17.6L9.6 19H14.4L15.2 17.6"/><path d="M12 19V21M7.5 21.5H16.5"/>"#
-        }
-        Icon::CrownRight => {
-            r#"<circle cx="12" cy="8.4" r="5.2"/><path d="M12 4.4L12 6"/><rect x="17.7" y="6.6" width="2" height="3.6" rx=".7" fill="currentColor" stroke="none"/><path d="M8.8 17.6L9.6 19H14.4L15.2 17.6"/><path d="M12 19V21M7.5 21.5H16.5"/>"#
-        }
         // An arrow rising out of an open-topped box: Export, as Share is
         // drawn on a Mac.
         Icon::Export => {
@@ -280,14 +247,6 @@ fn drawing(icon: Icon) -> &'static str {
         // A table with an arrow down: A table saved for a spreadsheet.
         Icon::SaveTable => {
             r#"<rect x="2.5" y="3" width="12.5" height="12.5" rx="1.5"/><path d="M2.5 7.2h12.5M2.5 11.3h12.5M6.7 3v12.5M10.8 3v12.5" stroke-width="1.1"/><path d="M19 10.5V21M15.8 17.8L19 21l3.2-3.2"/>"#
-        }
-        // Vernier calipers: How wide the strip is.
-        Icon::Calipers => {
-            r#"<rect x="2.5" y="4" width="19" height="4" rx="1"/><path d="M5 8v11.5l3-3V8"/><path d="M14.5 8v8.5l3 3V8"/><path d="M11 5.4v1.2M13 5.4v1.2M15 5.4v1.2M17 5.4v1.2M19 5.4v1.2" stroke-width="0.9"/>"#
-        }
-        // A tape measure: How much time the strip covers.
-        Icon::Tape => {
-            r#"<circle cx="9" cy="10.5" r="6.5"/><circle cx="9" cy="10.5" r="2"/><path d="M9 17h13v3H9"/><path d="M13 17v1.4M16 17v1.4M19 17v1.4" stroke-width="1"/>"#
         }
         // Dots with a line through them: The rate line over the beats it was fitted to.
         Icon::RateLine => {
@@ -341,17 +300,9 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::Notes => {
             r#"<g fill="currentColor"><ellipse cx="4.5" cy="18.5" rx="2" ry="1.5"/><ellipse cx="11.5" cy="16.5" rx="2" ry="1.5"/><ellipse cx="18.5" cy="14.5" rx="2" ry="1.5"/></g><path d="M6.5 18.5V7M13.5 16.5V5M20.5 14.5V3"/><path d="M6.5 7l7-2 7-2"/>"#
         }
-        // An oscilloscope's trace: How much time each trace covers.
-        Icon::Trace => {
-            r#"<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M4.5 12h3l1.5-4 2 8 2-6 1.5 3 1-1h4" stroke-width="1.4"/>"#
-        }
         // A drum and its sticks: One beat at the watch's own rate. The metronome is Isochronism's.
         Icon::Drum => {
             r#"<ellipse cx="12" cy="13" rx="8" ry="3"/><path d="M4 13v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/><path d="M7.5 15.8v3.4M12 16v4M16.5 15.8v3.4" stroke-width="1.2"/><path d="M5 3l6 8.5M19 3l-6 8.5"/><circle cx="5" cy="3" r="1" fill="currentColor"/><circle cx="19" cy="3" r="1" fill="currentColor"/>"#
-        }
-        // Traces stacked: How many beats are drawn over each other.
-        Icon::Traces => {
-            r#"<path d="M2.5 6h4.5l1.5-3 2 6 2-4 1 2h8M2.5 12.5h4.5l1.5-3 2 6 2-4 1 2h8M2.5 19h4.5l1.5-3 2 6 2-4 1 2h8" stroke-width="1.3"/>"#
         }
         // A stopwatch: Time measured.
         Icon::Stopwatch => {
@@ -362,10 +313,6 @@ fn drawing(icon: Icon) -> &'static str {
         // Two wheels in mesh: The calibre's wheel periods.
         Icon::Gears => {
             r#"<circle cx="8.5" cy="9.5" r="4.5"/><circle cx="8.5" cy="9.5" r="1.2"/><circle cx="16.5" cy="16.5" r="3.2"/><circle cx="16.5" cy="16.5" r="1"/><path d="M13 9.5h1.9M11.7 12.7l1.3 1.3M8.5 14v1.9M5.3 12.7L4 14M4 9.5H2.1M5.3 6.3L4 5M8.5 5V3.1M11.7 6.3L13 5M19.3 18l1.5.8M16.6 19.7v1.7M13.8 18.2l-1.5.8M16.4 13.3v-1.7M19.2 14.8l1.5-.8" stroke-width="1.5"/>"#
-        }
-        // A whole roll of paper: The whole session.
-        Icon::Roll => {
-            r#"<ellipse cx="7" cy="9" rx="3" ry="5"/><ellipse cx="7" cy="9" rx="1" ry="1.8"/><path d="M7 4h11a3 5 0 0 1 0 10"/><path d="M18 14v7H8.5"/>"#
         }
         // A straight line on graph paper: Probability paper.
         Icon::ProbLine => {
@@ -391,10 +338,6 @@ fn drawing(icon: Icon) -> &'static str {
         Icon::BarrelOut => {
             r#"<circle cx="10" cy="12" r="7.5"/><path d="M10 12a1.5 1.5 0 1 1 1.5 1.5 3 3 0 1 1-3-3 4.5 4.5 0 1 1 4.5 4.5" stroke-width="1.2"/><path d="M17.5 12h5M19.5 9l3 3-3 3"/>"#
         }
-        // An hourglass: Time left to settle.
-        Icon::Hourglass => {
-            r#"<path d="M5.5 2.5h13M5.5 21.5h13"/><path d="M7.5 2.5c0 5 4 6.4 4 9.5s-4 4.5-4 9.5M16.5 2.5c0 5-4 6.4-4 9.5s4 4.5 4 9.5"/><path d="M8.4 21.4c1.8 0 2.2-3.6 3.6-3.6s1.8 3.6 3.6 3.6z" fill="currentColor"/>"#
-        }
         // A sound wave: The sound kept.
         Icon::Wave => r#"<path d="M2 12h2l1.5-5 2 10 2-14 2 18 2-14 2 10 1.5-5H22"/>"#,
         // A sheet of figures: The analysis only.
@@ -403,8 +346,6 @@ fn drawing(icon: Icon) -> &'static str {
         }
         // A magnifying glass: Search.
         Icon::Search => r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.2 15.2L21 21"/>"#,
-        // Arrows up and down: The order of the list.
-        Icon::Sort => r#"<path d="M8 4v16M4.5 7.5L8 4l3.5 3.5M16 20V4M12.5 16.5L16 20l3.5-3.5"/>"#,
         // A watch box with its lid shut: Put away.
         Icon::WatchBox => {
             r#"<rect x="3" y="9" width="18" height="11" rx="1.5"/><path d="M2.5 9h19L20 5H4z"/><path d="M10 13h4"/>"#
@@ -433,14 +374,6 @@ fn drawing(icon: Icon) -> &'static str {
         // day under it.
         Icon::TimeOfDay => {
             r#"<circle cx="12" cy="9" r="6"/><path d="M12 9V5.5M12 9l2.5 1.5"/><path d="M3 20h18M6 18v4M12 18v4M18 18v4" stroke-width="1.2"/>"#
-        }
-        // A watchmaker's screwdriver: Change the watch's details.
-        Icon::Screwdriver => {
-            r#"<path d="M15 2.5l6.5 6.5-3 3L12 5.5z"/><path d="M13.5 10.5L5 19"/><path d="M5 19l-2 2"/>"#
-        }
-        // A camera and a plus: Add photos.
-        Icon::NewPhoto => {
-            r#"<rect x="2.5" y="8" width="15" height="11" rx="2"/><path d="M6.5 8l1.5-2.5h4L13.5 8"/><circle cx="10" cy="13.5" r="3"/><path d="M20.5 2v6M17.5 5h6"/>"#
         }
         // A spreadsheet's funnel: Show only the values ticked in a column.
         Icon::Funnel => r#"<path d="M3.5 4.5h17l-6.5 8v6.5l-4-2v-4.5z"/>"#,
