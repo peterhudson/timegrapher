@@ -882,7 +882,7 @@ impl TimegrapherApp {
     }
 
     /// The take on this bench, opened, its read failed too, or saved into.
-    fn bench_take(&self) -> Option<PathBuf> {
+    pub(super) fn bench_take(&self) -> Option<PathBuf> {
         (self.take_on_show())
             .or_else(|| self.bench.take_not_read())
             .or_else(|| self.take_held())

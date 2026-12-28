@@ -707,6 +707,15 @@ impl TimegrapherApp {
             && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved())
     }
 
+    /// What the bench's cards say its take is read with, the beat rate as
+    /// set there: none on Auto.
+    pub(super) fn settings_now(&self) -> Manifest {
+        Manifest {
+            bph: self.bench.take.bph,
+            ..self.manifest_header()
+        }
+    }
+
     /// What the watch `from` set goes from the bench as it goes from the
     /// file of the take at `to`, moved out of it (core's
     /// [`library::let_go_of_watch`], #4360). Whether anything changed.
@@ -715,10 +724,7 @@ impl TimegrapherApp {
             return false;
         };
         let recorded = r.copy_setup();
-        let now = Manifest {
-            bph: self.bench.take.bph,
-            ..self.manifest_header()
-        };
+        let now = self.settings_now();
         let Some(m) = library::let_go_of_watch(to, &recorded, from, &now, &self.cal.user) else {
             return false;
         };
