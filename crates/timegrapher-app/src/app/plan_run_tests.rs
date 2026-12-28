@@ -4637,7 +4637,148 @@ fn a_cycle_until_it_stops_reads_no_visits() {
     assert_eq!(heard("stops-here", here(), plan::Until::Stops), 0);
     assert_eq!(heard("stops-two", two(), plan::Until::Stops), 0);
     assert!(heard("on-here", here(), plan::Until::Continue) > 0);
+    assert!(heard("for-here", here(), plan::Until::ForH { h: 1.0 }) > 0);
     assert!(heard("for-two", two(), plan::Until::ForH { h: 1.0 }) > 0);
+}
+
+/// A plan of `cycle` then `then`.
+fn cycle_then(cycle: Step, then: Step) -> Plan {
+    Plan {
+        name: "Then".into(),
+        steps: vec![cycle, then],
+    }
+}
+
+/// A Cycle in one position for a time keeps the readings the same Cycle
+/// until Continue does, to the bit, for the steps after it (#4688). One
+/// shorter than a stretch keeps none, and the plan goes on.
+#[test]
+fn a_cycle_in_one_position_for_a_time_keeps_its_readings() {
+    let kept = |tag: &str, until: plan::Until, stretch: Option<f64>| {
+        let here = Step::cycle(RunDownPositions::One("CH".into()), until);
+        let mut b = bench(
+            tag,
+            &[cycle_then(here, Step::positions_test(Wind::FullWind))],
+        );
+        b.app.start_plan_at(T0);
+        if let Some(s) = stretch {
+            b.run_held_for(2.0, s);
+        }
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 71, 0, T0);
+        b.app.plan_continue();
+        b.until_within(T0 + 72.0, "the next step began", 120, |a| {
+            a.guided_running()
+        });
+        let r = b.app.bench.test.plan_run.as_ref().unwrap();
+        (r.reads.iter())
+            .map(|r| (r.amplitude_deg, r.rate_s_per_day))
+            .collect::<Vec<_>>()
+    };
+    let hour = plan::Until::ForH { h: 0.02 };
+    let held = kept("held-for", hour, Some(10.0));
+    assert!(held.len() >= 5, "{held:?}");
+    assert!(held.iter().all(|r| r.0.is_some() && r.1.is_some()));
+    let on = kept("held-on", plan::Until::Continue, Some(10.0));
+    assert_eq!(held, on);
+    assert_eq!(kept("held-short", hour, None), []);
+}
+
+/// What those readings decide (#4688): Dial Up for a time, then until it
+/// has fallen 70°, ends at the fall; Crown Left held to 130° leaves the
+/// Dynamic Poise after it skipped, though it was at 280° before.
+#[test]
+fn a_hold_leaves_the_steps_after_it_their_readings() {
+    let hold = |code: &str| {
+        Step::cycle(
+            RunDownPositions::One(code.into()),
+            plan::Until::ForH { h: 0.02 },
+        )
+    };
+    let kept = |b: &Bench, i: usize| b.run().steps[i].take.is_some();
+    let begin = |tag: &str, code: &str, then: Step, deg: f64| {
+        let mut b = bench(tag, &[cycle_then(hold(code), then)]);
+        b.app.start_plan_at(T0);
+        b.run_held_for(2.0, 10.0);
+        b.until(T0, "the hold began", |a| a.reserve_running());
+        hear_until_at(&mut b, deg, 72, T0, |_| false);
+        b
+    };
+    let fallen = Step::cycle(
+        RunDownPositions::One("CH".into()),
+        plan::Until::FallenBy { deg: 70.0 },
+    );
+    let mut b = begin("hold-fall", "CH", fallen, 280.0);
+    let now = T0 + 73.0;
+    b.until_within(now, "the fall's step began", 120, |a| {
+        a.plan_step() == Some(1) && a.reserve_running()
+    });
+    assert!(kept(&b, 0));
+    let ended = |a: &TimegrapherApp| !a.reserve_running();
+    // Past the 2 h a full-wind reading may be taken in.
+    assert!(
+        hear_until_at(&mut b, 190.0, 90, T0 + 3.0 * H, ended),
+        "never ended at the fall: {:?}",
+        b.app.plan_waits()
+    );
+    let mut b = begin("hold-poise", "6H", Step::dynamic_poise(), 130.0);
+    b.until_within(now, "the poise step decided", 120, |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.steps[1].began.is_some()
+    });
+    let skipped = b.run().steps[1].skipped_deg;
+    assert!(skipped.is_some_and(|d| d < 150.0), "{skipped:?}");
+}
+
+/// A plan's Cycle that hears no first beat stops the plan, saying so, its
+/// take kept: 10 min after its stand arrived, whatever its Until, or once
+/// its time is up. One whose time is up before it has listened a minute is
+/// done, and one until Continue ends as pressed (Norm 268 on #4687).
+#[test]
+fn a_cycle_that_never_hears_a_beat_stops_the_plan() {
+    let cycled = |until: plan::Until| {
+        let step = Step::cycle(RunDownPositions::CycleSix, until).timed(5.0, 20.0);
+        cycle_then(step, Step::positions_test(Wind::FullWind))
+    };
+    let under = plan::Until::VerticalsAtOrUnder { deg: 190.0 };
+    let hours = |h: f64| plan::Until::ForH { h };
+    for (tag, until, slow_s, runs_s) in [
+        ("unheard-stops", plan::Until::Stops, 0, 600),
+        ("unheard-under", under, 30, 600),
+        ("unheard-for", hours(0.1), 0, 360),
+    ] {
+        let mut b = bench(tag, &[cycled(until)]);
+        let release = Arc::new(AtomicBool::new(slow_s == 0));
+        open_fakes_holding(&b.log, CorePosition::CH, &release);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 0, slow_s, T0);
+        release.store(true, Ordering::Relaxed);
+        // The run is read every 2 s.
+        hear_run_on(&mut b, slow_s, 0, runs_s - 3, T0 + slow_s as f64);
+        assert!(b.app.reserve_running(), "{tag}: stopped early");
+        let on = slow_s + runs_s - 3;
+        hear_run_on(&mut b, on, 0, 12, T0 + on as f64);
+        assert!(!b.app.reserve_running(), "{tag}: still waiting");
+        let said = stopped_after_first(&mut b, T0 + 700.0);
+        assert_eq!(said, "The plan stopped\nNo beat was heard in step 1.");
+        let rows = b.app.running_rows_at(T0 + 700.0).unwrap().rows;
+        assert_eq!(rows[0].mark, None, "{tag}: never a tick");
+    }
+    let soon = plan::Until::HoursAfterWind { h: 0.01 };
+    for (tag, until, silent_s) in [
+        ("unheard-soon", soon, 40),
+        ("unheard-on", plan::Until::Continue, 90),
+    ] {
+        let mut b = bench(tag, &[cycled(until)]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 0, silent_s, T0);
+        b.app.plan_continue();
+        let now = T0 + silent_s as f64;
+        b.until_within(now, "the next step began", 120, |a| a.guided_running());
+        assert!(b.run().steps[0].take.is_some() && b.run().stopped.is_none());
+    }
 }
 
 /// A Full Wind Positions Test then a 24 Hours After one, the first ended
