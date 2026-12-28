@@ -84,8 +84,9 @@ zero of `J1`) poise doesn't move the rate at all, and near it barely.
 
 - **The fit:** `m + c × f(θᵢ) cos αᵢ + d × f(θᵢ) sin αᵢ`, with each
   position's own amplitude `θᵢ`, weighted as the wave is. Then
-  `U = √(c² + d²)` and `ψ = atan2(d, c)`: the line reads "Heavy spot hangs
-  lowest with 4H30 at the top (…°)", with the ± of `ψ`.
+  `U = √(c² + d²)` and `ψ = atan2(d, c)`: Info reads "Heavy spot hangs
+  lowest with 4H30 at the top (…°).", with the ± of `ψ`, and the pane's
+  **Heavy spot** row gives the same place.
 - **The amplitude's own noise** moves `f(θᵢ)`. Its share,
   `U × f′(θᵢ) × SEθᵢ × cos(αᵢ − ψ)`, is added to each position's rate ±
   from a first fit, and the fit is made once more.
@@ -120,7 +121,7 @@ watch's isochronism (M12) turns it into a once-round wave in the rate
 too, in the same pattern as poise.
 
 So the amplitudes are fitted with the same once-round wave. Where its
-size is more than 2.49 of its standard errors, the line says so: "Amplitude
+size is more than 2.49 of its standard errors, Info says so: "Amplitude
 also changes once round, … each way, so part of the wave may be
 isochronism." The pane does not take the isochronism off the rates.
 

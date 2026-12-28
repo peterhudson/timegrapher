@@ -21,12 +21,12 @@ View menu.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Series** (three icons) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts left on share the room; with all three off, the table stands alone. | To give one chart the whole height, or the table the whole pane. |
-| 2 | **Hide Outliers** | Scales each chart to the run. Hours far off it, such as the last ones before the watch stops, are marked at the chart's edge with a bar and an arrow, and that chart's title row counts them: "Off the scale: 1 h". The table keeps every figure. On unless switched off; greyed when no hour is far off the rest. | Off, to see every hour on the scale, though a few wild ones can flatten the rest. |
-| 3 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. | Set the position on the card before you start. |
-| 4 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23). | A run of 40 hours or more is a large file. The pane's hover before a test gives the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. |
-| 5 | **New Test** | Sets the test up on a clear Bench and starts nothing. **Cancel Test** then takes its place. | To start a run. |
+| 2 | **Hide Outliers** | Scales each chart to the run. Hours far off it, such as the last ones before the watch stops, are marked at the chart's edge with a bar and an arrow, and that chart's title row counts them: "Off the scale: 1 h". The table keeps every figure. On unless switched off; greyed when no hour is far off the rest ("No hour here is far off the rest"). | Off, to see every hour on the scale, though a few wild ones can flatten the rest. |
+| 3 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. With no position known yet it reads "Runs in the position set on the Current Position card"; while a test runs, "Runs in Dial Up (DU)". | Set the position on the card before you start. |
+| 4 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23): tens of MB (megabytes), which every pane still reads, but which can't be measured again. Fixed while a test runs. | A run of 40 hours or more is a large file. Before a test, hover the line in the empty pane for the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. With too little room for that, a warning says so. |
+| 5 | **New Test** | Sets the test up on a clear Bench and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** then takes its place. | To start a run. |
 | 6 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column and a "BE Angle (deg)" column. | For a spreadsheet or a service record. |
-| 7 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. |
+| 7 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. This pane has no **Export…** or **Save as Text…**. |
 | 8 | **i** (Info) | Opens the Info panel: the run in full ("No beat heard since 17 Nov 22:42" when it ended that way), where the take is kept, the beats' pauses, and what grey means in the table. | For the whole story behind the title's short form. |
 
 ## On a Motorised Stand
@@ -63,23 +63,33 @@ watch where the stand left it, in no named position. Isochronism
 
 ## Running a Test
 
-1. Wind the watch fully and set its position on the Current Position
-   card.
+1. Wind the watch fully, set it to a minute marker so you can also see
+   how far it has gained or lost, and set its position on the Current
+   Position card.
 
    Dial Up is a good choice for a test in one position, as it keeps
    poise out of the figures: "The testing should preferably be done in
    the dial up position to eliminate poise errors as much as possible"
    ([Kleinlein, _Rules and Practice for Adjusting Watches_, 1920](https://archive.org/details/rulespracticefor00klei), p. 14).
 2. **New Test**, then **Start Test** on the Listen card. A new session
-   starts in that position. From the Watches view, **Power Reserve
+   starts in that position, and the watch's **Wind** on the Listen card is
+   set to fully wound now ([chapter 5](05-the-readings-cards.md)). From the Watches view, **Power Reserve
    Test** under New Take does the same; with several stations it first
    asks **Which station?** ([chapter 22](22-watches-view.md#several-stations)).
-3. Leave it. While the test runs, the computer is kept awake whatever Keep Awake is set to (if the system refuses, Settings > General says so under Keep Awake), and the position can't change. The pane shows
+3. Leave it. While the test runs, the computer is kept awake whatever Keep Awake is set to (if the system refuses, Settings > General says so under Keep Awake), and the position can't change. Closing the lid, or choosing Sleep from a menu, still stops the computer. The pane shows
    the run time from the first beat heard, how the beats stand, and the
    stops on the way, with the hours so far.
 4. The test ends by itself when the watch stops. **Stop Test…** on the
    Listen card ends it early, after asking, with **Keep Measuring** the
-   default. **Quit** asks the same question first.
+   default. The run so far is kept, and its run time then says it was
+   stopped by hand. **Quit** asks the same question first.
+
+**There is no pause.** Listening can't be paused and carried on during this
+test, and a run that has ended can't be continued: a new test needs a new
+full wind.
+
+**A run stopped by hand is not a power reserve.** The watch was still
+running, so the time only says how long it was heard.
 
 **When no beat is heard:** the run ends at the last beat heard
 before 10 minutes with none. A stopped watch and a pickup that slipped
@@ -132,7 +142,7 @@ beat rate the test started with. If that is wrong, stop the test, press
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 9 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". In a later step of a test plan the time counts from the plan's full wind, and says so: "Ran 41 h 12 min from the wind · No beat heard". The position is in the toolbar, and the run in full in the Info panel (mark 8). |
-| 10 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step, or an off-scale hour's mark, for its figure. |
+| 10 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. An hour whose figure can't be given leaves a gap, in this chart and the two below, and a dash in the table. Hover a step, or an off-scale hour's mark, for its figure. |
 | 11 | The amplitude | The amplitude against the same hours. |
 | 12 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |
 | 13 | The hour table | Each hour: its rate (s/d), median amplitude (°), beat error (ms) from the unlock, its BE Angle (°), and how much of the hour its whole 10 s readings cover (Read %). The last hour is as long as is left. In a run a stand turns through several positions, each hour is the mean of the positions, read over whole rounds; an hour with no whole round shows dashes. When one round takes an hour or more, each row is one whole round instead (below). |
@@ -160,17 +170,27 @@ off; the ms does not. It is grey where its beat error or amplitude is,
 and a dash where there is no amplitude. [M5](m5-beat-error.md) says
 more.
 
-Grey in the table marks a figure that stands on less than the rest, and
+**Gaps and dashes.** A rate or an amplitude read from under a tenth of the
+hour's windows isn't given at all: the cell shows a dash, and its chart
+leaves that hour out. A few windows are too few to stand for an hour; the
+figure they give can be far from the truth. It is normal in the last hours,
+as the beats grow faint. A gap doesn't mean the watch stopped: the title
+says when it did.
+
+**Grey** in the table marks a figure that stands on less than the rest, and
 the Info panel says what each kind of grey means. A beat error from the drop, where the
 unlock isn't found or its windows disagree in sign beyond their spread
 (M5), or whose source wasn't recorded, is grey, and its hover names its
 source. An amplitude or beat error read from under 60%
 of the hour's 2 s windows, or a rate from under 60% of its 10 s windows, is
 grey too, and its hover says how many
-("read from 459 of 1798 windows"). A rate or an amplitude read from under a
-tenth of them isn't given at all: the cell shows a dash, and its chart
-leaves that hour out. A figure grey in the table is a grey step in its chart too. A few windows are too few to stand for an hour; the figure they
-give can be far from the truth.
+("read from 459 of 1798 windows"). A figure grey in the table is a grey step in its chart too.
+
+**A beat error from the drop can be wrong late in a long run.** One hour
+can read far from the hours beside it though the watch did nothing, as the
+56–57 h hour does in the picture [below](#from-a-long-take). Weigh one grey
+hour against its neighbours, not alone.
+
 Scrolled down, the table's titles stay at the top.
 
 While a test runs, about once a minute the hour in progress is measured
@@ -224,6 +244,35 @@ timed one side on a sound before the drop. Without them the hour reads
 0.47 ms. The wide band on the amplitude chart there comes from the same
 minutes. The rate, timed from the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
 −144.1 s/d in the last part hour as the watch stops.
+
+## What the App Says
+
+The title gives how a run ended in a few words, and the Info panel in full.
+
+| The app says | What it means | What to do |
+| --- | --- | --- |
+| "Waiting for the first beats" | The test has started, but no beat of a watch has been heard yet. The run starts at the first. | If it stays, check the microphone, its level and the beat rate. |
+| "No beat for 4:05" | While running: nothing heard for that long. At 10 minutes the run ends at the last beat heard. | If the watch still runs, put it back on the pickup within the 10 minutes and the run goes on. |
+| "No beat heard" | The run ended: 10 minutes passed with no beat. This is how a run to the watch's stop ends. | Nothing: the run time is the power reserve, if the watch was fully wound. |
+| "Restarted once", "Restarted 2 times" | The beats stopped for 30 s or more and came back, so the run went on. | See **Stops on the way** in [What to Look For](#what-to-look-for). |
+| "Stopped by hand" | You pressed Stop Test. | The watch may have run longer. |
+| "Ended by its test plan" | The plan it was a step of ended it before the watch stopped. | See [chapter 20d](20d-test-plans.md). |
+| "Reached the 80 h limit" | The longest run the app records. | The watch ran at least that long. |
+| "Take ended" | The recording ended while the watch still ran. | The watch may have run longer. |
+| "Still listening" | A take under way that isn't a Power Reserve Test, with no stop found yet. | Wait, or stop when you like. |
+| "Recording cut off" | The take couldn't be written, for example on a full disk, or the app stopped before it was saved. | Free some space, then run again. The hours so far are kept. |
+| "Input failed" | The microphone was unplugged, or no sound arrived. | Check its cable and Settings, then run again. |
+| "Ended early" | The app heard a stop while listening that the saved sound doesn't show, so it isn't called one. | Read the run time as "at least". |
+| "Stand couldn't turn back" | The stand couldn't turn the watch back after Set Up, so the test ended. | Put right what the Stand pane says, then run again. |
+| "No sound is arriving from this input. The test carries on, and ends if none comes for 10 min." | The sound stopped coming, which is not the same as silence. | Check the cable at once: the run goes on if the sound comes back. |
+| "No power reserve run: the sound couldn't be read as a watch's" | A run ended with no beat of a watch in it. | Check the microphone and the beat rate, then run again. |
+| "Only 12.4 GB free where the take is kept: a long run could fill the disk." | A run to the 80-hour limit would need more. A shorter one may still fit. | Free some space, or pick **Analysis Only**. |
+| "An Analysis Only test keeps the beat rate it started with. Stop the test, press New Test, set the beat rate and start it." | Why the beat rate can't be changed. | As it says. |
+| "A Power Reserve Test can't keep its take: …" | The Watches folder can't be written, so the test didn't start. The words after say why. | Put that right, then start again. |
+| "No Regular Beat" across an hour's row | Beats were heard, but too unevenly to be a watch's regular beat, as in the last hour of some run-downs. | Normal at the end. Earlier, look for noise. |
+| "Heard, but too little of this hour held together to read a rate, amplitude or beat error." | A dash's hover: beats were there, in pieces too short to read. | Normal in the last hour. Earlier, look for noise. |
+| "It works on one take at a time: open one of the run-down's takes" | Why **Save as CSV…** and **Copy** are greyed with several takes shown together as one run-down. | Open one take. |
+| "The stand stopped turning the watch", then "The run goes on with the watch where the stand left it, in no named position." | The stand failed part way through a run in several positions. The run time is still good. | Leave it to finish, or press Stop Test. |
 
 ## What to Look For
 
