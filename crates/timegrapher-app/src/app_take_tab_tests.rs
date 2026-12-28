@@ -1232,6 +1232,7 @@ fn a_take_whose_read_failed_is_opened_again_in_its_tab() {
     let take = a_take("opened-again", "Again");
     app.open_take_tab(take.clone());
     read_whole(&mut app);
+    app.take_tab_settled();
     app.change_bph(Some(21_600));
     app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
     app.poll();
