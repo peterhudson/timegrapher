@@ -281,8 +281,10 @@ Before a stand turns the watch for the first time since the app started,
 the app asks "Does Station 1's stand match its drawing?". It asks
 whatever was to turn it: a test, a test plan, or a position picked on the
 Current Position card. It is normal, and asked once for each stand. The
-app asks again only if it loses track of the stand: the controller was
-unplugged, a turn failed, or an E-STOP stopped it part way through a turn.
+app asks again only if it loses track of the stand, such as when the
+controller was unplugged, a turn or a Find Pairs wiggle failed, an E-STOP
+stopped it part way through a turn, or it was turned by hand past the end
+of its range.
 
 **Why it asks:** the servos report their own angles, but nothing on the
 stand senses its two manual joints, the silver tube and the cradle. If

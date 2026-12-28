@@ -55,8 +55,14 @@ watches are listed again.
 saved while your watches are being moved. Try again once the move ends."
 Closing the window is refused and the app stays open. On a Mac, Quit from the
 app's menu or the Dock (**Cmd+Q**) doesn't wait, nor does logging out or
-shutting down. The watches are then still whole, in the old place or, once
-the copy was finished, in the new one.
+shutting down on any system. The watches are then still whole, in the old
+place or, once the copy was finished, in the new one.
+
+**If no watches show after a move was cut short like that,** they are not
+lost: the app still looks in the old place. Use **Choose Another…** and
+pick the Watches folder where it was moved to. It keeps its own name
+(`Timegrapher Data` unless you renamed it), inside the folder you picked
+for the move.
 
 Only one copy of the app at a time can change the watches: a second
 copy opens them to read only and says so here. Close the first, and
@@ -244,7 +250,7 @@ begins "The Watches folder can't move while …" and ends with what to do,
 | The app says | What it means | What to do |
 | --- | --- | --- |
 | "The Watches folder can't move while a take is being recorded or saved into it. …" | A station is listening into one of your watches, or its save isn't finished. | Stop the take and let its save finish. |
-| "… while a take is still being copied in or having its sound removed. …" | An added take, or **Remove Sound**, is still under way. | Wait. |
+| "… while a take is still being copied in or having its sound removed. …" | A take is still being added, or **Keep Analysis Only…** is still removing a take's sound ([chapter 22](22-watches-view.md#a-takes-menu)). | Wait. |
 | "… while a report is being saved into it or from a take in it. …" | A report is being written. | Wait. |
 | "… while takes in it are being read for the Watches list. …" | The list is reading takes to show their figures. | Wait. |
 | "… while takes in it are being read for the Dynamic Poise test. …", "… while a take in it is being read for the Positions Test. …", "… while takes in it are being read for the run-down. …" | An opened test is being worked out from its saved sound. | Wait. |
