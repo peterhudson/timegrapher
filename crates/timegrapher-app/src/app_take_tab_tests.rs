@@ -1309,6 +1309,23 @@ fn keep_held(take: &Path) -> Option<(PathBuf, String, AnalysisSave)> {
     Some((take.to_path_buf(), String::new(), job))
 }
 
+/// The watch's side of Watches, drawn once with `events`.
+fn watch_side_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let screen = egui::Vec2::new(1000.0, 800.0);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+        events,
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.watch_side(ui));
+    })
+}
+
 /// Watches shows a take's sound being removed, with Cancel, whichever tab
 /// is on show, and doesn't open the take (#4723): so too with another
 /// watch's take at work on the tab on show. Cancel ends that take's alone.
@@ -1321,17 +1338,7 @@ fn watches_shows_a_keep_started_on_another_tab() {
         app.unsorted_clicked();
         app.take_action(Some(watches::TakeAction::Pick(take.clone())));
         let ctx = themed();
-        let mut frame = |events| {
-            let screen = egui::Vec2::new(1000.0, 800.0);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
-                events,
-                ..Default::default()
-            };
-            ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.watch_side(ui));
-            })
-        };
+        let mut frame = |events| watch_side_frame(&mut app, &ctx, events);
         frame(vec![]);
         let shown = frame(vec![]);
         assert!(painted_text(&shown).contains("Keeping its analysis"));
@@ -1344,6 +1351,36 @@ fn watches_shows_a_keep_started_on_another_tab() {
         assert_eq!(app.watches_view.view, View::Bench, "Open did nothing");
         assert!(app.hidden[0].keeping.take_keep.is_none());
         assert_eq!(app.bench.keeping.take_keep.is_some(), other);
+        let _ = std::fs::remove_dir_all(take.ancestors().nth(3).unwrap());
+    }
+}
+
+/// Keep Analysis Only… is grey while another watch's take is at work, on
+/// the tab on show or on another (#4723, Vernon 421).
+#[test]
+fn a_keep_of_another_watch_greys_keep_analysis_only() {
+    for at in [None, Some(0), Some(1)] {
+        let (mut app, take) = take_in_watches(&format!("keep-elsewhere-{at:?}"));
+        let toml = "bph = 28800\n\n[[recording]]\nfile = '.'\n";
+        std::fs::write(take.join("session.toml"), toml).unwrap();
+        app.scan_library();
+        if let Some(i) = at {
+            let keep = keep_held(Path::new("elsewhere"));
+            app.with_bench(i, |a| a.bench.keeping.take_keep = keep);
+        }
+        app.unsorted_clicked();
+        app.take_action(Some(watches::TakeAction::Pick(take.clone())));
+        let ctx = themed();
+        let mut frame = |events| watch_side_frame(&mut app, &ctx, events);
+        frame(vec![]);
+        let shown = frame(vec![]);
+        assert!(!painted_text(&shown).contains("Keeping its analysis"));
+        frame(click_text(&shown, "…"));
+        frame(vec![]);
+        let menu = frame(vec![]);
+        frame(click_text(&menu, "Keep Analysis Only…"));
+        let asked = app.watches_view.take_ask.is_some();
+        assert_eq!(asked, at.is_none(), "{at:?}: {:?}", app.message);
         let _ = std::fs::remove_dir_all(take.ancestors().nth(3).unwrap());
     }
 }
