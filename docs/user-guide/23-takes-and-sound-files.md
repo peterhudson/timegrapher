@@ -86,8 +86,9 @@ report.
 
 **File > Open Recording…** opens a WAV or FLAC file; **File > Open
 Folder…** opens a take, or a folder of one run's files. Dropping a file
-or folder on the window does the same, except on Wayland. When you have
-watches, the app first asks where it goes:
+or folder on the window does the same, except on Wayland. Each opens in a
+tab of its own (chapter 4). When you have watches, the app first asks
+where it goes:
 
 - **Add to a Watch** copies it into the watch picked, or a **New
   Watch…**, as a take of its own. It asks only for what neither its

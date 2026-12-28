@@ -165,6 +165,15 @@ impl TimegrapherApp {
         // as the Calibre card's title says (No Watch (Quick Listen)).
         let file = self.take_name();
         let named = self.named_watch().map_or_else(String::new, |w| w.0);
+        // A run's tab holds no take and never starts one (#4685).
+        if let Some(r) = &self.bench.test.run_down {
+            let state = if self.run_down_reading() {
+                "Opening"
+            } else {
+                "Opened"
+            };
+            return format!("Run-down of {} · {state}", r.plan());
+        }
         let quick = self.bench.recording.quick_listen || file.is_none() && named.is_empty();
         let name =
             file.unwrap_or_else(|| if quick { "Quick Listen" } else { "New Take" }.to_string());

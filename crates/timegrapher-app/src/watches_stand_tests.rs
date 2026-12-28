@@ -207,7 +207,7 @@ fn drawn(e: &WatchEntry, cx: &TakesContext, w: f32) -> Vec<(String, egui::Rect)>
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                takes_table(ui, e, cx, None);
+                takes_table(ui, e, cx);
             });
         });
         texts = (out.shapes.iter())

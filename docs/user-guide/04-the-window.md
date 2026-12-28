@@ -8,7 +8,7 @@ The window has one top row, a row of tabs in it, and a status bar.
   in a tab named for the station: **Station 1** until you name it.
 - **Watches** lists your watches and their takes. See chapter 22.
 
-The app always opens on the first station's bench. Switching tabs never
+The app opens on the first station's bench. Switching tabs never
 stops, pauses or saves a take. With one microphone there is one station,
 and everything below works the same; [Stations](#stations-several-watches-at-once)
 covers timing several watches at once.
@@ -20,7 +20,7 @@ covers timing several watches at once.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
-| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
+| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here) and for each take you opened (**take_part01-001.flac** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
 | 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope and the Stand (greyed for a station with no servo stand; left off a window too narrow for it beside the station tabs as they are without it, and then in the View menu only). | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
@@ -80,9 +80,9 @@ can be timed at once, each in its own tab.
 - **A station keeps its own layout.** Each bench keeps its panes and
   their settings, and a station keeps them for the next start. A new
   station's bench starts with the layout of the bench shown before it.
-- **A take's own tab** (from **+ > Open a Take**, or **Open in a New
-  Tab** in Watches) belongs to no station and never listens: Listen, the
-  tests and Quick Listen wait for a station's tab. Rest the pointer on it
+- **A take you open** always gets a tab of its own, from **+**, Watches
+  or the File menu alike. It belongs to no station and never listens:
+  Listen, the tests and Quick Listen wait for a station's tab. Rest the pointer on it
   to see **×**, which closes it. It is not opened again at the next
   start.
 - **A narrow window** cuts the tab names, keeping their last word and

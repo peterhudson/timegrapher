@@ -53,21 +53,15 @@ fn running(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
     cx.plans_running.iter().any(|id| id == g.run(e).id())
 }
 
-/// Why `g`'s run can't be opened now, if it can't: its own reason before
-/// the Bench's `busy`.
-pub fn run_why<'a>(
-    e: &WatchEntry,
-    g: &PlanGroup,
-    cx: &TakesContext,
-    busy: Option<&'a str>,
-) -> Option<&'a str> {
+/// Why `g`'s run can't be opened now, if it can't.
+pub fn run_why(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> Option<&'static str> {
     let run = g.run(e);
     if running(e, g, cx) {
         Some(STILL_RUNNING)
     } else if !timegrapher_core::plan::run_down::offered(&run.plan, run) {
         Some(TOO_FEW_CYCLES)
     } else {
-        busy
+        None
     }
 }
 
@@ -177,7 +171,6 @@ pub fn plan_row(
     e: &WatchEntry,
     g: &PlanGroup,
     cx: &TakesContext,
-    busy: Option<&str>,
     widths: &[f32],
 ) -> Option<TakeAction> {
     let pal = theme::pal(ui);
@@ -225,7 +218,7 @@ pub fn plan_row(
     let names = crate::app::position::names(ui.ctx());
     let r = r.on_hover_text(words::group_hover(run, cx.now_unix, names));
     if r.double_clicked() {
-        return run_why(e, g, cx, busy).is_none().then(|| open_run(e, g));
+        return run_why(e, g, cx).is_none().then(|| open_run(e, g));
     }
     if !r.clicked() || (picked && kept_open(e, g, cx)) {
         return None;

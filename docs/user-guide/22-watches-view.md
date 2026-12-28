@@ -45,7 +45,7 @@ stays with its own watch, and so does a test plan until it ends. To keep a Quick
 | 8 | **Edit…** | The same form as New Watch, filled in. | To change a detail, add a field, or set the calibre. |
 | 9 | **Add Photos…** | Copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
 | 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Power Reserve Test**, **Complication Test** or **Test Plan** (several tests on a stand, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
-| 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open takes it to the Bench, read whole. |
+| 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open reads it whole, in a tab of its own. |
 | 12 | A take | Click to pick it; double-click to open it. **Stand Fault** (a reading the motorised stand flagged; hover for its note), **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one, Stand Fault first. In a narrow window the tags that don't fit are left out (hover the row for them), but Stand Fault always shows. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
 | 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
 | 14 | **Details** | The added fields and the notes. | |
@@ -65,7 +65,7 @@ is still being timed.
 | 2 | Where New Take starts | The station and its microphone: here "On Station 2 · Stand Mic 2 (alsa:stand2)", the microphone named as its menu names it. | To check which microphone the watch must sit on before you start. |
 | 3 | **New Take** | Starts there, and that station's tab shows. | |
 
-- **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the station on show may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
+- **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the only station may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
 - **Greyed New Take** says why at the right of its row: "No station is
   free. Stop a take, or pick a microphone in +.", or "Station 1 is
   listening to this watch." when a station is already timing it,
@@ -120,8 +120,7 @@ can be deleted.
 
 Right-click a take, or press **…** over the table.
 
-- **Open**: on the Bench, read whole. Greyed out while a take runs there.
-- **Open in a New Tab**: in a tab of its own, beside the stations' tabs.
+- **Open**: read whole, in a tab of its own beside the stations' tabs.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its

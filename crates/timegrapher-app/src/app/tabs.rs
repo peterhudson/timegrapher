@@ -12,10 +12,11 @@
 //! - "+" lists, a separator between each group: the microphones no
 //!   station has, each adding a station on it; Open a Take ›, every
 //!   watch's latest takes; and Open a Take From a Folder….
-//! - A take opened from "+" or from Watches' Open in a New Tab opens in a
-//!   tab of its own (M8b): a bench that shows the take and belongs to no
-//!   station ([`bench::Bench::take_only`]). It is named for the take,
-//!   never listens, and its × closes it.
+//! - A take opened, from "+", Watches, the File menu, a drop on the window
+//!   or the command line, opens in a tab of its own (M8b, #4685): a bench
+//!   that shows the take and belongs to no station
+//!   ([`bench::Bench::take_only`]). It is named for the take, never
+//!   listens, and its × closes it.
 
 use super::*;
 use eframe::egui::AtomExt as _;
@@ -680,20 +681,63 @@ impl TimegrapherApp {
         self.pick(Picker::one(d, Pick::Folder, Self::open_take_tab));
     }
 
-    /// Open `take` in a tab of its own and show it, as File's Open does
-    /// (asking first what Open asks). A take some tab already shows or
-    /// records into shows that tab instead: one bench per take.
+    /// Open the first file or folder dropped on the window, where the
+    /// desktop passes drops on (not yet on Wayland). While a question is
+    /// open it does nothing: the question is about the tab on show.
+    pub(super) fn open_dropped(&mut self, ctx: &egui::Context) {
+        let path = |i: &egui::InputState| i.raw.dropped_files.iter().find_map(|f| f.path.clone());
+        let free = theme::takes_keys(ctx, egui::LayerId::background());
+        let asking = !free || self.confirm.is_some();
+        if let Some(p) = ctx.input(path).filter(|_| !asking) {
+            self.open_take_tab(p);
+        }
+    }
+
+    /// Open `take` in a tab of its own, asking first whether to add one from
+    /// outside the watches to the watch picked, or another
+    /// ([`Self::open_ask_for`]).
     pub(super) fn open_take_tab(&mut self, take: PathBuf) {
+        let ask = self.open_ask_for(&take);
+        self.open_in_tab(take, ask);
+    }
+
+    /// Open `take` in a tab of its own and show it, once `ask` is answered.
+    /// A take some tab already shows or records into shows that tab instead,
+    /// and one whose read failed is read again on its own ([`Self::tab_with`],
+    /// [`Bench::take_not_read`]): one bench per take.
+    pub(super) fn open_in_tab(&mut self, take: PathBuf, ask: Option<OpenAsk>) {
+        if let Some((i, held)) = self.tab_with(&take) {
+            self.watches_view.view = View::Bench;
+            self.show_tab_with(i, &take, &held);
+            self.bench.keeping.take_picked = Some(held);
+            return;
+        }
+        let unread = (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            b.take_only && b.take_not_read().as_ref() == Some(&take)
+        });
+        if let Some(i) = unread {
+            self.watches_view.view = View::Bench;
+            self.show_bench(i);
+            return self.open_recording(&take, true);
+        }
+        self.show_new_take_tab(&take);
+        self.bench.keeping.take_picked = Some(take.clone());
+        match ask {
+            Some(a) => self.bench.keeping.open_ask = Some(a),
+            None => self.open_recording(&take, true),
+        }
+        self.take_tab_settled();
+    }
+
+    /// Add a tab for `take` alone and show it, to go back to the tab and
+    /// view on show if it opens nothing.
+    pub(super) fn show_new_take_tab(&mut self, take: &Path) {
         let back = (self.shown_at, self.watches_view.view);
         self.watches_view.view = View::Bench;
-        if let Some((i, held)) = self.tab_with(&take) {
-            return self.show_tab_with(i, &take, &held);
-        }
-        let i = self.add_take_bench(&take);
+        let i = self.add_take_bench(take);
         self.show_bench(i);
         self.bench.back_to = Some(back);
-        self.open_picked(take);
-        self.take_tab_settled();
     }
 
     /// The tab that already has the take at `path`, showing it or saving
