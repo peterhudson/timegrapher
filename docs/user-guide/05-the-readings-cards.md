@@ -296,11 +296,11 @@ full. Most go by themselves.
 | **Analysing** | A take is being read from its sound. | Wait. The progress is shown. |
 | **Position Not Known** | A servo stand hasn't yet turned to a position since the app opened. | Pick a position on the Current Position card. |
 | **No Regular Beat** | Sound is heard, but not at regular intervals ([below](#no-regular-beat-found)). | Check the contact, the level and the input. |
-| **Every 2nd Beat Heard** | Only the Tick or only the Tock is loud enough. | Move the microphone or turn the watch on it. |
+| **Every 2nd Beat Heard** | At the beat rate set, only the Tick or only the Tock is loud enough. On Auto, one side alone can be read as a watch at half the rate, such as 14400 bph for a 28800 bph watch, with figures. | Move the microphone or turn the watch on it. |
 | **21600 bph Heard** | The beats here come at another beat rate than the one the take is read at: another watch, or a beat rate set wrong. | Set the beat rate to the one named. |
 | **Masked** | This moment is in a masked stretch, and masked time is never read. While listening, a stand turning the watch in a test masks the turn by itself. | On a take that is over, move the strip or unmask it. While a stand turns, wait. |
 | **Not Used for Positions Test**, or **Not Used**; **Before Test** | A guided test's take is open at a moment the test didn't use, such as the watch being turned. | Move the strip to a stretch the test measured. |
-| **Before the Settle**, under a figure | You stopped before the watch had settled in its new position, so the figure is the last one from the position before. | Nothing: it isn't a figure for the new position. |
+| **Before the Settle** (Rate), beside the figure where "s/d" was | You stopped before the watch had settled in its new position, so the figure is the last one from the position before. | Nothing: it isn't a figure for the new position. |
 | **Ended in Settle** | The take was stopped before the watch had settled in its new position. | Move the strip back to the position before. |
 | **Under 10 s Heard**, or **Under 10 s** | The take is over, and had less than 10 s of sound since its start or its last break. | Take a longer one. |
 | **Too Few Beats in a Row**, or **Too Few Beats** | The take is over. The watch was heard, but masks or breaks leave no run of 10 s to read. | Unmask some of it, or pick another Average Over. |

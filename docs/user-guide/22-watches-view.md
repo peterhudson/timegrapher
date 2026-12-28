@@ -96,9 +96,10 @@ take's clock, as the Bench reads the whole take.
   app reads each take again with its own methods, so the figures of an old
   take can also move a little ([chapter
   23](23-takes-and-sound-files.md#when-an-old-takes-figures-change)).
-- **A dash** ("—") means the take was read and gives no figure. Rest the
+- **A dash** ("—") on a take that is over means the take was read and gives no figure. Rest the
   pointer on the row for why.
-- **A take still being recorded** is read once it stops.
+- **A take still being recorded** says **Recording** and has dashes in its
+  row. It is read once it stops.
 
 A Positions Test's row gives the mean of its
 positions, as its table does. A Power Reserve Test's gives its run time
@@ -173,7 +174,8 @@ A take can't be moved, deleted or have its sound removed while something
 is using its files. A move you ask for while the take is being saved or
 read isn't refused: it waits, and the status bar says that the take
 "moves to Diver once its figures are read", or "once it is saved".
-Anything else says why not, and nothing is changed:
+Anything else says why not, in the status bar or as you rest the pointer on
+the dimmed menu item, and nothing is changed:
 
 | The app says | What to do |
 | --- | --- |

@@ -99,7 +99,8 @@ where it goes:
 With this question on show, dropping another file on the window does
 nothing: answer it first. A file or a folder with no WAV or FLAC in it is
 refused before the question, unless it is a take kept as its analysis alone,
-which opens. A folder that holds several takes isn't opened as one: the
+which opens. The refusal is a red notice at the right of the status bar:
+click it for the whole message. A folder that holds several takes isn't opened as one: the
 message lists them, and asks you to open one.
 
 A take already in your watches opens as its own watch's, whichever watch
@@ -162,6 +163,8 @@ renamed. A recording added as a take has its one position in its name
 | `session.json` | The watch the take was begun on, position, lift angle, beat rate, input, start and end, position changes, and any break, such as the computer sleeping. |
 | `session.toml` | What `timegrapher session` reads: the watch, calibre, lift angle, beat rate, and each stretch in one position with its start and end. |
 | `poise-test.json` | Only after a Dynamic Poise Test: marks the take as one, so the Watches list names the test. |
+| `poise-trial.json` | Only where you recorded a trial correction after a Dynamic Poise Test: what was changed, and where ([chapter 20b](20b-dynamic-poise-test.md)). |
+| `power-reserve.json` | Only after a Power Reserve Test: how long the watch ran and how the run ended ([chapter 21](21-power-reserve-test.md)). |
 | `positions-test.json` | Only after a Positions Test: its results, for the test 24 hours later, or, for that test, its results with the full-wind ones it was set against (chapter 20). |
 | `test-marks.json` | Only after a guided test: what the test marked each stretch (Before Test, Settling, Not Used), so the strip shows the test as it ran when you open the take again. |
 
