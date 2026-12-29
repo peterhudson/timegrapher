@@ -3404,7 +3404,7 @@ fn a_running_tests_hours_are_read_at_the_rate_it_holds() {
     let mut t = reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
     t.bph = Some(28_800);
     app.bench.test.reserve = Some(t);
-    let (hours, _) = app.reserve_hours((1.0, 29.0), 0).unwrap();
+    let (hours, _) = app.reserve_hours_reader((1.0, 29.0), 0).unwrap()();
     assert!(!hours.is_empty(), "the hour so far");
     assert!(hours.iter().all(|h| h.bph == Some(28_800)), "{hours:?}");
 }
@@ -4364,7 +4364,7 @@ fn a_running_tests_hours_leave_out_what_was_heard_at_another_rate() {
         heard.extend(generate(&cfg, |_| 280.0, |_| 0.0).samples);
     }
     hear(&mut app, &tx, &heard, None);
-    let rate = |run| app.reserve_hours(run, 0).unwrap().0[0].rate_s_per_day;
+    let rate = |run| app.reserve_hours_reader(run, 0).unwrap()().0[0].rate_s_per_day;
     assert_eq!(rate((200.0, 295.0)), None);
     let whole = rate((0.0, 295.0)).unwrap();
     assert!((whole - 5.0).abs() < 0.5, "{whole}");
@@ -5240,6 +5240,7 @@ fn a_running_tests_hours_follow_a_take_kept_in_the_wrong_watch() {
             app.bench.test.reserve_read_s = f64::NEG_INFINITY;
             app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
             app.reserve_tick(&ctx);
+            all_hours_read(app);
             let hours = &app.bench.test.reserve.as_ref().unwrap().so_far;
             hours[0].amplitude_deg.expect("an amplitude")
         };
@@ -5278,6 +5279,103 @@ fn a_running_tests_hours_follow_a_take_kept_in_the_wrong_watch() {
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// Follow the running test until its hours being read in the background are in.
+fn all_hours_read(app: &mut TimegrapherApp) {
+    let began = Instant::now();
+    while app.bench.test.reserve_reading.is_some() {
+        assert!(began.elapsed().as_secs() < 60, "never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.bench.test.reserve_read_s = f64::NEG_INFINITY;
+        app.reserve_follow();
+    }
+}
+
+/// A lift angle changed in a running test has its settled hours read again
+/// in the background, those before on show until then, as read here they held
+/// the window for seconds (#4681). Changed again meanwhile, it shows only the
+/// last, and as they are read at once.
+#[test]
+fn a_running_tests_settled_hours_are_read_again_in_the_background() {
+    let (mut app, base, _tx) = reserve_listening("settled-again", |a| {
+        a.watches_view.watch_open = None;
+        a.set_lift(52.0);
+    });
+    let follow = |app: &mut TimegrapherApp| {
+        app.bench.test.reserve_read_s = f64::NEG_INFINITY;
+        app.reserve_follow();
+    };
+    let shown = |app: &TimegrapherApp| {
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        (t.so_far.clone(), t.so_far_at.as_ref().unwrap().lift_deg)
+    };
+    app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    follow(&mut app);
+    assert!(app.bench.test.reserve_reading.is_none(), "none settled yet");
+    // Whole by then, as a longer run's hours are.
+    app.bench.test.reserve.as_mut().unwrap().so_far[0].span_s = 3600.0;
+    let before = shown(&app);
+    assert_eq!(before.1, 52.0);
+
+    app.set_lift(44.0);
+    app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    follow(&mut app);
+    assert!(app.bench.test.reserve_reading.is_some(), "read here");
+    assert_eq!(shown(&app), before);
+
+    app.set_lift(48.0);
+    while (app.bench.test.reserve_reading.as_ref()).is_some_and(|(_, r)| !r.is_finished()) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    follow(&mut app);
+    assert_eq!(shown(&app), before, "read at 44, never shown");
+    all_hours_read(&mut app);
+    let heard = &app.bench.test.reserve.as_ref().unwrap().heard;
+    let run = (heard.first_s.unwrap(), heard.last_s.unwrap());
+    let here = app.reserve_hours_reader(run, 0).unwrap()().0;
+    assert_eq!(shown(&app), (here, 48.0));
+    app.bench.session.discard_recording();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Hours still being read as a test ends are let go with it: a new test
+/// never shows them (#4681).
+#[test]
+fn a_new_test_never_shows_the_last_ones_hours() {
+    let (mut app, base, _tx) = reserve_listening("last-ones", |a| a.set_lift(52.0));
+    let follow = |app: &mut TimegrapherApp| {
+        app.bench.test.reserve_read_s = f64::NEG_INFINITY;
+        app.reserve_follow();
+    };
+    app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    follow(&mut app);
+    // Whole by then, as a longer run's hours are.
+    app.bench.test.reserve.as_mut().unwrap().so_far[0].span_s = 3600.0;
+    app.set_lift(44.0);
+    app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    follow(&mut app);
+    let began = Instant::now();
+    while !(app.bench.test.reserve_reading.as_ref())
+        .expect("being read")
+        .1
+        .is_finished()
+    {
+        assert!(began.elapsed().as_secs() < 60, "never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.begin_reserve();
+    follow(&mut app);
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    assert!(
+        t.so_far.is_empty(),
+        "{} hours of the last test",
+        t.so_far.len()
+    );
+    app.bench.session.discard_recording();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The run a long take shows, never a Power Reserve Test's, isn't kept beside

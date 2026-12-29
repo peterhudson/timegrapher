@@ -550,6 +550,8 @@ impl TimegrapherApp {
             return;
         };
         t.visit_left_out(from);
+        // Hours being read hold that visit.
+        self.bench.test.reserve_reading = None;
         let names = self.position_names;
         if on {
             self.info_msg(cycle::goes_on_text(&position, why, names));

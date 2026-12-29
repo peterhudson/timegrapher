@@ -512,6 +512,21 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
     );
 }
 
+/// Hours being read in the background as a visit is left out hold it still:
+/// they are let go, never shown (#4681).
+#[test]
+fn hours_being_read_as_a_visit_is_left_out_are_let_go() {
+    let mut b = run("reading-slip", cycle(HOURS), &[Fault::Slip("ends CB")], 40);
+    let at = b.app.reserve_reads_on().read_at();
+    let (done, wait) = std::sync::mpsc::channel();
+    let read = std::thread::spawn(move || wait.recv().unwrap());
+    b.app.bench.test.reserve_reading = Some((at, read));
+    hear(&mut b, 28);
+    assert!(message(&b).ends_with("The run goes on."), "{}", message(&b));
+    assert!(b.app.bench.test.reserve_reading.is_none());
+    done.send((Vec::new(), None)).unwrap();
+}
+
 /// A step held in one position for a time reads the servos back at the end
 /// of each Each Position too (#3525): after a slip it leaves out the time
 /// since the last good read and turns back, and the second in a row stops
