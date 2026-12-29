@@ -1075,21 +1075,22 @@ fn watch_tab_name(watch: &str, own: &str, others: &[String]) -> String {
     }
 }
 
+/// Whether `t` is a take's date, or its date and time, as on a tab.
+fn is_date(t: &str) -> bool {
+    library::named_start(t).is_some() || library::named_start(&format!("{t} 00.00")).is_some()
+}
+
 /// A tab's name as the text that may be cut and the end kept whole: a
 /// take's date, with its time where it has one ([`watch_tab_name`]), else
 /// the last word. None for a name of one word.
 fn kept_end(name: &str) -> Option<(&str, &str)> {
-    let is_date = |t: &str| {
-        let day = |d: &str| library::named_start(&format!("{d} 00.00")).is_some();
-        library::named_start(t).is_some() || day(t)
-    };
     (name.rsplit_once(DATED).filter(|(_, end)| is_date(end))).or_else(|| name.rsplit_once(' '))
 }
 
 /// A bench tab's name no wider than `cap` by `w`, as far as it can be:
 /// whole if it fits; else its end ([`kept_end`]) kept whole and the text
-/// before it cut with "…" ("Sta… 12", "Grand… Datejust"), down to "… 12". A name of
-/// one word is never cut.
+/// before it cut with "…" ("Sta… 12", "Grand… Datejust"), down to
+/// "… 12", and for a take's date "… 12-23". A name of one word is never cut.
 pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String {
     if w(name) <= cap {
         return name.to_string();
@@ -1104,7 +1105,13 @@ pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String 
             return t;
         }
     }
-    format!("… {tail}")
+    // Narrower still, a take's date and time go down to the time, and its
+    // date alone to the month and day.
+    let whole = format!("… {tail}");
+    let least = (tail.split_once(' '))
+        .or_else(|| tail.split_once('-'))
+        .filter(|_| is_date(tail) && w(&whole) > cap);
+    least.map_or(whole, |(_, end)| format!("… {end}"))
 }
 
 /// A bench tab's shortest form (#3354): the first four letters of the

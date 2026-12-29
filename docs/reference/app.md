@@ -60,7 +60,8 @@ tab of its own.") lists three groups, a separator between each:
 In a narrow window the tab names are cut, keeping their last word and
 at least four letters before it ("Stat… 2"; the hover names the station
 in full; a take's date and time stay together, "41mm Dat… 2026-12-23
-09.54"), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
+09.54", and only where that is too wide for the tab on show does it read
+"… 09.54", or "… 12-23" for a date alone), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
 show always stays on the row.
 
 A take opened, from **+**, Watches or the File menu, dropped on the window
@@ -91,7 +92,7 @@ clockwise with the part of its sound read, or a short piece going round
 once all of it is read, or where its length isn't known. The × takes the
 ring's place under the pointer. A tab listed in **+** shows the ring
 before its name. The tab's hover says how far it is and about how long is
-left ("Opening Datejust: 43%, about 5:10 to go."), and the bar on the Paper
+left ("Opening 2026-12-23 09.54: 43%, about 5:10 to go."), and the bar on the Paper
 Strip and in the status bar moves a short piece back and forth while the
 quiet parts are still checked for another watch.
 

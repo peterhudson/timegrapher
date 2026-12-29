@@ -344,18 +344,34 @@ fn a_tab_keeps_the_takes_name_where_the_watch_doesnt_tell_it() {
     assert_eq!(names(&app)[3], "2026-12-25 10.00");
 }
 
-/// A name cut keeps a take's date and time together.
+/// The whole top row, its icons too, stays in the narrowest window with a
+/// tab on show named for a watch, a date and a time.
+#[test]
+fn a_dated_tab_leaves_the_narrow_top_row_its_room() {
+    for second in ["2026-12-23 18.20", "2026-11-18 11.51"] {
+        let test = format!("narrow-{}", &second[5..7]);
+        let mut app = with_watches(&test, &["41mm Datejust Wimbledon"]);
+        open_of(&mut app, "41mm Datejust Wimbledon", "2026-12-23 09.54");
+        open_of(&mut app, "41mm Datejust Wimbledon", second);
+        let (out, _) = window(&mut app, 800.0, None);
+        fits(&row_of(&out.shapes), 800.0);
+    }
+}
+
+/// A name cut keeps a take's date and time together while they fit.
 #[test]
 fn a_cut_tab_name_keeps_the_date_and_time() {
     let w = |t: &str| t.chars().count() as f32;
     let cut = |name: &str, cap: f32| tabs::cut_name(name, cap, &w);
     let timed = "41mm Datejust · 2026-12-23 09.54";
     assert_eq!(cut(timed, 26.0), "41mm Dat… 2026-12-23 09.54");
-    assert_eq!(cut(timed, 1.0), "… 2026-12-23 09.54");
+    assert_eq!(cut(timed, 18.0), "… 2026-12-23 09.54");
+    assert_eq!(cut(timed, 17.0), "… 09.54");
     assert_eq!(
         cut("41mm Datejust · 2026-12-23", 20.0),
         "41mm Dat… 2026-12-23"
     );
+    assert_eq!(cut("41mm Datejust · 2026-12-23", 11.0), "… 12-23");
     assert_eq!(cut("Left · by the window", 12.0), "Left… window");
 }
 
@@ -410,6 +426,8 @@ fn the_rate_card_says_it_reads_the_end_of_an_opened_take() {
         assert_eq!(said(&mut app, wide), line, "at {wide}");
     }
     let status = ("No Regular Beat".to_string(), String::new());
+    app.bench.panes_view.strip_fit = false;
+    app.bench.panes_view.strip.set_span(15.0);
     app.bench.panes_view.strip_end = Some(65.0);
     let words = app.cards_unheard().map(|w| w.0);
     assert_eq!(words.as_deref(), Some("No Regular Beat"), "at 65 s too");
