@@ -88,17 +88,35 @@ fn stopped_and_saving(
 }
 
 /// One click on × while a stopped take is saved, on the tab on show or on
-/// another, is enough: the window says so with a bar, and closes by itself
-/// once the take is saved, not before.
+/// another, is enough, over New Session's wait for the save too: the window
+/// says so with a bar of the save's own bytes, and closes by itself once the
+/// take is saved, not before.
 #[test]
 fn a_close_during_a_save_waits_for_it_then_closes_by_itself() {
-    for hidden in [false, true] {
-        let name = format!("close-saving-{hidden}");
-        let (mut app, base, take, go) = stopped_and_saving(&name, 12, hidden);
+    // The last seconds of a take on another tab are waited for too, though
+    // nothing asks about them.
+    for (hidden, more_s) in [(false, 12), (true, 12), (true, 2)] {
+        let name = format!("close-saving-{hidden}-{more_s}");
+        let (mut app, base, take, go) = stopped_and_saving(&name, more_s, hidden);
+        // All of it copied, but the save not yet over.
+        let until = Instant::now() + Duration::from_secs(30);
+        let so_far = |a: &mut TimegrapherApp| a.bench.keeping.save_so_far().unwrap();
+        while app
+            .with_bench(0, so_far)
+            .is_none_or(|(done, all)| done < all || all == 0)
+        {
+            assert!(Instant::now() < until, "the save's bytes are counted");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if !hidden {
+            app.confirm = Some(Confirm::NewSession);
+        }
         let ctx = themed();
         let said = painted_text(&close_waits(&mut app, &ctx));
+        assert_eq!(app.confirm, None, "{hidden}");
         for words in [
             "Saving…",
+            "Checking…",
             "Open Timegrapher closes once the take is saved.",
             "Stay Open",
         ] {
@@ -109,7 +127,11 @@ fn a_close_during_a_save_waits_for_it_then_closes_by_itself() {
         let saves = |a: &mut TimegrapherApp| (a.bench.keeping.saving.is_some(), a.unsaved_s());
         assert_eq!(app.with_bench(0, saves), Some((false, 0.0)));
         let sound = timegrapher_core::audio::load(&take).unwrap();
-        assert_eq!(sound.samples.len(), 15 * 48000, "{hidden}");
+        assert_eq!(
+            sound.samples.len(),
+            (3 + more_s as usize) * 48000,
+            "{hidden}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }
@@ -193,7 +215,7 @@ fn a_save_that_fails_keeps_the_app_open_and_says_why() {
 }
 
 /// A Quick Listen, let go without a question otherwise, is asked about once
-/// a save of it failed: it was to be kept.
+/// a save of it failed: it was to be kept. The next one isn't.
 #[test]
 fn a_quick_listen_whose_save_fails_is_asked_about() {
     let (mut app, base, _capture) = listening("close-quick-fails");
@@ -212,11 +234,22 @@ fn a_quick_listen_whose_save_fails_is_asked_about() {
     let said = painted_text(&out).replace('\n', " ");
     let why = "The save failed: No space left on device. This Quick Listen's 0:15 of sound";
     assert!(said.contains(why), "{said}");
+    app.question_off();
+    app.reset_session(48000, String::new());
+    app.bench.session.listen();
+    let info = app.info("", 48000, 16);
+    let mut r = Recorder::start(&base.join("next"), info).unwrap();
+    r.write(&silence(12, 60)).unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.recording.quick_listen = true;
+    assert!(app.quick_unsaved() && app.unsaved_s() > 5.0);
+    assert!(!app.quit_loses(), "the failure was the take's before");
     let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The same while the Watches folder is moved. Where the move fails, the
-/// app stays open and says why.
+/// app stays open and says why, and what was answered to an earlier × ("Don't
+/// Save") holds no longer: sound recorded since is asked about.
 #[test]
 fn a_close_waits_for_a_move_of_the_watches_folder() {
     for fails in [false, true] {
@@ -226,6 +259,7 @@ fn a_close_waits_for_a_move_of_the_watches_folder() {
         app.wait_for_save();
         let (tx, rx) = channel();
         app.library_moving = Some((base.join("moved"), rx));
+        app.may_close = true;
         let ctx = themed();
         let said = painted_text(&close_waits(&mut app, &ctx));
         assert!(said.contains("Moving Your Watches…"), "{said}");
@@ -236,6 +270,7 @@ fn a_close_waits_for_a_move_of_the_watches_folder() {
         };
         tx.send(ended).unwrap();
         assert_eq!(goes_on(&mut app, &ctx).0, !fails);
+        assert_eq!(app.may_close, !fails);
         let said = app.message.clone().unwrap().0;
         assert_eq!(said.contains("the disk is full"), fails, "{said}");
         let _ = std::fs::remove_dir_all(&base);

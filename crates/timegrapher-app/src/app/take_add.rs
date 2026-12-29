@@ -469,30 +469,49 @@ mod tests {
     }
 
     /// The window closed while a take is copied into a watch waits for the
-    /// copy, then closes by itself; where the copy fails it stays open and
-    /// says why, the original as it was (#4660).
+    /// copy and shows how far it is, then closes by itself; where the copy
+    /// fails, or leaves something undone, it stays open and says why, the
+    /// original as it was (#4660).
     #[test]
     fn a_close_waits_for_a_copy_into_a_watch() {
         use super::super::closing_tests::{close_waits, goes_on};
-        for fails in [false, true] {
-            let (mut app, base, id, from) = with_take(&format!("close-{fails}"));
+        let shown = |app: &mut TimegrapherApp, ctx: &_| {
+            super::super::tests::painted_text(&close_waits(app, ctx))
+        };
+        for (tag, why) in [
+            ("copied", None),
+            ("fails", Some("the disk is full")),
+            ("left", Some("isn't the same as its copy")),
+        ] {
+            let (mut app, base, id, from) = with_take(&format!("close-{tag}"));
             app.start_take_add(from.clone(), id, true);
             let (tx, held) = std::sync::mpsc::channel();
             let a = app.bench.keeping.take_add.as_mut().unwrap();
             let copied = std::mem::replace(&mut a.rx, held).recv().unwrap();
+            let (all, done) = (a.plan.bytes, a.done.clone());
+            done.store(1 << 20, Ordering::Relaxed);
             let ctx = super::super::tests::themed();
-            let out = close_waits(&mut app, &ctx);
-            let said = super::super::tests::painted_text(&out);
+            let said = shown(&mut app, &ctx);
             assert!(said.contains("Copying a Take…"), "{said}");
             assert!(said.contains("closes once the take is copied"), "{said}");
-            tx.send(match fails {
-                true => Err("the disk is full".into()),
-                false => copied,
+            assert!(said.contains(&so_far_words(1 << 20, all)), "{said}");
+            done.store(all, Ordering::Relaxed);
+            let said = shown(&mut app, &ctx);
+            assert!(said.contains("Checking…"), "{said}");
+            if tag == "left" {
+                // A move whose original changed meanwhile: not deleted.
+                let a = app.bench.keeping.take_add.as_mut().unwrap();
+                a.plan.keep_original = false;
+                std::fs::write(from.join("later.txt"), "since").unwrap();
+            }
+            tx.send(match tag {
+                "fails" => Err(why.unwrap().into()),
+                _ => copied,
             })
             .unwrap();
-            assert_eq!(goes_on(&mut app, &ctx).0, !fails);
+            assert_eq!(goes_on(&mut app, &ctx).0, why.is_none(), "{tag}");
             let said = app.message.clone().unwrap().0;
-            assert_eq!(said.contains("the disk is full"), fails, "{said}");
+            assert!(why.is_none_or(|why| said.contains(why)), "{said}");
             assert!(from.join("session.toml").is_file());
             drop(app);
             let _ = std::fs::remove_dir_all(&base);

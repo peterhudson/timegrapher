@@ -137,7 +137,7 @@ pointer on it for where the take is.
 | The status bar says | What it means | What to do |
 | --- | --- | --- |
 | **Saved** | While listening, the take records into its own folder every 5 s. Stopped, all of it is kept. | Nothing. |
-| **Not saved** on a Quick Listen | The sound is kept only until you listen again, choose New Session or quit, and those don't ask. | Save it, if you want it. |
+| **Not saved** on a Quick Listen | The sound is kept only until you listen again, choose New Session or quit, and those don't ask, unless a save of it has failed. | Save it, if you want it. |
 | **Not saved** on a watch's take | The last save into its folder failed, or the folder no longer holds the take. The sound is still held by the app. While listening, it tries again within a minute. | Check the drive: connected, and not full. Once listening has stopped, press **Save**. |
 | **Not saved** all through a Power Reserve Test with **Analysis Only** | Nothing is wrong. The test's readings are kept as it goes, without its sound, and become a take when the test ends ([chapter 21](21-power-reserve-test.md)). | Nothing. |
 | **The last 0:12 not saved** (minutes and seconds) | The take was saved once, and sound came after. | **Save Again** adds it. |
@@ -230,8 +230,8 @@ no Quit and Edit has only Remove All Masks….
 | **Save** (Ctrl+S, no "…") | For an opened recording whose masks or positions changed: saves those into its session file. | To keep masking or position marks made on an opened take. |
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |
-| **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
-| **Quit** (Ctrl+Q) | Closes the app. The window's own close button does the same. What is still being saved, copied or moved is finished first. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
+| **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen's you haven't tried to save. | For the next watch or position. |
+| **Quit** (Ctrl+Q) | Closes the app. The window's own close button does the same. What is still being saved, copied or moved is finished first. Unsaved sound, except a Quick Listen's you haven't tried to save, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
 
 **A dimmed (greyed out) item says why** when you rest the pointer on it:
 
