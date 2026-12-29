@@ -68,8 +68,7 @@ fn a_run_ends_ten_minutes_after_the_last_beat_and_keeps_its_results() {
 }
 
 /// Beats that keep no time, as a microphone's own clicks give after the
-/// watch stops, end the test at the last beat in time (#4738), and leave its
-/// run there read again at a beat rate.
+/// watch stops, end the test at the last beat in time (#4738).
 #[test]
 fn beats_that_keep_no_time_end_the_test() {
     let step = 0.125;
@@ -80,8 +79,9 @@ fn beats_that_keep_no_time_end_the_test() {
     let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
     assert_eq!(t.update(&b, step, 800.0), Some(Ending::Stopped));
     assert!((t.run_so_far_s() - 100.0).abs() < 5.0);
+    // Its saved sound, read again, is never cut so.
     t.read_at(&b, Some(28_800), &[]);
-    assert!((t.run_so_far_s() - 100.0).abs() < 5.0);
+    assert!(t.run_so_far_s() > 799.0);
 }
 
 /// #2502: the app writes a test's ending by core's one rule

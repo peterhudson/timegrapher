@@ -87,8 +87,17 @@ fn beats_out_of_time_for_ten_minutes_are_no_watch() {
         let want = if noise { 100.0 } else { end };
         assert!((last - want).abs() < 5.0, "{seconds} s: {last}");
         // Heard again, the watch carries the run on.
-        let again = beats(end + 0.125, 160, 0.001, &mut rng);
+        let again = beats(end + 0.125, 400, 0.001, &mut rng);
         let end = again.last().unwrap().time;
         assert_eq!(last_of(&[watch.clone(), after, again].concat()), end);
+    }
+    // Silence is no noise, though the watch comes back just short of 10
+    // minutes on.
+    let again = beats(699.0, 400, 0.001, &mut rng);
+    let mut h = Hearing::default();
+    for n in 1..400 {
+        let b = [watch.clone(), again[..n].to_vec()].concat();
+        let last = h.listening(&b, 0.125).last_s.unwrap();
+        assert!(n < RUN_BEATS || last >= 699.0, "{n} beats: {last}");
     }
 }

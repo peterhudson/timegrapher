@@ -374,17 +374,6 @@ impl Heard {
         to_s - from_s - lost.filter(|s| *s > 0.0).sum::<f64>()
     }
 
-    /// End the run at its last beat in time, `in_time_s`, where runs have
-    /// gone on for [`in_time::OUT_OF_TIME_S`] of sound since with none,
-    /// looked for up to `to_s`.
-    fn leave_noise(&mut self, in_time_s: f64, to_s: f64) {
-        let on_to = self.last_s.map_or(in_time_s, |l| l.min(to_s));
-        if self.listened_s(in_time_s, on_to) >= in_time::OUT_OF_TIME_S {
-            self.last_s = Some(in_time_s);
-            self.pauses.retain(|p| p.to_s <= in_time_s);
-        }
-    }
-
     /// How a test that began at `began_s` has ended by `now_s` (audio
     /// seconds), while it is listening: the watch stopped, or the test
     /// reached [`LIMIT_S`]; `None` while it runs. A test ended before
@@ -587,10 +576,8 @@ pub struct Hearing {
     /// How far the good beats are from one beat after the one before, in
     /// beats, added up: one that starts a run counts as a whole beat.
     off: f64,
-    /// The last beat in time found so far ([`in_time`]), and how far the
-    /// beats have been looked through for it.
-    in_time_s: Option<f64>,
-    looked_s: f64,
+    /// Whether the beats have kept time, while a test listens.
+    looked: in_time::Looked,
 }
 
 impl Hearing {
@@ -619,11 +606,10 @@ impl Hearing {
     fn listened(&mut self, beats: &[Beat], beat_s: f64) -> Hearing {
         let mut out = self.carried(beats, beat_s);
         let to = beats.last().map_or(0.0, |b| b.time) - RETIMED_S;
-        let found = in_time::last_in_time(beats, beat_s, self.looked_s, to);
-        self.in_time_s = found.or(self.in_time_s);
-        self.looked_s = to;
-        if let Some(t) = self.in_time_s {
-            out.closed.leave_noise(t, to);
+        self.looked.on(beats, beat_s, to);
+        if let Some(t) = self.looked.left(|a, b| out.closed.listened_s(a, b)) {
+            out.closed.last_s = Some(t);
+            out.closed.pauses.retain(|p| p.to_s <= t);
         }
         out
     }
