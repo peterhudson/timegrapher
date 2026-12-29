@@ -635,7 +635,8 @@ impl TimegrapherApp {
     /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
         self.bench.session.recording_fault().is_some()
-            || !self.quick_unsaved()
+            // A Quick Listen whose save failed was to be kept (#4660).
+            || (!self.quick_unsaved() || self.bench.keeping.save_said.is_some())
                 && (self.more_than_seconds_unsaved() || self.metadata_unsaved())
             || self.marks_unsaved()
             || self.saved_run_waits()

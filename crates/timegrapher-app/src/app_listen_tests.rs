@@ -683,7 +683,7 @@ pub(super) fn hold_save(app: &mut TimegrapherApp) -> std::sync::mpsc::Sender<()>
 }
 
 /// A Quick Listen heard for 3 s, its sound not yet kept.
-fn listening(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Event>) {
+pub(super) fn listening(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Event>) {
     let base = std::env::temp_dir().join(format!("tg-app-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();

@@ -162,11 +162,12 @@ fn written_dialog(
         ui.add_space(4.0);
         ui.label(text);
         ui.add_space(8.0);
-        ui.add(
-            egui::ProgressBar::new(part)
-                .desired_width(360.0)
-                .desired_height(6.0),
-        );
+        ui.scope(|ui| {
+            // The bar's empty part, seen on the sheet's own ground.
+            ui.visuals_mut().extreme_bg_color = theme::pal(ui).control_active;
+            let bar = egui::ProgressBar::new(part).desired_width(360.0);
+            ui.add(bar.desired_height(6.0));
+        });
         ui.add_space(4.0);
         let grey = theme::pal(ui).text_secondary;
         ui.label(RichText::new(under).small().color(grey));

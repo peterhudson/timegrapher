@@ -1,6 +1,6 @@
 //! The window closed while something is still being written (#4660).
 
-use super::listen_tests::{hold_save, recording_into_its_take, silence};
+use super::listen_tests::{hold_save, listening, recording_into_its_take, silence};
 use super::reserve_tests::press_on;
 use super::tests::{painted_text, screen, themed};
 use super::*;
@@ -154,6 +154,20 @@ fn stay_open_calls_off_the_close_and_not_the_save() {
     }
 }
 
+/// The save being written ends in a failure, its sound written nowhere the
+/// app knows of.
+fn save_fails(a: &mut TimegrapherApp) {
+    let s = a.bench.keeping.saving.as_mut().unwrap();
+    let ended = std::thread::spawn(|| Err(std::io::Error::other("held")));
+    let write = std::mem::replace(&mut s.thread, ended);
+    s.thread = std::thread::spawn(move || {
+        let _ = write.join();
+        Err(std::io::Error::other(
+            "No space left on device (os error 28)",
+        ))
+    });
+}
+
 /// A save that fails keeps the app open: Quit's question gives the reason
 /// first, and its Save tries again. Then it closes.
 #[test]
@@ -161,17 +175,7 @@ fn a_save_that_fails_keeps_the_app_open_and_says_why() {
     for hidden in [false, true] {
         let name = format!("close-fails-{hidden}");
         let (mut app, base, _, go) = stopped_and_saving(&name, 12, hidden);
-        app.with_bench(0, |a| {
-            let s = a.bench.keeping.saving.as_mut().unwrap();
-            let ended = std::thread::spawn(|| Err(std::io::Error::other("held")));
-            let write = std::mem::replace(&mut s.thread, ended);
-            s.thread = std::thread::spawn(move || {
-                let _ = write.join();
-                Err(std::io::Error::other(
-                    "No space left on device (os error 28)",
-                ))
-            });
-        });
+        app.with_bench(0, save_fails);
         let ctx = themed();
         close_waits(&mut app, &ctx);
         go.send(()).unwrap();
@@ -186,6 +190,29 @@ fn a_save_that_fails_keeps_the_app_open_and_says_why() {
         assert_eq!(app.unsaved_s(), 0.0);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// A Quick Listen, let go without a question otherwise, is asked about once
+/// a save of it failed: it was to be kept.
+#[test]
+fn a_quick_listen_whose_save_fails_is_asked_about() {
+    let (mut app, base, _capture) = listening("close-quick-fails");
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(12, 3)).unwrap();
+    app.stop_listening();
+    assert!(app.quick_unsaved() && !app.quit_loses());
+    app.save_again();
+    let go = hold_save(&mut app);
+    save_fails(&mut app);
+    let ctx = themed();
+    close_waits(&mut app, &ctx);
+    go.send(()).unwrap();
+    let (closes, out) = goes_on(&mut app, &ctx);
+    assert!(!closes, "stays open");
+    let said = painted_text(&out).replace('\n', " ");
+    let why = "The save failed: No space left on device. This Quick Listen's 0:15 of sound";
+    assert!(said.contains(why), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The same while the Watches folder is moved. Where the move fails, the
