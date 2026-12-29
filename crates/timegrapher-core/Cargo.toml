@@ -92,9 +92,12 @@ ureq = { version = "3", optional = true, features = ["platform-verifier"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# `realtime` raises the thread that takes the sound above the app's own
+# work, which otherwise keeps it waiting until sound is lost (#4737).
+cpal = { version = "0.18.2", optional = true, features = ["realtime"] }
 # A capture endpoint's automatic gain switch (`usbagc::endpoint_agc`):
 # the version cpal already uses.
-[target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
