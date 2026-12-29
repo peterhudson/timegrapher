@@ -161,7 +161,9 @@ pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     let mut i = 0;
     while i < y.len() {
         if !knock(i) {
-            i += 1;
+            // Past the whole of a block no louder than its limit at once.
+            let quiet = peaks.get(i / blk).is_some_and(|&p| p <= limits[i / blk]);
+            i = if quiet { (i / blk + 1) * blk } else { i + 1 };
             continue;
         }
         let start = i;
@@ -222,36 +224,49 @@ pub fn moving_average(x: &[f32], w: usize) -> Vec<f32> {
         return x.to_vec();
     }
     let n = x.len();
-    let mut prefix = Vec::with_capacity(n + 1);
-    prefix.push(0.0f64);
-    let mut acc = 0.0f64;
-    for &v in x {
-        acc += v as f64;
-        prefix.push(acc);
-    }
     let half = w / 2;
-    let at = |i: usize| {
-        let a = i.saturating_sub(half);
-        let b = (i + w - half).min(n);
-        ((prefix[b] - prefix[a]) / (b - a) as f64) as f32
-    };
     // Between the ends every average is over all `w` samples: the same
-    // sums and division as `at`, in a loop the compiler can vectorise.
+    // sums and division as `at` below, in a loop the compiler can vectorise.
     let lo = half.min(n);
     let hi = n.saturating_sub(w - half).max(lo);
     let width = w as f64;
     let mut out = Vec::with_capacity(n);
-    out.extend((0..lo).map(at));
-    if hi > lo {
-        let ends = &prefix[lo + w - half..hi + w - half];
-        let starts = &prefix[lo - half..hi - half];
-        out.extend(
-            ends.iter()
-                .zip(starts)
-                .map(|(b, a)| ((b - a) / width) as f32),
-        );
+    // The running sums `from..` of `x`, only as far as each block of
+    // averages needs them: held whole, making room for them costs more than
+    // the sums.
+    let block = w.max(4096);
+    let mut prefix = Vec::with_capacity((w + block).min(n) + 1);
+    prefix.push(0.0f64);
+    let (mut acc, mut from) = (0.0f64, 0);
+    for start in (0..n).step_by(block) {
+        let end = (start + block).min(n);
+        let keep = start.saturating_sub(half);
+        prefix.drain(..keep - from);
+        from = keep;
+        let summed = from + prefix.len() - 1;
+        let more = &x[summed..(end + w - half).min(n).max(summed)];
+        prefix.extend(more.iter().map(|&v| {
+            acc += v as f64;
+            acc
+        }));
+        let at = |i: usize| {
+            let a = i.saturating_sub(half);
+            let b = (i + w - half).min(n);
+            ((prefix[b - from] - prefix[a - from]) / (b - a) as f64) as f32
+        };
+        let (lo, hi) = (lo.clamp(start, end), hi.clamp(start, end));
+        out.extend((start..lo).map(at));
+        if hi > lo {
+            let ends = &prefix[lo + w - half - from..hi + w - half - from];
+            let starts = &prefix[lo - half - from..hi - half - from];
+            out.extend(
+                ends.iter()
+                    .zip(starts)
+                    .map(|(b, a)| ((b - a) / width) as f32),
+            );
+        }
+        out.extend((hi.max(lo)..end).map(at));
     }
-    out.extend((hi..n).map(at));
     out
 }
 
@@ -1178,6 +1193,29 @@ mod tests {
                     .collect();
                 let got: Vec<u32> = moving_average(x, w).iter().map(|v| v.to_bits()).collect();
                 assert!(got == want, "n {n}, w {w}");
+            }
+        }
+    }
+
+    /// The same over sound longer than the running sums held at a time.
+    #[test]
+    fn a_long_moving_average_is_its_definition_bit_for_bit() {
+        let x: Vec<f32> = (0..30_000)
+            .map(|i| ((i as f64 * 0.731).sin() * (1.0 + i as f64 * 1e-3)) as f32)
+            .collect();
+        let mut prefix = vec![0.0f64];
+        for &v in &x {
+            prefix.push(prefix.last().unwrap() + v as f64);
+        }
+        for n in [4096, 4097, 8192, 30_000] {
+            for w in [2, 11, 960, 4095, 4096, 9_001, 29_999, 40_000] {
+                let got = moving_average(&x[..n], w);
+                assert_eq!(got.len(), n);
+                for (i, v) in got.iter().enumerate() {
+                    let (a, b) = (i.saturating_sub(w / 2), (i + w - w / 2).min(n));
+                    let want = ((prefix[b] - prefix[a]) / (b - a) as f64) as f32;
+                    assert_eq!(v.to_bits(), want.to_bits(), "n {n}, w {w}, sample {i}");
+                }
             }
         }
     }

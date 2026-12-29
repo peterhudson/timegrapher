@@ -147,7 +147,9 @@ pub(crate) fn find(
         .and_then(|r| crate::timing::OffStandard::nearest_in_reach(read.bph, r));
     let apart = |n| told_apart(n, read.bph) && own.is_none_or(|o| told_apart(n, o));
     let fs = f64::from(read.sample_rate);
-    let mut left = may_lock(feed, pieces(&silent(read), fs), fs, &cfg.analysis)?;
+    let (mut left, held) = may_lock(feed, pieces(&silent(read), fs), fs, &cfg.analysis)?;
+    // Sound held is not decoded again.
+    let feed: Feed = &|spans, take| feed_with(&held, feed, spans, take);
     let mut out: Vec<OtherRate> = Vec::new();
     let live = crate::live::LiveConfig::default();
     let all = left.clone();
@@ -305,26 +307,67 @@ fn pieces(spans: &[(f64, f64)], fs: f64) -> Vec<Piece> {
     spans.iter().flat_map(of).collect()
 }
 
-/// Those of `pieces` Auto may lock on in, on a first look.
+/// The most sound held from the first look, seconds: what a stopped watch's
+/// hours hold of it is most often a few pieces, and each decoding of those
+/// hours again costs more than listening to them.
+const HELD_S: f64 = 10.0 * PIECE_S;
+
+/// Sound held, with the sample it starts at.
+type Held = (usize, Vec<f32>);
+
+/// `feed`'s sound of `spans`, each that lies in one of `held` from there.
+fn feed_with(
+    held: &[Held],
+    feed: Feed,
+    spans: &[(usize, usize)],
+    take: &mut dyn FnMut(usize, &[f32]),
+) -> Result<(), AudioError> {
+    let mut rest: Vec<usize> = Vec::new();
+    for (i, &(from, to)) in spans.iter().enumerate() {
+        let of = |(at, sound): &&Held| *at <= from && to <= at + sound.len();
+        match held.iter().find(of) {
+            Some((at, sound)) => take(i, &sound[from - at..to - at]),
+            None => rest.push(i),
+        }
+    }
+    let spans: Vec<(usize, usize)> = rest.iter().map(|&i| spans[i]).collect();
+    match spans.is_empty() {
+        true => Ok(()),
+        false => feed(&spans, &mut |i, b| take(rest[i], b)),
+    }
+}
+
+/// Those of `pieces` Auto may lock on in, on a first look, and the sound
+/// there of the first of them, [`HELD_S`] in all.
 fn may_lock(
     feed: Feed,
     pieces: Vec<Piece>,
     fs: f64,
     a: &AnalysisConfig,
-) -> Result<Vec<Piece>, AudioError> {
+) -> Result<(Vec<Piece>, Vec<Held>), AudioError> {
     let whole: Vec<(usize, usize)> = pieces.iter().map(|p| p.listen).collect();
-    let looked = on_each(feed, &whole, |_, sound| may_lock_in(&sound, fs, a))?;
+    let room = std::sync::Mutex::new((HELD_S * fs) as usize);
+    let looked = on_each(feed, &whole, |i, sound| {
+        let at = may_lock_in(&sound, fs, a)?;
+        let (lo, hi) = at.0;
+        let mut room = room.lock().expect("a listener panicked");
+        let left = room.checked_sub(hi - lo);
+        *room = left.unwrap_or(*room);
+        Some((at, left.map(|_| (whole[i].0 + lo, sound[lo..hi].to_vec()))))
+    })?;
     let mut out: Vec<Piece> = Vec::new();
+    let mut held: Vec<Held> = Vec::new();
     for (mut p, at) in pieces.into_iter().zip(looked) {
-        let Some(((lo, hi), rates)) = at.flatten() else {
+        let Some((((lo, hi), rates), sound)) = at.flatten() else {
             continue;
         };
+        held.extend(sound);
         p.listen = (p.from + lo, p.from + hi);
         let at = |(n, (a, b))| (n, (p.from + a, p.from + b));
         p.rates = rates.into_iter().map(at).collect();
         out.push(p);
     }
-    Ok(out)
+    Ok((out, held))
 }
 
 /// Where the sound of a watch at `bph` locked on to in `p` ends at the latest,
@@ -342,15 +385,22 @@ fn heard_to(pieces: &[Piece], p: &Piece, bph: u32) -> usize {
     next.unwrap_or(run.last().map_or(p.to, |q| q.to))
 }
 
+/// The fewest pieces read by themselves, an hour's, as a take's files are:
+/// each part of them starts by decoding the file it begins in again.
+const PART: usize = (3600.0 / PIECE_S) as usize;
+
 /// `listen` to the sound of each of `spans` (samples, in time order), with
-/// its number: on each core while the next is read. In the spans' order,
-/// none for a span with no sound.
+/// its number: on each core while the next is read. Many are read in parts at
+/// once, as one core decodes no faster than a few listen. In the spans'
+/// order, none for a span with no sound.
 fn on_each<T: Send>(
     feed: Feed,
     spans: &[(usize, usize)],
     listen: impl Fn(usize, Vec<f32>) -> T + Sync,
 ) -> Result<Vec<Option<T>>, AudioError> {
-    let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let parts = (spans.len() / PART).clamp(1, (cores / 2).max(1));
+    let part = spans.len().div_ceil(parts).max(1);
     let heard: Vec<(usize, T)> = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::sync_channel::<(usize, Vec<f32>)>(1);
         let listen = &listen;
@@ -362,30 +412,54 @@ fn on_each<T: Send>(
             });
             heard.into_iter().flatten().collect()
         });
-        let read = feed(spans, &mut |i, block| {
-            match held.iter_mut().find(|h| h.0 == i) {
-                Some(h) => h.1.extend_from_slice(block),
-                None => held.push((i, block.to_vec())),
-            }
-            let (from, to) = spans[i];
-            if let Some(full) = (held.iter()).position(|h| h.0 == i && h.1.len() >= to - from) {
+        let readers: Vec<_> = (spans.chunks(part).enumerate())
+            .map(|(k, some)| {
+                let tx = tx.clone();
                 // Refused only where the listener panicked, which its join says.
-                let _ = tx.send(held.swap_remove(full));
-            }
-        });
-        // The recording ended first.
-        for part in held.drain(..) {
-            let _ = tx.send(part);
-        }
+                s.spawn(move || {
+                    read_each(feed, some, &|i, sound| {
+                        let _ = tx.send((k * part + i, sound));
+                    })
+                })
+            })
+            .collect();
         drop(tx);
+        let read: Result<Vec<()>, AudioError> = (readers.into_iter())
+            .map(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect();
         let heard = (listener.join()).unwrap_or_else(|e| std::panic::resume_unwind(e));
-        read.map(|()| heard)
+        read.map(|_| heard)
     })?;
     let mut out: Vec<Option<T>> = spans.iter().map(|_| None).collect();
     for (i, t) in heard {
         out[i] = Some(t);
     }
     Ok(out)
+}
+
+/// The sound of each of `spans` whole, `give`n with its number as soon as it
+/// is read; what there is of it where the recording ends first.
+fn read_each(
+    feed: Feed,
+    spans: &[(usize, usize)],
+    give: &dyn Fn(usize, Vec<f32>),
+) -> Result<(), AudioError> {
+    let mut held: Vec<(usize, Vec<f32>)> = Vec::new();
+    let read = feed(spans, &mut |i, block| {
+        match held.iter_mut().find(|h| h.0 == i) {
+            Some(h) => h.1.extend_from_slice(block),
+            None => held.push((i, block.to_vec())),
+        }
+        let (from, to) = spans[i];
+        if let Some(full) = (held.iter()).position(|h| h.0 == i && h.1.len() >= to - from) {
+            let (i, sound) = held.swap_remove(full);
+            give(i, sound);
+        }
+    });
+    for (i, sound) in held {
+        give(i, sound);
+    }
+    read
 }
 
 /// Where in `sound` Auto may lock on, samples, on a first look at half a
