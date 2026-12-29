@@ -106,6 +106,7 @@ mod position_card;
 mod position_picker;
 mod positions_test;
 mod power_reserve_pane;
+mod read_progress;
 mod readings_strip;
 mod readouts;
 mod recording;
@@ -3704,6 +3705,10 @@ mod tabs_tests;
 #[cfg(test)]
 #[path = "app_take_tab_tests.rs"]
 mod take_tab_tests;
+
+#[cfg(test)]
+#[path = "app_opening_tab_tests.rs"]
+mod opening_tab_tests;
 
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]

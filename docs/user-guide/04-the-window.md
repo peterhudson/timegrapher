@@ -20,7 +20,7 @@ covers timing several watches at once.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
-| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here) and for each take you opened (**take_part01-001.flac** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
+| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here) and for each take you opened (**take_part01-001.flac** here, a recording with no watch), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
 | 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope and the Stand (greyed for a station with no servo stand; left off a window too narrow for it beside the station tabs as they are without it, and then in the View menu only). | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
@@ -87,6 +87,12 @@ can be timed at once, each in its own tab.
   disk: a take still being read just stops being read. Only masks or
   positions you changed and haven't saved are asked about. The tab is not
   opened again at the next start.
+- **A take's tab is named for its watch.** With two takes of one watch
+  open, each adds its date, and its time where the dates are the same
+  ("Datejust · 2026-12-23 09.54"). A take with no watch shows its own name.
+- **A small ring on the tab** means the take is still opening. It fills as
+  the sound is read, and goes when the take is ready. Rest the pointer on
+  the tab to see how long is left.
 - **A take already open** isn't opened twice: its tab shows instead.
 - **A narrow window** cuts the tab names, keeping their last word and
   at least four letters before it ("Stat… 2"); tabs that don't fit are listed first in **+**, which then
@@ -183,7 +189,7 @@ the original is as it was.
 | "Saving into its take: this goes ahead once it is written." | What you just clicked (such as picking another watch or starting a new take) is waiting for the save, and then happens by itself. Don't click again. |
 | "Saving into its take: wait until it is written." | You chose **New Session** while something else was already waiting for the save, so it was dropped. Choose it again afterwards. |
 | "Saving: the sound so far is being copied into its take, so wait until it is done." | A save you asked for is still being written, so this click was dropped. Listening carries on meanwhile. Ask again once **Saving…** has gone. |
-| "Analysing, 40%", or "Analysing…" where the length isn't known yet | The take you opened is being read from its sound. Its figures and charts appear when it is done. |
+| "Analysing, 40%", or "Analysing…" where the length isn't known yet | The take you opened is being read from its sound. Its figures and charts appear when it is done. A short piece moving back and forth means all the sound is read, and the quiet parts are still being checked for another watch. |
 | "Redrawing the charts…" | A setting changed what the charts rest on. The charts on show are the ones before the change, until the new ones are ready. |
 | "Reading takes for the Watches list: 3 left" | The Watches list is working out its figures, one take at a time ([chapter 22](22-watches-view.md#each-rows-figures)). |
 

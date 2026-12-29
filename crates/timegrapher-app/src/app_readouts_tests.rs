@@ -3622,7 +3622,7 @@ fn a_tests_words_and_the_headphones_lie_inside_the_listen_card() {
 }
 
 /// A take of `seconds` opening, and never read.
-fn batch_of(seconds: f64) -> Batch {
+pub(super) fn batch_of(seconds: f64) -> Batch {
     Batch {
         rx: std::sync::mpsc::channel().1,
         progress: Default::default(),
@@ -3671,7 +3671,7 @@ fn an_opening_take_all_read_says_what_it_still_waits_for() {
     }
     // The files' lengths add up to a hair over what was read.
     let read = drawn(7200.0 - 1e-9);
-    let waits = "of sound read · checking any quiet parts for another watch";
+    let waits = "of sound read · still checking the quiet parts for another watch";
     for words in [waits, "Analysing…"] {
         assert!(read.contains(words), "{words}: {read}");
     }
