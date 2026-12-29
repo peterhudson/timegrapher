@@ -149,11 +149,11 @@ impl TimegrapherApp {
             Ok((to, _)) => {
                 self.pick_answered(watches_view::Picked::watch(id));
                 match self.file_added(&to) {
-                    Some(why) => self.error(why),
+                    Some(why) => self.add_failed(why),
                     None => self.info_msg(in_use_words(&file_name(&to))),
                 }
             }
-            Err(e) => self.error(format!("The take couldn't be added: {e}")),
+            Err(e) => self.add_failed(format!("The take couldn't be added: {e}")),
         }
     }
 
@@ -173,14 +173,21 @@ impl TimegrapherApp {
                 self.pick_answered(watches_view::Picked::watch(id));
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {
-                    Some(why) => self.error(why),
+                    Some(why) => self.add_failed(why),
                     None => self.info_msg(said.unwrap_or_else(|| {
                         format!("Added \"{}\" to the watch's takes.", file_name(&to))
                     })),
                 }
             }
-            Err(e) => self.error(format!("The take couldn't be added: {e}")),
+            Err(e) => self.add_failed(format!("The take couldn't be added: {e}")),
         }
+    }
+
+    /// Say `why` a copy into a watch failed, or what it left undone, which a
+    /// close that waited for it leaves to be read.
+    fn add_failed(&mut self, why: String) {
+        self.stay_open();
+        self.error(why);
     }
 
     /// The take just added at `to`, where core gives it its watch's settings
@@ -417,11 +424,12 @@ pub(super) fn in_use_words(name: &str) -> String {
 
 /// A copy's progress in words: "Copying "name": 4.2 GB of 11.2 GB".
 pub(super) fn adding_words(name: &str, done: u64, all: u64) -> String {
-    format!(
-        "Copying \"{name}\": {} of {}",
-        size_text(done),
-        size_text(all)
-    )
+    format!("Copying \"{name}\": {}", so_far_words(done, all))
+}
+
+/// How far a copy is in words: "4.2 GB of 11.2 GB".
+pub(super) fn so_far_words(done: u64, all: u64) -> String {
+    format!("{} of {}", size_text(done), size_text(all))
 }
 
 #[cfg(test)]
@@ -457,6 +465,37 @@ mod tests {
         match &mut app.library {
             Ok(Some(l)) => l,
             _ => panic!("no library"),
+        }
+    }
+
+    /// The window closed while a take is copied into a watch waits for the
+    /// copy, then closes by itself; where the copy fails it stays open and
+    /// says why, the original as it was (#4660).
+    #[test]
+    fn a_close_waits_for_a_copy_into_a_watch() {
+        use super::super::closing_tests::{close_waits, goes_on};
+        for fails in [false, true] {
+            let (mut app, base, id, from) = with_take(&format!("close-{fails}"));
+            app.start_take_add(from.clone(), id, true);
+            let (tx, held) = std::sync::mpsc::channel();
+            let a = app.bench.keeping.take_add.as_mut().unwrap();
+            let copied = std::mem::replace(&mut a.rx, held).recv().unwrap();
+            let ctx = super::super::tests::themed();
+            let out = close_waits(&mut app, &ctx);
+            let said = super::super::tests::painted_text(&out);
+            assert!(said.contains("Copying a Take…"), "{said}");
+            assert!(said.contains("closes once the take is copied"), "{said}");
+            tx.send(match fails {
+                true => Err("the disk is full".into()),
+                false => copied,
+            })
+            .unwrap();
+            assert_eq!(goes_on(&mut app, &ctx).0, !fails);
+            let said = app.message.clone().unwrap().0;
+            assert_eq!(said.contains("the disk is full"), fails, "{said}");
+            assert!(from.join("session.toml").is_file());
+            drop(app);
+            let _ = std::fs::remove_dir_all(&base);
         }
     }
 

@@ -159,13 +159,29 @@ be long. **New Session** depends on the take:
 - **A Quick Listen being saved:** it isn't kept. Choose it again after the
   save.
 
+**Closing the app while something is being written** takes one click. A
+small window says what it waits for, on whichever tab that is, and the app
+closes by itself once it is done:
+
+| The window's title | What is being written |
+| --- | --- |
+| **Saving…** | A take. One still recording into its own folder on the tab you see is stopped first; one on another tab is stopped and saved after the window has closed. |
+| **Copying a Take…** | A take, copied into a watch. |
+| **Moving Your Watches…** | The Watches folder, moved by **Move Watches…**. |
+
+The bar shows how much is copied, "214.3 MB of 345.6 MB", then
+"Checking…" while the files are checked and put in place. **Stay Open**
+calls off the closing, and the save, copy or move carries on. If a save
+fails, the app stays open. Where more than the last few seconds would be
+lost it asks "Quit without saving?", with the reason first, and **Save…**
+there tries again. If a copy or a move fails, the app stays open and says
+why in the status bar, and the original is as it was.
+
 | The status bar says | What it means |
 | --- | --- |
 | "Saving into its take: this goes ahead once it is written." | What you just clicked (such as picking another watch or starting a new take) is waiting for the save, and then happens by itself. Don't click again. |
 | "Saving into its take: wait until it is written." | You chose **New Session** while something else was already waiting for the save, so it was dropped. Choose it again afterwards. |
 | "Saving: the sound so far is being copied into its take, so wait until it is done." | A save you asked for is still being written, so this click was dropped. Listening carries on meanwhile. Ask again once **Saving…** has gone. |
-| "Saving: Open Timegrapher can be closed once the sound so far is copied into its take." | You closed the window during a save. It stays open so the take isn't left half copied. If the take was recording into its own folder, the app stops listening and then closes by itself. If the save was one you asked for, or it fails, close the window again once **Saving…** has gone. |
-| "Your watches are still being moved: Open Timegrapher can be closed once it is done." | You closed the window while **Move Watches…** was copying. Close it again afterwards. |
 | "Analysing, 40%", or "Analysing…" where the length isn't known yet | The take you opened is being read from its sound. Its figures and charts appear when it is done. |
 | "Redrawing the charts…" | A setting changed what the charts rest on. The charts on show are the ones before the change, until the new ones are ready. |
 | "Reading takes for the Watches list: 3 left" | The Watches list is working out its figures, one take at a time ([chapter 22](22-watches-view.md#each-rows-figures)). |
@@ -214,7 +230,7 @@ no Quit and Edit has only Remove All Masks….
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |
 | **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
-| **Quit** (Ctrl+Q) | Closes the app. The window's own close button does the same. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
+| **Quit** (Ctrl+Q) | Closes the app. The window's own close button does the same. What is still being saved, copied or moved is finished first. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
 
 **A dimmed (greyed out) item says why** when you rest the pointer on it:
 

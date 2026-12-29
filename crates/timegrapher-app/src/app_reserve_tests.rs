@@ -5618,7 +5618,7 @@ fn quit_frames(
 }
 
 /// The press of `button` in the frame `out`.
-fn press_on(out: &egui::FullOutput, button: &str) -> Vec<egui::Event> {
+pub(super) fn press_on(out: &egui::FullOutput, button: &str) -> Vec<egui::Event> {
     let label = |s: &egui::epaint::ClippedShape| match &s.shape {
         egui::Shape::Text(t) if t.galley.text() == button => {
             Some(t.visual_bounding_rect().center())

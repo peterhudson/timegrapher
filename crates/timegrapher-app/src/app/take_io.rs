@@ -155,6 +155,7 @@ impl TimegrapherApp {
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
         self.bench.keeping.stream_wait = None;
+        self.bench.keeping.save_said = None;
         self.bench.keeping.test_kept = None;
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
@@ -1204,9 +1205,9 @@ impl TimegrapherApp {
         // started this minute is given it (#1862).
         if let Err(e) = r.claim_first_copy(takes, &name) {
             self.look_at_saved_copy();
-            return self.save_error(format!(
-                "Saving the recording failed\nThe take's folder couldn't be made: {e}"
-            ));
+            let said = "Saving the recording failed\nThe take's folder couldn't be made";
+            let why = format!("the take's folder couldn't be made: {e}");
+            return self.save_error(format!("{said}: {e}"), why);
         }
         self.save_into_as(takes, streamed);
         if let Some(s) = &mut self.bench.keeping.saving {
@@ -1312,6 +1313,7 @@ impl TimegrapherApp {
         let c = self.bench.take.calibre.clone();
         self.cal.remember(&c);
         let dest = pending.dest().to_path_buf();
+        self.bench.keeping.copied = pending.copied();
         let spawned = std::thread::Builder::new()
             .name("saving".into())
             .spawn(move || pending.write());
@@ -1330,7 +1332,7 @@ impl TimegrapherApp {
                     streamed,
                 })
             }
-            Err(e) => self.save_error(format!("Saving the recording failed: {e}")),
+            Err(e) => self.save_error(format!("Saving the recording failed: {e}"), e.to_string()),
         }
     }
 
@@ -1411,13 +1413,6 @@ impl TimegrapherApp {
         true
     }
 
-    /// Whether the window closes now, once a Stop's save into the take
-    /// and the asks waiting on it are all done.
-    pub(super) fn closes_after_save(&self) -> bool {
-        let k = &self.bench.keeping;
-        k.close_after_save && k.saving.is_none() && k.after_save.is_empty()
-    }
-
     /// The save being written, once it is done.
     pub(super) fn poll_saving(&mut self) {
         let saving = &self.bench.keeping.saving;
@@ -1454,7 +1449,7 @@ impl TimegrapherApp {
                     self.done_msg(said);
                 }
                 // Why an earlier save of it failed holds no longer (#4060).
-                let said = self.bench.keeping.save_said.take();
+                let said = self.bench.keeping.save_said.take().map(|(said, _)| said);
                 if said.is_some() && said.as_ref() == self.message.as_ref().map(|(m, _)| m) {
                     self.message = None;
                 }
@@ -1515,7 +1510,6 @@ impl TimegrapherApp {
                 dest.display()
             ));
         }
-        self.bench.keeping.close_after_save = false;
         self.look_at_saved_copy();
         // A move waiting for it is off, or its message would hide this one.
         (self.watches_view.moves_waiting).retain(|(take, _)| !dest.starts_with(take));
@@ -1523,6 +1517,7 @@ impl TimegrapherApp {
             // The promise holds only while the take records: once its
             // recording has failed, nothing is tried again (#1380).
             if self.bench.session.recording_fault().is_some() {
+                self.stay_open();
                 return self.error(format!(
                     "Couldn't add the sound to {}: {e}. The sound not yet added is kept in \
                      the recovery folder.",
@@ -1530,18 +1525,19 @@ impl TimegrapherApp {
                 ));
             }
             self.bench.keeping.stream_wait = Some(Instant::now());
-            return self.save_error(format!(
+            let said = format!(
                 "Couldn't add the sound to {}: {e}. It is kept here, and tried again in a \
                  minute.",
                 dest.display()
-            ));
+            );
+            return self.save_error(said, e);
         }
         // A copy elsewhere that failed takes nothing from the take.
         if (self.bench.session.saved_to()).is_none_or(|t| t == dest) {
             self.bench.keeping.stream_wait = Some(Instant::now());
         }
         self.keep_cycle_results();
-        self.save_error(format!("Saving the recording failed: {e}"))
+        self.save_error(format!("Saving the recording failed: {e}"), e)
     }
 
     /// Open Report a Problem with the sound the app has: the live
@@ -2693,9 +2689,10 @@ impl TimegrapherApp {
     }
 
     /// Say why the bench's take couldn't be saved, until a save of it works.
-    pub(super) fn save_error(&mut self, m: String) {
+    pub(super) fn save_error(&mut self, m: String, why: String) {
         self.error(m);
-        self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
+        self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| (m.clone(), why));
+        self.quit_save_failed |= self.stay_open();
     }
 
     /// Say that a stand's or the input's failure stopped what listened,

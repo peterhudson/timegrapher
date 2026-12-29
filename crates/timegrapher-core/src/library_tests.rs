@@ -998,6 +998,33 @@ fn a_move_onto_another_disk_copies_then_removes() {
     let _ = fs::remove_dir_all(&to);
 }
 
+/// [`super::copy_across`], not counted.
+fn copy_across(from: &Path, to: &Path, held: Option<fs::File>) -> Result<Option<String>, String> {
+    super::copy_across(from, to, held, &Copied::default())
+}
+
+/// A move of the Watches folder onto another disk counts every byte it
+/// copies: from 0, never down, to all of them (#4660).
+#[test]
+fn a_move_onto_another_disk_counts_the_bytes_it_copies() {
+    let root = scratch("counted");
+    let mut lib = Library::create(&root).unwrap();
+    let dir = lib.add(&Watch::new("Pepsi")).unwrap();
+    drop(lib);
+    fs::write(dir.join("sound.wav"), vec![7; 3 << 20]).unwrap();
+    let all = folder_bytes(&root);
+    let to = scratch("counted-to");
+    let count = Copied::default();
+    assert_eq!(count.so_far(), (0, 0));
+    let seen = crate::copied::seen_during(&count, || {
+        super::copy_across(&root, &to, None, &count).unwrap();
+    });
+    assert!(seen.is_sorted(), "{seen:?}");
+    assert_eq!(count.so_far(), (all, all));
+    assert_eq!(folder_bytes(&to), all);
+    let _ = fs::remove_dir_all(&to);
+}
+
 /// A link, or a special file such as a named pipe (which would never
 /// finish reading) or a socket, stops a copy onto another disk; the copy is removed and the library left.
 #[cfg(unix)]

@@ -511,7 +511,12 @@ dimmed, and the hover says instead that the next few seconds of sound
 save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
-add the last seconds and close the take with no question. A save that
+add the last seconds and close the take with no question. The window closed
+while a take is saved, on any tab, while one is copied into a watch or
+while the Watches folder is moved waits for it in a small window, with a
+bar of the bytes copied, and then closes by itself; Stay Open there calls
+off the closing alone (#4660). Where the save fails, the app stays open and
+Quit's question gives the reason first. A save that
 fails says so, and the next is tried a minute later. A watch's folder, or
 the whole Watches folder, moved or deleted meanwhile is not made again:
 the save fails, and works once the folder is back (#3989). A write refused
