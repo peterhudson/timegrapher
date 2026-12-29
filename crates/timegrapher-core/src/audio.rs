@@ -570,6 +570,57 @@ fn stream_packed(
     Ok(())
 }
 
+/// Decode `frames` frames of the FLAC at `path`, passing each block of
+/// `block` to `f` until it returns false: a whole FLAC frame at a time, as
+/// decoding is what a long take's opening waits for.
+fn stream_flac(
+    path: &Path,
+    frames: usize,
+    block: usize,
+    f: &mut impl FnMut(&[f32]) -> bool,
+) -> Result<(), AudioError> {
+    let mut reader = crate::flac::reader(path)?;
+    let scale = 1.0 / (1u64 << (reader.streaminfo().bits_per_sample - 1)) as f32;
+    let mut blocks = reader.blocks();
+    let mut store = Vec::new();
+    let mut buf: Vec<f32> = Vec::with_capacity(block);
+    let mut left = frames;
+    while let Some(b) = blocks.read_next_or_eof(store).map_err(AudioError::Flac)? {
+        let ch = b.channels();
+        let mut i = 0;
+        while i < b.duration() {
+            let n = (block - buf.len()).min(left).min(b.duration() as usize);
+            let to = b.duration().min(i.saturating_add(n as u32));
+            if ch == 1 {
+                let some = &b.channel(0)[i as usize..to as usize];
+                buf.extend(some.iter().map(|&s| s as f32 * scale));
+            } else {
+                let sum = |i| (0..ch).map(|c| b.sample(c, i)).sum::<i32>();
+                buf.extend((i..to).map(|i| sum(i) as f32 * scale / ch as f32));
+            }
+            left -= (to - i) as usize;
+            i = to;
+            if buf.len() == block {
+                if !f(&buf) {
+                    return Ok(());
+                }
+                buf.clear();
+            }
+            if left == 0 {
+                break;
+            }
+        }
+        if left == 0 {
+            break;
+        }
+        store = b.into_buffer();
+    }
+    if !buf.is_empty() {
+        f(&buf);
+    }
+    Ok(())
+}
+
 /// Decode the first `frames` frames of `path` in blocks of `block`,
 /// passing each to `f` until it returns false.
 fn stream_head_of(
@@ -637,25 +688,7 @@ fn stream_head_of(
                     }
                 }
             }
-            _ => {
-                let mut reader = crate::flac::reader(path)?;
-                let si = reader.streaminfo();
-                let scale = 1.0 / (1u64 << (si.bits_per_sample - 1)) as f32;
-                let mut blocks = reader.blocks();
-                let mut store = Vec::new();
-                'blocks: while let Some(b) =
-                    blocks.read_next_or_eof(store).map_err(AudioError::Flac)?
-                {
-                    let ch = b.channels();
-                    for i in 0..b.duration() {
-                        let sum: i32 = (0..ch).map(|c| b.sample(c, i)).sum();
-                        if !push(sum as f32 * scale / ch as f32, &mut buf) {
-                            break 'blocks;
-                        }
-                    }
-                    store = b.into_buffer();
-                }
-            }
+            _ => stream_flac(path, frames, block, f)?,
         }
     }
     if !buf.is_empty() {
@@ -869,6 +902,36 @@ mod tests {
             assert!(head(&cut, usize::MAX).is_err(), "{}", cut.display());
             assert_eq!(head(&cut, 2500).unwrap(), all[..2500], "{}", cut.display());
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A stereo file's sound is the mean of its two sides, as FLAC too.
+    #[test]
+    fn a_stereo_flac_is_the_mean_of_its_sides() {
+        let dir = std::env::temp_dir().join(format!("tg-audio-stereo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("two.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        let sides = |i: i32| ((i * 37) % 20_000 - 10_000, (i * 53) % 16_000 - 8_000);
+        for i in 0..9_000 {
+            let (l, r) = sides(i);
+            w.write_sample(l as i16).unwrap();
+            w.write_sample(r as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let flac = dir.join("two.flac");
+        crate::flac::encode_wav(&wav, &flac).unwrap();
+        let want: Vec<f32> = (0..9_000)
+            .map(|i| (sides(i).0 + sides(i).1) as f32 / 32_768.0 / 2.0)
+            .collect();
+        assert_eq!(head(&flac, usize::MAX).unwrap(), want);
+        assert_eq!(head(&flac, 4_097).unwrap(), want[..4_097]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -67,6 +67,72 @@ fn heard(sound: &[f32]) -> BeatLog {
     log
 }
 
+/// Many pieces, read in parts at once, are each listened to once, whole and
+/// under their own number, the last cut off where the sound ends.
+#[test]
+fn pieces_read_in_parts_keep_their_numbers_and_sound() {
+    let sound: Vec<f32> = (0..20_050).map(|i| i as f32).collect();
+    let spans: Vec<(usize, usize)> = (0..5 * PART).map(|k| (k * 67, k * 67 + 80)).collect();
+    let feed: Feed = &|s, t| feed_held(&sound, s, t);
+    let got = on_each(feed, &spans, |i, x| (i, x)).unwrap();
+    for (i, (got, &(from, to))) in got.into_iter().zip(&spans).enumerate() {
+        let to = to.min(sound.len());
+        assert_eq!(got, (from < to).then(|| (i, sound[from..to].to_vec())));
+    }
+}
+
+/// The first look holds ten minutes of sound at most, however long a watch
+/// is heard, and what it holds is the sound there.
+#[test]
+fn the_first_look_holds_ten_minutes_of_the_sound_where_it_is() {
+    // 40 s of the empty stand, then 40 s of a watch, over and over.
+    let mut turn = stand(40.0);
+    turn.extend(watch(21_600, 40.0, B, 2));
+    let sound =
+        |from: usize, to: usize| -> Vec<f32> { (from..to).map(|i| turn[i % turn.len()]).collect() };
+    let feed: Feed = &|spans, take| {
+        for (i, &(from, to)) in spans.iter().enumerate() {
+            take(i, &sound(from, to));
+        }
+        Ok(())
+    };
+    let fs = f64::from(FS);
+    let (found, held) = may_lock(
+        feed,
+        pieces(&[(0.0, 20.0 * PIECE_S)], fs),
+        fs,
+        &AnalysisConfig::default(),
+    )
+    .unwrap();
+    let long: usize = found.iter().map(|p| p.listen.1 - p.listen.0).sum();
+    assert!(long as f64 > HELD_S * fs, "more of it than is held: {long}");
+    let kept: usize = held.iter().map(|h| h.1.len()).sum();
+    assert!(!held.is_empty() && kept as f64 <= HELD_S * fs, "{kept}");
+    for (at, x) in &held {
+        assert!(*x == sound(*at, at + x.len()), "held from {at}");
+    }
+}
+
+/// Sound held from the first look is given as it is, and the rest asked for
+/// under its own number.
+#[test]
+fn sound_held_is_not_read_again() {
+    let sound: Vec<f32> = (0..1000).map(|i| i as f32).collect();
+    let held = vec![(100, sound[100..200].to_vec())];
+    let asked = std::sync::Mutex::new(Vec::new());
+    let feed: Feed = &|s, t| {
+        asked.lock().unwrap().extend_from_slice(s);
+        feed_held(&sound, s, t)
+    };
+    let spans = [(90, 150), (100, 200), (120, 130), (150, 201)];
+    let mut got = vec![Vec::new(); spans.len()];
+    feed_with(&held, feed, &spans, &mut |i, b| got[i].extend_from_slice(b)).unwrap();
+    for (got, (from, to)) in got.iter().zip(spans) {
+        assert_eq!(got, &sound[from..to]);
+    }
+    assert_eq!(*asked.lock().unwrap(), [(90, 150), (150, 201)]);
+}
+
 /// `sound` opened as a take of one recording read at `bph` (None: Auto),
 /// `masked` by hand, and its whole reading.
 fn read(
