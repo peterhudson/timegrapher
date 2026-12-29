@@ -511,7 +511,12 @@ dimmed, and the hover says instead that the next few seconds of sound
 save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
-add the last seconds and close the take with no question. A save that
+add the last seconds and close the take with no question. The window closed
+while a take is saved, on any tab, while one is copied into a watch or
+while the Watches folder is moved waits for it in a small window, with a
+bar of the bytes copied, and then closes by itself; Stay Open there calls
+off the closing alone (#4660). Where the save fails, the app stays open and
+Quit's question gives the reason first. A save that
 fails says so, and the next is tried a minute later. A watch's folder, or
 the whole Watches folder, moved or deleted meanwhile is not made again:
 the save fails, and works once the folder is back (#3989). A write refused
@@ -1189,7 +1194,9 @@ from when the sound arrived in the second either side; under half a
 millisecond is listed as none. Time lost with it that shows in the
 timestamps is still found as above. On Linux the app asks the input for
 sound in reads of 0.1 s, and keeps two in hand, so a computer
-busy elsewhere for up to 0.1 s loses none. A shorter hole (a dropout in the
+busy elsewhere for up to 0.1 s loses none. On Windows it asks for 0.1 s of
+sound to be kept in hand, and to take it in ahead of its other work; if
+Windows refuses that, it listens on all the same. A shorter hole (a dropout in the
 sound, or a knock that costs part of a beat) shows in the beats. It is a
 jump when the first beat heard after it is more than a quarter of a beat
 off the count, when it follows a stretch too quiet to follow, or when the
@@ -3779,8 +3786,9 @@ again, #3908; while it moves, the Watches list
 reads no more takes; onto another disk it is copied, each file with its
 modification time, checked and only then removed, and a link or a
 special file such as a named pipe in it stops the copy, leaving the
-folder as it was; while it moves, closing the window or File > Quit is
-refused and the app stays open; on macOS Cmd+Q and Quit in the app menu
+folder as it was; while it moves, closing the window or File > Quit
+waits: a small window shows how far the move is, and the app closes by
+itself once it is done (#4660); on macOS Cmd+Q and Quit in the app menu
 or the Dock do not wait, and on any system neither does logging out,
 shutting down or ending the app from outside; a move cut short that way
 leaves the Watches folder whole where it was, or whole at the new place once

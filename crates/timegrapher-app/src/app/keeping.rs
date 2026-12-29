@@ -3,6 +3,8 @@
 //! a recording.
 
 use super::*;
+use std::sync::Arc;
+use timegrapher_core::copied::Copied;
 
 /// What is being kept, saved or opened, and what was asked about it.
 pub(super) struct Keeping {
@@ -43,6 +45,8 @@ pub(super) struct Keeping {
     pub(super) analysis_save: Option<AnalysisSave>,
     /// Saving the session's sound, while the copy is written.
     pub(super) saving: Option<Saving>,
+    /// How far the save written last has got.
+    pub(super) copied: Arc<Copied>,
     /// When a save of the take last failed, until one works: a take
     /// recording into its folder tries again a minute later.
     pub(super) stream_wait: Option<Instant>,
@@ -51,11 +55,11 @@ pub(super) struct Keeping {
     /// written there, empty while it couldn't be
     /// ([`TimegrapherApp::keep_test_so_far`]).
     pub(super) test_kept: Option<(Instant, usize, String)>,
-    /// Why the last save of it failed, as said on the status bar, until one
-    /// works ([`TimegrapherApp::save_error`]).
-    pub(super) save_said: Option<String>,
-    /// Quitting once the save that ends a take recording into its folder
-    /// is written.
+    /// What the status bar said of the last save of it, which failed, and
+    /// why it did, until one works ([`TimegrapherApp::save_error`]).
+    pub(super) save_said: Option<(String, String)>,
+    /// The window closes once nothing is being written
+    /// ([`TimegrapherApp::closes_after_save`]).
     pub(super) close_after_save: bool,
     /// The question at Quit was answered for this bench, so it isn't asked
     /// again ([`TimegrapherApp::quit_asks_next`]): whether what it holds may
@@ -101,6 +105,7 @@ impl Default for Keeping {
             open_note: None,
             analysis_save: None,
             saving: None,
+            copied: Arc::default(),
             stream_wait: None,
             test_kept: None,
             save_said: None,
@@ -113,6 +118,13 @@ impl Default for Keeping {
             no_sound: None,
             analysis_kept_to: None,
         }
+    }
+}
+
+impl Keeping {
+    /// How far the save being written is: bytes copied, and all of them.
+    pub(super) fn save_so_far(&self) -> Option<(u64, u64)> {
+        self.saving.as_ref().map(|_| self.copied.so_far())
     }
 }
 

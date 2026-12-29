@@ -18,7 +18,8 @@ impl TimegrapherApp {
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(what) = self.confirm.clone() else {
             self.bench.keeping.no_wait = false;
-            return self.back_to_picked_rate();
+            self.back_to_picked_rate();
+            return self.closing_dialog(ctx);
         };
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
@@ -207,6 +208,13 @@ impl TimegrapherApp {
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
         let what = self.holds_word();
+        // Quit's says first why the last save failed (#4660).
+        let said = self.bench.keeping.save_said.as_ref();
+        let why = said.filter(|_| self.confirm == Some(Confirm::Quit));
+        let why = why.map_or_else(String::new, |(_, why)| {
+            let why = plain_error(why);
+            format!("The save failed: {}. ", why.trim_end_matches('.'))
+        });
         let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
         let into_unsorted = self.unsaved_held()
             && self.open_watch().is_none()
@@ -223,16 +231,16 @@ impl TimegrapherApp {
         } else if self.kept_waits() {
             format!("This test's {unsaved} of analysis hasn't been saved and will be thrown away.")
         } else if metadata && self.unsaved_s() <= 0.0 {
-            "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
+            format!("{why}Changes to this session's settings or position history haven't been saved and will be thrown away.")
         } else if metadata {
-            format!("This session's {unsaved} of {what} and changes to its settings or position history haven't been saved and will be thrown away.")
+            format!("{why}This session's {unsaved} of {what} and changes to its settings or position history haven't been saved and will be thrown away.")
         } else if into_unsorted {
             format!(
-                "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
+                "{why}This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
                  Unsorted Takes; otherwise it is thrown away."
             )
         } else {
-            format!("This session's {unsaved} of {what} hasn't been saved and will be thrown away.")
+            format!("{why}This session's {unsaved} of {what} hasn't been saved and will be thrown away.")
         }
     }
 
@@ -380,41 +388,8 @@ impl TimegrapherApp {
         true
     }
 
-    /// The question before throwing away unsaved sound, while a save is
-    /// written.
-    fn confirm_saving_dialog(&mut self, ctx: &egui::Context) {
-        let mut cancel = false;
-        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
-            ui.set_width(360.0);
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0));
-                ui.label(RichText::new("Saving…").font(theme::semibold(15.0)));
-            });
-            ui.add_space(4.0);
-            ui.label(
-                "The sound so far is being copied into its take. This carries on once it is saved.",
-            );
-            ui.add_space(8.0);
-            cancel = theme::dialog_buttons(
-                ui,
-                &[DialogButton::new(
-                    Role::Cancel,
-                    "Cancel",
-                    "Stay here; the save carries on",
-                )],
-            )
-            .is_some();
-        });
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        if cancel {
-            self.confirm = None;
-            self.station_removing = None;
-            self.bench.test.guided_after_ask = None;
-        }
-    }
-
-    /// The same, while a saved take's run is read again at the beat rate
-    /// set after Stop ([`Self::saved_run_waits`]).
+    /// [`Self::confirm_saving_dialog`], while a saved take's run is read
+    /// again at the beat rate set after Stop ([`Self::saved_run_waits`]).
     fn confirm_run_dialog(&mut self, ctx: &egui::Context) {
         let mut choice = None;
         let (waits, stay) = match self.bench.keeping.let_go_bph {

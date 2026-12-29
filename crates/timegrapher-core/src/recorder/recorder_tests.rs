@@ -406,6 +406,55 @@ fn a_save_copies_the_recording_as_it_stood_when_it_began() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// A save counts the bytes it copies: from 0, never down, to all of them,
+/// an hour kept as FLAC by its WAV's. An hour already in the copy isn't
+/// counted, nor, for a take recording into its folder, the sound there
+/// (#4660).
+#[test]
+fn a_save_counts_the_bytes_it_copies() {
+    let (mut r, base) = save_fixture("counted");
+    for second in 2..=40 {
+        append_second(&mut r, second);
+    }
+    r.flush().unwrap();
+    let into = base.join("saved");
+    let size = |r: &Recorder, f: &str| fs::metadata(r.dir().join(f)).unwrap().len();
+    let write = |r: &mut Recorder, pending: PendingSave| {
+        let count = pending.copied();
+        assert_eq!(count.so_far().0, 0);
+        let mut copy = None;
+        let seen = crate::copied::seen_during(&count, || copy = Some(pending.write().unwrap()));
+        assert!(seen.is_sorted(), "{seen:?}");
+        r.note_saved(&copy.unwrap());
+        let (done, all) = count.so_far();
+        assert_eq!(done, all);
+        all
+    };
+    // The hour being written, and the clock log.
+    let first = r.begin_stream_save(&into, "", None, &[]).unwrap();
+    let (wav, log) = (size(&r, "audio-001.wav"), size(&r, "clock.csv"));
+    assert_eq!(write(&mut r, first), wav + log);
+    // Only the sound since.
+    append_second(&mut r, 41);
+    let grown = r.begin_stream_save(&into, "", None, &[]).unwrap();
+    let (more, log) = (size(&r, "audio-001.wav") - wav, size(&r, "clock.csv"));
+    assert!(more > 0);
+    assert_eq!(write(&mut r, grown), more + log);
+    // Closed, it is written whole into another folder, as a FLAC.
+    r.pause().unwrap();
+    let elsewhere = r.begin_save(&base.join("other"), "", None, &[]).unwrap();
+    let hour: u64 = elsewhere.files[0].len;
+    let log = size(&r, "clock.csv");
+    assert_eq!(write(&mut r, elsewhere), hour + log);
+    // Saved there again, the hour is there already.
+    let again = r.begin_save(&base.join("other"), "", None, &[]).unwrap();
+    assert!(again.copied().so_far().1 > log);
+    let log = size(&r, "clock.csv");
+    assert_eq!(write(&mut r, again), log);
+    drop(r);
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// A save begun while an hour is being written still copies it when a
 /// pause keeps that hour as FLAC, its WAV gone, before the copy (#1409).
 #[test]

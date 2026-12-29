@@ -55,7 +55,8 @@ watches are listed again.
 saved while your watches are being moved. Try again once the move ends."
 **Listen** doesn't start either: "Quick Listen can't keep its take: The
 Watches folder is being moved, so it can only be read".
-Closing the window is refused and the app stays open. On a Mac, Quit from the
+Closing the window waits: a small window shows how far the move is, and the
+app closes by itself once it is done. On a Mac, Quit from the
 app's menu or the Dock (**Cmd+Q**) doesn't wait, nor does logging out or
 shutting down on any system. The watches are then still whole, in the old
 place or, once the copy was finished, in the new one.
@@ -263,7 +264,6 @@ begins "The Watches folder can't move while …" and ends with what to do,
 | The app says | What it means | What to do |
 | --- | --- | --- |
 | "… holds files but no watches: choose a Watches folder, or an empty folder for a new one" | **Choose Another…** never starts a Watches folder among other files. | Pick your Watches folder itself, or an empty folder. |
-| "Your watches are still being moved: Open Timegrapher can be closed once it is done." | You closed the window during a move, and the app stayed open so that no half copy is left. | Close it again when the move ends. |
 | "Your watches can't be read: …" | The Watches folder couldn't be opened, often because its drive isn't connected. Nothing is deleted. | Connect the drive, or see the reason after the colon. |
 | "Not being kept awake: the system didn't allow it." | **Keep Awake** is on, but the computer refused, so it can still go to sleep. | Turn off sleep in the computer's own settings for a long take. |
 | "Not kept awake, and sound is taken only while the window shows." | The app couldn't start the part that keeps the computer awake and takes sound with the window hidden. | Keep the window in view, and restart the app. |

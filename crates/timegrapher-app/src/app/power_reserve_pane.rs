@@ -14,6 +14,10 @@ const HIDE_OUTLIERS_HINT: &str = "Scale each chart to the run, with hours far of
 /// A run's hours to be read, here or in the background.
 pub(super) type ReadHours = Box<dyn FnOnce() -> Option<power_reserve::Results> + Send>;
 
+/// A running test's hours just read, and how many of them no later round can
+/// change, for one turned through several positions.
+pub(super) type HoursSoFar = (Vec<power_reserve::Hour>, Option<u32>);
+
 /// The beats, clock and breaks a run is read on.
 type ReserveInputs = (
     BeatLog,
@@ -372,6 +376,7 @@ impl TimegrapherApp {
         self.bench.test.reserve = Some(t);
         self.bench.test.reserve_read_s = now;
         self.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+        self.bench.test.reserve_reading = None;
         // Thrown away before a stand turns it anywhere, or in one position,
         // the watch is where the card has it now (#3447, #3667).
         if self.station().stand.is_some() {
@@ -461,27 +466,59 @@ impl TimegrapherApp {
         self.cut_cycle();
         self.reserve_cycle_turn(now, beat_s);
         self.keep_cycle_so_far();
-        // The hours so far, about once a minute: the settled hours kept,
-        // the newest measured again.
+        self.reserve_hours_follow(now);
+    }
+
+    /// The running test's hours so far, about once a minute, the take's
+    /// sound `now` seconds long: the settled hours kept, the newest measured
+    /// again. Where the settled ones are too, as after a change of lift
+    /// angle, all are read in the background, those before on show until
+    /// then: read here they held the window for seconds (#4681).
+    fn reserve_hours_follow(&mut self, now: f64) {
+        if let Some((on, reading)) = self.bench.test.reserve_reading.take() {
+            if !reading.is_finished() {
+                self.bench.test.reserve_reading = Some((on, reading));
+                return;
+            }
+            if on != self.reserve_reads_on().read_at() {
+                // Changed again meanwhile: read again now.
+                self.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+            } else if let Ok(hours) = reading.join() {
+                self.bench.test.reserve_hours_s = now;
+                self.reserve_hours_read(0, hours, on);
+                return;
+            }
+        }
         if now - self.bench.test.reserve_hours_s < power_reserve::READ_AGAIN_S {
             return;
         }
         self.bench.test.reserve_hours_s = now;
         let at = self.reserve_reads_on().read_at();
-        let Some((run, kept)) = self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| Some(((t.heard.first_s?, t.heard.last_s?), t.settled_at(&at))))
-        else {
+        let Some((run, kept, settled)) = self.bench.test.reserve.as_ref().and_then(|t| {
+            let run = (t.heard.first_s?, t.heard.last_s?);
+            Some((run, t.settled_at(&at), t.settled_hours()))
+        }) else {
             return;
         };
         // On core's grid of true hours, so a pause or a card running
         // fast or slow doesn't shift the hours measured again (#642).
-        let Some((fresh, settled)) = self.reserve_hours(run, kept) else {
+        let Some(read) = self.reserve_hours_reader(run, kept) else {
             return;
         };
+        if kept < settled {
+            self.bench.test.reserve_reading = Some((at, std::thread::spawn(read)));
+        } else {
+            self.reserve_hours_read(kept, read(), at);
+        }
+    }
+
+    /// The running test's hours from hour `kept` on were read at `at`.
+    fn reserve_hours_read(
+        &mut self,
+        kept: u32,
+        (fresh, settled): HoursSoFar,
+        at: power_reserve::ReadAt,
+    ) {
         let mut first_chart = false;
         if let Some(t) = self.bench.test.reserve.as_mut() {
             let whole = |t: &reserve::Test| t.so_far.iter().any(|h| h.whole());
@@ -544,26 +581,30 @@ impl TimegrapherApp {
 
     /// The running test's hours over the audio seconds `run`, from hour
     /// `from` on ([`power_reserve::hours_of_run`]), on the session's
-    /// clock, breaks and masks; for one turned through several positions,
-    /// how many of its hours no later round can change
-    /// ([`power_reserve::rounds::Rounds::settled`]).
-    pub(super) fn reserve_hours(
+    /// clock, breaks and masks, ready to read here or in the background;
+    /// for one turned through several positions, how many of its hours no
+    /// later round can change ([`power_reserve::rounds::Rounds::settled`]).
+    pub(super) fn reserve_hours_reader(
         &self,
         run: (f64, f64),
         from: u32,
-    ) -> Option<(Vec<power_reserve::Hour>, Option<u32>)> {
+    ) -> Option<impl FnOnce() -> HoursSoFar + Send + 'static> {
         let (log, fit, breaks) = self.reserve_inputs()?;
-        let sound = power_reserve::Sound {
-            log: &log,
-            clock: fit.as_ref(),
-            breaks: &breaks,
-            masked: &self.bench.take.masked,
-        };
-        let visits = self.reserve_visits().unwrap_or_default();
+        let masked = self.bench.take.masked.clone();
+        let visits = self.reserve_visits().unwrap_or_default().to_vec();
         let t = self.bench.test.reserve.as_ref()?;
-        let rounds = (t.cycle.as_ref()).and_then(|c| c.rounds(&t.heard.pauses));
-        let hours = power_reserve::hours_of_run(&sound, run, from, visits, rounds.as_ref());
-        Some((hours, rounds.map(|r| r.settled(&sound, run.0))))
+        let (cycle, pauses) = (t.cycle.clone(), t.heard.pauses.clone());
+        Some(move || {
+            let sound = power_reserve::Sound {
+                log: &log,
+                clock: fit.as_ref(),
+                breaks: &breaks,
+                masked: &masked,
+            };
+            let rounds = cycle.as_ref().and_then(|c| c.rounds(&pauses));
+            let hours = power_reserve::hours_of_run(&sound, run, from, &visits, rounds.as_ref());
+            (hours, rounds.map(|r| r.settled(&sound, run.0)))
+        })
     }
 
     /// The Power Reserve pane's row as the pane is first shown: with a

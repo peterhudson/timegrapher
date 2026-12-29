@@ -39,6 +39,7 @@ pub mod clock;
 pub mod clockstore;
 pub mod complication;
 pub mod confidence;
+pub mod copied;
 pub mod cores;
 pub mod csv;
 pub mod csv_report;

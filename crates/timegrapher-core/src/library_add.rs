@@ -337,12 +337,15 @@ pub(super) struct Copying<'a> {
 }
 
 impl Copying<'_> {
-    /// A copy told to no one, never stopped.
-    pub(super) fn quiet(f: impl FnOnce(&mut Copying) -> Result<(), String>) -> Result<(), String> {
+    /// A copy `progress` is told the bytes of, never stopped.
+    pub(super) fn told(
+        progress: &mut dyn FnMut(u64),
+        f: impl FnOnce(&mut Copying) -> Result<(), String>,
+    ) -> Result<(), String> {
         let never = AtomicBool::new(false);
         let mut c = Copying {
             done: 0,
-            progress: &mut |_| {},
+            progress,
             cancel: &never,
         };
         f(&mut c)
@@ -388,8 +391,9 @@ pub(super) fn copy_tree_with(
     Ok(())
 }
 
-/// One file copied, its time and permissions kept, synced, telling `c`
-/// as it goes.
+/// One file copied, its time kept, synced through the handle that wrote
+/// it, then given the original's permissions (so a read-only file stays
+/// read-only, and is never opened for writing), telling `c` as it goes.
 pub(super) fn copy_file_with(src: &Path, dst: &Path, c: &mut Copying) -> Result<(), String> {
     use std::io::{Read, Write};
     let copied = (|| {

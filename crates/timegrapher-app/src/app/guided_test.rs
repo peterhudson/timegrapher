@@ -31,6 +31,11 @@ pub(super) struct GuidedTest {
     /// When the running Power Reserve Test's hours were last measured,
     /// audio seconds.
     pub(super) reserve_hours_s: f64,
+    /// All of them being read again in the background, and what at (#4681).
+    pub(super) reserve_reading: Option<(
+        power_reserve::ReadAt,
+        std::thread::JoinHandle<super::power_reserve_pane::HoursSoFar>,
+    )>,
     /// An opened take's Complication Test, its three stretches from the
     /// session file, read again once the take's beats are in (#1620).
     pub(super) complication_saved: Option<guided::Test>,
@@ -161,6 +166,7 @@ impl Default for GuidedTest {
             reserve_unread: false,
             reserve_read_s: 0.0,
             reserve_hours_s: f64::NEG_INFINITY,
+            reserve_reading: None,
             complication_saved: None,
             test_keep: None,
             positions_take: false,

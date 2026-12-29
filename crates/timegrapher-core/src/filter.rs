@@ -13,6 +13,14 @@ const RING_FLOOR: f64 = 1e-200;
 /// ring takes far longer than this to fall from it to a subnormal.
 const RING_CHECK: usize = 256;
 
+/// How many stretches of a pass run side by side ([`Biquad::run_lanes`]).
+const LANES: usize = 4;
+/// How long each is, samples.
+const LANE: usize = 64 * RING_CHECK;
+/// The sound a stretch's starting state is found from, samples: a 1 kHz
+/// high-pass's ring has died away in a quarter of it at 48 kHz.
+const WARM: usize = 16 * RING_CHECK;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Biquad {
     b0: f64,
@@ -81,25 +89,39 @@ impl Biquad {
     /// ([`ring_check_at`]): counted on the stream, not from the pass's
     /// start, so a pass over a later window that holds the same state at
     /// the same sample goes on the same way ([`Highpass4Reuse`]).
+    ///
+    /// Most of it runs four stretches at a time ([`Biquad::run_lanes`]).
     fn run_from(&self, x: &mut [f32], start: u64, back: bool) {
-        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
         let n = x.len();
-        let mut done = 0;
-        while done < n {
-            let i = if back { n - 1 - done } else { done };
-            let a = start + i as u64;
-            if ring_check_at(a, back) {
-                floor_ring(&mut y1, &mut y2);
+        // The pass's samples from its `a`th to its `b`th.
+        let nth = |a: usize, b: usize| if back { n - b..n - a } else { a..b };
+        let into = match back {
+            true => (RING_CHECK - (start + n as u64) as usize % RING_CHECK) % RING_CHECK,
+            false => start as usize % RING_CHECK,
+        };
+        let mut state = [0.0; 4];
+        // To where the ring floor is first looked at, then on from there.
+        let mut done = (RING_CHECK - into).min(n);
+        self.run_one(&mut x[nth(0, done)], &mut state, back);
+        let mut held = Vec::new();
+        while n - done >= LANES * LANE {
+            let lanes = &mut x[nth(done, done + LANES * LANE)];
+            done += LANES * LANE;
+            if !self.run_lanes(lanes, &mut held, &mut state, back) {
+                break;
             }
-            // The rest of this block of stream samples, in the pass's order.
-            let into = (a % RING_CHECK as u64) as usize;
-            let left = if back { into + 1 } else { RING_CHECK - into };
-            let block = left.min(n - done);
-            let span = if back {
-                i + 1 - block..i + 1
-            } else {
-                i..i + block
-            };
+        }
+        self.run_one(&mut x[nth(done, n)], &mut state, back);
+    }
+
+    /// One pass over `x` from `state` (x1, x2, y1, y2), the ring floor
+    /// looked at before each [`RING_CHECK`] samples of it.
+    fn run_one(&self, x: &mut [f32], state: &mut [f64; 4], back: bool) {
+        let [mut x1, mut x2, mut y1, mut y2] = *state;
+        let mut left = x;
+        while !left.is_empty() {
+            floor_ring(&mut y1, &mut y2);
+            let some = left.len().min(RING_CHECK);
             let mut one = |v: &mut f32| {
                 let x0 = *v as f64;
                 let y0 = self.step(x0, x1, x2, y1, y2);
@@ -107,12 +129,93 @@ impl Biquad {
                 *v = y0 as f32;
             };
             if back {
-                x[span].iter_mut().rev().for_each(&mut one);
+                let (rest, block) = left.split_at_mut(left.len() - some);
+                block.iter_mut().rev().for_each(&mut one);
+                left = rest;
             } else {
-                x[span].iter_mut().for_each(&mut one);
+                let (block, rest) = left.split_at_mut(some);
+                block.iter_mut().for_each(&mut one);
+                left = rest;
             }
-            done += block;
         }
+        *state = [x1, x2, y1, y2];
+    }
+
+    /// One pass over the four stretches of `x` at once, from `state`: each
+    /// output waits for the one before it, so four runs side by side take
+    /// little longer than one. Each stretch but the first starts from the
+    /// state a run over the [`WARM`] samples before it ends in. A ring dies
+    /// away, so that is most often the pass's own state there, to the bit; the
+    /// run of the stretch before tells whether it is, and one that isn't is run
+    /// again from that state. False where all were, as then this costs more than
+    /// it saves. `held` is room for `x`.
+    fn run_lanes(
+        &self,
+        x: &mut [f32],
+        held: &mut Vec<f32>,
+        state: &mut [f64; 4],
+        back: bool,
+    ) -> bool {
+        held.clear();
+        held.extend_from_slice(x);
+        // Where each stretch starts, in the pass's order.
+        let at: [usize; LANES] = std::array::from_fn(|k| match back {
+            true => (LANES - 1 - k) * LANE,
+            false => k * LANE,
+        });
+        let mut from = [[0.0; 4]; LANES];
+        let mut warm = [[0.0f32; WARM]; LANES];
+        for k in 1..LANES {
+            let before = if back { at[k] + LANE } else { at[k] - WARM };
+            warm[k].copy_from_slice(&x[before..before + WARM]);
+        }
+        self.run_four(warm.each_mut().map(|w| &mut w[..]), &mut from, back);
+        from[0] = *state;
+        let mut to = from;
+        let mut lanes: [&mut [f32]; LANES] = Default::default();
+        for (k, lane) in x.as_chunks_mut::<LANE>().0.iter_mut().enumerate() {
+            lanes[if back { LANES - 1 - k } else { k }] = lane;
+        }
+        self.run_four(lanes, &mut to, back);
+        let mut again = 0;
+        for k in 1..LANES {
+            if from[k].map(f64::to_bits) != to[k - 1].map(f64::to_bits) {
+                let lane = at[k]..at[k] + LANE;
+                x[lane.clone()].copy_from_slice(&held[lane.clone()]);
+                to[k] = to[k - 1];
+                self.run_one(&mut x[lane], &mut to[k], back);
+                again += 1;
+            }
+        }
+        *state = to[LANES - 1];
+        again < LANES - 1
+    }
+
+    /// [`Biquad::run_one`] over each of `lanes`, as long as one another and
+    /// a whole number of [`RING_CHECK`]s, from its own of `states`.
+    fn run_four(&self, lanes: [&mut [f32]; LANES], states: &mut [[f64; 4]; LANES], back: bool) {
+        use std::array::from_fn;
+        let blocks = lanes[0].len() / RING_CHECK;
+        let mut lanes = lanes.map(|l| l.as_chunks_mut::<RING_CHECK>().0);
+        let [mut x1, mut x2, mut y1, mut y2]: [[f64; LANES]; 4] =
+            from_fn(|v| from_fn(|k| states[k][v]));
+        for b in 0..blocks {
+            let b = if back { blocks - 1 - b } else { b };
+            for k in 0..LANES {
+                floor_ring(&mut y1[k], &mut y2[k]);
+            }
+            let block: [&mut [f32; RING_CHECK]; LANES] = lanes.each_mut().map(|l| &mut l[b]);
+            for i in 0..RING_CHECK {
+                let i = if back { RING_CHECK - 1 - i } else { i };
+                let x0: [f64; LANES] = from_fn(|k| block[k][i] as f64);
+                let y0: [f64; LANES] = from_fn(|k| self.step(x0[k], x1[k], x2[k], y1[k], y2[k]));
+                (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                for k in 0..LANES {
+                    block[k][i] = y0[k] as f32;
+                }
+            }
+        }
+        *states = from_fn(|k| [x1[k], x2[k], y1[k], y2[k]]);
     }
 
     /// Filter in place forward, then backward (zero phase, squared magnitude).
@@ -542,6 +645,46 @@ mod tests {
         assert!((gain(f0) - 0.5).abs() < 0.01, "{}", gain(f0));
         assert!((gain(f0 / 8.0) - 1.0).abs() < 0.001, "{}", gain(f0 / 8.0));
         assert!(gain(2.0 * f0) < 1.0 / 200.0, "{}", gain(2.0 * f0));
+    }
+
+    /// Four stretches side by side give one run's bits, forward and
+    /// backward, from any stream sample, for sound with silence in it, for a
+    /// ring too long for the warm-up (a 50 Hz corner at 192 kHz) and for
+    /// lengths about the stretches' own.
+    #[test]
+    fn stretches_side_by_side_give_the_bits_of_one_run() {
+        let mut seed = 7u64;
+        let mut noise = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 40) as f32 / 16_777_216.0 - 0.5
+        };
+        let group = LANES * LANE;
+        for (fs, f0) in [(48_000.0, 1000.0), (96_000.0, 1000.0), (192_000.0, 50.0)] {
+            for (n, start) in [(group - 1, 0), (group + 300, 77), (3 * group + 5, 1000)] {
+                let mut x: Vec<f32> = (0..n).map(|_| 1e-3 * noise()).collect();
+                x[n / 3..n / 2].fill(0.0);
+                for q in BUTTERWORTH4_Q {
+                    let section = Biquad::highpass(fs, f0, q);
+                    for back in [false, true] {
+                        let mut one = x.clone();
+                        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
+                        for k in 0..n {
+                            let i = if back { n - 1 - k } else { k };
+                            if ring_check_at(start + i as u64, back) {
+                                floor_ring(&mut y1, &mut y2);
+                            }
+                            let x0 = f64::from(one[i]);
+                            let y0 = section.step(x0, x1, x2, y1, y2);
+                            (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                            one[i] = y0 as f32;
+                        }
+                        section.run_from(&mut x, start, back);
+                        let same = x.iter().zip(&one).all(|(a, b)| a.to_bits() == b.to_bits());
+                        assert!(same, "{fs} Hz, corner {f0}, {n} from {start}, back {back}");
+                    }
+                }
+            }
+        }
     }
 
     /// Forward then back, nothing is moved in time: a click's peak stays

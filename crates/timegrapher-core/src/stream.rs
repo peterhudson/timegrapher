@@ -1744,6 +1744,11 @@ pub(crate) fn feed_spans(
     going: &(dyn Fn() -> bool + Sync),
     take: &mut dyn FnMut(usize, &[f32]),
 ) -> Result<(), AudioError> {
+    let told = || match going() {
+        true => Ok(()),
+        false => Err(AudioError::Unsupported("the reading was stopped".into())),
+    };
+    told()?;
     let (Some(first), Some(end)) = (paths.first(), spans.iter().map(|s| s.1).max()) else {
         return Ok(());
     };
@@ -1758,11 +1763,6 @@ pub(crate) fn feed_spans(
         *pos += b.len();
         *pos < end && going()
     };
-    let told = || match going() {
-        true => Ok(()),
-        false => Err(AudioError::Unsupported("the reading was stopped".into())),
-    };
-    told()?;
     let fs = f64::from(audio::info(first)?.sample_rate);
     let Some(whine) = usb_whine.canceller(fs) else {
         for path in paths {
