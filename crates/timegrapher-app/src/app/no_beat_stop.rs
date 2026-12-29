@@ -168,6 +168,18 @@ mod tests {
         assert!(at >= last + ten && at < last + ten + 1.0, "{at}");
     }
 
+    /// Beats that keep no time, as a microphone's own clicks give after the
+    /// watch stops, are no watch (#4738).
+    #[test]
+    fn it_stops_though_beats_that_keep_no_time_go_on() {
+        let mut b = beats(0.0, 1000.0, 0.2);
+        for b in &mut b[1500..] {
+            b.time += 0.08 * (((b.index * 37) % 64) as f64 / 64.0 - 0.5);
+        }
+        let last = Watch::default().due(&b, Some(18_000), (1000.0, 600.0), None);
+        assert!(last.is_some_and(|l| (l - 300.0).abs() < 5.0), "{last:?}");
+    }
+
     /// 15 min of sound with no beat from the start keeps listening.
     #[test]
     fn it_never_stops_before_a_first_beat() {

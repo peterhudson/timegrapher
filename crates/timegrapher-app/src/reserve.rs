@@ -213,7 +213,7 @@ impl Test {
             return None;
         }
         let from = beats.partition_point(|b| b.time < self.began_s);
-        self.heard = self.hearing.update(&beats[from..], beat_s);
+        self.heard = self.hearing.listening(&beats[from..], beat_s);
         self.beat_heard |= self.heard.last_s.is_some();
         self.now_s = now_s;
         let ending = self.heard.ending(now_s, self.began_s)?;
@@ -254,7 +254,7 @@ impl Test {
         self.hearing = power_reserve::Hearing::default();
         self.hearing.without(lost);
         let from = beats.partition_point(|b| b.time < self.began_s);
-        self.heard = (self.hearing).update(&beats[from..], power_reserve::beat_s(bph));
+        self.heard = (self.hearing).listening(&beats[from..], power_reserve::beat_s(bph));
     }
 
     /// End it by hand.

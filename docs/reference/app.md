@@ -2148,7 +2148,11 @@ Stopped by hand") and the Info panel say so (#4561). The run ends at the last be
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
 the last, or, where one side is silent, each two beats after the last to
-within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
+within 2% of a beat, so a lone click is not the watch; #4134). While it
+listens, a run whose beats keep no time for 10 minutes, their timing
+scatter 2% of a beat or more in every 10 s, is noise, as a microphone's own
+clicks after the watch stopped, and the test ends at the last beat that
+kept time (core `power_reserve`'s `in_time`, #4738). Beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way, unless the watch ran on through it: where, in every 30 s of
 it, a quarter or more of the beats due were found, good or not, each two of
