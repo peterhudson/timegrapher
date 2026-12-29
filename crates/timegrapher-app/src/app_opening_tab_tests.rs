@@ -262,27 +262,12 @@ fn a_takes_tab_is_named_for_its_watch() {
         app.tab_hint(1),
         "2026-12-23 09.54 Power Reserve, a take of Datejust. This tab doesn't listen."
     );
-    app.info_msg("Saved.".into());
     open_of(&mut app, "Explorer", "2026-12-23 11.23");
     assert_eq!(names(&app), ["Datejust", "Explorer"]);
     open_of(&mut app, "Datejust", "2026-11-18 11.51");
     let two_days = ["Datejust · 2026-12-23", "Explorer", "Datejust · 2026-11-18"];
     assert_eq!(names(&app), two_days);
-    // A message said by a tab is still that tab's, by the name it has now.
-    app.info_msg("Saved.".into());
-    open_of(&mut app, "Datejust", "2026-12-23 14.02");
-    let here = |app: &TimegrapherApp| app.message_here().unwrap().0;
-    app.info_msg("Saved.".into());
-    app.close_tab(4);
-    app.show_bench(3);
-    app.info_msg("Saved.".into());
-    assert_eq!(here(&app), "Saved.");
-    app.show_bench(0);
-    assert_eq!(here(&app), "Datejust · 2026-11-18: Saved.");
-    app.show_bench(1);
-    app.info_msg("Saved.".into());
     open_of(&mut app, "Datejust", "2026-12-23 14.20");
-    app.info_msg("Saved.".into());
     let one_day = [
         "Datejust · 2026-12-23 09.54",
         "Explorer",
@@ -290,9 +275,16 @@ fn a_takes_tab_is_named_for_its_watch() {
         "Datejust · 2026-12-23 14.20",
     ];
     assert_eq!(names(&app), one_day);
+    // A message a tab said is still that tab's, by the name it has now.
+    app.show_bench(1);
+    app.info_msg("Saved.".into());
+    app.show_bench(0);
+    let here = |app: &TimegrapherApp| app.message_here().unwrap().0;
+    assert_eq!(here(&app), "Datejust · 2026-12-23 09.54: Saved.");
     app.close_tab(4);
     app.close_tab(3);
     assert_eq!(names(&app), ["Datejust", "Explorer"]);
+    assert_eq!(here(&app), "Datejust: Saved.");
 
     let l = library_of(&mut app);
     let i = (l.watches.iter().position(|w| w.watch.name == "Datejust")).unwrap();
