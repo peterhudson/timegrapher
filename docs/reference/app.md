@@ -3782,8 +3782,9 @@ again, #3908; while it moves, the Watches list
 reads no more takes; onto another disk it is copied, each file with its
 modification time, checked and only then removed, and a link or a
 special file such as a named pipe in it stops the copy, leaving the
-folder as it was; while it moves, closing the window or File > Quit is
-refused and the app stays open; on macOS Cmd+Q and Quit in the app menu
+folder as it was; while it moves, closing the window or File > Quit
+waits: a small window shows how far the move is, and the app closes by
+itself once it is done (#4660); on macOS Cmd+Q and Quit in the app menu
 or the Dock do not wait, and on any system neither does logging out,
 shutting down or ending the app from outside; a move cut short that way
 leaves the Watches folder whole where it was, or whole at the new place once

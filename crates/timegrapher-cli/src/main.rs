@@ -320,12 +320,12 @@ enum Command {
         /// take's folder is read with its session.toml.
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Clock log for calibrating the sound card: system time
-        /// (NTP-synced) against audio captured, written during the
-        /// recording, a line every minute or less; CSV or
-        /// whitespace-separated, such as `unix_s,frames` or `time_ns,bytes`.
-        /// A take's folder brings its own; this one replaces it for every
-        /// entry.
+        /// Clock log for calibrating the sound card: system time against
+        /// audio captured, written during the recording, a line every
+        /// minute or less; CSV or whitespace-separated, such as
+        /// `unix_s,frames` or `time_ns,bytes`. It is right only where the
+        /// computer corrects its clock's speed. A take's folder brings its
+        /// own; this one replaces it for every entry.
         #[arg(long)]
         clock: Option<PathBuf>,
         /// Without a clock log, or with one too short or uneven to correct

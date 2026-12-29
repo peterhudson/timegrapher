@@ -24,8 +24,11 @@ AI assistant using the [watchmaker skill](skills/watchmaker/SKILL.md),
 which cites a source for each judgement.
 
 Version 1. A desktop app shows a watch live from a microphone, with the
-classic paper-strip trace, keeps every take in a history of your watches,
-and runs a guided Positions Test and Power Reserve Test. A command line
+classic paper-strip trace, or several watches at once, each on its own
+microphone. It keeps every take in a history of your watches, and runs a
+guided Positions Test and Power Reserve Test. A
+[motorised stand](docs/user-guide/03c-motorised-stand.md) that you build
+yourself can turn the watch for them, several tests in a row. A command line
 tool analyses recordings from a few minutes (`analyze`, `shape`) to days
 (`long`) and reads a multi-position test (`session`). An MCP (Model
 Context Protocol) server lets AI chat apps such as Claude Desktop run the
@@ -100,9 +103,10 @@ with the unlock, drop and sound marks behind the amplitude and beat error
 readings: the place to look when those readings seem wrong.
 
 `timegrapher long run.flac --clock clock.csv` analyses a long run in
-bounded memory: rate and amplitude over time, the sound card calibrated
-against NTP, and periodic changes found, named after the wheel they match,
-and shown as an average cycle and a raster in an HTML report. See
+bounded memory: rate and amplitude over time, the sound card's clock
+corrected by the computer's, and periodic changes found, named after the
+wheel they match, and shown as an average cycle and a raster in an HTML
+report. See
 [docs/reference/long-runs.md](docs/reference/long-runs.md).
 
 `timegrapher devices` lists the sound inputs. `timegrapher doctor` records
