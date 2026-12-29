@@ -1189,7 +1189,9 @@ from when the sound arrived in the second either side; under half a
 millisecond is listed as none. Time lost with it that shows in the
 timestamps is still found as above. On Linux the app asks the input for
 sound in reads of 0.1 s, and keeps two in hand, so a computer
-busy elsewhere for up to 0.1 s loses none. A shorter hole (a dropout in the
+busy elsewhere for up to 0.1 s loses none. On Windows it asks for 0.1 s of
+sound to be kept in hand, and to take it in ahead of its other work; if
+Windows refuses that, it listens on all the same. A shorter hole (a dropout in the
 sound, or a knock that costs part of a beat) shows in the beats. It is a
 jump when the first beat heard after it is more than a quarter of a beat
 off the count, when it follows a stretch too quiet to follow, or when the
