@@ -53,7 +53,7 @@ and **Listen**, then **Rate**, **Amplitude** and **Beat Error**.
 **Mark 8.** The pin at the right end of the cards.
 
 - **Unpinned:** the cards fold into a strip 44 points tall: the
-  position, the watch, ▶ with the take's length, and the three figures.
+  position, the watch, Listen with the take's length, and the three figures.
   A click on the strip opens the full cards over the panes; they close
   when the pointer leaves.
 - **Pinned** (lit): the cards stay open in the layout.

@@ -389,7 +389,7 @@ of it.
 
 **Compact Readings** (View > Compact Readings, or the pin at the right
 end of the readings) folds the six cards into a strip 44 points tall
-across the top: the position, the watch, ▶ with the take's length and
+across the top: the position, the watch, Listen with the take's length and
 state, and the three figures. Clicking the strip opens the full cards
 over the panes, so nothing under them moves; they close when the pointer
 leaves them. The pin stays where it is either way: lit, it
@@ -1230,7 +1230,8 @@ at 2560 and 1000 points wide and under the settings line below 1000:
 "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h
 after winding" ("After step 2, 24 h or more after winding" where the steps
 before it last longer, #3429), "Never starts: the plan ends when the watch stops", "Not
-run", with ✓ for a step done and ▶ for the one under way; before the start
+run", with ✓ in place of its number for a step done and the number on a
+blue disc for the one under way; before the start
 it says "New Test sets the plan up on a clear Bench.", then, once it is set
 up, "Wind the watch fully, put it in the clamp, then Start Plan on the
 Listen card.", or, while Start Plan is greyed, why, after a warning mark, in

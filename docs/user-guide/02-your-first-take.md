@@ -53,8 +53,9 @@ starts listening at once, so you can see the watch as you set it up.
 
 1. **Put the watch on the holder, dial up.** Make the contact firm and
    repeatable. Stop a loose bracelet rattling against the holder.
-2. Look at the **Listen** card. If it shows **■ Stop**, the app is
-   already listening. If it shows **▶ Listen**, press it to start.
+2. Look at the **Listen** card. If its button is a white circle on blue
+   (**Listen**), press it to start. If it is a square on grey (**Stop**),
+   the app is already listening.
 3. **Wait about half a minute.** The first readings come after a few
    seconds of beats. They steady as more beats arrive.
 4. **Leave the watch and the table alone.** A knock shows as a jump.

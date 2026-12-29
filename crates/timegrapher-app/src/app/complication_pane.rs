@@ -159,7 +159,7 @@ impl TimegrapherApp {
             if self.ready_test() == Some(NewTake::Complication) {
                 if theme::tool_word_button(
                     ui,
-                    Icon::Back,
+                    Icon::Cross,
                     "Cancel Test",
                     "Leave the test set up, with nothing started or kept",
                     false,
@@ -169,7 +169,7 @@ impl TimegrapherApp {
                 }
             } else if theme::tool_word_button(
                 ui,
-                Icon::Listen,
+                Icon::Plus,
                 "New Test",
                 "Set a Complication Test up on a clear Bench, in the position the card shows, \
                  then press Start Test on the Listen card. It measures the watch with the \

@@ -215,7 +215,7 @@ impl TimegrapherApp {
             if self.ready_test() == Some(NewTake::PowerReserve) {
                 if theme::tool_word_button(
                     ui,
-                    Icon::Back,
+                    Icon::Cross,
                     "Cancel Test",
                     "Leave the test set up, with nothing started or kept",
                     false,
@@ -225,7 +225,7 @@ impl TimegrapherApp {
                 }
             } else if theme::tool_word_button(
                 ui,
-                Icon::Listen,
+                Icon::Plus,
                 "New Test",
                 "Set a Power Reserve Test up on a clear Bench: wind the watch fully, set the \
                  position on the Position card, then press Start Test on the Listen card. It \

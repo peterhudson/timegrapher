@@ -33,7 +33,7 @@ menu, hidden until you show it.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 4 | The title line | The plan's name and how many steps it has, and before the start what to do: **New Test** first, then "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." While **Start Plan** is greyed, the line says why instead, and while another test runs, that the plan waits for it. |
-| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for the step the plan stopped in. The length after "of" leaves out the time the stand takes to turn, so a step past it reads "2:48 so far"; this is normal. **✓** marks a step done, **▶** the one under way. |
+| 5 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for the step the plan stopped in. The length after "of" leaves out the time the stand takes to turn, so a step past it reads "2:48 so far"; this is normal. **✓** takes the number's place once a step is done, and the number of the one under way is on a blue disc. |
 | 6 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. It starts the plan, and the watch counts as fully wound from then. |
 
 ## Making a Plan
