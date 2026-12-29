@@ -1018,6 +1018,24 @@ mod tests {
         assert_eq!(y, ticks);
     }
 
+    /// A knock little louder than the gate's limit is silenced, the only one
+    /// in its half second.
+    #[test]
+    fn burst_gate_silences_a_knock_just_over_its_limit() {
+        let fs = 48_000.0;
+        let mut y = vec![0.0f32; (20.0 * fs) as usize];
+        for k in 0..160 {
+            let i = ((0.05 + k as f64 * 0.125) * fs) as usize;
+            y[i..i + 480].fill(0.5);
+        }
+        let ticks = y.clone();
+        // Twice a tick's energy is the limit: this has 2.4 times.
+        let i = (10.11 * fs) as usize;
+        y[i..i + 480].fill(0.5 * 2.4f32.sqrt());
+        burst_gate(&mut y, fs, 2.0);
+        assert_eq!(y, ticks);
+    }
+
     #[test]
     fn burst_gate_keeps_a_long_loud_stretch() {
         // Ticks for 8 s, and from 4 s a loud stretch of 0.15 s (handling,

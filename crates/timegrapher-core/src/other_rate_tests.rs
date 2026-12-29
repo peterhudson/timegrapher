@@ -81,6 +81,38 @@ fn pieces_read_in_parts_keep_their_numbers_and_sound() {
     }
 }
 
+/// The first look holds ten minutes of sound at most, however long a watch
+/// is heard, and what it holds is the sound there.
+#[test]
+fn the_first_look_holds_ten_minutes_of_the_sound_where_it_is() {
+    // 40 s of the empty stand, then 40 s of a watch, over and over.
+    let mut turn = stand(40.0);
+    turn.extend(watch(21_600, 40.0, B, 2));
+    let sound =
+        |from: usize, to: usize| -> Vec<f32> { (from..to).map(|i| turn[i % turn.len()]).collect() };
+    let feed: Feed = &|spans, take| {
+        for (i, &(from, to)) in spans.iter().enumerate() {
+            take(i, &sound(from, to));
+        }
+        Ok(())
+    };
+    let fs = f64::from(FS);
+    let (found, held) = may_lock(
+        feed,
+        pieces(&[(0.0, 20.0 * PIECE_S)], fs),
+        fs,
+        &AnalysisConfig::default(),
+    )
+    .unwrap();
+    let long: usize = found.iter().map(|p| p.listen.1 - p.listen.0).sum();
+    assert!(long as f64 > HELD_S * fs, "more of it than is held: {long}");
+    let kept: usize = held.iter().map(|h| h.1.len()).sum();
+    assert!(!held.is_empty() && kept as f64 <= HELD_S * fs, "{kept}");
+    for (at, x) in &held {
+        assert!(*x == sound(*at, at + x.len()), "held from {at}");
+    }
+}
+
 /// Sound held from the first look is given as it is, and the rest asked for
 /// under its own number.
 #[test]

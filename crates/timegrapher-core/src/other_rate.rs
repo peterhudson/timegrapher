@@ -331,10 +331,8 @@ fn feed_with(
         }
     }
     let spans: Vec<(usize, usize)> = rest.iter().map(|&i| spans[i]).collect();
-    match spans.is_empty() {
-        true => Ok(()),
-        false => feed(&spans, &mut |i, b| take(rest[i], b)),
-    }
+    // Asked for none too: it says where the reading was stopped.
+    feed(&spans, &mut |i, b| take(rest[i], b))
 }
 
 /// Those of `pieces` Auto may lock on in, on a first look, and the sound

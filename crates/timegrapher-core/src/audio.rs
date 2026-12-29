@@ -905,6 +905,36 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A stereo file's sound is the mean of its two sides, as FLAC too.
+    #[test]
+    fn a_stereo_flac_is_the_mean_of_its_sides() {
+        let dir = std::env::temp_dir().join(format!("tg-audio-stereo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("two.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        let sides = |i: i32| ((i * 37) % 20_000 - 10_000, (i * 53) % 16_000 - 8_000);
+        for i in 0..9_000 {
+            let (l, r) = sides(i);
+            w.write_sample(l as i16).unwrap();
+            w.write_sample(r as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let flac = dir.join("two.flac");
+        crate::flac::encode_wav(&wav, &flac).unwrap();
+        let want: Vec<f32> = (0..9_000)
+            .map(|i| (sides(i).0 + sides(i).1) as f32 / 32_768.0 / 2.0)
+            .collect();
+        assert_eq!(head(&flac, usize::MAX).unwrap(), want);
+        assert_eq!(head(&flac, 4_097).unwrap(), want[..4_097]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn a_wav_kept_as_flac_since_it_was_listed_is_read_from_its_flac() {
         let dir = std::env::temp_dir().join(format!("tg-audio-kept-{}", std::process::id()));
