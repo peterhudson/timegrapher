@@ -80,7 +80,7 @@ A take's tab shows **×** on hover; closing it keeps nothing
 for a station. Take tabs are not reopened at the next start.
 
 A take's tab is named for its watch (#4758). Where two or more open takes
-are of one watch, each adds its date ("Datejust · 2026-12-23"), and where
+are of one watch, or of watches of one name, each adds its date ("Datejust · 2026-12-23"), and where
 they share the date too, its time ("Datejust · 2026-12-23 09.54"). The
 tab says the take's own name instead when the take has no watch, when its
 name holds no date where one is needed, or when two were begun in the

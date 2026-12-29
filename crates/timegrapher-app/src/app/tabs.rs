@@ -133,12 +133,22 @@ pub(super) enum TakePick {
 }
 
 /// The tab that said a message: its station, by number so a new name
-/// follows, or a take's own tab, by [`own_name`], which stays as the
-/// tab's name comes to say more or less (#4758).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// follows, or a take's own tab ([`bench::Bench::take_tab`]), as two may
+/// hold takes of one name, and what a tab is called changes (#4758).
+#[derive(Clone, Debug, Default)]
 pub(super) struct TabOf {
     pub(super) station: usize,
+    pub(super) take_tab: u64,
+    /// The take's [`own_name`], for once its tab is closed.
     pub(super) take: Option<String>,
+}
+
+/// The same tab, whatever its take is called by now.
+impl PartialEq for TabOf {
+    fn eq(&self, other: &Self) -> bool {
+        (self.station, self.take_tab) == (other.station, other.take_tab)
+            && self.take.is_some() == other.take.is_some()
+    }
 }
 
 impl TimegrapherApp {
@@ -146,6 +156,7 @@ impl TimegrapherApp {
     pub(super) fn tab_of(&self, b: &bench::Bench) -> TabOf {
         TabOf {
             station: b.station,
+            take_tab: b.take_tab,
             take: b.take_only.then(|| own_name(b)),
         }
     }
@@ -156,7 +167,7 @@ impl TimegrapherApp {
             return self.station_title(tab.station);
         };
         let mut tabs = self.benches().filter(|b| b.take_only);
-        let of = tabs.find(|b| own_name(b) == *take);
+        let of = tabs.find(|b| b.take_tab == tab.take_tab);
         of.map_or_else(|| take.clone(), |b| self.name_of_tab(b))
     }
 
@@ -187,9 +198,9 @@ impl TimegrapherApp {
         let Some(watch) = of(b) else {
             return own;
         };
-        // The same watch by its id: a name alone may be two watches'.
+        // By the name shown, so two watches of one name don't read alike.
         let others: Vec<String> = (self.benches())
-            .filter(|o| !std::ptr::eq(*o, b) && of(o).as_ref() == Some(&watch))
+            .filter(|o| !std::ptr::eq(*o, b) && of(o).is_some_and(|w| w.0 == watch.0))
             .map(own_name)
             .collect();
         watch_tab_name(&watch.0, &own, &others)

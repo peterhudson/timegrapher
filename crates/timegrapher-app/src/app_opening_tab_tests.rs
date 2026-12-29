@@ -236,7 +236,10 @@ fn library_of(app: &mut TimegrapherApp) -> &mut library::Library {
 fn open_of(app: &mut TimegrapherApp, watch: &str, take: &str) {
     let l = library_of(app);
     let takes = l.find(watch).unwrap().dir.join(library::TAKES);
-    let test = format!("of-{}-{}", watch.len(), take.replace([' ', '.'], "-"));
+    // A folder of its own for each, as tests run at once.
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let test = format!("of-{made}");
     std::fs::create_dir_all(&takes).unwrap();
     let to = takes.join(take);
     timegrapher_core::recorder::rename_settled(&a_take(&test, take), &to).unwrap();
@@ -302,12 +305,30 @@ fn a_takes_tab_is_named_for_its_watch() {
     assert_eq!(names(&app), picked);
 }
 
+/// Two takes of one name, of two watches: a message said on one's tab is
+/// never the other's.
+#[test]
+fn a_message_is_its_tabs_with_two_takes_of_one_name() {
+    let mut app = with_watches("one-name", &["Datejust", "Explorer 2"]);
+    open_of(&mut app, "Datejust", "2026-12-23 09.54");
+    open_of(&mut app, "Explorer 2", "2026-12-23 09.54");
+    let here = |app: &TimegrapherApp| app.message_here().unwrap().0;
+    app.info_msg("Saved.".into());
+    assert_eq!(here(&app), "Saved.");
+    for other in [0, 1] {
+        app.show_bench(other);
+        assert_eq!(here(&app), "Explorer 2: Saved.", "from tab {other}");
+    }
+    app.close_tab(2);
+    assert_eq!(here(&app), "2026-12-23 09.54: Saved.", "its tab closed");
+}
+
 fn l_id(app: &mut TimegrapherApp, name: &str) -> String {
     library_of(app).find(name).unwrap().watch.id.clone()
 }
 
-/// Two watches of one name are two watches, so their takes add no dates; a
-/// take whose folder gives no date where one is needed, and takes begun in
+/// Takes of two watches of one name add their dates too, or their tabs
+/// would read alike; a take whose folder gives no date where one is needed, and takes begun in
 /// one minute, keep their own names; so does one with no watch.
 #[test]
 fn a_tab_keeps_the_takes_name_where_the_watch_doesnt_tell_it() {
@@ -318,7 +339,10 @@ fn a_tab_keeps_the_takes_name_where_the_watch_doesnt_tell_it() {
     for w in &mut l.watches {
         w.watch.name = "Datejust".into();
     }
-    assert_eq!(names(&app), ["Datejust", "Datejust"]);
+    assert_eq!(
+        names(&app),
+        ["Datejust · 2026-12-23", "Datejust · 2026-12-24"]
+    );
     let mut app = with_watches("undated", &["Datejust"]);
     open_of(&mut app, "Datejust", "2026-12-23 09.54");
     open_of(&mut app, "Datejust", "After service");

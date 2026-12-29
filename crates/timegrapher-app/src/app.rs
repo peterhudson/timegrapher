@@ -1776,6 +1776,8 @@ pub struct TimegrapherApp {
     /// The tab whose bench said the message; None for the app's own
     /// ([`Self::message_here`]).
     message_from: Option<tabs::TabOf>,
+    /// How many take tabs were opened since the start.
+    take_tabs: u64,
     /// The Watches view's own state.
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
@@ -2098,6 +2100,7 @@ impl TimegrapherApp {
             usb_whine_on: Vec::new(),
             message: None,
             message_from: None,
+            take_tabs: 0,
         }
     }
 
