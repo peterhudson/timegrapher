@@ -5308,17 +5308,19 @@ fn quitting_closes_though_the_plans_stop_cant_be_written() {
     assert_eq!(quit_frame(&mut b.app, true, "").0, [], "nothing asks again");
 }
 
-/// While Move Watches… moves the plan's watch, Quit is refused as it is
-/// without a plan, and doesn't ask about the plan (Vernon 411 on #3648).
+/// While Move Watches… moves the plan's watch, Quit waits for it as it does
+/// without a plan (#4660), and doesn't ask about the plan (Vernon 411 on
+/// #3648).
 #[test]
-fn quitting_while_the_watches_move_is_refused_before_the_plan_is_asked_about() {
+fn quitting_while_the_watches_move_waits_before_the_plan_is_asked_about() {
     let mut b = waiting_a_day("quit-moving");
     let (_tx, rx) = std::sync::mpsc::channel();
     b.app.library_moving = Some((b.base.join("moved"), rx));
     let (told, asks) = quit_frame(&mut b.app, true, "");
     assert!(!asks && told == [egui::ViewportCommand::CancelClose]);
-    let said = b.app.message.clone().expect("said").0;
-    assert!(said.contains("still being moved"), "{said}");
+    let waits_for = b.app.written().map(|(what, _)| what);
+    assert_eq!(waits_for, Some(closing::Written::Watches));
+    assert!(b.app.bench.keeping.close_after_save, "closes by itself");
 }
 
 /// Keep in a Watch ▸ New Watch… asked while the plan waits and saved once

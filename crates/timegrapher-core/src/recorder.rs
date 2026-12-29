@@ -26,12 +26,14 @@
 //! `segment`, `utc` and `device` are for people.
 
 use crate::capture::Block;
+use crate::copied::Copied;
 use crate::stand::note::StandNote;
 use crate::take;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod claim;
@@ -1330,12 +1332,14 @@ impl Recorder {
                 .iter()
                 .map(|&(n, b)| (n.to_string(), b.to_vec())),
         );
+        let copied = Arc::new(Copied::of(files.iter().map(PendingFile::to_copy).sum()));
         Ok(PendingSave {
             parent: parent.to_path_buf(),
             dest,
             fresh,
             files,
             written,
+            copied,
         })
     }
 
@@ -1507,6 +1511,8 @@ pub struct PendingSave {
     files: Vec<PendingFile>,
     /// session.json and the companion files, written whole.
     written: NamedFiles,
+    /// The bytes of `files` copied so far, for the one who shows it.
+    copied: Arc<Copied>,
 }
 
 #[derive(Debug)]
@@ -1546,6 +1552,12 @@ impl PendingFile {
         }
     }
 
+    /// The bytes a save copies of it: only those since the last save, where
+    /// its copy is grown in place.
+    fn to_copy(&self) -> u64 {
+        self.len - self.grow_from.unwrap_or(0)
+    }
+
     /// Whether `there`, in the copy already, holds it whole: a closed audio
     /// file at its full length (and with its first bytes, where those were
     /// kept: grown in place, they are written last), or with the same
@@ -1576,18 +1588,21 @@ impl PendingFile {
         }
     }
 
-    /// Write it to `to`, as it was at the start of the save.
-    fn copy_to(&self, to: &Path) -> io::Result<()> {
+    /// Write it to `to`, as it was at the start of the save, its bytes
+    /// counted in `count` on from `before`. An hour kept as FLAC counts by
+    /// the bytes of its WAV.
+    fn copy_to(&self, to: &Path, count: &Copied, before: u64) -> io::Result<()> {
         let Some(held) = &self.held else {
-            return copy_as_it_was(self, to);
+            return copy_as_it_was(self, to, count, before);
         };
         if self.as_flac {
-            crate::flac::encode_wav_file(held, to).map_err(io::Error::other)?;
+            let told = |read: u64| count.reach(before + read.min(self.len));
+            crate::flac::encode_wav_told(held, to, told).map_err(io::Error::other)?;
             return Ok(());
         }
         let mut from = held;
         from.seek(io::SeekFrom::Start(0))?;
-        let copied = io::copy(&mut from.take(self.len), &mut File::create(to)?)?;
+        let copied = count.copy(from, &mut File::create(to)?, self.len, before)?;
         if copied != self.len {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -1636,6 +1651,11 @@ impl PendingSave {
         &self.dest
     }
 
+    /// How far [`PendingSave::write`] has got, to watch from another thread.
+    pub fn copied(&self) -> Arc<Copied> {
+        self.copied.clone()
+    }
+
     /// Write the copy: stage every changed file, then put them in place
     /// together, keeping the copy saved before until they all are (see
     /// [`Recorder::save_copy_with_files`]). Pass the result to
@@ -1651,6 +1671,8 @@ impl PendingSave {
         let mut update = SaveUpdate::new(&self.parent, &self.dest)?;
         update.fresh = self.fresh.checked(&self.dest)?;
         let mut grown = None;
+        // The bytes copied of the files before, and all there are to copy.
+        let (mut before_it, mut all) = (0, self.copied.so_far().1);
         for f in &self.files {
             let file = f.name();
             let to = self.dest.join(&file);
@@ -1660,6 +1682,8 @@ impl PendingSave {
             if f.grow_from
                 .is_some_and(|from| grow_in_place(f, from, &to).unwrap_or(false))
             {
+                before_it += f.to_copy();
+                self.copied.reach(before_it);
                 continue;
             }
             let there = match fs::symlink_metadata(&to) {
@@ -1673,11 +1697,17 @@ impl PendingSave {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
                 Err(e) => return Err(e),
             };
+            // Nothing of a file already there, and all of any other.
+            let len = if there { 0 } else { f.len };
+            all = all - f.to_copy() + len;
+            self.copied.set_all(all);
             if there {
                 continue;
             }
             before(SaveStep::Stage, &to)?;
-            f.copy_to(&update.staged.join(&file))?;
+            f.copy_to(&update.staged.join(&file), &self.copied, before_it)?;
+            before_it += len;
+            self.copied.reach(before_it);
         }
         for (file, bytes) in &self.written {
             before(SaveStep::Stage, &self.dest.join(file))?;
@@ -1752,14 +1782,16 @@ fn grow_in_place(f: &PendingFile, from: u64, to: &Path) -> io::Result<bool> {
 }
 
 /// Copy `f` as it was at the start of the save: its first bytes as they
-/// were then, and the rest up to its length then.
-fn copy_as_it_was(f: &PendingFile, to: &Path) -> io::Result<()> {
+/// were then, and the rest up to its length then, counted in `count` on
+/// from `before`.
+fn copy_as_it_was(f: &PendingFile, to: &Path, count: &Copied, before: u64) -> io::Result<()> {
     let mut out = File::create(to)?;
     out.write_all(&f.head)?;
     let mut from = f.reader()?;
-    from.seek(io::SeekFrom::Start(f.head.len() as u64))?;
-    let rest = f.len - f.head.len() as u64;
-    let copied = io::copy(&mut from.take(rest), &mut out)?;
+    let head = f.head.len() as u64;
+    from.seek(io::SeekFrom::Start(head))?;
+    let rest = f.len - head;
+    let copied = count.copy(&from, &mut out, rest, before + head)?;
     if copied != rest {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,

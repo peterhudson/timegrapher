@@ -192,7 +192,11 @@ pub fn kept_name(p: &Path) -> PathBuf {
 /// is. Returns the frames converted.
 pub fn encode_wav(wav: &Path, flac: &Path) -> Result<u64, AudioError> {
     let own = crate::audio::recorded(wav);
-    encode_wav_as(&File::open(wav).map_err(AudioError::Io)?, flac, own)
+    let wav = File::open(wav).map_err(AudioError::Io)?;
+    match own {
+        true => encode_wav_file(&wav, flac),
+        false => encode_wav_as(&wav, flac, false, |_| {}),
+    }
 }
 
 /// [`encode_wav`] from a WAV already open, read from its start: a file
@@ -200,11 +204,26 @@ pub fn encode_wav(wav: &Path, flac: &Path) -> Result<u64, AudioError> {
 /// The WAV is one of a take's own sound files, read to the end of its
 /// sound ([`crate::audio::wav_reader`]).
 pub fn encode_wav_file(wav: &File, flac: &Path) -> Result<u64, AudioError> {
-    encode_wav_as(wav, flac, true)
+    encode_wav_told(wav, flac, |_| {})
+}
+
+/// [`encode_wav_file`], `told` hearing the bytes of the WAV's sound encoded
+/// so far.
+pub(crate) fn encode_wav_told(
+    wav: &File,
+    flac: &Path,
+    told: impl FnMut(u64),
+) -> Result<u64, AudioError> {
+    encode_wav_as(wav, flac, true, told)
 }
 
 /// [`encode_wav_file`], read to the end of its sound when `own`.
-fn encode_wav_as(wav: &File, flac: &Path, own: bool) -> Result<u64, AudioError> {
+fn encode_wav_as(
+    wav: &File,
+    flac: &Path,
+    own: bool,
+    mut told: impl FnMut(u64),
+) -> Result<u64, AudioError> {
     let reader = wav_reader(wav, own)?;
     let spec = reader.spec();
     let format = Format {
@@ -216,6 +235,7 @@ fn encode_wav_as(wav: &File, flac: &Path, own: bool) -> Result<u64, AudioError> 
     // The FLAC keeps the WAV's time: when the sound was written, which
     // readers check the order of a take's hours by.
     let written = wav.metadata().and_then(|m| m.modified()).ok();
+    let mut read = 0;
     write_checked(
         format,
         flac,
@@ -224,6 +244,8 @@ fn encode_wav_as(wav: &File, flac: &Path, own: bool) -> Result<u64, AudioError> 
             for s in samples.by_ref().take(most) {
                 buf.push(s?);
             }
+            read += buf.len() as u64 * u64::from(spec.bits_per_sample / 8);
+            told(read);
             Ok(())
         },
         |part| same_samples_as(wav, part, own),
@@ -925,6 +947,23 @@ mod tests {
         // Nor does the WAV's own depth, unrounded.
         std::fs::write(&f, whole_stream(&samples, 1, 24)).unwrap();
         assert!(!same_samples(&w, &f).unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An hour kept as FLAC says how far it is as it goes, by the bytes of
+    /// its WAV's sound, not once at the end (#4660).
+    #[test]
+    fn keeping_a_wav_as_flac_tells_the_bytes_read_as_it_goes() {
+        let dir = scratch("told");
+        let w = dir.join("audio-001.wav");
+        wav(&w, 3 * 4096, 2, 24);
+        let mut told = Vec::new();
+        let f = File::open(&w).unwrap();
+        encode_wav_told(&f, &flac_path(&w), |read| told.push(read)).unwrap();
+        // Two channels of three bytes.
+        let block = 4096 * 2 * 3;
+        told.dedup();
+        assert_eq!(told, [block, 2 * block, 3 * block]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

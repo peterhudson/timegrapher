@@ -512,6 +512,21 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
     );
 }
 
+/// Hours being read in the background as a visit is left out hold it still:
+/// they are let go, never shown (#4681).
+#[test]
+fn hours_being_read_as_a_visit_is_left_out_are_let_go() {
+    let mut b = run("reading-slip", cycle(HOURS), &[Fault::Slip("ends CB")], 40);
+    let at = b.app.reserve_reads_on().read_at();
+    let (done, wait) = std::sync::mpsc::channel();
+    let read = std::thread::spawn(move || wait.recv().unwrap());
+    b.app.bench.test.reserve_reading = Some((at, read));
+    hear(&mut b, 28);
+    assert!(message(&b).ends_with("The run goes on."), "{}", message(&b));
+    assert!(b.app.bench.test.reserve_reading.is_none());
+    done.send((Vec::new(), None)).unwrap();
+}
+
 /// A step held in one position for a time reads the servos back at the end
 /// of each Each Position too (#3525): after a slip it leaves out the time
 /// since the last good read and turns back, and the second in a row stops
@@ -629,6 +644,17 @@ fn a_stretch_not_yet_read_back_is_not_in_the_reads() {
     assert_eq!(b.app.plan_reads(T0 + 75.0).len(), 2, "a third, unread");
 }
 
+/// Follow the stand until it notes its second turn, asked for once its own
+/// thread has answered the first visit's end read: late, on a busy
+/// computer (#4739).
+fn second_turn_noted(b: &mut Bench) {
+    let began = std::time::Instant::now();
+    while b.turns().len() < 2 && began.elapsed().as_secs() < 10 {
+        b.app.reserve_follow();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// A listening that runs behind hears the position before for a while
 /// after the stand arrives: the next visit starts only once the sound up
 /// to the arrival is taken in, so none of it goes under the new position.
@@ -652,6 +678,7 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
     for k in 0..TICKS {
         hear_run_on(&mut b, k, 1, 0, T0);
     }
+    second_turn_noted(&mut b);
     assert_eq!(b.turns(), ["turn CH", "turn CB"]);
     // 15 s heard at Dial Up, waiting to be taken in as the stand arrives,
     // and the sound after them.
@@ -728,6 +755,7 @@ fn arrives_in_a_stall(tag: &str, froze: bool) {
     for k in 0..TICKS {
         hear_run_on(&mut b, k, 1, 0, T0);
     }
+    second_turn_noted(&mut b);
     assert_eq!(b.turns(), ["turn CH", "turn CB"]);
     release.store(true, Ordering::SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(200));

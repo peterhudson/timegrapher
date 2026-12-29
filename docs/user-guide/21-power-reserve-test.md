@@ -150,9 +150,11 @@ beat rate the test started with. If that is wrong, stop the test, press
 **Long rounds.** A stand that holds the watch 20 minutes in each of six
 positions takes about two hours for one round. The table then has a row, and
 the charts a step, for each whole round over the time it took: "0.0–2.1 h",
-"2.1–4.2 h" and so on, each the mean of all six positions. Time that isn't a
-whole round, as at the end of the run or after a pause, is a row such as
-"6.4–7.8 h · part round". It shows dashes, because a mean of only some of the
+"2.1–4.2 h" and so on, each the mean of all six positions. **Settle** and
+**Each Position** set how much time each row covers: with 1 minute to settle
+and 20 minutes in each of ten positions, a row is about 3.5 hours. Time that
+isn't a whole round, as at the end of the run or after a pause, is a row such
+as "6.4–7.8 h · part round". It shows dashes, because a mean of only some of the
 positions couldn't be compared with the rest. While the test runs, the round
 under way is that row. A run saved by an earlier version is read again this
 way when you open it, and nothing is written into the take.
