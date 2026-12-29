@@ -59,6 +59,7 @@ pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
 pub use position::Position;
 mod clock_note;
+mod closing;
 use clock_note::{CardChip, ClockNote};
 mod compare_take;
 mod complication_pane;
@@ -1761,6 +1762,9 @@ pub struct TimegrapherApp {
     station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
+    /// A save that a close waited for failed, so Quit's question is asked
+    /// ([`Self::save_error`]).
+    quit_save_failed: bool,
     /// The window's close waits for a test plan or a guided test to be
     /// stopped, or goes on with it ([`Self::quit_asks_about_tests`]).
     quit_stops_test: bool,
@@ -1800,6 +1804,8 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// How far that move has got.
+    library_copied: std::sync::Arc<timegrapher_core::copied::Copied>,
     /// What went wrong in the last Move Watches…, said under its button in
     /// Settings too, whose backdrop dims the status bar (#3908), until
     /// another of its buttons is pressed or Settings is opened again.
@@ -2041,6 +2047,7 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            library_copied: std::sync::Arc::default(),
             library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
@@ -2082,6 +2089,7 @@ impl TimegrapherApp {
             confirm: None,
             station_removing: None,
             may_close: false,
+            quit_save_failed: false,
             quit_stops_test: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
@@ -3271,84 +3279,67 @@ impl TimegrapherApp {
 }
 
 impl TimegrapherApp {
-    /// The window's close asked for: refused while the library moves or
-    /// a save is written, waited on for a take recording into its folder,
+    /// The window's close asked for: waited on while the library moves or a
+    /// save or a copy is written, and for a take recording into its folder;
     /// asked about with unsaved sound.
     fn close_requests(&mut self, ctx: &egui::Context) {
-        // Closing the window while the library is being moved is refused,
-        // and the app stays open: stopping a copy part way would leave half
-        // a library behind.
-        if ctx.input(|i| i.viewport().close_requested()) && self.library_moving.is_some() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.info_msg(
-                "Your watches are still being moved: Open Timegrapher can be closed once it is done."
-                    .into(),
-            );
-        }
-        if self.library_moving.is_none() && self.quit_asks_about_tests(ctx) {
-            return;
-        }
-        // Changes on the other tabs are asked about before a take recording
-        // into its folder is stopped, so Cancel leaves it going (#4091).
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.library_moving.is_none()
-            && self.streams()
-            && self.quit_asks(ctx)
-        {
-            return;
-        }
-        // Closing the window on a take recording into its folder: Stop,
-        // which saves the last seconds, then close once that is written.
-        // Nothing is unsaved then, so nothing is asked, unless that save
-        // failed (#3897). One already told to quit without its save isn't
-        // saved here again: that would fail, and hold the window open.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.library_moving.is_none()
-            && self.streams()
-            && self.bench.keeping.quit_answered != Some(true)
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.stop_listening();
-            self.bench.keeping.close_after_save = true;
+        let asked = ctx.input(|i| i.viewport().close_requested());
+        if self.library_moving.is_none() {
+            if self.quit_asks_about_tests(ctx) {
+                return;
+            }
+            if asked && self.streams() {
+                // Changes on the other tabs are asked about before a take
+                // recording into its folder is stopped, so Cancel leaves it
+                // going (#4091).
+                if self.quit_asks(ctx) {
+                    return;
+                }
+                // Then Stop, which saves the last seconds, and close once
+                // that is written. Nothing is unsaved then, so nothing is
+                // asked, unless that save failed (#3897). One already told to
+                // quit without its save isn't saved here again: that would
+                // fail, and hold the window open.
+                if self.bench.keeping.quit_answered != Some(true) {
+                    self.close_once_written(ctx);
+                    self.stop_listening();
+                }
+            }
         }
         if self.closes_after_save() {
-            self.bench.keeping.close_after_save = false;
+            self.no_close_waits();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        // Closing the window while a save is written waits for it: the
-        // take would be left half copied.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.saving.is_some()
-            && self.library_moving.is_none()
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.info_msg(
-                "Saving: Open Timegrapher can be closed once the sound so far is copied into its take."
-                    .into(),
-            );
-        }
-        // Closing the window with unsaved sound, or changes on any tab, asks
-        // first.
-        if ctx.input(|i| i.viewport().close_requested()) && self.bench.keeping.saving.is_none() {
+        // Closed part way, a move would leave half a library behind, and a
+        // save half a take.
+        if asked && self.written().is_some() {
+            self.close_once_written(ctx);
+        } else if asked {
             self.quit_asks(ctx);
+        }
+        // Said in the question: why the save a close waited for failed.
+        if std::mem::take(&mut self.quit_save_failed) {
+            self.ask_to_quit();
         }
     }
 
-    /// The window's close asked for: whether it is held for a question. What
-    /// a Quit called off was told no longer counts.
+    /// The window's close asked for: whether it is held for a question.
     fn quit_asks(&mut self, ctx: &egui::Context) -> bool {
-        if self.may_close {
-            return false;
-        }
-        self.bench.keeping.quit_answered = None;
-        for b in &mut self.hidden {
-            b.keeping.quit_answered = None;
-        }
-        let asks = self.quit_asks_next();
+        let asks = !self.may_close && self.ask_to_quit();
         if asks {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         asks
+    }
+
+    /// Quit's question, if there is one. What a Quit called off was told no
+    /// longer counts.
+    fn ask_to_quit(&mut self) -> bool {
+        self.bench.keeping.quit_answered = None;
+        for b in &mut self.hidden {
+            b.keeping.quit_answered = None;
+        }
+        self.quit_asks_next()
     }
 }
 
@@ -3729,6 +3720,10 @@ mod free_station_tests;
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]
 mod listen_tests;
+
+#[cfg(test)]
+#[path = "app_closing_tests.rs"]
+mod closing_tests;
 
 #[cfg(test)]
 #[path = "app_readouts_tests.rs"]

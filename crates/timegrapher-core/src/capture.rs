@@ -108,13 +108,19 @@ pub const QUEUE_BLOCKS: usize = 12_000;
 pub const QUEUE_SOUND_S: f64 = 120.0;
 
 /// The seconds of sound a live input on Linux is asked to bring with each
-/// read (#2605). The sound library there keeps two reads in hand, so a
+/// read (#2605), and one on Windows to keep in hand (#4737).
+///
+/// On Linux the sound library keeps two reads in hand, so a
 /// computer busy elsewhere for longer than a read can lose one. The
 /// input's own read is often 512 frames (10.7 ms at 48 kHz): about 21 ms
 /// in hand, which a busy computer overran and lost 10.7 ms of sound each
 /// time. This is 200 ms in hand: a read is never more than one read
 /// behind, so the computer may be busy elsewhere for a whole read, 100 ms,
 /// and lose none.
+///
+/// Windows keeps this much in hand and still brings a block every 10 ms.
+/// Its own choice is 22 ms, which three stations started together on Auto
+/// overran.
 pub const LIVE_READ_S: f64 = 0.1;
 
 /// The frames per read asked of a live input at `rate` frames a second:
@@ -1282,15 +1288,27 @@ mod device {
         }
     }
 
-    /// The frames per read a live input is asked for ([`live_read_frames`]):
-    /// on Linux only, where the sound library keeps just two reads in hand
-    /// (#2605). Elsewhere the input's own reads are kept.
+    /// The frames per read a live input is asked for ([`live_read_frames`])
+    /// on Linux (#2605), and the frames Windows is asked to keep in hand
+    /// (#4737). There the range is left out: cpal gives the 10 ms between
+    /// blocks as the only size, but Windows takes a longer one. On a Mac
+    /// the input's own reads are kept.
     fn long_read(supported: &cpal::SupportedStreamConfig) -> Option<u32> {
         let range = match supported.buffer_size() {
-            cpal::SupportedBufferSize::Range { min, max } => Some((*min, *max)),
-            cpal::SupportedBufferSize::Unknown => None,
+            cpal::SupportedBufferSize::Range { min, max } if !cfg!(windows) => Some((*min, *max)),
+            _ => None,
         };
-        cfg!(target_os = "linux").then(|| live_read_frames(supported.config().sample_rate, range))
+        cfg!(any(target_os = "linux", windows))
+            .then(|| live_read_frames(supported.config().sample_rate, range))
+    }
+
+    /// How many blocks the queue holds for an input asked for `read`
+    /// frames. Windows still brings blocks of 10 ms (#4737).
+    fn queue_for(read: Option<u32>, rate: u32) -> usize {
+        match read {
+            Some(frames) if !cfg!(windows) => queue_blocks(frames, rate),
+            _ => QUEUE_BLOCKS,
+        }
     }
 
     /// Prefer 16-bit integer, the native format of most timegrapher microphones.
@@ -1383,10 +1401,7 @@ mod device {
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.config();
         let read = long_read(&supported);
-        let (tx, rx) = sync_channel(match read {
-            Some(frames) => queue_blocks(frames, config.sample_rate),
-            None => QUEUE_BLOCKS,
-        });
+        let (tx, rx) = sync_channel(queue_for(read, config.sample_rate));
         let tap = Tap::new(config.sample_rate);
         let ear_tap = tap.clone();
         // Opened again, a USB microphone is the one in that port, whatever
@@ -1848,6 +1863,59 @@ mod device {
         }
     }
 
+    /// Asks Windows to run this thread ahead of the app's own work, as
+    /// sound software does: three stations started together on Auto kept it
+    /// waiting until sound was lost (#4737). Whether it did; elsewhere there
+    /// is nothing to ask. Never undone: it ends with the stream's thread.
+    fn raise_thread() -> bool {
+        #[cfg(windows)]
+        {
+            use windows::{core::w, Win32::System::Threading::AvSetMmThreadCharacteristicsW};
+            // SAFETY: the name is a constant, and the index's place outlives the call.
+            unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut 0) }.is_ok()
+        }
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// What a live input does with each block: mixed down to mono, heard,
+    /// and queued. The thread that brings them is raised at the first
+    /// (`raise`); refused, it takes them as it is.
+    fn taker<T>(
+        ch: usize,
+        mut queue: LiveQueue,
+        tap: Arc<Tap>,
+        raise: fn() -> bool,
+    ) -> impl FnMut(&[T]) + Send + 'static
+    where
+        T: SizedSample,
+        f32: FromSample<T>,
+    {
+        let mut first = true;
+        move |data| {
+            if std::mem::take(&mut first) {
+                raise();
+            }
+            let samples: Vec<f32> = data
+                .chunks(ch)
+                .map(|f| {
+                    f.iter()
+                        .map(|&s| <f32 as FromSample<T>>::from_sample_(s))
+                        .sum::<f32>()
+                        / ch as f32
+                })
+                .collect();
+            // Heard before anything reads it (#2236): as it came, or
+            // through the USB whine filter, which only follows the r
+            // the reading found and never searches here (#3015).
+            tap.push(&samples);
+            queue.send(Block {
+                samples,
+                at: SystemTime::now(),
+            });
+        }
+    }
+
     fn build<T>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
@@ -1860,28 +1928,11 @@ mod device {
     {
         let ch = config.channels.max(1) as usize;
         let err_tx = tx.clone();
-        let mut queue = LiveQueue::new(tx, config.sample_rate);
+        let queue = LiveQueue::new(tx, config.sample_rate);
+        let mut take = taker::<T>(ch, queue, tap, raise_thread);
         device.build_input_stream(
             *config,
-            move |data: &[T], _: &cpal::InputCallbackInfo| {
-                let samples: Vec<f32> = data
-                    .chunks(ch)
-                    .map(|f| {
-                        f.iter()
-                            .map(|&s| <f32 as FromSample<T>>::from_sample_(s))
-                            .sum::<f32>()
-                            / ch as f32
-                    })
-                    .collect();
-                // Heard before anything reads it (#2236): as it came, or
-                // through the USB whine filter, which only follows the r
-                // the reading found and never searches here (#3015).
-                tap.push(&samples);
-                queue.send(Block {
-                    samples,
-                    at: SystemTime::now(),
-                });
-            },
+            move |data: &[T], _: &cpal::InputCallbackInfo| take(data),
             move |e: cpal::Error| {
                 // Never waits: an error that doesn't fit is dropped, and
                 // the input then reads as sending no sound. A glitch is a
@@ -2032,6 +2083,61 @@ mod device {
     #[cfg(test)]
     mod event_tests {
         use super::*;
+
+        /// An input is asked for 100 ms on Linux and Windows, and its queue
+        /// holds two minutes of the blocks it brings: 100 ms each on Linux,
+        /// still 10 ms on Windows, whose range names only that (#4737).
+        #[test]
+        fn an_input_is_asked_for_100_ms_and_the_queue_holds_two_minutes() {
+            let asked = |min, max| {
+                let range = cpal::SupportedBufferSize::Range { min, max };
+                let read = long_read(&cpal::SupportedStreamConfig::new(
+                    1,
+                    48_000,
+                    range,
+                    SampleFormat::I16,
+                ));
+                (read, queue_for(read, 48_000))
+            };
+            if cfg!(windows) {
+                assert_eq!(asked(480, 480), (Some(4_800), QUEUE_BLOCKS));
+            } else if cfg!(target_os = "linux") {
+                assert_eq!(asked(32, 8_192), (Some(4_800), 1_200));
+            } else {
+                assert_eq!(asked(32, 8_192), (None, QUEUE_BLOCKS));
+            }
+        }
+
+        /// Where Windows won't raise the thread, the listen goes on (#4737):
+        /// every block still comes, with no error, and each stream asks once.
+        #[test]
+        fn a_thread_not_raised_still_takes_the_sound() {
+            use std::sync::atomic::AtomicUsize;
+            static ASKED: AtomicUsize = AtomicUsize::new(0);
+            let refused = || {
+                ASKED.fetch_add(1, Ordering::Relaxed);
+                false
+            };
+            // Two streams, each with a thread of its own to ask for.
+            for stream in 1..=2 {
+                let (tx, rx) = sync_channel(8);
+                let queue = LiveQueue::new(tx, 48_000);
+                let mut take = taker::<i16>(2, queue, Tap::new(48_000), refused);
+                for _ in 0..3 {
+                    take(&[16_384, 0, -16_384, 0]);
+                }
+                drop(take);
+                let blocks: Vec<Vec<f32>> = rx
+                    .iter()
+                    .map(|e| match e {
+                        Event::Audio(b) => b.samples,
+                        other => panic!("{other:?}"),
+                    })
+                    .collect();
+                assert_eq!(blocks, vec![vec![0.25, -0.25]; 3]);
+                assert_eq!(ASKED.load(Ordering::Relaxed), stream);
+            }
+        }
 
         /// A buffer underrun or overrun is a glitch the take goes on
         /// through; any other stream error stops it.

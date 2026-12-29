@@ -3,6 +3,7 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use timegrapher_core::copied::Copied;
 use timegrapher_core::library::TAKE_OVER_EVERY;
 use timegrapher_core::recorder;
 
@@ -466,15 +467,19 @@ impl TimegrapherApp {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let dest = to.clone();
+        let copied = Arc::new(Copied::default());
+        self.library_copied = copied.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(library::move_library(&from, &dest));
+            let _ = tx.send(library::move_library_counted(&from, &dest, &copied));
         });
         self.library_moving = Some((to, rx));
     }
 
     /// What went wrong in a move, `why`: in the status bar, and in Settings
-    /// where it was asked for ([`Self::library_move_failed`]).
+    /// where it was asked for ([`Self::library_move_failed`]), which a close
+    /// that waited for the move leaves to be read.
     fn move_failed(&mut self, why: String) {
+        self.stay_open();
         self.library_move_failed = Some(why.clone());
         self.error(why);
     }
