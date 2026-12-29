@@ -55,7 +55,8 @@ watches are listed again.
 saved while your watches are being moved. Try again once the move ends."
 **Listen** doesn't start either: "Quick Listen can't keep its take: The
 Watches folder is being moved, so it can only be read".
-Closing the window is refused and the app stays open. On a Mac, Quit from the
+Closing the window waits: a small window shows how far the move is, and the
+app closes by itself once it is done. On a Mac, Quit from the
 app's menu or the Dock (**Cmd+Q**) doesn't wait, nor does logging out or
 shutting down on any system. The watches are then still whole, in the old
 place or, once the copy was finished, in the new one.
