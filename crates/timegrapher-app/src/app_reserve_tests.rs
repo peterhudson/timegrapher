@@ -5340,6 +5340,44 @@ fn a_running_tests_settled_hours_are_read_again_in_the_background() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Hours still being read as a test ends are let go with it: a new test
+/// never shows them (#4681).
+#[test]
+fn a_new_test_never_shows_the_last_ones_hours() {
+    let (mut app, base, _tx) = reserve_listening("last-ones", |a| a.set_lift(52.0));
+    let follow = |app: &mut TimegrapherApp| {
+        app.bench.test.reserve_read_s = f64::NEG_INFINITY;
+        app.reserve_follow();
+    };
+    app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    follow(&mut app);
+    // Whole by then, as a longer run's hours are.
+    app.bench.test.reserve.as_mut().unwrap().so_far[0].span_s = 3600.0;
+    app.set_lift(44.0);
+    app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    follow(&mut app);
+    let began = Instant::now();
+    while !(app.bench.test.reserve_reading.as_ref())
+        .expect("being read")
+        .1
+        .is_finished()
+    {
+        assert!(began.elapsed().as_secs() < 60, "never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.begin_reserve();
+    follow(&mut app);
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    assert!(
+        t.so_far.is_empty(),
+        "{} hours of the last test",
+        t.so_far.len()
+    );
+    app.bench.session.discard_recording();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The run a long take shows, never a Power Reserve Test's, isn't kept beside
 /// its sound at a quit (Vernon 407 on #4114).
 #[test]
