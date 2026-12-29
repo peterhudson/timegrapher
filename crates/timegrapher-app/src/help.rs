@@ -480,7 +480,8 @@ const STEADY_AUTOCORRELATION: &[&str] = &[
     "- The first clear repeat is marked with its lag: a peak well outside the band, after the \
      curve fell well below it, that comes back near twice its lag.",
     "- A lone peak isn't marked, since a cycle repeats and a chance bump doesn't.",
-    "- When the autocorrelation found the headline's cycle, that cycle's lag is marked instead.",
+    "- When no peak repeats like that, but the autocorrelation found the headline's cycle, that \
+     cycle's lag is marked.",
     "- The note gives the Ljung–Box p-value: under 0.01, the readings are not independent.",
 ];
 
@@ -995,6 +996,9 @@ pub fn power_reserve(card: &str) -> Vec<String> {
         ),
         "- Beats that come back sooner join the run, and the pane says how many times they \
      stopped and came back."
+            .to_string(),
+        "- When a stand's round of positions takes an hour or more, each whole round is one row: \
+     Settle and Each Position set how much time it covers."
             .to_string(),
         "- Hide Outliers scales each chart to the run. Hours far off the rest are marked at \
      the chart's edge and counted over it; the table still gives their figures."
