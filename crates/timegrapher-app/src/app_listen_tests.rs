@@ -665,7 +665,7 @@ struct HeldSave {
 
 /// Hold the save being written part way, as a long copy would be, until
 /// the sender returned sends (or 10 s pass).
-fn hold_save(app: &mut TimegrapherApp) -> std::sync::mpsc::Sender<()> {
+pub(super) fn hold_save(app: &mut TimegrapherApp) -> std::sync::mpsc::Sender<()> {
     let (go, held) = std::sync::mpsc::channel::<()>();
     let mut s = app
         .bench
@@ -683,7 +683,7 @@ fn hold_save(app: &mut TimegrapherApp) -> std::sync::mpsc::Sender<()> {
 }
 
 /// A Quick Listen heard for 3 s, its sound not yet kept.
-fn listening(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Event>) {
+pub(super) fn listening(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Event>) {
     let base = std::env::temp_dir().join(format!("tg-app-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
@@ -702,7 +702,7 @@ fn listening(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Ev
 }
 
 /// `s` seconds of silence heard `at` seconds in.
-fn silence(s: u64, at: u64) -> timegrapher_core::capture::Block {
+pub(super) fn silence(s: u64, at: u64) -> timegrapher_core::capture::Block {
     timegrapher_core::capture::Block {
         samples: vec![0.0; 48000 * s as usize],
         at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_760_000_000 + at),
@@ -1665,7 +1665,7 @@ fn the_command_set_runs_once_listening_stops_not_on_saves_as_it_goes() {
 /// done to its recording first; and its take. The recording's own copy of
 /// an hour the take holds goes once it is FLAC, at any moment: a test that
 /// then deletes the take, and wants that copy, has `before` hold it (#3981).
-fn recording_into_its_take(
+pub(super) fn recording_into_its_take(
     name: &str,
     before: impl FnOnce(&mut Recorder),
 ) -> (

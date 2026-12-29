@@ -42,6 +42,7 @@
 //! The command line's changes take the same lock, but for adding a
 //! take ([`Library::open_to_add`]), which needs none.
 
+use crate::copied::Copied;
 use crate::position_names::PositionNames;
 use crate::session::{Manifest, Position};
 use crate::stand::note::{self, StandNote};
@@ -2301,6 +2302,15 @@ fn lock_outcome(
 /// as it was. A copy cut short by the app ending leaves `from` whole and,
 /// at `to`, files without a `library.toml`, which is not a library.
 pub fn move_library(from: &Path, to: &Path) -> Result<Option<String>, String> {
+    move_library_counted(from, to, &Copied::default())
+}
+
+/// [`move_library`], the bytes copied onto another disk counted in `copied`.
+pub fn move_library_counted(
+    from: &Path,
+    to: &Path,
+    copied: &Copied,
+) -> Result<Option<String>, String> {
     if !Library::is_library(from) {
         return Err(format!(
             "{} is not an Open Timegrapher Watches folder",
@@ -2326,34 +2336,43 @@ pub fn move_library(from: &Path, to: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let held = lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?;
-    copy_across(from, to, Some(held))
+    copy_across(from, to, Some(held), copied)
 }
 
 /// [`move_library`] onto another disk: copy, check, then remove `from`.
-/// `held` is `from`'s lock, let go of before `from` is removed.
-fn copy_across(from: &Path, to: &Path, held: Option<fs::File>) -> Result<Option<String>, String> {
+/// `held` is `from`'s lock, let go of before `from` is removed. The bytes
+/// are counted in `count`.
+fn copy_across(
+    from: &Path,
+    to: &Path,
+    held: Option<fs::File>,
+    count: &Copied,
+) -> Result<Option<String>, String> {
+    count.set_all(stamp(from).bytes);
     // library.toml last, so a copy cut short is not a library.
-    let copied = copy_tree(from, to, &[LIBRARY_FILE, LOCK_FILE])
-        .and_then(|_| copy_file(&from.join(LIBRARY_FILE), &to.join(LIBRARY_FILE)))
-        .and_then(|_| {
-            // The folder's new entry written to the disk too.
-            if let Ok(d) = fs::File::open(to) {
-                let _ = d.sync_all();
-            }
-            // The lock is not copied.
-            let locks = |d: &Path| u64::from(d.join(LOCK_FILE).exists());
-            let (a, b) = (stamp(from), stamp(to));
-            if (a.bytes, a.entries - locks(from)) == (b.bytes, b.entries - locks(to)) {
-                Ok(())
-            } else {
-                Err(format!(
-                    "The copy in {} doesn't match the Watches folder ({} of {} bytes)",
-                    to.display(),
-                    b.bytes,
-                    a.bytes
-                ))
-            }
-        });
+    let all = |c: &mut add::Copying| {
+        add::copy_tree_with(from, to, &[LIBRARY_FILE, LOCK_FILE], c)?;
+        add::copy_file_with(&from.join(LIBRARY_FILE), &to.join(LIBRARY_FILE), c)
+    };
+    let copied = add::Copying::told(&mut |n| count.reach(n), all).and_then(|_| {
+        // The folder's new entry written to the disk too.
+        if let Ok(d) = fs::File::open(to) {
+            let _ = d.sync_all();
+        }
+        // The lock is not copied.
+        let locks = |d: &Path| u64::from(d.join(LOCK_FILE).exists());
+        let (a, b) = (stamp(from), stamp(to));
+        if (a.bytes, a.entries - locks(from)) == (b.bytes, b.entries - locks(to)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "The copy in {} doesn't match the Watches folder ({} of {} bytes)",
+                to.display(),
+                b.bytes,
+                a.bytes
+            ))
+        }
+    });
     match copied {
         Ok(()) => {
             drop(held);
@@ -2379,15 +2398,7 @@ fn copy_across(from: &Path, to: &Path, held: Option<fs::File>) -> Result<Option<
 
 /// Copy `from` into `to`, leaving out the top-level files in `skip`.
 fn copy_tree(from: &Path, to: &Path, skip: &[&str]) -> Result<(), String> {
-    add::Copying::quiet(|c| add::copy_tree_with(from, to, skip, c))
-}
-
-/// Copy one file with its modification time and write it to the disk
-/// through the handle that wrote it, then give it the original's
-/// permissions (so a read-only file stays read-only, and is never opened
-/// for writing).
-fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
-    add::Copying::quiet(|c| add::copy_file_with(src, dst, c))
+    add::Copying::told(&mut |_| {}, |c| add::copy_tree_with(from, to, skip, c))
 }
 
 fn file_name(p: &Path) -> String {
