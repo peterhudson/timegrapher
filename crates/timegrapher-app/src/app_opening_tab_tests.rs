@@ -232,7 +232,7 @@ fn library_of(app: &mut TimegrapherApp) -> &mut library::Library {
     }
 }
 
-/// Open a take called `take`, of the watch called `watch`.
+/// Open a new take called `take`, of the watch called `watch`.
 fn open_of(app: &mut TimegrapherApp, watch: &str, take: &str) {
     let l = library_of(app);
     let takes = l.find(watch).unwrap().dir.join(library::TAKES);
@@ -321,6 +321,39 @@ fn a_message_is_its_tabs_with_two_takes_of_one_name() {
     }
     app.close_tab(2);
     assert_eq!(here(&app), "2026-12-23 09.54: Saved.", "its tab closed");
+}
+
+/// A plan's run keeps the plan's name with another take of its watch open,
+/// which adds no date for it. A take from outside Watches keeps the watch
+/// it names over one picked since, its tab on show or not.
+#[test]
+fn a_run_and_a_take_from_outside_keep_their_names() {
+    use timegrapher_core::plan::{Plan, Run, RunDownPositions, Step, Until};
+    let mut app = with_watches("run", &["Datejust"]);
+    open_of(&mut app, "Datejust", "2026-12-23 09.54");
+    let plan = Plan {
+        name: "Morning Check".into(),
+        steps: vec![Step::cycle(RunDownPositions::CycleSix, Until::Stops)],
+    };
+    let id = "0123456789abcdef".to_string();
+    let run = Run::new(id, "w", &plan, "2026-12-23T14:20:00Z", None).unwrap();
+    // By the folder of its watch, as Watches opens it.
+    let dir = library_of(&mut app).find("Datejust").unwrap().dir.clone();
+    app.open_run(dir, run);
+    app.take_tab_settled();
+    let of = app.named_watch().map(|w| w.0);
+    assert_eq!(of.as_deref(), Some("Datejust"), "the run's own watch");
+    assert_eq!(names(&app), ["Datejust", "Morning Check"]);
+
+    app.open_in_tab(a_take("outside", "2026-12-24 08.00"), None);
+    read_whole(&mut app);
+    let id = l_id(&mut app, "Datejust");
+    app.watches_view.pick(watches_view::Picked::watch(id));
+    app.bench.take.watch = "YM42".into();
+    for shown in [3, 0] {
+        app.show_bench(shown);
+        assert_eq!(names(&app), ["Datejust", "Morning Check", "YM42"]);
+    }
 }
 
 fn l_id(app: &mut TimegrapherApp, name: &str) -> String {
@@ -427,16 +460,16 @@ fn the_rate_card_says_it_reads_the_end_of_an_opened_take() {
         assert!(!text.contains("Heard "), "{text}");
         ["At the end of the take", "Take's end"].map(|t| text.matches(t).count())
     };
-    // Drawn, the app reads the whole take, "Analysing" meanwhile.
-    said(&mut app, 2560.0);
+    // Drawn, the app reads the whole take, then listens for another rate,
+    // saying "Analysing": wait for both.
+    let ctx = themed();
     let t = std::time::Instant::now();
-    let shown = |app: &TimegrapherApp| app.cards_state(app.shown_on_cards()).2.map(|w| w.0);
-    let mut words = shown(&app);
-    while words.as_deref() != Some("No Regular Beat") && t.elapsed().as_secs() < 60 {
+    while app.whole_take_shown(&ctx).is_none() || app.other_rate_wanted().is_some() {
+        assert!(t.elapsed().as_secs() < 60, "still reading");
         app.poll();
         said(&mut app, 2560.0);
-        words = shown(&app);
     }
+    let words = app.cards_unheard().map(|w| w.0);
     assert_eq!(words.as_deref(), Some("No Regular Beat"));
     for (wide, line) in [(2560.0, [1, 0]), (1000.0, [0, 1]), (800.0, [0, 1])] {
         assert_eq!(said(&mut app, wide), line, "at {wide}");
