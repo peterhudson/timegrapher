@@ -299,7 +299,7 @@ impl TimegrapherApp {
             if self.ready_test() == Some(NewTake::Poise) {
                 if theme::tool_word_button(
                     ui,
-                    Icon::Back,
+                    Icon::Cross,
                     "Cancel Test",
                     "Leave the test set up, with nothing started or kept",
                     false,
@@ -309,7 +309,7 @@ impl TimegrapherApp {
                 }
             } else if theme::tool_word_button(
                 ui,
-                Icon::Listen,
+                Icon::Plus,
                 "New Test",
                 &poise_new_test_hint(self.position_names),
                 true,

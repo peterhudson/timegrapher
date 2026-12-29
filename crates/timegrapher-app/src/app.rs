@@ -1531,7 +1531,7 @@ const SETTLES: [f64; 4] = [10.0, 20.0, 30.0, 60.0];
 /// Measure times offered on the Positions Test pane, seconds.
 const MEASURES: [f64; 6] = [30.0, 60.0, 90.0, 120.0, 180.0, 300.0];
 /// Lift angles offered, degrees.
-const LIFTS: [f64; 6] = [44.0, 49.0, 50.0, 52.0, 53.0, 55.0];
+const LIFTS: [f64; 7] = [44.0, 49.0, 50.0, 52.0, 53.0, 55.0, 59.0];
 
 const MS: Format = Format {
     show: fields::plain,
