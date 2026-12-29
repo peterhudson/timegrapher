@@ -1863,6 +1863,59 @@ mod device {
         }
     }
 
+    /// Asks Windows to run this thread ahead of the app's own work, as
+    /// sound software does: three stations started together on Auto kept it
+    /// waiting until sound was lost (#4737). Whether it did; elsewhere there
+    /// is nothing to ask. Never undone: it ends with the stream's thread.
+    fn raise_thread() -> bool {
+        #[cfg(windows)]
+        {
+            use windows::{core::w, Win32::System::Threading::AvSetMmThreadCharacteristicsW};
+            // SAFETY: the name is a constant, and the index's place outlives the call.
+            unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut 0) }.is_ok()
+        }
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// What a live input does with each block: mixed down to mono, heard,
+    /// and queued. The thread that brings them is raised at the first
+    /// (`raise`); refused, it takes them as it is.
+    fn taker<T>(
+        ch: usize,
+        mut queue: LiveQueue,
+        tap: Arc<Tap>,
+        raise: fn() -> bool,
+    ) -> impl FnMut(&[T]) + Send + 'static
+    where
+        T: SizedSample,
+        f32: FromSample<T>,
+    {
+        let mut first = true;
+        move |data| {
+            if std::mem::take(&mut first) {
+                raise();
+            }
+            let samples: Vec<f32> = data
+                .chunks(ch)
+                .map(|f| {
+                    f.iter()
+                        .map(|&s| <f32 as FromSample<T>>::from_sample_(s))
+                        .sum::<f32>()
+                        / ch as f32
+                })
+                .collect();
+            // Heard before anything reads it (#2236): as it came, or
+            // through the USB whine filter, which only follows the r
+            // the reading found and never searches here (#3015).
+            tap.push(&samples);
+            queue.send(Block {
+                samples,
+                at: SystemTime::now(),
+            });
+        }
+    }
+
     fn build<T>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
@@ -1875,28 +1928,11 @@ mod device {
     {
         let ch = config.channels.max(1) as usize;
         let err_tx = tx.clone();
-        let mut queue = LiveQueue::new(tx, config.sample_rate);
+        let queue = LiveQueue::new(tx, config.sample_rate);
+        let mut take = taker::<T>(ch, queue, tap, raise_thread);
         device.build_input_stream(
             *config,
-            move |data: &[T], _: &cpal::InputCallbackInfo| {
-                let samples: Vec<f32> = data
-                    .chunks(ch)
-                    .map(|f| {
-                        f.iter()
-                            .map(|&s| <f32 as FromSample<T>>::from_sample_(s))
-                            .sum::<f32>()
-                            / ch as f32
-                    })
-                    .collect();
-                // Heard before anything reads it (#2236): as it came, or
-                // through the USB whine filter, which only follows the r
-                // the reading found and never searches here (#3015).
-                tap.push(&samples);
-                queue.send(Block {
-                    samples,
-                    at: SystemTime::now(),
-                });
-            },
+            move |data: &[T], _: &cpal::InputCallbackInfo| take(data),
             move |e: cpal::Error| {
                 // Never waits: an error that doesn't fit is dropped, and
                 // the input then reads as sending no sound. A glitch is a
@@ -2069,6 +2105,37 @@ mod device {
                 assert_eq!(asked(32, 8_192), (Some(4_800), 1_200));
             } else {
                 assert_eq!(asked(32, 8_192), (None, QUEUE_BLOCKS));
+            }
+        }
+
+        /// Where Windows won't raise the thread, the listen goes on (#4737):
+        /// every block still comes, with no error, and each stream asks once.
+        #[test]
+        fn a_thread_not_raised_still_takes_the_sound() {
+            use std::sync::atomic::AtomicUsize;
+            static ASKED: AtomicUsize = AtomicUsize::new(0);
+            let refused = || {
+                ASKED.fetch_add(1, Ordering::Relaxed);
+                false
+            };
+            // Two streams, each with a thread of its own to ask for.
+            for stream in 1..=2 {
+                let (tx, rx) = sync_channel(8);
+                let queue = LiveQueue::new(tx, 48_000);
+                let mut take = taker::<i16>(2, queue, Tap::new(48_000), refused);
+                for _ in 0..3 {
+                    take(&[16_384, 0, -16_384, 0]);
+                }
+                drop(take);
+                let blocks: Vec<Vec<f32>> = rx
+                    .iter()
+                    .map(|e| match e {
+                        Event::Audio(b) => b.samples,
+                        other => panic!("{other:?}"),
+                    })
+                    .collect();
+                assert_eq!(blocks, vec![vec![0.25, -0.25]; 3]);
+                assert_eq!(ASKED.load(Ordering::Relaxed), stream);
             }
         }
 
