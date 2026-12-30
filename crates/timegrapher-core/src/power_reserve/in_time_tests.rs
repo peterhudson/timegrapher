@@ -258,16 +258,22 @@ fn a_run_stopped_under_noise_ends_at_the_watchs_last_beat() {
     assert_eq!(again.noise_s(), 0.0);
 }
 
-/// The last seconds before the noise are the watch's, though nothing is heard
-/// after them and the first window told as louder begins in them.
+/// The last seconds before the noise are the watch's, though the first window
+/// told as louder begins in them, and after them nothing is heard, or only the
+/// noise's own beats after 40 s of quiet.
 #[test]
 fn a_run_ends_at_its_last_beat_before_the_noise() {
     let mut rng = Rng::new(17);
     let mut b = beats(0.0, 3840, 0.001, &mut rng);
     let last = b.last().unwrap().time;
+    let mut later = b.clone();
     b.extend(beats(480.0, 5, 0.1, &mut rng));
     let h = ended(&b, &floors(&[(475, 835)]), 840.0);
     assert_eq!(h.last_s, Some(last));
+    // Nor is the quiet between them and beats of the noise's a stop.
+    later.extend(beats(560.0, 400, 0.2, &mut rng));
+    let h = ended(&later, &floors(&[(520, 835)]), 840.0);
+    assert_eq!((h.last_s, h.pauses), (Some(last), vec![]));
 }
 
 /// A silence that noise covers is no stop on the way, though the watch is

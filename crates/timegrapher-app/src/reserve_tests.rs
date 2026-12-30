@@ -127,7 +127,7 @@ fn beats_heard_in_noise_after_the_stop_are_not_the_watchs() {
         b.extend(noise);
     }
     let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
-    let fan = |i| if (80..120).contains(&i) { 3.0 } else { 1.0 };
+    let fan = |i| if (80..123).contains(&i) { 3.0 } else { 1.0 };
     t.over(&(0..260).map(fan).collect::<Vec<f32>>().into());
     assert_eq!(t.update(&b, step, 1200.0), None);
     let ending = Some(Ending::StoppedUnderNoise);
@@ -138,7 +138,10 @@ fn beats_heard_in_noise_after_the_stop_are_not_the_watchs() {
     };
     assert_eq!(t.update(&b, step, 1240.0), ending);
     let first = said(&mut t);
-    assert_eq!(first.1, "Ran 6 min 40 s \u{b7} No beat heard, with noise");
+    assert_eq!(
+        first.1,
+        "Ran at least 6 min 39 s \u{b7} No beat heard, with noise"
+    );
     t.read_at(&b, Some(36_000), &[]);
     t.read_at(&b, Some(28_800), &[]);
     assert_eq!(said(&mut t), first);
