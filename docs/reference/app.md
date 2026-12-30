@@ -1192,7 +1192,10 @@ stopped: the moment is left out as a break, so no reading reaches across it,
 and a message says so. The saved take lists the sound lost there, measured
 from when the sound arrived in the second either side; under half a
 millisecond is listed as none. Time lost with it that shows in the
-timestamps is still found as above. On Linux the app asks the input for
+timestamps is still found as above. Windows also reports a glitch when a
+microphone's clock runs a little fast of the computer's and a block of sound
+(10 ms) has built up: that block comes early with no sound missing, so it is
+no break and nothing is said. On Linux the app asks the input for
 sound in reads of 0.1 s, and keeps two in hand, so a computer
 busy elsewhere for up to 0.1 s loses none. On Windows it asks for 0.1 s of
 sound to be kept in hand, and to take it in ahead of its other work; if
