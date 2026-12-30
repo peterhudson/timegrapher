@@ -547,6 +547,7 @@ impl TimegrapherApp {
             return power_reserve::beat_s(None);
         };
         if let Some(live) = self.bench.recording.live.as_ref() {
+            t.over(live.floors());
             t.hold_bph(live.beats(), live.bph());
         }
         t.run_beat_s()
@@ -826,7 +827,7 @@ impl TimegrapherApp {
         // The watch ran down: its wind no longer holds (#2001).
         let t = self.bench.test.reserve.as_ref();
         let endings = t.map(|t| [t.results.as_ref().map(|r| r.ending), t.ending]);
-        if endings.is_some_and(|e| e.contains(&Some(power_reserve::Ending::Stopped))) {
+        if (endings.into_iter().flatten().flatten()).any(power_reserve::Ending::found_stopped) {
             self.wind_let_down();
         }
     }

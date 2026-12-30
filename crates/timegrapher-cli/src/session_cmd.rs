@@ -3015,6 +3015,7 @@ mod tests {
             one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let r = Results::of(
             &heard,

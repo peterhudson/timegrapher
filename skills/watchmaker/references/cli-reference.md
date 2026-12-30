@@ -235,7 +235,9 @@ writes the run, hour by hour, to the session folder's
 doesn't list the take; a session folder keeps one test's run, so a FOLDER
 that already holds `power-reserve.json` is refused, exit 1, and a test
 that finishes after another one into the same FOLDER is kept on its own,
-exit 1; `ending`: `stopped`, `by_hand` (`--stop-file`), `take_ended` (the
+exit 1; `ending`: `stopped`, `stopped_under_noise` (no beat for 10 minutes,
+after `noise_s` seconds of louder noise that may have hidden the watch: never
+say it stopped at its last beat), `by_hand` (`--stop-file`), `take_ended` (the
 recording ran out), `limit`, or
 `stop_not_confirmed` when the live check found a stop that the saved
 sound doesn't show (a beat heard less than 10 minutes before the end, or,
@@ -243,7 +245,8 @@ in a file kept before `times`, sound lost where the stop was); the app's tests c
 step, or stopped on its own), `recording_failed`, `input_failed`
 (an unplugged or silent sound input) or `turn_back_failed` (the stand couldn't
 turn the watch back after Set Up); `stop_not_confirmed`,
-`recording_failed`, `input_failed` and `turn_back_failed` are each a run at
+`recording_failed`, `input_failed`, `turn_back_failed` and
+`stopped_under_noise` are each a run at
 least that long;
 `run_s` in true seconds; `silent_s`, seconds listened to after the last
 beat: from 30 on, don't say that the watch still ran at the end; `wind_s`, a plan Cycle's true seconds from the
@@ -263,7 +266,7 @@ adds `power_reserve` with the same contents (null, and no file, where the
 sound couldn't be read as a watch's: the take is kept, with no run), and `session FOLDER --json`
 gives it too whenever the folder holds `power-reserve.json`. Take the values
 from there: for v1.2.1's sake the file itself keeps `plan_ended`,
-`turn_back_failed` and `unlock_too_faint` as `true` beside the nearest value
+`turn_back_failed`, `stopped_under_noise` and `unlock_too_faint` as `true` beside the nearest value
 v1.2.1 knows (`"plan_ended": true, "ending": "take_ended"`), and
 `rate_guessed` as `true` with no `reason`.
 Where the

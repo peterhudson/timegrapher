@@ -472,6 +472,7 @@ impl LiveAnalyzer {
         // It goes on filtering where this one left off.
         l.whine = self.whine.take();
         l.whine_finder = self.whine_finder.take();
+        l.floors = std::mem::take(&mut self.floors);
         *self = l;
     }
 }

@@ -116,6 +116,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
         sound_kept: true,
         ending: Ending::ByHand,
         silent_s: None,
+        noise_s: None,
         first_beat_s: first,
         last_beat_s: last,
         run_s: last - first,

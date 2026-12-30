@@ -24,6 +24,11 @@ pub(super) struct Watch {
 }
 
 impl Watch {
+    /// The sound the beats are heard over ([`TestRate::over`], #4750).
+    pub(super) fn over(&mut self, floors: &std::sync::Arc<Vec<f32>>) {
+        self.rate.over(floors);
+    }
+
     /// The last beat heard, audio seconds, when `beats` (in time order),
     /// with Auto locked at `lock`, have none for `after_s` of sound
     /// listened to by `now_s`, listening last started again at
@@ -80,6 +85,7 @@ impl TimegrapherApp {
         };
         let min = power_reserve::no_beat_stop_min(self.no_beat_stop_min);
         let now = live.duration_s();
+        self.bench.no_beat.over(live.floors());
         let Some(last) = self.bench.no_beat.due(
             live.beats(),
             live.bph(),
@@ -172,12 +178,20 @@ mod tests {
     /// watch stops, are no watch (#4738).
     #[test]
     fn it_stops_though_beats_that_keep_no_time_go_on() {
-        let mut b = beats(0.0, 1000.0, 0.2);
-        for b in &mut b[1500..] {
+        let mut b = beats(0.0, 1050.0, 0.2);
+        for b in &mut b[1750..] {
             b.time += 0.08 * (((b.index * 37) % 64) as f64 / 64.0 - 0.5);
         }
-        let last = Watch::default().due(&b, Some(18_000), (1000.0, 600.0), None);
-        assert!(last.is_some_and(|l| (l - 300.0).abs() < 5.0), "{last:?}");
+        let due = |floors: Vec<f32>| {
+            let mut w = Watch::default();
+            w.over(&floors.into());
+            w.due(&b, Some(18_000), (1050.0, 600.0), None)
+        };
+        let last = due(vec![1.0; 210]);
+        assert!(last.is_some_and(|l| (l - 350.0).abs() < 5.0), "{last:?}");
+        // Under a fan they may hide the watch (#4750).
+        let fan = (0..210).map(|i| if i < 70 { 1.0 } else { 3.0 });
+        assert_eq!(due(fan.collect()), None);
     }
 
     /// 15 min of sound with no beat from the start keeps listening.

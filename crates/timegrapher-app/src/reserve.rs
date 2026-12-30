@@ -233,6 +233,14 @@ impl Test {
         self.hearing.without(lost);
     }
 
+    /// The sound the beats are heard over
+    /// ([`timegrapher_core::live::LiveAnalyzer::floors`]), told before the
+    /// next [`Test::hold_bph`] and [`Test::update`] (#4750).
+    pub fn over(&mut self, floors: &std::sync::Arc<Vec<f32>>) {
+        self.rate.over(floors);
+        self.hearing.over(floors);
+    }
+
     /// The rate it reads at ([`Test::bph`]), with the session's `beats`
     /// heard so far and its lock now `lock`.
     pub fn hold_bph(&mut self, beats: &[Beat], lock: Option<u32>) -> Option<u32> {
@@ -254,7 +262,10 @@ impl Test {
         self.hearing = power_reserve::Hearing::default();
         self.hearing.without(lost);
         let from = beats.partition_point(|b| b.time < self.began_s);
+        // Saved sound has no noise told: what listening told stays.
+        let covered = std::mem::take(&mut self.heard.covered);
         self.heard = (self.hearing).update(&beats[from..], power_reserve::beat_s(bph));
+        self.heard.covered = covered;
     }
 
     /// End it by hand.
@@ -317,6 +328,7 @@ impl Test {
             to_true,
         )?;
         r.silent_s = self.heard.silent_s(self.now_s);
+        r.noise_s = (ending == Ending::StoppedUnderNoise).then(|| self.heard.noise_s());
         if let Some(c) = cycle {
             c.keep(&mut r);
         }
@@ -589,8 +601,15 @@ pub(crate) fn info_lines_in(
             .is_some_and(|s| s >= power_reserve::PAUSE_S)
         {
             run += &format!(
-                " The run ends after {} min with no beat.",
-                power_reserve::STOP_AFTER_S / 60.0
+                " The run ends after {} min with no beat{}.",
+                power_reserve::STOP_AFTER_S / 60.0,
+                match t.heard.noise_s() {
+                    s if s >= power_reserve::PAUSE_S => format!(
+                        ", not counting {} of noise that may be hiding the watch",
+                        length_text(s)
+                    ),
+                    _ => String::new(),
+                }
             );
         }
         lines.push(format!("Running in {position}. {run}"));

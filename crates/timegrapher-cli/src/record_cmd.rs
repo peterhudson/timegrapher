@@ -491,7 +491,7 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = match ending {
-        Some((ending, test_bph)) => {
+        Some(((ending, test_bph), noise_s)) => {
             // The take that keeps its run itself keeps its wind too, or the
             // run would read as from full wind (#4516).
             if o.wind_h.is_some() {
@@ -499,7 +499,11 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
             }
             let settings = (&set, test_bph);
             let run = reserve_results(&dir, &started, pos, settings, ending)?;
-            Some(run.map(|r| r.begun_at(o.wind_h)))
+            Some(run.map(|mut r| {
+                let under_noise = r.ending == power_reserve::Ending::StoppedUnderNoise;
+                r.noise_s = under_noise.then_some(noise_s);
+                r.begun_at(o.wind_h)
+            }))
         }
         None => None,
     };
@@ -755,8 +759,9 @@ fn gives_settings(
 
 /// The take's station, its source, its sample rate, how a Power Reserve
 /// Test ended and the rates it read its beats at ([`StopWatch::ended`]),
+/// with its seconds of noise ([`power_reserve::Heard::noise_s`]),
 /// and whether `--stop-file` ended it early.
-type Captured = (Station, String, u32, Option<TestEnd>, bool);
+type Captured = (Station, String, u32, Option<(TestEnd, f64)>, bool);
 
 /// How a Power Reserve Test ended, and the rates it read its hours and its
 /// runs at ([`power_reserve::TestRate`]).
@@ -839,7 +844,7 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
             station,
             label,
             fs_hz,
-            stop.map(|mut s| s.ended(asked.seen)),
+            stop.map(|mut s| (s.ended(asked.seen), s.noise_s)),
             asked.seen,
         ));
     }
@@ -892,6 +897,8 @@ struct StopWatch {
     /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
+    /// Seconds of noise that may hide the watch now.
+    noise_s: f64,
 }
 
 impl StopWatch {
@@ -905,6 +912,7 @@ impl StopWatch {
             next_s: 2.0,
             rate: power_reserve::TestRate::default(),
             bph: set.bph,
+            noise_s: 0.0,
         }
     }
 
@@ -923,7 +931,9 @@ impl StopWatch {
     /// ([`power_reserve::Heard::ending`]), as the app decides it.
     fn ending(&mut self) -> Option<power_reserve::Ending> {
         let lock = self.live.bph();
+        self.rate.over(self.live.floors());
         let (_, heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
+        self.noise_s = heard.noise_s();
         heard.ending(self.live.duration_s(), 0.0)
     }
 
@@ -1285,7 +1295,7 @@ fn listen(
         station,
         cap.label.clone(),
         fs_hz,
-        stop.map(|mut s| s.ended(asked.seen)),
+        stop.map(|mut s| (s.ended(asked.seen), s.noise_s)),
         asked.seen,
     ))
 }

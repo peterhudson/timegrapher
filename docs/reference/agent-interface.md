@@ -530,7 +530,9 @@ beats fit best, and its run and stop at the one the watch was heard at last
 the take read as `session` reads it (core `power_reserve::of_test`,
 `confirmed`), and writes the run to the session folder's `power-reserve.json` (in the
 take's own folder instead when the session file doesn't list the take; see [app.md](app.md), Power Reserve: the
-start, position, `ending` (`stopped`, `by_hand` for one a person stopped,
+start, position, `ending` (`stopped`, `stopped_under_noise` for a stop found
+after noise that may have hidden the watch, `noise_s` seconds of it, so "at
+least" as long as heard (#4750), `by_hand` for one a person stopped,
 here with `--stop-file`, `take_ended` for a recording whose sound ran out,
 such as a `--file`, `plan_ended` for an app test its test plan
 ended, `limit`, `stop_not_confirmed` for a stop the
@@ -566,7 +568,8 @@ or under 10 s of one), there is no run: the report says "No power reserve run: t
 couldn't be read as a watch's", no `power-reserve.json`
 is written, and the take is kept and listed as any other. The `--json` document
 adds `power_reserve` with the same contents, null where there is no run. Take the values from there: for
-v1.2.1's sake the file itself keeps `plan_ended`, `turn_back_failed` and the
+v1.2.1's sake the file itself keeps `plan_ended`, `turn_back_failed`,
+`stopped_under_noise` and the
 caveats `unlock_too_faint`, `rate_guessed` and `every_second_beat` in another way
 ([app.md](app.md) says how). `session FOLDER --json` gives
 it too, as `power_reserve`, whenever the folder holds `power-reserve.json`
