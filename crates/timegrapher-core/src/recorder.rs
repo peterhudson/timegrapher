@@ -462,7 +462,7 @@ fn io_err(e: hound::Error) -> io::Error {
 }
 
 /// When `b`'s first frame was heard: a block arrives with its last.
-fn first_at(b: &Block, fs: f64) -> SystemTime {
+pub(crate) fn first_at(b: &Block, fs: f64) -> SystemTime {
     let long = std::time::Duration::from_secs_f64(b.samples.len() as f64 / fs);
     b.at.checked_sub(long).unwrap_or(b.at)
 }

@@ -558,7 +558,8 @@ enum Command {
         #[arg(long)]
         card: Option<String>,
         /// Seconds to record: by default the 10 s a reading needs, under
-        /// which there is no verdict and no figures (#2333).
+        /// which there is no verdict and no figures (#2333). Up to twice as
+        /// long where sound is lost.
         #[arg(long, default_value_t = timegrapher_core::measure::SHORT_SPAN_S, value_parser = parse_recording_seconds)]
         seconds: f64,
         /// Check a recording instead of listening live, with the beat rate

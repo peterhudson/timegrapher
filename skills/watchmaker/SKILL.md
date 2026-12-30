@@ -69,7 +69,8 @@ Three jobs, in order, and a fourth when something's off:
 2. `timegrapher devices` to find the microphone.
 3. `timegrapher doctor --device NAME` with the watch clamped in the stand.
    It reports levels and what it detected, each with a code (`silent`,
-   `too_quiet`, `clipping`, `agc_suspected`, `no_ticks`, `hot`), with
+   `too_quiet`, `clipping`, `agc_suspected`, `no_ticks`, `hot`,
+   `sound_lost`), with
    proposed fixes, and the signal figure `signal_x`. It gives no verdict
    and always exits 0; what each level means is in
    [findings.md](references/findings.md#doctor) (the project's rule of

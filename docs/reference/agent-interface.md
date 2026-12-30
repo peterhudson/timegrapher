@@ -27,7 +27,8 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   and `record` exits 1, naming the take's folder (#2407). `doctor`
   exits `0` whatever it detects.
 - Nothing listens unless asked: `doctor` and `record` open the microphone
-  only while they run, for the time they say.
+  only while they run, for the time they say (`doctor` for up to twice that
+  where sound is lost, [below](#doctor)).
 - Nothing changes the computer's settings unless the person asked for it:
   `doctor` lists mixer changes and only makes them with `--apply`.
   An agent must ask the person before passing `--apply`.
@@ -695,7 +696,11 @@ Issue codes, each a condition detected: `silent` (peak under −80 dBFS),
 samples), `hot` (peak above −6 dBFS, not clipped), `agc_suspected` (the
 background rises more than 3 dB between ticks), `no_ticks` (no regular
 beat found, as `analyze` finds it, titled in its words; or `signal_x`
-under 3×, a set-up condition that leaves the readings to `analyze`). The
+under 3×, a set-up condition that leaves the readings to `analyze`),
+`sound_lost` (the computer fell behind reading the input, and some sound may be
+lost; live only). After the first loss `doctor` listens for `--seconds` again, so
+one loss still leaves a whole stretch to check. With more, it checks the longest
+stretch between them, and `duration_s` is its length. The
 text output shows the signal figure rounded down to 0.1×, so it reads
 under 3.0× exactly when `no_ticks` names it faint.
 

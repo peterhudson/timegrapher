@@ -686,7 +686,7 @@ pub const TOOLS: &[ToolSpec] = &[
                 Kind::CaptureSeconds,
                 Arg::Flag("--seconds"),
                 false,
-                "Seconds to listen (10 if left out).",
+                "Seconds to listen (10 if left out); up to twice as long if sound is lost.",
             ),
             BPH,
         ],

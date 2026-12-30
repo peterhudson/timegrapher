@@ -53,8 +53,8 @@ pub fn run(o: &Options) -> Result<(), String> {
         analysis: o.analysis.clone(),
         ..Default::default()
     };
-    let (audio, source) = acquire(o)?;
-    let check = diagnose::check(&audio, &cfg);
+    let (audio, source, losses) = acquire(o)?;
+    let check = diagnose::check(&audio, &cfg).with_losses(losses);
 
     let card = o.card.clone().or_else(|| {
         source["device"]["id"]
@@ -82,8 +82,8 @@ pub fn run(o: &Options) -> Result<(), String> {
         mixer::apply(&fixes)?;
         applied = true;
         if o.file.is_none() {
-            let (audio, _) = acquire(o)?;
-            after = Some(diagnose::check(&audio, &cfg));
+            let (audio, _, losses) = acquire(o)?;
+            after = Some(diagnose::check(&audio, &cfg).with_losses(losses));
         }
     }
     let rep = Report {
@@ -104,16 +104,18 @@ pub fn run(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn acquire(o: &Options) -> Result<(Audio, Value), String> {
+/// The sound to check, where it is from, and how many times some was lost
+/// while listening.
+fn acquire(o: &Options) -> Result<(Audio, Value, usize), String> {
     if let Some(f) = &o.file {
         let a = audio::load(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        return Ok((a, json!({ "file": f.display().to_string() })));
+        return Ok((a, json!({ "file": f.display().to_string() }), 0));
     }
     live(o)
 }
 
 #[cfg(feature = "live")]
-fn live(o: &Options) -> Result<(Audio, Value), String> {
+fn live(o: &Options) -> Result<(Audio, Value, usize), String> {
     use timegrapher_core::capture;
     let (dev, info) = capture::find(o.device.as_deref())?;
     // What tells its kept clock from a twin's (#4164).
@@ -128,17 +130,17 @@ fn live(o: &Options) -> Result<(Audio, Value), String> {
         info.name,
         fixed_text(o.seconds, 0)
     );
-    let (a, rec) = capture::record(&dev, info, o.seconds)?;
+    let (a, rec, losses) = capture::record(&dev, info, o.seconds)?;
     let mut v = serde_json::to_value(&rec).map_err(|e| e.to_string())?;
     if let Some(port) = port {
         v["device"]["port"] = port.into();
         v["device"]["twin"] = twin.into();
     }
-    Ok((a, v))
+    Ok((a, v, losses))
 }
 
 #[cfg(not(feature = "live"))]
-fn live(_: &Options) -> Result<(Audio, Value), String> {
+fn live(_: &Options) -> Result<(Audio, Value, usize), String> {
     Err("this build has no sound input support; pass --file, or build with --features live".into())
 }
 

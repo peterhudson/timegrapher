@@ -403,6 +403,8 @@ timegrapher doctor --device "USB"
 - Stop listening in the app first if the device can't be shared.
 - On Linux, doctor can suggest mixer changes. It makes them only with
   `--apply`. Read the suggestions first.
+- If the computer falls behind and loses some sound, doctor says so and
+  listens again for as long. If it repeats, close other programs.
 
 ## What the App Says
 

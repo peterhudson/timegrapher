@@ -226,6 +226,7 @@ the program gives for each:
 | `agc_suspected` | The background rises between ticks. | A rise of over 3 dB through the gap: automatic gain turning down on each tick and back up in the gaps. | Turn the input's automatic gain off, so every tick is measured at the same gain (ask first). Levels mean little while it acts. |
 | `no_ticks` | Few beats. | Fewer than half the expected beats, or a signal under 3×. | Is the watch running and clamped firmly against the microphone? Is this the right input? Is the beat rate right (give `--bph`)? |
 | `too_quiet` | A quiet input. | Peak below −30 dBFS. | Raise the input level so ticks peak near −10 dBFS, the level the program aims for: well above the card's own noise, with headroom for a louder watch (ask first). |
+| `sound_lost` | The computer fell behind reading the input, and some sound may be lost. | Any loss while listening. The figures are of `duration_s` of sound without one. | Close busy programs and the system's sound settings, then check again. If it repeats, a take will have breaks. |
 
 `suggested_gain_change_db` says how far to move the level. Details and
 per-OS fixes: [setup-and-microphone.md](setup-and-microphone.md).
