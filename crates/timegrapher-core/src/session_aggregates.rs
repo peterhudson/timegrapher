@@ -586,11 +586,13 @@ pub fn positions_table(
     stretches: &[(Position, f64, f64)],
     min_s: f64,
 ) -> PositionsTable {
-    let rows = position_rows(&Position::ALL, take, recordings, stretches, min_s);
-    PositionsTable {
-        indices: indices_of(&rows),
-        rows,
-    }
+    PositionsTable::of(position_rows(
+        &Position::ALL,
+        take,
+        recordings,
+        stretches,
+        min_s,
+    ))
 }
 
 /// The values over `rows`' positions read, as [`positions_table`] gives
@@ -604,6 +606,14 @@ fn indices_of(rows: &[PositionRow]) -> StateIndices {
 }
 
 impl PositionsTable {
+    /// The table of `rows`, the six's.
+    pub(super) fn of(rows: Vec<PositionRow>) -> Self {
+        PositionsTable {
+            indices: indices_of(&rows),
+            rows,
+        }
+    }
+
     /// The table of `log`'s positions judged as `session` judges each
     /// position of the take ([`Measurement::judge_lock`]): on Auto, in a
     /// lock off every standard rate, every row read off and the values
@@ -708,6 +718,18 @@ pub fn position_rows(
     stretches: &[(Position, f64, f64)],
     min_s: f64,
 ) -> Vec<PositionRow> {
+    position_rows_kept(over, take, recordings, stretches, min_s, None)
+}
+
+/// [`position_rows`], with `kept` as [`measure_reading_joined`] reads with it.
+pub(super) fn position_rows_kept(
+    over: &[Position],
+    take: TakeRead<'_>,
+    recordings: &[Recording],
+    stretches: &[(Position, f64, f64)],
+    min_s: f64,
+    kept: Option<&KeptFits>,
+) -> Vec<PositionRow> {
     let read = every_stop(take.0, stretches.iter().map(|&(_, a, b)| (a, b)));
     over.iter()
         .map(|&p| {
@@ -715,7 +737,7 @@ pub fn position_rows(
                 .iter()
                 .filter(|s| s.0 == p)
                 .map(|&(_, a, b)| (a, b));
-            let (duration_s, measurement) = read_row(take, recordings, &read, spans, min_s);
+            let (duration_s, measurement) = read_row(take, recordings, &read, spans, min_s, kept);
             PositionRow {
                 position: p,
                 duration_s,
@@ -763,6 +785,7 @@ fn read_row(
     read: &[(f64, f64)],
     spans: impl Iterator<Item = (f64, f64)>,
     min_s: f64,
+    kept: Option<&KeptFits>,
 ) -> (f64, Option<Measurement>) {
     let mut spans = every_stop(log, spans);
     let held = |&(a, b): &(f64, f64)| settled_s(masked, a, b);
@@ -773,8 +796,8 @@ fn read_row(
     spans.retain(|s| holds_reading(held(s), min_s));
     let duration_s = spans.iter().map(held).sum();
     let own = in_own_recordings(recordings, &spans, breaks, masked, read);
-    let mut measurement =
-        measure_together(log, clock, &own.breaks, &own.masked, (&spans, &own.read));
+    let take = (log, clock, &own.breaks[..], &own.masked[..]);
+    let mut measurement = measure_together_kept(take, (&spans, &own.read), kept);
     if let Some(m) = &mut measurement {
         m.recordings = own.files;
     }

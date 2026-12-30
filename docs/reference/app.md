@@ -1596,10 +1596,13 @@ positions test:
   Then a line for each condition found in a position's sound, a 45°
   stop's too, as under a test's table: why a rate or a whole row is
   blank, for example (core `text_report::conditions`, #4603).
-- The figures are core `session::positions_table`'s: each position's
+- The figures are core `session::take_tables`'s: each position's
   stretches read together, the time between them left out as a mask is.
   While listening the table is read again every second, in the
   background, the last table staying on show until the next is ready.
+  Its 10 s windows are fitted once, as they are heard, and kept
+  (`session::KeptFits`, #4759). The Dynamic Poise pane reads the same
+  table.
 
 **The position worked on now** (#2967). While a guided test's step
 settles or is measured, or, in a free take, while listening, that

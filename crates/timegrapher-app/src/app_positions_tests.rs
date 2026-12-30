@@ -1493,6 +1493,47 @@ fn the_positions_table_reads_again_every_second_in_the_background_while_listenin
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Each table read while listening leaves its window fits for the next, so
+/// that one fits only the sound new to it (#4759); a new session lets them go.
+#[test]
+fn a_table_read_while_listening_leaves_its_fits_for_the_next() {
+    let base = std::env::temp_dir().join(format!("tg-free-fits-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = synthetic(20.0, 0.0);
+    app.bench.session.listen();
+    let feed = |app: &mut TimegrapherApp, s: f64| {
+        let cfg = SynthConfig {
+            duration_s: s,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
+    };
+    let held = |app: &TimegrapherApp| format!("{:?}", app.bench.results.free_fits.borrow());
+    let none = format!("{:?}", core_session::KeptFits::default());
+    feed(&mut app, 30.0);
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.quick_listen = true;
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    let first = held(&app);
+    assert_ne!(first, none, "the first table's");
+    feed(&mut app, 10.0);
+    app.free_table(&ctx).expect("the table on show");
+    assert_eq!(held(&app), none, "with the table being read");
+    let since = Instant::now();
+    while app.bench.results.free_job.borrow().is_some() {
+        assert!(since.elapsed().as_secs() < 30, "never read again");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.free_table(&ctx).expect("a table");
+    }
+    let next = held(&app);
+    assert!(next != none && next != first, "the next table's");
+    app.new_take(NewTake::Positions, true);
+    assert_eq!(held(&app), none, "gone with the sound");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// New Test over a Quick Listen whose Positions Test table was being
 /// read again in the background: that read goes with the listening, so
 /// neither the test set up nor Cancel Test after it shows "Reading the
