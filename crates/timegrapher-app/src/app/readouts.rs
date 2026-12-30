@@ -2205,13 +2205,8 @@ impl TimegrapherApp {
             // The sound is read twice: once for the beats, once more for
             // the profiles and the shape.
             let frac = (done / (2.0 * job.total_s).max(1e-9)).clamp(0.0, 1.0);
-            ui.add(
-                egui::ProgressBar::new(frac as f32)
-                    .desired_width(240.0)
-                    .desired_height(14.0)
-                    .fill(pal.accent)
-                    .text(RichText::new("Keeping the analysis").small()),
-            );
+            let words = ("Keeping the analysis", egui::TextStyle::Small);
+            read_progress::part_bar(ui, Vec2::new(240.0, 14.0), frac, words);
             let cancel = ui
                 .small_button("Cancel")
                 .on_hover_text("Stop keeping the analysis; nothing is written")

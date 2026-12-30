@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use timegrapher_core::session::{Manifest, Reading, Reference};
-use timegrapher_core::take;
+use timegrapher_core::{session_doc, take};
 
 /// The layout of the baseline file.
 pub const BASELINE_SCHEMA: &str = "timegrapher.regress-baseline/1";
@@ -345,18 +345,11 @@ fn left_out_note(s: &str, e: &timegrapher_core::session::RecordingEntry) -> Stri
 }
 
 /// How `regress` reads a session: as its file says, without shape or cycles.
-fn session_opts() -> session_cmd::Options {
-    session_cmd::Options {
-        position_names: Default::default(),
-        bph: None,
-        lift: None,
-        calibre: None,
-        settle: None,
-        out: None,
-        json: false,
-        init: false,
+fn session_opts() -> session_doc::Options {
+    session_doc::Options {
         no_shape: true,
         no_cycles: true,
+        ..Default::default()
     }
 }
 
@@ -381,6 +374,7 @@ fn measure_all(
     provenance: Option<&ProvenanceRun<'_>>,
 ) -> Result<Vec<Measured>, String> {
     let opts = session_opts();
+    let say = session_cmd::saying(false, opts.position_names);
     let mut loaded = Vec::new();
     for s in sessions {
         let (mut m, base, digest) = session_cmd::load_manifest_file(&root.join(s))?;
@@ -401,7 +395,7 @@ fn measure_all(
             session_cmd::position_of(e).map_err(|err| format!("{s}: {err}"))?;
         }
         // Benchmarks must not depend on the machine's user catalogue.
-        let calibre = opts.calibre_with(&m, &Default::default())?;
+        let calibre = opts.calibre_with(&m, &Default::default(), &say)?;
         loaded.push((m, base, digest, calibre));
     }
     let work: Vec<(usize, usize)> = loaded
@@ -423,7 +417,7 @@ fn measure_all(
                     calibre,
                     base,
                     o: &opts,
-                    tty: false,
+                    say: &say,
                     quiet,
                     // tg read these recordings on their sound card's
                     // clock: our rates go beside its on the same clock.

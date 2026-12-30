@@ -314,3 +314,31 @@ fn a_test_that_measured_nothing_is_said_before_the_figures() {
         "{err}"
     );
 }
+
+/// The app writes this document too, so core alone gives it whole, from the
+/// take's folder and nothing else (#4762).
+#[test]
+fn one_core_call_gives_the_document_the_plain_command_prints() {
+    use timegrapher_core::session_doc::{Options, Take};
+    let read = [("DD", 3.0), ("6D", -1.0)];
+    let root = take("core", &read);
+    results(&root, &read, Value::Null);
+    let dir = root.0.join("take");
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("XDG_DATA_HOME", root.0.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.0.join("config"))
+        .args(["session", dir.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let options = Options::default();
+    let opened = Take::open(&[dir], &options, &|_| {}).unwrap();
+    // Each program names itself.
+    let software = printed["software"].take();
+    let doc = opened.read(&options, software.clone(), &|_| {}).unwrap();
+    printed["software"] = software;
+    let core: Value = serde_json::from_str(&doc.json().unwrap()).unwrap();
+    assert_eq!(core["readings"].as_array().map(Vec::len), Some(2));
+    assert_eq!(core, printed);
+}
