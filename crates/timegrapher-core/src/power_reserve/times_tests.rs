@@ -59,6 +59,8 @@ fn old(c: Option<&Cycle>, last_s: f64, ending: Ending, pauses: &[(f64, f64)]) ->
             .collect(),
         lost: Vec::new(),
         covered: Vec::new(),
+        clear_s: None,
+        hidden: Vec::new(),
     };
     let mut r = Results::of(&heard, ending, "", "DU", true, |s| s).unwrap();
     if let Some(c) = c {
@@ -263,6 +265,12 @@ fn the_masks_its_hours_were_read_with_move_with_its_times() {
     let moved = r.on_sound(lost_40).on_sound(lost_40);
     let at = moved.read_at.unwrap();
     assert_eq!(at.masked, [(20.0, 30.0), (60.0, 80.0)]);
+    // So are the silences noise covers (#4777).
+    let mut r = old(Some(&turned()), 811.0, Ending::ByHand, &[]);
+    let hidden = |from_s, to_s| vec![Pause { from_s, to_s }];
+    r.cycle.as_mut().unwrap().hidden = hidden(20.0, 100.0);
+    let moved = r.on_sound(lost_40).cycle.unwrap();
+    assert_eq!(moved.hidden, hidden(20.0, 60.0));
 }
 
 /// #4513: a run kept before its silence was is given it from its take where
