@@ -106,6 +106,7 @@ mod position_card;
 mod position_picker;
 mod positions_test;
 mod power_reserve_pane;
+mod read_progress;
 mod readings_strip;
 mod readouts;
 mod recording;
@@ -1775,6 +1776,8 @@ pub struct TimegrapherApp {
     /// The tab whose bench said the message; None for the app's own
     /// ([`Self::message_here`]).
     message_from: Option<tabs::TabOf>,
+    /// How many take tabs were opened since the start.
+    take_tabs: u64,
     /// The Watches view's own state.
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
@@ -2097,6 +2100,7 @@ impl TimegrapherApp {
             usb_whine_on: Vec::new(),
             message: None,
             message_from: None,
+            take_tabs: 0,
         }
     }
 
@@ -3704,6 +3708,10 @@ mod tabs_tests;
 #[cfg(test)]
 #[path = "app_take_tab_tests.rs"]
 mod take_tab_tests;
+
+#[cfg(test)]
+#[path = "app_opening_tab_tests.rs"]
+mod opening_tab_tests;
 
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]

@@ -12,7 +12,7 @@ use timegrapher_core::synth::{generate, SynthConfig};
 
 /// Two inputs, a and b, listed; the first station on a, a second
 /// station on b, its tab not yet added ([`TimegrapherApp::station_tabs_settled`]).
-fn two() -> TimegrapherApp {
+pub(super) fn two() -> TimegrapherApp {
     let device = |id: &str, name: &str| InputDevice {
         id: id.into(),
         name: name.into(),
@@ -37,7 +37,7 @@ fn two() -> TimegrapherApp {
 
 /// A saved take of 20 s of ticking, in a folder named `name` under a
 /// fresh folder for test `test`.
-fn a_take(test: &str, name: &str) -> PathBuf {
+pub(super) fn a_take(test: &str, name: &str) -> PathBuf {
     let base = std::env::temp_dir().join(format!("otg-take-tab-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let take = base.join(name);
@@ -85,7 +85,7 @@ fn a_take_opens_in_a_tab_of_its_own() {
     assert_eq!(app.tab_name(0), "Station 1");
     assert_eq!(
         app.tab_hint(1),
-        "2026-12-10 09.17 is a take in a tab of its own. It doesn't listen."
+        "2026-12-10 09.17, a take with no watch. This tab doesn't listen."
     );
     assert_eq!(app.bench.recording.device, None, "no microphone of its own");
 }
