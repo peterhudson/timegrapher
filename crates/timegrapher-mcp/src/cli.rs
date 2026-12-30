@@ -89,9 +89,10 @@ impl Policy {
         tool: &str,
         args: &serde_json::Map<String, Value>,
     ) -> Result<std::time::Duration, String> {
-        let default = match tool {
-            "record_position" => 120.0,
-            "check_microphone" => timegrapher_core::measure::SHORT_SPAN_S,
+        // `doctor` listens for as long again where sound is lost (#4756).
+        let (default, times) = match tool {
+            "record_position" => (120.0, 1),
+            "check_microphone" => (timegrapher_core::measure::SHORT_SPAN_S, 2),
             _ => return Ok(self.processing),
         };
         let seconds = args
@@ -99,7 +100,8 @@ impl Policy {
             .and_then(Value::as_f64)
             .unwrap_or(default);
         timegrapher_core::capture::checked_duration(seconds)?
-            .checked_add(self.grace)
+            .checked_mul(times)
+            .and_then(|listening| listening.checked_add(self.grace))
             .ok_or_else(|| "acquisition plus processing grace exceeds the duration range".into())
     }
 }
@@ -391,7 +393,7 @@ mod tests {
             21600
         );
         assert_eq!(p.budget("record_position", &args).unwrap().as_secs(), 240);
-        assert_eq!(p.budget("check_microphone", &args).unwrap().as_secs(), 130);
+        assert_eq!(p.budget("check_microphone", &args).unwrap().as_secs(), 140);
         assert_eq!(p.profile.as_secs(), 60);
         let args = serde_json::json!({"seconds": 3600})
             .as_object()
