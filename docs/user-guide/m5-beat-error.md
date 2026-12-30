@@ -142,6 +142,39 @@ hairspring is at rest.
   near zero.
 - **Which pallet stone is late.** Only that the two sides differ.
 
+## When Another Timegrapher Shows a Bigger Beat Error
+
+Another timegrapher can show a much bigger beat error than the app on
+the same watch, such as 2.7 ms where the app shows 0.17 ms. When one
+side's unlock is quieter than the other's, a timegrapher that
+times every beat from the first sound over one fixed level can time the
+two sides from different events.
+
+![The average Tick and Tock of a Grand Seiko 9S55, with the band of
+trigger levels that reads 2.7 ms shaded](images/beat-error-one-trigger-level.png)
+
+In the recording drawn here, Tick's unlock is a little over half
+as loud as Tock's. Any single level between the two unlocks' heights (the
+shaded band) catches Tock's unlock but misses Tick's, and catches Tick on
+its impulse, about 2.9 ms after its unlock. That reads a beat error of
+about 2.7 ms. A level below the band catches both unlocks, and one a
+little above it catches both impulses, and both read about 0.1 ms. The
+app finds the unlock on each side's own shape, so it times both sides
+from the same event, and read 0.17 ms. Timing the raw sound separately
+gave 0.16 ms from the unlock, 0.11 ms from the impulse and 0.30 ms from
+the drop: no sound shows an error near 2.7 ms.
+
+We don't know how your timegrapher triggers, so this may or may not be
+why it disagrees. To check:
+
+- **Look at the Profile** (chapter 7). If one side's unlock is quieter
+  than the other's, a fixed-level trigger may read the two sides
+  from different events.
+- **Move the watch a little on the other timegrapher's microphone, in
+  the same position.** If this is the cause, its beat error should jump
+  between a small figure and a large one, not change gradually, while
+  the app's stays small.
+
 ---
 
 Previous: [M4. Amplitude and Lift Angle](m4-amplitude-and-lift-angle.md) ·
