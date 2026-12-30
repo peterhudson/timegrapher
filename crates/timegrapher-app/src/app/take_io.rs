@@ -635,8 +635,7 @@ impl TimegrapherApp {
     /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
         self.bench.session.recording_fault().is_some()
-            // A Quick Listen whose save failed was to be kept (#4660).
-            || (!self.quick_unsaved() || self.bench.keeping.save_said.is_some())
+            || !self.quick_unsaved()
                 && (self.more_than_seconds_unsaved() || self.metadata_unsaved())
             || self.marks_unsaved()
             || self.saved_run_waits()
@@ -684,11 +683,13 @@ impl TimegrapherApp {
 
     /// Unsaved sound from Quick Listen goes without a question: listening
     /// again, opening a recording or quitting lets it go. Save keeps it. A
-    /// take of a watch, or picking one, asks.
+    /// take of a watch, or picking one, asks. One whose last save failed was
+    /// to be kept, so it isn't let go so (#4660, #4749).
     pub(super) fn quick_unsaved(&self) -> bool {
         self.bench.recording.quick_listen
             && self.bench.session.mic()
             && self.bench.session.saved_to().is_none()
+            && self.bench.keeping.save_said.is_none()
     }
 
     /// A recording opened from disk whose masked stretches or positions

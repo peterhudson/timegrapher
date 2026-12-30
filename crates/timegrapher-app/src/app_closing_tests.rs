@@ -247,6 +247,42 @@ fn a_quick_listen_whose_save_fails_is_asked_about() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A quit that can't ask (the Mac's Dock, a logout) keeps a Quick Listen
+/// whose save failed, before it or during it, for the next start to offer
+/// back (#4749). One nobody tried to save goes, as ever.
+#[test]
+fn a_quit_that_cannot_ask_keeps_a_quick_listen_whose_save_failed() {
+    for (name, tried, before) in [
+        ("before", true, true),
+        ("during", true, false),
+        ("untried", false, false),
+    ] {
+        let (mut app, base, _capture) = listening(&format!("dock-quick-{name}"));
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(12, 3)).unwrap();
+        let dir = r.dir().to_path_buf();
+        app.stop_listening();
+        if tried {
+            app.save_again();
+            save_fails(&mut app);
+        }
+        if before {
+            app.wait_for_save();
+        }
+        let said = app.close_bench_text();
+        eframe::App::on_exit(&mut app, None);
+        let kept = kept_sounds(&base.join("unsaved"));
+        let kept: Vec<_> = (kept.iter()).map(|k| (&k.dir, k.duration_s)).collect();
+        match tried {
+            true => assert_eq!(kept, [(&dir, Some(15.0))], "{name}"),
+            false => assert!(kept.is_empty() && !dir.exists(), "{name}: {kept:?}"),
+        }
+        // Remove Station's question says the same.
+        assert_eq!(said.contains("offered again"), before, "{name}: {said}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// The same while the Watches folder is moved. Where the move fails, the
 /// app stays open and says why, and what was answered to an earlier × ("Don't
 /// Save") holds no longer: sound recorded since is asked about.
