@@ -154,6 +154,7 @@ impl TimegrapherApp {
         // read of it: gone with its sound, so no pane waits on it (#2329).
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
+        self.bench.results.free_fits.take();
         self.bench.keeping.stream_wait = None;
         self.bench.keeping.save_said = None;
         self.bench.keeping.test_kept = None;

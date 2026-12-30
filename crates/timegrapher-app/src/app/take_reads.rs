@@ -139,7 +139,7 @@ pub(super) struct Background {
 }
 
 /// A Positions Test table being read in the background, and what from.
-pub(super) type FreeJob = Job<FreeKey, Option<guided::FreeTable>>;
+pub(super) type FreeJob = Job<FreeKey, (Option<guided::FreeTable>, core_session::KeptFits)>;
 
 /// The whole take in one position, and the seconds it covers: the
 /// stretch its reading read, less what that left out (core's
@@ -537,7 +537,7 @@ impl TimegrapherApp {
 
     /// The Positions Test table of the take on show or under way, when no
     /// guided test is: each position's settled stretches read by core
-    /// `session::positions_table`. While listening it is read afresh every
+    /// `session::take_tables`. While listening it is read afresh every
     /// second, in the background, the last table showing until the next is
     /// ready; a take on show is read at once, as the tests read it. The
     /// window reads it with [`Self::free_table_shown`].
@@ -870,8 +870,9 @@ impl TimegrapherApp {
         }
         if let Some(done) = job.as_ref().map(Job::done) {
             match done {
-                Ok(t) => {
+                Ok((t, fits)) => {
                     let key = job.take().map(|j| j.key)?;
+                    *self.bench.results.free_fits.borrow_mut() = fits;
                     *self.bench.results.free_table.borrow_mut() = Some((key, t));
                 }
                 Err(running) => {
@@ -905,16 +906,18 @@ impl TimegrapherApp {
         let spans = stretches.iter().map(|s| (s.1, s.2)).collect();
         let log = log_over(live, &masked, &[], spans);
         let recordings = self.bench.take.recordings.clone();
+        // Let go with a table no longer wanted, and all fitted afresh then.
+        let fits = self.bench.results.free_fits.take();
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
             let take = (&log, clock.as_ref(), &breaks[..], &masked[..]);
-            let mut t = read_table(take, &recordings, &stretches, bph_set);
+            let mut t = read_table_again(take, &recordings, &stretches, bph_set, &fits);
             if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())
             {
                 name_rates_heard(&mut t, (&files, &stream), &masked, &stretches);
             }
-            t
+            (Some(t), fits)
         };
         let shown = self
             .bench
@@ -927,16 +930,17 @@ impl TimegrapherApp {
             // Listening, with a table on show: read the next one in the
             // background and keep this one until it comes.
             (true, Some(shown), Some(log)) => {
-                *job = Some(Job::start(key, ctx, move || Some(read(log))));
+                *job = Some(Job::start(key, ctx, move || read(log)));
                 shown
             }
             // A take on show, for the window: none until it comes.
             (false, _, Some(log)) if later => {
-                *job = Some(Job::start(key, ctx, move || Some(read(log))));
+                *job = Some(Job::start(key, ctx, move || read(log)));
                 None
             }
             (_, _, log) => {
-                let t = log.map(read);
+                let (t, fits) = log.map(read).unwrap_or_default();
+                *self.bench.results.free_fits.borrow_mut() = fits;
                 *self.bench.results.free_table.borrow_mut() = Some((key, t.clone()));
                 t
             }
@@ -1297,11 +1301,21 @@ pub(super) fn read_table(
     stretches: &[(core_session::Position, f64, f64)],
     bph_set: Option<u32>,
 ) -> guided::FreeTable {
+    read_table_again(take, recordings, stretches, bph_set, &Default::default())
+}
+
+/// [`read_table`], fitting only the sound new since `fits` were kept, as
+/// while listening it is read every second (#4759).
+fn read_table_again(
+    take: core_session::TakeRead<'_>,
+    recordings: &[core_session::Recording],
+    stretches: &[(core_session::Position, f64, f64)],
+    bph_set: Option<u32>,
+    fits: &core_session::KeptFits,
+) -> guided::FreeTable {
     let log = take.0;
     let min_s = core_session::POSITION_MIN_S;
-    let mut t = core_session::positions_table(take, recordings, stretches, min_s);
-    let upright = &core_session::Position::UPRIGHT;
-    let mut upright = core_session::position_rows(upright, take, recordings, stretches, min_s);
+    let (mut t, mut upright) = core_session::take_tables(take, recordings, stretches, min_s, fits);
     // On Auto, a lock off every standard rate gives no position a rate in
     // s/d, as `session` reads each (#2253).
     t.judge_lock(bph_set, log);
