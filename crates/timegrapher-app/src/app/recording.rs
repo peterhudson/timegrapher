@@ -44,6 +44,9 @@ pub(super) struct Recording {
     /// The capture's stream being opened again after a silence, and when
     /// that began ([`TimegrapherApp::open_silent_again`]).
     pub(super) again: Option<(Instant, Option<OpeningAgain>)>,
+    /// What the input said as it went ([`capture::is_gone`]), until sound
+    /// comes from it again: silent from then on, with no wait (#4788).
+    pub(super) gone: Option<String>,
     /// The input being opened for Listen, off the frame (#2698).
     pub(super) opening_input: Option<opening::Opening>,
     pub(super) live: Option<LiveAnalyzer>,
@@ -133,6 +136,7 @@ impl Recording {
     pub(super) fn input_opened(&mut self) {
         self.opened_at = Instant::now();
         (self.behind, self.audio_at, self.gaps) = (None, None, None);
+        self.gone = None;
     }
 }
 
@@ -152,6 +156,7 @@ impl Default for Recording {
             live_usb: None,
             capture: None,
             again: None,
+            gone: None,
             opening_input: None,
             live: None,
             take_no: 0,
@@ -418,11 +423,11 @@ impl TimegrapherApp {
         }
     }
 
-    /// Open the bench's input again, gone silent though nothing says why,
-    /// for the take to go on with (#4530): at once, then every
-    /// [`capture::OPEN_AGAIN_EVERY_S`] while none comes. Off the frame, as the sound
-    /// system can take a while; what is lost is a break by core's gap rule,
-    /// as after a sleep.
+    /// Open the bench's input again, gone silent or taken away, for the take
+    /// to go on with (#4530): at once, then every
+    /// [`capture::OPEN_AGAIN_EVERY_S`] while none comes. Off the frame, as the
+    /// sound system can take a while; what is lost is a break by core's gap
+    /// rule, as after a sleep.
     pub(super) fn open_silent_again(&mut self) {
         let n = self.bench.station + 1;
         let rec = &mut self.bench.recording;
@@ -430,12 +435,10 @@ impl TimegrapherApp {
             if let Some(answer) = away.as_ref().and_then(Away::answer) {
                 *away = None;
                 match answer.and_then(|r| r) {
-                    Ok(()) => {
-                        applog::info(&format!("Station {n}: the silent input was opened again"))
+                    Ok(()) => applog::info(&format!("Station {n}: the input was opened again")),
+                    Err(e) => {
+                        applog::warn(&format!("Station {n}: the input didn't open again: {e}"))
                     }
-                    Err(e) => applog::warn(&format!(
-                        "Station {n}: the silent input didn't open again: {e}"
-                    )),
                 }
             }
             if away.is_some() || began.elapsed().as_secs_f64() < capture::OPEN_AGAIN_EVERY_S {

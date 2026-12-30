@@ -238,12 +238,12 @@ that finishes after another one into the same FOLDER is kept on its own,
 exit 1; `ending`: `stopped`, `stopped_under_noise` (no beat for 10 minutes,
 after `noise_s` seconds of louder noise that may have hidden the watch: never
 say it stopped at its last beat), `by_hand` (`--stop-file`), `take_ended` (the
-recording ran out), `limit`, or
+recording ran out), `limit`, `input_failed` (an unplugged or silent sound
+input), or
 `stop_not_confirmed` when the live check found a stop that the saved
 sound doesn't show (a beat heard less than 10 minutes before the end, or,
 in a file kept before `times`, sound lost where the stop was); the app's tests can also end `plan_ended` (their test plan ended the
-step, or stopped on its own), `recording_failed`, `input_failed`
-(an unplugged or silent sound input) or `turn_back_failed` (the stand couldn't
+step, or stopped on its own), `recording_failed` or `turn_back_failed` (the stand couldn't
 turn the watch back after Set Up); `stop_not_confirmed`,
 `recording_failed`, `input_failed`, `turn_back_failed` and
 `stopped_under_noise` are each a run at
