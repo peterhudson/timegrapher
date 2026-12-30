@@ -6,6 +6,7 @@
 use super::*;
 use crate::sparkline;
 use timegrapher_core::figure_text::true_minus;
+use timegrapher_core::measure;
 
 /// The heard line's texts for reading `r` (Hugh 124 and Norm 149 on
 /// #2223), each core's: the whole line, its short form and its hover.
@@ -20,6 +21,29 @@ pub(super) fn heard_texts(r: &LiveReading) -> Option<[String; 3]> {
         heard_line_short(&m),
         heard_hover_text(&m, set),
     ])
+}
+
+/// The line in its place on an opened take whose cards say "No Regular
+/// Beat" at its end (#4758): the whole line, its short form and its hover.
+const AT_END: [&str; 3] = [
+    "At the end of the take",
+    "Take's end",
+    "The cards read the last beats of this take, not the whole of it. \
+     Drag the Paper Strip to look back.",
+];
+
+impl TimegrapherApp {
+    /// [`AT_END`]'s texts, where the cards say `status`, "No Regular Beat",
+    /// for the end of an opened take: a watch that stopped before the take
+    /// did leaves them so on a take that is fine. Not while listening or
+    /// just stopped, nor where the cards read an earlier moment.
+    pub(super) fn at_end_texts(&self, status: Option<&(String, String)>) -> Option<[String; 3]> {
+        let no_beat = status?.0 == measure::NO_WATCH_TITLE;
+        let opened = self.take_on_show().is_some() && !self.running();
+        let at_end = !self.strip_looking_back(self.strip_end_s());
+        let read_there = self.read_to_before_end().is_none();
+        (no_beat && opened && at_end && read_there).then(|| AT_END.map(String::from))
+    }
 }
 
 /// The heard line's size, pt: as the sparkline's labels.
