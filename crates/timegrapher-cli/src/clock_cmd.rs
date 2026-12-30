@@ -177,7 +177,10 @@ fn from_log(log: &Path, recording: &Path) -> Result<ClockFit, String> {
     let text = fs::read_to_string(log).map_err(|e| format!("{}: {e}", log.display()))?;
     let pairs = clock::parse_log(&text, info.sample_rate, info.bytes_per_frame)
         .map_err(|e| format!("{}: {e}", log.display()))?;
-    let mut fit = ClockFit::new(&pairs).map_err(|e| format!("{}: {e}", log.display()))?;
+    let waited = timegrapher_core::waited::in_log(&text, info.sample_rate);
+    let mut fit = ClockFit::new(&pairs)
+        .and_then(|f| f.across(&waited))
+        .map_err(|e| format!("{}: {e}", log.display()))?;
     // The take's own breaks, as `long` places them, or sound it lost reads
     // as a clock error (#3405).
     let take = breaks::whole_take(recording);
@@ -440,5 +443,31 @@ mod tests {
         );
         // Without --save it is still reported.
         report(&d, &fit, false, true, json!({})).unwrap();
+    }
+
+    /// The first ten minutes of the log of a microphone on Windows, with
+    /// one 10 ms block that had waited: its ± is that block over the log
+    /// (#4754).
+    #[test]
+    fn a_log_with_one_block_that_waited_says_how_little_it_knows() {
+        let dir = std::env::temp_dir().join(format!("tg-clock-waited-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (log, wav) = (dir.join("clock.csv"), dir.join("take.wav"));
+        let all = include_str!("../../timegrapher-core/tests/fixtures/waited-4754.csv");
+        let first: Vec<&str> = all.lines().take(67).collect();
+        fs::write(&log, first.join("\n")).unwrap();
+        let (samples, sample_rate) = (vec![0.0; 48_000], 48_000);
+        let audio = audio::Audio {
+            samples,
+            sample_rate,
+        };
+        audio::write_wav(&wav, &audio).unwrap();
+        let fit = from_log(&log, &wav).unwrap();
+        fs::remove_dir_all(&dir).ok();
+        assert!((fit.span_s - 600.0).abs() < 11.0, "{fit:?}");
+        assert!(
+            fit.ppm.abs() < 1.0 && (fit.ppm_sd - 16.7).abs() < 0.5,
+            "{fit:?}"
+        );
     }
 }
