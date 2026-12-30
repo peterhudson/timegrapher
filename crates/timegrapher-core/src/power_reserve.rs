@@ -503,6 +503,22 @@ fn without_s(out: &[(f64, f64)], from_s: f64, to_s: f64) -> f64 {
     to_s - from_s - out.filter(|s| *s > 0.0).sum::<f64>()
 }
 
+/// `clear_s`, a beat of the watch's own, or the last beat after it of a run
+/// of `beats` outside the stretches `covered` and the 5 s after each.
+fn clear_after(beats: &[Beat], beat_s: f64, clear_s: f64, covered: &[(f64, f64)]) -> f64 {
+    let at = |s: f64| beats.partition_point(|b| b.time < s);
+    let (mut clear, mut from) = (clear_s, clear_s - RATE_WINDOW_S);
+    let noise = covered.iter().filter(|c| c.1 > clear_s);
+    for &(a, b) in noise.chain([&(f64::INFINITY, f64::INFINITY)]) {
+        let run = heard(&beats[at(from)..at(a.max(from))], beat_s).last_s;
+        clear = run.map_or(clear, |t| t.max(clear));
+        // A window half in the noise is no louder, so none tells of the
+        // noise's last seconds.
+        from = b + RATE_WINDOW_STEP_S;
+    }
+    clear
+}
+
 /// The ending a test's results are written with (#2502): `live`, the
 /// ending its live check decided, unless that is a stop the test's saved
 /// reading contradicts. `saved` is the saved reading's own run ([`heard`]
@@ -538,8 +554,9 @@ pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
 /// readings' last beats, so none the take's own hears is called silence
 /// (Norm 268 on #4513). `listened` is what the live check heard: the noise it
 /// told is no stop on the way here either, and a run stopped under it ends
-/// where it ended there ([`Hearing::as_listened`]). `None` when no
-/// watch was heard at the test's rate ([`Results::of_a_watch`]).
+/// where it ended there ([`Hearing::as_listened`]), unless `own` hears the
+/// watch again outside it. `None` when no watch was heard at the test's rate
+/// ([`Results::of_a_watch`]).
 #[allow(clippy::too_many_arguments)]
 pub fn of_test(
     at_rate: &crate::stream::BeatLog,
@@ -553,20 +570,23 @@ pub fn of_test(
     position: &str,
     sound_kept: bool,
 ) -> Option<Results> {
-    let saved = heard(&own.beats, beat_s(Some(own.bph)));
+    let own_beat_s = beat_s(Some(own.bph));
+    let mut saved = heard(&own.beats, own_beat_s);
+    // The noise's own beats contradict no stop (Norm 268 on #4776).
+    if let (Ending::StoppedUnderNoise, Some(clear_s)) = (live, listened.clear_s) {
+        let clear_s = clear_after(&own.beats, own_beat_s, clear_s, &listened.covered);
+        saved.last_s = saved.last_s.map(|t| t.min(clear_s));
+    }
     let ending = confirmed(live, &saved, own.duration_s);
-    let read = |log: &crate::stream::BeatLog, bph: Option<u32>| {
-        let beat_s = beat_s(bph.or(Some(log.bph)));
-        Hearing::default().as_listened(&log.beats, beat_s, listened, Some(ending))
-    };
-    let run = read(at_rate, run_bph);
+    let run_beat_s = beat_s(run_bph.or(Some(at_rate.bph)));
+    let run = Hearing::default().as_listened(&at_rate.beats, run_beat_s, listened, Some(ending));
     // True time through the take's breaks too: the one rule hours use.
     let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
         crate::clean::true_time(clock, breaks, s)
     })?;
     r.times = Some(Times::Sound);
     r.noise_s = (ending == Ending::StoppedUnderNoise).then(|| run.noise_s());
-    let silent = [&run, &read(own, None)].map(|h| h.silent_s(own.duration_s));
+    let silent = [&run, &saved].map(|h| h.silent_s(own.duration_s));
     r.silent_s = silent.into_iter().flatten().reduce(f64::min);
     r.read_hours(&Sound {
         log: at_rate,
@@ -766,17 +786,7 @@ impl Hearing {
         let Some(in_time) = looked.last_s().filter(|t| *t < last.min(noise_to)) else {
             return Some(last);
         };
-        let at = |s: f64| beats.partition_point(|b| b.time < s);
-        let (mut clear, mut from) = (in_time, in_time - RATE_WINDOW_S);
-        let noise = closed.covered.iter().filter(|c| c.1 > in_time);
-        for &(a, b) in noise.chain([&(f64::INFINITY, f64::INFINITY)]) {
-            let run = heard(&beats[at(from)..at(a.max(from))], beat_s).last_s;
-            clear = run.map_or(clear, |t| t.max(clear));
-            // A window half in the noise is no louder, so none tells of the
-            // noise's last seconds.
-            from = b + RATE_WINDOW_STEP_S;
-        }
-        Some(clear.min(last))
+        Some(clear_after(beats, beat_s, in_time, &closed.covered).min(last))
     }
 
     /// [`Self::update`] for a test's run read again from its saved sound,
@@ -3510,30 +3520,29 @@ mod tests {
         assert_eq!(r.ending_text(), "Ended early while the watch still ran");
     }
 
-    /// The silence of a run stopped under noise runs from the watch's own
-    /// last beat in the take's own beats too, not from the noise's (#4776).
+    /// Beats the take's own reading takes out of the noise after a stop
+    /// don't contradict it, and its silence runs from the watch's last beat;
+    /// a watch heard again in the quiet does (#4776).
     #[test]
-    fn a_silence_under_noise_runs_from_the_watchs_last_beat() {
-        let (at_rate, own) = (take_of(300.0, 950.0), take_of(600.0, 650.0));
-        let listened = Heard {
-            clear_s: at_rate.beats.last().map(|b| b.time),
-            ..NONE
+    fn only_beats_outside_the_noise_undo_a_stop_under_it() {
+        // The watch to 305 s, and the noise's beats on to 605 s.
+        let log = take_of(600.0, 400.0);
+        let of = |noise_to: f64| {
+            let listened = Heard {
+                clear_s: Some(304.8),
+                covered: vec![(305.0, noise_to)],
+                ..NONE
+            };
+            let live = Ending::StoppedUnderNoise;
+            of_test(&log, None, &log, None, &[], live, &listened, "", "DU", true).unwrap()
         };
-        let live = Ending::StoppedUnderNoise;
-        let r = of_test(
-            &at_rate,
-            None,
-            &own,
-            None,
-            &[],
-            live,
-            &listened,
-            "",
-            "DU",
-            true,
-        );
-        let silent_s = r.unwrap().silent_s.unwrap();
-        assert!((silent_s - 950.2).abs() < 1e-6, "{silent_s}");
+        let r = of(610.0);
+        assert_eq!(r.ending, Ending::StoppedUnderNoise);
+        assert!((r.last_beat_s - 304.8).abs() < 0.2, "{r:?}");
+        assert!((r.silent_s.unwrap() - 700.2).abs() < 0.2, "{r:?}");
+        let r = of(500.0);
+        assert_eq!(r.ending, Ending::StopNotConfirmed);
+        assert_eq!(r.last_beat_s, log.beats.last().unwrap().time);
     }
 
     /// Beats at random times, as a detector finds them in noise, over
