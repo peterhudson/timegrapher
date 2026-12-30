@@ -339,9 +339,6 @@ fn one_core_call_gives_the_document_the_plain_command_prints() {
     let doc = opened.read(&options, software.clone(), &|_| {}).unwrap();
     printed["software"] = software;
     let core: Value = serde_json::from_str(&doc.json().unwrap()).unwrap();
-    assert_eq!(
-        core["report"]["positions"].as_array().map(Vec::len),
-        Some(2)
-    );
+    assert_eq!(core["readings"].as_array().map(Vec::len), Some(2));
     assert_eq!(core, printed);
 }
