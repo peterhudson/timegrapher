@@ -40,7 +40,7 @@ impl TimegrapherApp {
             || self.bench.results.scope_job.is_some()
             || self.bench.results.steady_job.is_some()
             || self.bench.keeping.saving.is_some()
-            || self.benches().any(|b| b.keeping.take_keep.is_some())
+            || self.benches().any(|b| b.keeping.take_keep.is_some() || b.keeping.positions_json.is_some())
             || self.bench.keeping.take_add.is_some()
             || self.bench.keeping.analysis_save.is_some()
             // On whichever station: a frame makes the move, or says why not.
