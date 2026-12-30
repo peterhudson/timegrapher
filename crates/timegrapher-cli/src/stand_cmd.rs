@@ -140,17 +140,18 @@ fn read_log(
     for_s: f64,
     json: bool,
 ) -> Result<(), String> {
-    let start = Instant::now();
+    let mut start: Option<Instant> = None;
     let every = Duration::from_millis(u64::from(every_ms));
     let span = Duration::from_secs_f64(for_s);
     let mut ids = ids.to_vec();
     let mut all_ids = all_ids;
     let mut slot = Duration::ZERO;
     while slot <= span {
-        if let Some(wait) = slot.checked_sub(start.elapsed()) {
+        if let Some(wait) = start.and_then(|s| slot.checked_sub(s.elapsed())) {
             std::thread::sleep(wait);
         }
-        let elapsed = start.elapsed();
+        let now = Instant::now();
+        let elapsed = now - *start.get_or_insert(now);
         let report = b.read(&ids, all_ids)?;
         let mut doc = body("read", &report)?;
         if ids.is_empty() {
