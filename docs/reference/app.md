@@ -2202,8 +2202,9 @@ stop on the way, unless the watch ran on through it: where, in every 30 s of
 it, a quarter or more of the beats due were found, good or not, each two of
 the watch's own beats after another to within 2 ms, the watch was still
 ticking, as when its sound has changed near its end (core
-`power_reserve`'s `ran_on`, #4604), or 30 s or more of it aren't left outside
-noise that may have hidden the watch, as told while the test listened (#4777).
+`power_reserve`'s `ran_on`, #4604). Nor is it one when less than 30 s of it
+lies outside noise that may have hidden the watch, as told while the test
+listened (#4777).
 Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core
 `power_reserve::Heard::lost`, #3729). A run still going at 80 h ends there. While it runs the
@@ -2319,7 +2320,9 @@ the run begins there."; then it says where the run is and "The stand
 turns the watch through DU, DD, CD, CL, CU, CR, 1 min in each after a 20 s
 settle.", each position in the user's Position Names (Hour Down: "DU, DD,
 3 Down, 12 Down, 9 Down, 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
-visit and the position of each pause and of the stop, and in a visit left
+visit, the position of each pause and of the stop, in `hidden` (`from_s`,
+`to_s`, left out with none) the silences noise covers and, in a run stopped
+under noise, the time from its last beat to the noise's (#4777), and in a visit left
 out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
 once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
@@ -2333,7 +2336,7 @@ never move its figures: a round is consecutive whole visits
 (`plan::until::spans`) until every different position has one, and its rate,
 amplitude and beat error are each the mean of the positions' means, with that
 mean's ±. A visit cut
-by a pause, a lost turn or the end, or measured for less than its Each
+by a pause or a silence noise covers, a lost turn or the end, or measured for less than its Each
 Position (#3408), drops the round under way.
 Where one pass of the positions takes an hour or more by the Cycle's settings
 (its visits × (Settle + Each Position), the turns not counted; core

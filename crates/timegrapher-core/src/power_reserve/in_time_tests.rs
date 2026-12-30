@@ -241,6 +241,8 @@ fn a_run_stopped_under_noise_ends_at_the_watchs_last_beat() {
     assert!((h.last_s.unwrap() - 420.0).abs() < 0.2, "{h:?}");
     assert_eq!(h.pauses, []);
     assert!((h.noise_s() - 280.0).abs() < 1.0, "{}", h.noise_s());
+    // No visit of a stand's after it was heard.
+    assert!(!h.broken(0.0, 420.0) && h.broken(421.0, 440.0), "{h:?}");
     // Its saved sound says the same, at another beat rate first or not.
     let ended = Some(Ending::StoppedUnderNoise);
     let other = Hearing::default().as_listened(&b, 0.1, &h, ended);

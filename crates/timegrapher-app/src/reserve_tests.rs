@@ -147,6 +147,43 @@ fn beats_heard_in_noise_after_the_stop_are_not_the_watchs() {
     assert_eq!(said(&mut t), first);
 }
 
+/// In a run a stand turns, a silence noise covers is no stop, but its visit
+/// wasn't heard throughout: the next turn is due as the watch is back, and no
+/// round takes the visit in, as it runs and from the file it keeps
+/// (Vernon 424 and Norm 268 on #4777).
+#[test]
+fn a_visit_noise_hid_the_watch_in_is_not_whole() {
+    use power_reserve::cycle::{Cycle, Next};
+    use timegrapher_core::{plan::until, session::Position as Core};
+    let step = 0.125;
+    let mut b = beats(0.0, 820.0, step);
+    b.extend(beats(1000.0, 1700.0, step));
+    let heard_to = |s: f64| &b[..b.partition_point(|b| b.time < s)];
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    let fan = |i| if (164..199).contains(&i) { 3.0 } else { 1.0 };
+    t.over(&(0..360).map(fan).collect::<Vec<f32>>().into());
+    let mut c = Cycle::start(&[Core::CH, Core::H9], 20.0, 600.0, 0.0).unwrap();
+    c.turned(620.0, 623.0);
+    t.update(heard_to(990.0), step, 990.0);
+    assert_eq!(c.next(&t.heard, 990.0, step), Next::Held);
+    t.update(heard_to(1012.0), step, 1012.0);
+    assert_eq!(c.next(&t.heard, 1012.0, step), Next::Turn(Core::CH));
+    c.turned(1012.0, 1015.0);
+    t.update(heard_to(1640.0), step, 1640.0);
+    c.turned(1635.0, 1638.0);
+    let whole = |spans: Vec<until::Span>| spans.iter().map(|s| s.whole).collect::<Vec<_>>();
+    let live = whole(t.heard.spans(c.visits(), 2, 600.0, 1640.0));
+    assert_eq!(live, [true, false, true]);
+    t.cycle = Some(c);
+    t.stop();
+    let kept = Results::from_json(&t.finish(|s| s).unwrap().to_json()).unwrap();
+    assert_eq!(kept.pauses, []);
+    let c = kept.cycle.unwrap();
+    assert_eq!(c.pause_positions, []);
+    let hidden = until::spans(&c.visits, 2, 600.0, &c.hidden, 1640.0);
+    assert_eq!(whole(hidden), live);
+}
+
 /// #2502: the app writes a test's ending by core's one rule
 /// (`power_reserve::confirmed`), so a stop the beats it keeps don't
 /// show is written as not confirmed, and a real one as a stop.

@@ -375,6 +375,11 @@ pub struct Heard {
     /// [`Heard::covered`] and the 5 s after each stretch. A test stopped
     /// under noise ends there ([`Heard::end`], Norm 268 on #4776).
     pub clear_s: Option<f64>,
+    /// The silences noise covers, which would be among the `pauses`
+    /// without it, and the time from the end of a run stopped under noise
+    /// to the noise's last beat: no visit of a stand's these fall in was
+    /// heard throughout ([`Heard::broken`]).
+    pub hidden: Vec<Pause>,
 }
 
 impl Heard {
@@ -446,24 +451,44 @@ impl Heard {
     /// End the run as its test `ending` does: found stopped under noise, at
     /// the last beat that isn't the noise's own (Norm 268 on #4776).
     pub fn end(&mut self, ending: Ending) {
-        if ending == Ending::StoppedUnderNoise {
-            self.cut(self.clear_s);
+        if ending != Ending::StoppedUnderNoise {
+            return;
+        }
+        let was = self.last_s;
+        self.cut(self.clear_s);
+        if let (Some(from_s), Some(to_s)) = (self.last_s, was) {
+            if from_s < to_s {
+                self.hidden.push(Pause { from_s, to_s });
+            }
         }
     }
 
     /// End the run at its beat at `last_s`, the stops after it gone.
     fn cut(&mut self, last_s: Option<f64>) {
         self.last_s = last_s;
-        self.pauses.retain(|p| last_s.is_some_and(|t| p.to_s <= t));
+        for silences in [&mut self.pauses, &mut self.hidden] {
+            silences.retain(|p| last_s.is_some_and(|t| p.to_s <= t));
+        }
     }
 
     /// Hide the watch in the stretches `covered`: no silence with less than
     /// [`PAUSE_S`] outside them is a stop on the way (Norm 268 on #4777).
     fn hide(&mut self, covered: Vec<(f64, f64)>) {
         self.covered = covered;
-        let mut pauses = std::mem::take(&mut self.pauses);
-        pauses.retain(|p| self.counted_s(p.from_s, p.to_s) >= PAUSE_S);
-        self.pauses = pauses;
+        let pauses = std::mem::take(&mut self.pauses).into_iter();
+        (self.pauses, self.hidden) =
+            pauses.partition(|p| self.counted_s(p.from_s, p.to_s) >= PAUSE_S);
+    }
+
+    /// The run's silences, those noise covers too.
+    pub fn silences(&self) -> Vec<Pause> {
+        [&self.pauses[..], &self.hidden].concat()
+    }
+
+    /// Whether one of [`Self::silences`] fell between `a` and `b`.
+    pub fn broken(&self, a: f64, b: f64) -> bool {
+        let mut silences = self.pauses.iter().chain(&self.hidden);
+        silences.any(|p| p.from_s < b && p.to_s > a)
     }
 
     /// Seconds of sound listened to since the last beat heard, at `now_s`.
@@ -772,6 +797,13 @@ impl Hearing {
         });
         let mut out = self.update(&beats[..to], beat_s);
         out.hide(listened.covered.clone());
+        let mut told = listened.hidden.clone();
+        told.retain(|t| {
+            !out.hidden
+                .iter()
+                .any(|p| p.from_s < t.to_s && p.to_s > t.from_s)
+        });
+        out.hidden.extend(told);
         out.clear_s = listened.clear_s;
         out
     }
@@ -2584,6 +2616,7 @@ mod tests {
         lost: Vec::new(),
         covered: Vec::new(),
         clear_s: None,
+        hidden: Vec::new(),
     };
 
     /// [`super::from_long_take`] with nothing masked by hand: `settlings`
@@ -2924,6 +2957,7 @@ mod tests {
             lost: Vec::new(),
             covered: Vec::new(),
             clear_s: None,
+            hidden: Vec::new(),
         };
         let end = 1000.0;
         let quiet_since = |s: f64| saved(Some(end - s));
@@ -4521,6 +4555,7 @@ mod tests {
             lost: Vec::new(),
             covered: Vec::new(),
             clear_s: None,
+            hidden: Vec::new(),
         };
         let r = Results::of(
             &h,
@@ -4550,6 +4585,7 @@ mod tests {
             lost: Vec::new(),
             covered: Vec::new(),
             clear_s: None,
+            hidden: Vec::new(),
         };
         let r = Results::of(
             &h,

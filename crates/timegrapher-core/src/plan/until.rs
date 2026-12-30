@@ -239,13 +239,12 @@ impl Heard {
     /// that lost any isn't whole; a visit the stand turns from is kept that
     /// much longer instead (Norm 262 on #3729).
     pub fn spans(&self, visits: &[Visit], positions: usize, each_s: f64, end_s: f64) -> Vec<Span> {
-        let paused = |a: f64, b: f64| self.pauses.iter().any(|p| p.from_s < b && p.to_s > a);
         let span = |v: &Visit, a: f64, b: f64, whole: bool| Span {
             position: v.position.clone(),
             visit_s: if a > v.measure_from_s { a } else { v.from_s },
             from_s: a,
             to_s: b,
-            whole: whole && !paused(a, b),
+            whole: whole && !self.broken(a, b),
         };
         let mut out = Vec::new();
         for v in visits {

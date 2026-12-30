@@ -594,7 +594,7 @@ impl TimegrapherApp {
         let masked = self.bench.take.masked.clone();
         let visits = self.reserve_visits().unwrap_or_default().to_vec();
         let t = self.bench.test.reserve.as_ref()?;
-        let (cycle, pauses) = (t.cycle.clone(), t.heard.pauses.clone());
+        let (cycle, pauses) = (t.cycle.clone(), t.heard.silences());
         Some(move || {
             let sound = power_reserve::Sound {
                 log: &log,

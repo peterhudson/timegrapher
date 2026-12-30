@@ -330,6 +330,7 @@ impl Test {
         r.noise_s = (ending == Ending::StoppedUnderNoise).then(|| self.heard.noise_s());
         if let Some(c) = cycle {
             c.keep(&mut r);
+            (r.cycle.iter_mut()).for_each(|c| c.hidden = self.heard.hidden.clone());
         }
         Some(r)
     }

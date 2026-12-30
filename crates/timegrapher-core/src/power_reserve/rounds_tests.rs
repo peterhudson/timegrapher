@@ -150,6 +150,7 @@ impl Run {
             lost: Vec::new(),
             covered: Vec::new(),
             clear_s: None,
+            hidden: Vec::new(),
         };
         let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
         self.cycle.keep(&mut r);
@@ -544,6 +545,13 @@ fn a_pause_drops_its_round_and_the_next_visit_starts_one() {
     assert_eq!(first, ["CL", "CU", "CR", "DU", "DD", "CD"]);
     assert_eq!(rounds[0][0].from_s, run.cycle.visits()[3].measure_from_s);
     near(&run.hours()[0], 260.0, (0.5, 0.2));
+    // So does a silence noise covers, told as no pause, in the file too,
+    // which has it on the take's sound (Norm 268 on #4777).
+    let mut kept = made(default_run()).results();
+    kept.cycle.as_mut().unwrap().hidden = std::mem::take(&mut run.pauses);
+    let kept = Results::from_json(&kept.on_sound(|s| s).to_json()).unwrap();
+    let c = kept.cycle.as_ref().unwrap();
+    assert_eq!(c.rounds(&kept.pauses).unwrap().closed(), rounds);
 }
 
 /// A visit masked by hand has no figure, so its round has none, and the
