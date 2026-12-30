@@ -157,18 +157,20 @@ impl Bench {
 
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
+    /// 30 s ends a test that hangs, and is sooner than the 60 s after which
+    /// the app tries a failed write again (`recorder::STREAM_RETRY`).
     pub(in crate::app) fn until(
         &mut self,
         now: f64,
         what: &str,
         done: impl Fn(&TimegrapherApp) -> bool,
     ) {
-        self.until_within(now, what, 10, done);
+        self.until_within(now, what, 30, done);
     }
 
     /// [`Self::until`] waiting up to `cap_s` seconds of wall clock: a
     /// run-down's take is minutes of sound, and its save can take longer
-    /// than 10 s on a busy machine (Felix 48 on #3114).
+    /// than that on a busy machine (Felix 48 on #3114).
     fn until_within(
         &mut self,
         now: f64,
@@ -179,6 +181,13 @@ impl Bench {
         CLOCK.with(|c| c.set(Some(now)));
         let began = std::time::Instant::now();
         while !done(&self.app) {
+            // Only once it has looked: one slow frame can outlast the limit
+            // and still be the one that did it (#4779).
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(cap_s),
+                "{what}: never; {:?}",
+                self.app.message
+            );
             if self.app.opening_input() {
                 self.opened += 1;
                 let (capture, tx) = quiet_input(&self.base.join(format!("input-{}", self.opened)));
@@ -186,11 +195,6 @@ impl Bench {
                 self.app.bench.recording.audio_at = Some(Instant::now());
                 self.input = Some(tx);
             }
-            assert!(
-                began.elapsed() < std::time::Duration::from_secs(cap_s),
-                "{what}: never; {:?}",
-                self.app.message
-            );
             // The test's input sends nothing meanwhile, and a slow machine
             // can wait here for over the 3 s after which one has failed
             // (#4482). A test of a silent input clears this time first.
