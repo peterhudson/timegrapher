@@ -895,9 +895,9 @@ impl TimegrapherApp {
         (r.audio_at.unwrap_or(r.opened_at).elapsed()).as_secs_f64()
     }
 
-    /// Whether the input has sent nothing for over 3 s.
+    /// Whether the input has sent nothing for over 3 s, or is gone.
     pub(super) fn input_quiet(&self) -> bool {
-        self.input_quiet_s() > 3.0
+        self.bench.recording.gone.is_some() || self.input_quiet_s() > 3.0
     }
 
     /// Whether the live microphone has sent nothing for over 3 s and so has
@@ -931,7 +931,8 @@ impl TimegrapherApp {
     /// Whether the message on show is a stall's, whichever bench said it.
     fn stall_said(&self) -> bool {
         let said = self.message.as_ref().map(|m| m.0.as_str());
-        said.is_some_and(|m| [true, false].iter().any(|&test| m == stall_words(test)))
+        let kinds = [(true, true), (true, false), (false, true), (false, false)];
+        said.is_some_and(|m| kinds.iter().any(|&(t, gone)| m == stall_words(t, gone)))
     }
 
     /// Whether a take waits out an input that has sent nothing for
@@ -949,7 +950,7 @@ impl TimegrapherApp {
         if !(test || heard) || quiet_s > power_reserve::STOP_AFTER_S {
             return false;
         }
-        let words = stall_words(test);
+        let words = stall_words(test, self.bench.recording.gone.is_some());
         // Once a stall, however many times the message is put back.
         if self.bench.recording.again.is_none() {
             applog::warn(&format!("Station {}: {words}", self.bench.station + 1));
@@ -1204,11 +1205,15 @@ impl TimegrapherApp {
 }
 
 /// What the status line says while a take, a Power Reserve Test's or not,
-/// waits out a stall ([`TimegrapherApp::waits_out`]).
-fn stall_words(test: bool) -> String {
+/// waits out a stall ([`TimegrapherApp::waits_out`]), or an input `gone`.
+fn stall_words(test: bool, gone: bool) -> String {
     let what = if test { "test" } else { "take" };
+    let (why, unless) = match gone {
+        true => (capture::GONE_TEXT, "it isn't back in"),
+        false => (NO_SOUND, "none comes for"),
+    };
     format!(
-        "{NO_SOUND} The {what} carries on, and ends if none comes for {}.",
+        "{why} The {what} carries on, and ends if {unless} {}.",
         fields::duration(power_reserve::STOP_AFTER_S)
     )
 }

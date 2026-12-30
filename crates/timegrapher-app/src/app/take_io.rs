@@ -17,6 +17,11 @@ pub(super) const GOES_AHEAD: &str = "Saving into its take: this goes ahead once 
 /// Of an input that is open and sends nothing.
 pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
 
+/// What the app says as its input ends on the error `e`.
+fn input_stopped(e: &str) -> String {
+    format!("Input stopped. {}", capture::explain_error(e))
+}
+
 /// The moment `at` on the app's own clock, which a computer asleep may
 /// stop.
 fn instant_of(at: std::time::SystemTime) -> Option<Instant> {
@@ -2990,12 +2995,7 @@ impl TimegrapherApp {
         event: Result<Event, TryRecvError>,
         is_file: bool,
     ) -> (Vec<Live>, bool, Option<CaptureFailure>) {
-        let stopped = |e: &str| {
-            Some(CaptureFailure::Input(format!(
-                "Input stopped. {}",
-                capture::explain_error(e)
-            )))
-        };
+        let stopped = |e: &str| Some(CaptureFailure::Input(input_stopped(e)));
         match event {
             Ok(Event::Audio(b)) if is_file => (vec![Live::Block(b)], false, None),
             Ok(Event::Audio(b)) => {
@@ -3047,6 +3047,15 @@ impl TimegrapherApp {
                 (lives, false, None)
             }
             Ok(Event::Error(e)) if is_file => (Vec::new(), false, stopped(&e)),
+            // One that was heard may come back: waited for as a silent one
+            // is ([`Self::waits_out`], #4788).
+            Ok(Event::Error(e))
+                if capture::is_gone(&e) && self.bench.recording.audio_at.is_some() =>
+            {
+                applog::warn(&format!("Station {}: {e}", self.bench.station + 1));
+                self.bench.recording.gone = Some(e);
+                (Vec::new(), false, None)
+            }
             Ok(Event::Error(e)) => (self.finish_gaps(), true, stopped(&e)),
             Ok(Event::End) | Err(_) => (self.finish_gaps(), true, None),
         }
@@ -3133,6 +3142,7 @@ impl TimegrapherApp {
                 // once taken in: the seconds the app spends saving and
                 // reading a block are never the input's quiet (#2137).
                 self.bench.recording.audio_at = Some(Instant::now());
+                self.bench.recording.gone = None;
             }
             if ended {
                 break;
@@ -3140,7 +3150,9 @@ impl TimegrapherApp {
         }
         // A microphone that opened but sends nothing.
         if failure.is_none() && self.mic_stalled() {
-            failure = Some(CaptureFailure::Input(NO_SOUND.to_string()));
+            let gone = self.bench.recording.gone.take();
+            let why = gone.map_or(NO_SOUND.to_string(), |e| input_stopped(&e));
+            failure = Some(CaptureFailure::Input(why));
             ended = true;
         }
         let r = &mut self.bench.recording;

@@ -265,10 +265,11 @@ The title gives how a run ended in a few words, and the Info panel in full.
 | "Take ended" | The recording ended while the watch still ran. | The watch may have run longer. |
 | "Still listening" | A take under way that isn't a Power Reserve Test, with no stop found yet. | Wait, or stop when you like. |
 | "Recording cut off" | The take couldn't be written, for example on a full disk, or the app stopped before it was saved. | Free some space, then run again. The hours so far are kept. |
-| "Input failed" | The microphone was unplugged, or no sound arrived. | Check its cable and Settings, then run again. |
+| "Input failed" | The microphone was unplugged, or no sound arrived, for 10 min. | Check its cable and Settings, then run again. |
 | "Ended early" | The app heard a stop while listening that the saved sound doesn't show, so it isn't called one. | Read the run time as "at least". |
 | "Stand couldn't turn back" | The stand couldn't turn the watch back after Set Up, so the test ended. | Put right what the Stand pane says, then run again. |
 | "No sound is arriving from this input. The test carries on, and ends if none comes for 10 min." | The sound stopped coming, which is not the same as silence. | Check the cable at once: the run goes on if the sound comes back. |
+| "This microphone was unplugged, or the computer took it away. The test carries on, and ends if it isn't back in 10 min." | The computer no longer has the microphone. | Plug it back into the same port: the run goes on. |
 | "No run · Stopped by hand" | The title of a test that ended with no run to time; the words after the dot say how it ended. The Info panel says "No power reserve run: the sound couldn't be read as a watch's". There was only noise, or the watch beats at another rate than the one set, or it was heard for too short a time. | Check the microphone and the beat rate, then run again. |
 | "Only 12.4 GB free where the take is kept: a long run could fill the disk." | A run to the 80-hour limit would need more. A shorter one may still fit. | Free some space, or pick **Analysis Only**. |
 | "An Analysis Only test keeps the beat rate it started with. Stop the test, press New Test, set the beat rate and start it." | Why the beat rate can't be changed. | As it says. |

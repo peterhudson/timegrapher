@@ -3868,8 +3868,13 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   it stays silent, and the take goes on with the time lost as a break. The
   status bar says "No sound is arriving from this input. The take carries
   on, and ends if none comes for 10 min.", which it then does (#4530).
-  System default is opened again only while it is the same input, so no
-  other watch comes into the take. The status bar shows the
+  One that is unplugged, or that Windows takes away as Remote Desktop
+  connects, is opened again the same way, at once: the two send the same
+  error. The status bar says "This microphone was unplugged, or the
+  computer took it away. The take carries on, and ends if it isn't back in
+  10 min." (#4788). Only the same input is opened again, so no other watch
+  comes into the take: on Linux, System default only while the sound server
+  says it is still the same one. The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes
   dropped files on (X11, Windows, macOS; not yet Wayland), dropping a file
   or a folder on the window opens it in a tab of its own. The app asks the device for 48 kHz in as few
@@ -4604,8 +4609,8 @@ start says the take lacks, both measured from the files on the disk (#4118).
 `app.log` names the scratch folder, and anything that failed after the first
 fault.
 This is different from an input disconnect alone, after which the take can
-still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
-sound arriving) ends there as Stop would end it, its take kept with its
+still be saved. A Power Reserve Test whose sound input fails (or is unplugged,
+or sends no sound, for 10 min) ends there as Stop would end it, its take kept with its
 results: "Power reserve at least … The sound input failed while the watch still
 ran" (#1882). An input that only stalls (the computer busy, a USB hiccup) is
 waited out for as long as a watch is given without a beat, 10 min, and opened
