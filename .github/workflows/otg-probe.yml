@@ -1,0 +1,17 @@
+name: otg probe
+on:
+  push:
+    branches: [claude/project-thread-rkebx1]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --release -p timegrapher-core --example lock_probe
+      - run: cargo run --release -q -p timegrapher-core --example lock_probe -- 90 0
+      - run: cargo run --release -q -p timegrapher-core --example lock_probe -- 180 16
