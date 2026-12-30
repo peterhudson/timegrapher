@@ -1042,7 +1042,11 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
             });
         });
     };
-    for (button, ext) in [("/Save as CSV…", "csv"), ("/Save as Text…", "txt")] {
+    for (button, ext) in [
+        ("/Save as CSV…", "csv"),
+        ("/Save as Text…", "txt"),
+        ("/Save as JSON…", "json"),
+    ] {
         run(vec![]);
         run(vec![]);
         let tools = theme::tools_drawn_at(&ctx);
@@ -1060,10 +1064,40 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
         let mut offered = String::new();
         assert!(crate::pick::answer(&app, |dialog, _| {
             offered = format!("{dialog:?}");
-            Vec::new()
+            if ext == "json" {
+                vec![base.join("export.json")]
+            } else {
+                Vec::new()
+            }
         }));
         let name = format!("Positions Test 2026-01-02 03.04.{ext}");
         assert!(offered.contains(&name), "{offered}");
+    }
+    {
+        let mut app = app.lock().unwrap();
+        assert!(app.bench.keeping.positions_json.is_some());
+        assert_eq!(app.written(), Some((closing::Written::Json, None)));
+        assert!(app.repaint_every().is_some());
+        assert_eq!(
+            app.no_positions_json_export(true),
+            Some("Reading the saved take to save JSON…")
+        );
+        let began = std::time::Instant::now();
+        while app.bench.keeping.positions_json.is_some() && began.elapsed().as_secs() < 60 {
+            app.poll_positions_json();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.bench.keeping.positions_json.is_none());
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(base.join("export.json")).unwrap()).unwrap();
+        assert!(document["readings"].is_array());
+        assert_eq!(app.no_positions_json_export(true), None);
+        app.bench.take.opened_masks = Some(Vec::new());
+        app.bench.take.masked.push((0.0, 1.0));
+        assert_eq!(
+            app.no_positions_json_export(true),
+            Some("Save the changes to this take before exporting JSON")
+        );
     }
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1567,4 +1601,17 @@ fn an_opened_tests_positions_start_alike_on_either_clock_log() {
         let first = 0.02 * f64::from(i);
         assert_eq!(read(&format!("clock-{i}"), &log(first)), whole, "{first}");
     }
+}
+
+#[test]
+fn unsaved_positions_json_has_a_reason() {
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(
+        app.no_positions_json_export(false),
+        Some("Nothing measured yet")
+    );
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("Save this take before exporting JSON")
+    );
 }
