@@ -1,6 +1,15 @@
 //! The Positions Test pane: its settings, and the test's start, tick and end.
 
 use super::*;
+
+#[path = "positions_json_export.rs"]
+mod positions_json_export;
+
+/// A background read and export of the saved take.
+pub(super) struct PositionsJsonSave {
+    path: PathBuf,
+    work: crate::away::Away<Result<(), String>>,
+}
 use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::session::Position as CorePosition;
 
@@ -920,6 +929,20 @@ impl TimegrapherApp {
                 self.save_text_as(d, "the Positions Test", file);
             }
         }
+        if theme::tool_word_button(
+            ui,
+            Icon::SaveTable,
+            "Save as JSON…",
+            "Save the measurements and session details in a machine-readable file for another \
+             program. It may include the watch's owner, notes and recording folder paths.",
+            false,
+            self.no_positions_json_export(measured),
+        ) {
+            self.positions_json_asked();
+        }
+        if self.bench.keeping.positions_json.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
+        }
         if theme::tool_button(
             ui,
             Icon::SaveTable,
@@ -988,6 +1011,105 @@ impl TimegrapherApp {
         let notes = self.positions_saved().is_some() && (opening || self.free_table_reading());
         (notes || test.is_some_and(guided::Test::reads_saved))
             .then_some("Analysing the saved take: wait for its figures")
+    }
+
+    fn positions_json_folder(&self) -> Option<PathBuf> {
+        self.take_held()
+            .or_else(|| {
+                self.take_on_show()
+                    .and_then(|p| compare_take::take_dir_of(&p))
+            })
+            .filter(|dir| dir.join(MANIFEST).is_file())
+    }
+
+    /// JSON describes the saved take, not measurements still in memory.
+    pub(super) fn no_positions_json_export(&self, measured: bool) -> Option<&'static str> {
+        if self.bench.keeping.positions_json.is_some() {
+            return Some("Reading the saved take to save JSON…");
+        }
+        if let Some(why) = self.no_export(measured) {
+            return Some(why);
+        }
+        let Some(folder) = self.positions_json_folder() else {
+            return Some("Save this take before exporting JSON");
+        };
+        if self.moving_holds(&folder) {
+            return Some("Wait for the Watches folder to finish moving");
+        }
+        if self.bench.keeping.saving.is_some()
+            || self.bench.keeping.analysis_save.is_some()
+            || self.bench.keeping.take_keep.is_some()
+        {
+            return Some("Wait for the take to finish saving");
+        }
+        if self.running()
+            || self.unsaved_s() > 0.0
+            || self.metadata_unsaved()
+            || self.marks_unsaved()
+        {
+            return Some("Save the changes to this take before exporting JSON");
+        }
+        None
+    }
+
+    fn positions_json_asked(&mut self) {
+        let Some(folder) = self.positions_json_folder() else {
+            return;
+        };
+        if self.no_positions_json_export(true).is_some() {
+            return;
+        }
+        let take_no = self.bench.recording.take_no;
+        let kind = guided::Kind::Positions;
+        let name = guided::save_file_name(
+            kind,
+            &self.guided_about().watch,
+            self.test_take_name(kind).as_deref(),
+            "json",
+        );
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Save the Positions Test as JSON")
+            .set_file_name(name)
+            .add_filter("JSON", &["json"]);
+        if let Some(parent) = folder.parent() {
+            dialog = dialog.set_directory(parent);
+        }
+        self.pick(Picker::one(dialog, Pick::Save, move |a, path| {
+            if a.bench.recording.take_no != take_no
+                || a.positions_json_folder().as_ref() != Some(&folder)
+                || a.no_positions_json_export(true).is_some()
+            {
+                a.info_msg("The take has changed. Save it and try exporting JSON again.".into());
+                return;
+            }
+            let output = path.clone();
+            let software = report::software();
+            a.bench.keeping.positions_json = Some(PositionsJsonSave {
+                path,
+                work: crate::away::Away::run("positions JSON", move || {
+                    positions_json_export::write_saved_positions_json(&folder, &output, software)
+                }),
+            });
+            a.info_msg("Reading the saved take to save JSON…".into());
+        }));
+    }
+
+    pub(super) fn poll_positions_json(&mut self) {
+        let Some(saved) = self.bench.keeping.positions_json.as_ref() else {
+            return;
+        };
+        let Some(answer) = saved.work.answer() else {
+            return;
+        };
+        let path = saved.path.display().to_string();
+        self.bench.keeping.positions_json = None;
+        match answer.and_then(|result| result) {
+            Ok(()) => self.info_msg(format!("Saved the Positions Test as JSON to {path}")),
+            Err(why) => {
+                self.stay_open();
+                self.error(format!("Couldn't save the Positions Test as JSON: {why}"));
+            }
+        }
     }
 
     /// The table the pane shows as core `csv_report` writes it, fields
@@ -1125,6 +1247,9 @@ impl TimegrapherApp {
 
     pub(super) fn positions_pane(&mut self, ui: &mut egui::Ui) {
         self.bench.panes_view.results_rects[0] = Some(ui.max_rect());
+        if self.bench.keeping.positions_json.is_some() {
+            theme::reading_line(ui, "Reading the saved take to save JSON…");
+        }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         // A Dynamic Poise test is its own pane's: this one shows only how
         // the Positions Test runs.
@@ -1345,3 +1470,32 @@ const LIST_HINT: &str = "Which positions the next Positions Test measures";
 /// Why the Positions menu is greyed for 24 Hours After.
 const AFTER_LIST: &str =
     "24 Hours After measures the positions of the full-wind test it is set against.";
+
+#[cfg(test)]
+mod json_export_tests {
+    use super::*;
+
+    #[test]
+    fn the_export_keeps_its_tab_and_repaints_even_when_hidden() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (done, work) = std::sync::mpsc::channel();
+        app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            path: PathBuf::from("synthetic.json"),
+            work: crate::away::Away::on(work),
+        });
+        app.bench.take_only = true;
+        app.add_station();
+        assert_eq!(app.add_bench(1), Some(1));
+        app.close_tab(0);
+        assert_eq!(app.bench_count(), 2);
+        assert!(app.bench.keeping.positions_json.is_some());
+        app.show_bench(1);
+        assert_eq!(app.written(), Some((closing::Written::Json, None)));
+        assert!(app.repaint_every().is_some());
+        done.send(Ok(())).unwrap();
+        app.with_bench(0, |a| a.poll_positions_json());
+        assert!(app.written().is_none());
+        app.close_tab(0);
+        assert_eq!(app.bench_count(), 1);
+    }
+}
