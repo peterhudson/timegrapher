@@ -372,8 +372,8 @@ pub struct Heard {
     pub covered: Vec<(f64, f64)>,
     /// The last beat that isn't the noise's own, while a test listens: the
     /// last in time, or the last after it of a run outside
-    /// [`Heard::covered`] and the 5 s after each stretch. A test stopped under noise ends there
-    /// ([`Heard::end`], Norm 268 on #4776).
+    /// [`Heard::covered`] and the 5 s after each stretch. A test stopped
+    /// under noise ends there ([`Heard::end`], Norm 268 on #4776).
     pub clear_s: Option<f64>,
 }
 
@@ -513,8 +513,8 @@ pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
 /// readings' last beats, so none the take's own hears is called silence
 /// (Norm 268 on #4513). `listened` is what the live check heard: the noise it
 /// told is no stop on the way here either, and a run stopped under it ends
-/// where it ended there ([`Hearing::as_listened`]). `None` when no watch was heard at the test's rate
-/// ([`Results::of_a_watch`]).
+/// where it ended there ([`Hearing::as_listened`]). `None` when no
+/// watch was heard at the test's rate ([`Results::of_a_watch`]).
 #[allow(clippy::too_many_arguments)]
 pub fn of_test(
     at_rate: &crate::stream::BeatLog,
