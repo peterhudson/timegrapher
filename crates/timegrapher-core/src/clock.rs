@@ -89,7 +89,7 @@ pub struct ClockFit {
     #[serde(skip)]
     entries: Vec<(f64, f64)>,
     /// The blocks that brought sound that had waited
-    /// ([`ClockFit::new_across`]), for a fit made again.
+    /// ([`ClockFit::across`]), for a fit made again.
     #[serde(skip)]
     waited: Vec<Waited>,
     /// Whether the fit is for correcting rates ([`ClockFit::for_rates`]),
@@ -478,7 +478,7 @@ struct Staircase {
 }
 
 /// How the blocks that `waited` are read in the log `p` (from `origin_s`)
-/// cut at each break and step, `cuts` ([`ClockFit::new_across`]). Left in,
+/// cut at each break and step, `cuts` ([`ClockFit::across`]). Left in,
 /// the ± adds [`STAIRCASE_SHARE`] of a block over the length of the stretch
 /// with the most steps. Taken out, the clock may be out by all of them, so
 /// it adds each one's block over the whole log.
@@ -801,19 +801,7 @@ impl ClockFit {
     /// every ten minutes, so slow temperature drift of the crystal is
     /// followed.
     pub fn new(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
-        Self::new_across(pairs, &[])
-    }
-
-    /// [`ClockFit::new`] of a log whose sound came at the computer's pace,
-    /// with the blocks that brought what had waited (`waited`, #4754). Such
-    /// a log is a staircase, and only many of its steps show the card's
-    /// clock (Norm 268's ruling on #4764). Where a stretch with no break in
-    /// it holds two steps or more, all are left in. With one alone, a line
-    /// across it reads by where it falls, up to 1.5 times the block over
-    /// the log, so each is taken out, as a break's is, but is no break. The
-    /// ± then holds what the scatter doesn't show ([`staircase`]).
-    pub fn new_across(pairs: &[(f64, f64)], waited: &[Waited]) -> Result<ClockFit, ClockError> {
-        Self::fit_at(pairs, &[], &[], true, waited)
+        Self::fit_at(pairs, &[], &[], true, &[])
     }
 
     /// [`ClockFit::new`] for correcting rates: the clock error is applied
@@ -827,18 +815,29 @@ impl ClockFit {
     /// Left out, the rate keeps the crystal's own error, typically
     /// 10–50 ppm (1–4 s/d), which the measurement could not resolve.
     pub fn for_rates(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
-        Self::for_rates_across(pairs, &[])
-    }
-
-    /// [`ClockFit::for_rates`] of a log with sound that had waited
-    /// ([`ClockFit::new_across`]).
-    pub fn for_rates_across(
-        pairs: &[(f64, f64)],
-        waited: &[Waited],
-    ) -> Result<ClockFit, ClockError> {
-        let mut fit = Self::new_across(pairs, waited)?;
+        let mut fit = Self::new(pairs)?;
         fit.judged = true;
         fit.withhold_if_unsure();
+        Ok(fit)
+    }
+
+    /// This fit made again for a log whose sound came at the computer's
+    /// pace, with the blocks that brought what had waited (`waited`, #4754).
+    /// Such a log is a staircase, and only many of its steps show the card's
+    /// clock (Norm 268's ruling on #4764). Where a stretch with no break in
+    /// it holds two steps or more, all are left in. With one alone, a line
+    /// across it reads by where it falls, up to 1.5 times the block over
+    /// the log, so each is taken out, as a break's is, but is no break. The
+    /// ± then holds what the scatter doesn't show ([`staircase`]).
+    pub fn across(self, waited: &[Waited]) -> Result<ClockFit, ClockError> {
+        if waited.is_empty() {
+            return Ok(self);
+        }
+        let mut fit = Self::fit_at(&self.entries, &[], &[], true, waited)?;
+        fit.judged = self.judged;
+        if fit.judged {
+            fit.withhold_if_unsure();
+        }
         Ok(fit)
     }
 

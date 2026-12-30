@@ -178,8 +178,9 @@ fn from_log(log: &Path, recording: &Path) -> Result<ClockFit, String> {
     let pairs = clock::parse_log(&text, info.sample_rate, info.bytes_per_frame)
         .map_err(|e| format!("{}: {e}", log.display()))?;
     let waited = timegrapher_core::waited::in_log(&text, info.sample_rate);
-    let mut fit =
-        ClockFit::new_across(&pairs, &waited).map_err(|e| format!("{}: {e}", log.display()))?;
+    let mut fit = ClockFit::new(&pairs)
+        .and_then(|f| f.across(&waited))
+        .map_err(|e| format!("{}: {e}", log.display()))?;
     // The take's own breaks, as `long` places them, or sound it lost reads
     // as a clock error (#3405).
     let take = breaks::whole_take(recording);

@@ -4,7 +4,7 @@
 //! block it comes too, early (#4754). No sound is missing there. But
 //! between two such blocks the sound follows the computer's clock and not
 //! the card's, so a clock log of it is a staircase: see
-//! [`crate::clock::ClockFit::new_across`].
+//! [`crate::clock::ClockFit::across`].
 
 use crate::recorder::GLITCH_SPAN_S;
 use std::collections::VecDeque;

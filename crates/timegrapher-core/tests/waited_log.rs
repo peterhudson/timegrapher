@@ -8,10 +8,15 @@ use timegrapher_core::capture::Block;
 use timegrapher_core::clock::{card_scale, parse_log, ClockFit, ClockTracker, MAX_SD_PPM};
 use timegrapher_core::recorder::{Recorder, SessionInfo};
 use timegrapher_core::take;
-use timegrapher_core::waited::{in_log, Waited};
+use timegrapher_core::waited::{in_log, Arrivals, Waited};
 
 /// The issue's take, its microphone 11.5 ppm fast over the whole log.
 const TAKE_A: &str = include_str!("fixtures/waited-4754.csv");
+
+fn fit(pairs: &[(f64, f64)], waited: &[Waited]) -> ClockFit {
+    let fit = ClockFit::for_rates(pairs).unwrap();
+    fit.across(waited).unwrap()
+}
 
 /// The part of [`TAKE_A`] of `len_s` from `from_s`: the steps in it, and
 /// its fit.
@@ -21,7 +26,7 @@ fn take_a(from_s: f64, len_s: f64) -> (usize, ClockFit) {
     pairs.retain(|p| part.contains(&p.0));
     let mut waited = in_log(TAKE_A, 48_000);
     waited.retain(|w| part.contains(&w.audio_s));
-    let fit = ClockFit::for_rates_across(&pairs, &waited).unwrap();
+    let fit = fit(&pairs, &waited);
     (waited.len(), fit)
 }
 
@@ -83,7 +88,7 @@ fn staircase(len_s: f64, at: &[f64]) -> (Vec<(f64, f64)>, Vec<Waited>) {
 fn one_step_is_withheld_wherever_it_falls() {
     for at in [15.0, 60.0, 150.0, 240.0, 285.0] {
         let (pairs, waited) = staircase(300.0, &[at]);
-        let fit = ClockFit::for_rates_across(&pairs, &waited).unwrap();
+        let fit = fit(&pairs, &waited);
         let read = fit.withheld.expect("withheld");
         assert!(read.ppm.abs() < 1.5, "at {at}: {read:?}");
         assert!(read.ppm_sd > MAX_SD_PPM, "at {at}: {read:?}");
@@ -101,7 +106,7 @@ fn a_step_either_side_of_a_pause_is_still_one_alone() {
         for p in pairs.iter_mut().filter(|p| p.0 > 600.0) {
             p.1 += gap_s;
         }
-        let mut fit = ClockFit::for_rates_across(&pairs, &waited).unwrap();
+        let mut fit = fit(&pairs, &waited);
         let audio_s = 601.0;
         fit.place_breaks(&[Break { audio_s, gap_s }]);
         let read = fit.timing().unwrap();
@@ -110,6 +115,51 @@ fn a_step_either_side_of_a_pause_is_still_one_alone() {
         assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
         assert!((fit.breaks[0].gap_s - gap_s).abs() < 0.02);
     }
+}
+
+/// Two steps in the 20 minutes before a pause, none in the 100 after it: the
+/// ± is a fifth of the block over those 20 minutes, not over the two hours.
+#[test]
+fn the_unsureness_is_of_the_stretch_with_the_steps() {
+    let (mut pairs, waited) = staircase(7_200.0, &[205.0, 875.0]);
+    for p in pairs.iter_mut().filter(|p| p.0 > 1_200.0) {
+        p.1 += 30.0;
+    }
+    let fit = fit(&pairs, &waited);
+    assert!((fit.ppm_sd - 1.67).abs() < 0.2, "{fit:?}");
+}
+
+/// The computer's clock set back 50 ms puts the sound as far ahead, so that
+/// block is noted as one that waited. The log is cut there already, so the
+/// note changes nothing.
+#[test]
+fn a_clock_set_back_is_not_taken_out_twice() {
+    let (mut pairs, _) = staircase(3_600.0, &[]);
+    for p in pairs.iter_mut().filter(|p| p.0 > 1_495.0) {
+        p.1 -= 0.05;
+    }
+    let waited = Waited {
+        audio_s: 1_500.0,
+        block_s: 0.01,
+    };
+    let fit = fit(&pairs, &[waited]);
+    assert!(fit.ppm_sd < 0.1, "{fit:?}");
+}
+
+/// 8 ms lost, and 3 s later a block that waited: it is told, compared with
+/// the second before it and not with the sound from before the loss.
+#[test]
+fn a_block_that_waited_after_a_loss_is_told() {
+    let mut arrivals = Arrivals::new(48_000);
+    let told = (0..900).filter(|&k| {
+        let behind = match k {
+            0..300 => 0.0,
+            300..600 => 0.008,
+            _ => -0.002,
+        };
+        arrivals.push(480, -behind)
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [600]);
 }
 
 /// Blocks as Windows hands over a card's sound, 15 ppm fast, for 40 min: a
