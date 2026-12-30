@@ -33,6 +33,7 @@ menu.
 | 1 | **Settle** | The seconds the watch settles after each turn before it is measured: 20 s unless set, 5 to 600 s. A field to type in, with a menu of 10, 20, 30 and 60 s. | A balance takes some seconds to steady after the watch is turned. This one setting is also used by every take in which you mark positions, so changing it with such a take open reads the take again and can change its figures. |
 | 2 | **Each Position** | The seconds each position is measured: 60 s unless set, 20 to 3600 s, with a menu from 30 s to 5 min. | Longer gives a smaller ± (M7). |
 | 3 | **Save as CSV…** (comma-separated values, which any spreadsheet opens) | Saves the watch, its calibre, beat rate and lift angle, when the test began, its settling and measuring times, and the tables. The Standard Error columns give each figure's ±: one standard error ([M7](m7-the-plus-minus.md)). | For a spreadsheet or a service record. In a spreadsheet set to a decimal comma (German, French), use **Copy** and paste instead. |
+| | **Save as JSON…** | Saves the saved take's machine-readable session document, as the plain `timegrapher session TAKE --json` command does. It reads the take in the background; it is unavailable until there are measurements in a saved take with no unsaved changes. The file may include the watch's owner, notes and recording folder paths. | To bring the measurements into another program. Choose a file outside the take's own folder. |
 | | **Save as Text…** | A plain-text report, lined up to read: the watch and how it was read (its calibre, beat rate and lift angle, the lift left out where the calibre's name already gives it), the date from the take's name, the table and the notes under it. In the 24-hour half, the full-wind test beside it. | To keep, print or send. |
 | 4 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste elsewhere. |
 | | **Save Results for 24 Hours…** | After a test at full wind: saves its results for the test 24 hours later. Saving the session keeps them too. | To compare later. |
@@ -67,7 +68,7 @@ first holds what was heard while listening. The app then reads the same
 positions again from the saved sound, with the line "Analysing the saved
 take: these figures may change." over the table, and those figures
 replace the first ones. That is normal. While that line shows, **Save as
-CSV…**, **Save as Text…**, **Copy** and **Save Results for 24 Hours…** are
+CSV…**, **Save as JSON…**, **Save as Text…**, **Copy** and **Save Results for 24 Hours…** are
 greyed. With no watch picked, all this starts only once you have answered
 "Keep This Positions Test?".
 
