@@ -487,3 +487,68 @@ fn the_rate_card_says_it_reads_the_end_of_an_opened_take() {
     assert!(app.running());
     assert_eq!(app.at_end_texts(Some(&status)), None);
 }
+
+/// The words on the Paper Strip's bar and on the status bar's read over the
+/// filled part and past it, in both themes (#4768).
+#[test]
+fn the_words_on_a_bar_read_past_its_filled_part() {
+    // The strip's few characters pass the filled part only near its start.
+    for (dark, part) in [(true, 0.02), (true, 0.2), (false, 0.02), (false, 0.2)] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.batch = Some(an_hour_read(part * 3600.0));
+        let ctx = themed();
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1600.0, 1000.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| app.panels(ctx));
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        let percent = format!("{:.0}%", 100.0 * part);
+        for words in [percent.clone(), format!("Analysing, {percent}")] {
+            let what = format!("{words}, dark {dark}");
+            let on =
+                |s: &egui::Shape| matches!(s, egui::Shape::Text(t) if t.galley.text() == words);
+            let first = out.shapes.iter().position(|c| on(&c.shape));
+            let first = first.unwrap_or_else(|| panic!("no {what}"));
+            let [egui::Shape::Rect(track), egui::Shape::Rect(piece)] =
+                [&out.shapes[first - 2].shape, &out.shapes[first - 1].shape]
+            else {
+                panic!("{what}: no bar under it");
+            };
+            let mut seen = [false; 2];
+            let egui::Shape::Text(t) = &out.shapes[first].shape else {
+                unreachable!()
+            };
+            let across = t.galley.rect.translate(t.pos.to_vec2());
+            for x in (across.left() as i32 + 1)..across.right() as i32 {
+                let x = x as f32;
+                let filled = piece.rect.x_range().contains(x);
+                let ground = if filled { piece.fill } else { track.fill };
+                let top = (out.shapes.iter().rev())
+                    .find(|c| on(&c.shape) && c.clip_rect.x_range().contains(x));
+                let Some(egui::Shape::Text(t)) = top.map(|c| &c.shape) else {
+                    panic!("{what}: nothing at {x}");
+                };
+                let own = t.galley.job.sections[0].format.color;
+                let colour = if own == egui::Color32::PLACEHOLDER {
+                    t.fallback_color
+                } else {
+                    own
+                };
+                let stands_out = theme::contrast(colour, ground);
+                assert!(stands_out > 3.0, "{what} at {x}: {stands_out}");
+                seen[usize::from(filled)] = true;
+            }
+            assert!(seen[0] || part > 0.1, "{what}: past the filled part too");
+            assert!(seen[1], "{what}: over the filled part too");
+        }
+    }
+}

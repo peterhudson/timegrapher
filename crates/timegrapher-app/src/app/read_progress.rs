@@ -114,13 +114,9 @@ pub(super) fn analysing_lines(
             return waiting_bar(ui, size, "");
         }
         let part = read.part();
-        ui.add(
-            egui::ProgressBar::new(part.unwrap_or(0.0) as f32)
-                .desired_width(size.x)
-                .desired_height(size.y)
-                .fill(pal.accent)
-                .text(part.map_or_else(String::new, |f| format!("{:.0}%", 100.0 * f))),
-        );
+        let words = part.map_or_else(String::new, |f| format!("{:.0}%", 100.0 * f));
+        let font = egui::TextStyle::Button;
+        part_bar(ui, size, part.unwrap_or(0.0), (&words, font));
     });
     let mut line = match read.duration_s {
         Some(d) if read.all_read() => {
@@ -146,45 +142,70 @@ pub(super) fn status_bar(ui: &mut egui::Ui, read: &ReadProgress) {
     if read.all_read() {
         return waiting_bar(ui, size, &words);
     }
-    ui.add(
-        egui::ProgressBar::new(read.part().unwrap_or(0.0) as f32)
-            .desired_width(size.x)
-            .desired_height(size.y)
-            .fill(theme::pal(ui).accent)
-            .text(RichText::new(words).small()),
-    );
+    let font = egui::TextStyle::Small;
+    part_bar(ui, size, read.part().unwrap_or(0.0), (&words, font));
 }
 
-/// A bar for a wait of a length not known, as large and as rounded as an
-/// `egui::ProgressBar`: a short piece moves along it and back, `words` over
-/// it, in the colour that reads on each.
+/// A bar filled from the left by `part`, 0 to 1, its words over it.
+pub(crate) fn part_bar(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    part: f64,
+    (words, style): (&str, egui::TextStyle),
+) -> egui::Response {
+    // Never narrower than its round ends.
+    let w = (size.x * part.clamp(0.0, 1.0) as f32).max(size.y);
+    let bar = piece_bar(ui, size, 0.0..=w, (words, style));
+    bar.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), words);
+        info.value = Some((100.0 * part).floor());
+        info
+    });
+    bar
+}
+
+/// A bar for a wait of a length not known: a short piece moves along it and
+/// back.
 fn waiting_bar(ui: &mut egui::Ui, size: Vec2, words: &str) {
-    let pal = theme::pal(ui);
-    let (rect, bar) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let there = ui.input(|i| (i.time / ROUND_S).fract()) as f32;
+    let there = 1.0 - (2.0 * there - 1.0).abs();
+    let w = size.x * PIECE;
+    let left = (size.x - w) * there;
+    let bar = piece_bar(ui, size, left..=left + w, (words, egui::TextStyle::Small));
     bar.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), words)
     });
+    ui.ctx().request_repaint_after(REDRAW);
+}
+
+/// A bar as rounded as an `egui::ProgressBar`, filled along `piece` of its
+/// width, `words` over it in the colour that reads on the filled piece and
+/// the one that reads on the rest: egui's own has one colour for both,
+/// white on white in the light theme (#4768).
+fn piece_bar(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    piece: std::ops::RangeInclusive<f32>,
+    (words, style): (&str, egui::TextStyle),
+) -> egui::Response {
+    let pal = theme::pal(ui);
+    let (rect, bar) = ui.allocate_exact_size(size, egui::Sense::hover());
     let round = rect.height() / 2.0;
+    let (from, to) = (rect.left() + piece.start(), rect.left() + piece.end());
+    let piece = egui::Rect::from_x_y_ranges(from..=to, rect.y_range());
     let track = ui.visuals().extreme_bg_color;
-    let there = ui.input(|i| (i.time / ROUND_S).fract()) as f32;
-    let there = 1.0 - (2.0 * there - 1.0).abs();
-    let w = rect.width() * PIECE;
-    let left = rect.left() + (rect.width() - w) * there;
-    let piece = egui::Rect::from_min_size(egui::pos2(left, rect.top()), Vec2::new(w, size.y));
     ui.painter().rect_filled(rect, round, track);
     ui.painter().rect_filled(piece, round, pal.accent);
     if !words.is_empty() {
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let lay = |c| (ui.painter()).layout_no_wrap(words.to_string(), font.clone(), c);
-        let at = |g: &egui::Galley| {
-            rect.left_center() + Vec2::new(ui.spacing().item_spacing.x, -g.size().y / 2.0)
-        };
+        let font = style.resolve(ui.style());
         for (over, colour) in [(rect, pal.text_secondary), (piece, pal.on_accent)] {
-            let g = lay(colour);
-            (ui.painter().with_clip_rect(over)).galley(at(&g), g, colour);
+            let g = (ui.painter()).layout_no_wrap(words.to_string(), font.clone(), colour);
+            let at = rect.left_center() + Vec2::new(ui.spacing().item_spacing.x, -g.size().y / 2.0);
+            (ui.painter().with_clip_rect(over)).galley(at, g, colour);
         }
     }
-    ui.ctx().request_repaint_after(REDRAW);
+    bar
 }
 
 /// The ring on the tab of a take opening, its middle at `at`: filled

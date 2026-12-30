@@ -3,6 +3,7 @@
 //! the library and acts on what these return.
 
 use crate::app::position::Names;
+use crate::app::read_progress;
 use crate::app::DEFAULT_LIFT_DEG;
 use crate::calibre_ui::Calibres;
 use crate::fields;
@@ -1955,12 +1956,9 @@ fn keeping_bar(ui: &mut egui::Ui, e: &WatchEntry, cx: &TakesContext) -> Option<T
     }
     let mut act = None;
     ui.horizontal(|ui| {
-        ui.add(
-            egui::ProgressBar::new(done)
-                .desired_width(ui.available_width() - 70.0)
-                .text("Keeping its analysis"),
-        )
-        .on_hover_text(
+        let size = Vec2::new(ui.available_width() - 70.0, ui.spacing().interact_size.y);
+        let words = ("Keeping its analysis", egui::TextStyle::Button);
+        read_progress::part_bar(ui, size, f64::from(done), words).on_hover_text(
             "Reading the take's sound again for its analysis. Its sound is deleted \
              only once the analysis is written and reads back.",
         );
