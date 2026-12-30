@@ -159,6 +159,16 @@ pub fn lead_s(
     from_s: f64,
     to_s: f64,
 ) -> Option<f64> {
+    lead_kept((log, clock, breaks), masked, (from_s, to_s), None)
+}
+
+/// [`lead_s`], each window's fit `kept` holds taken from it.
+fn lead_kept(
+    (log, clock, breaks): (&BeatLog, Option<&ClockFit>, &[Break]),
+    masked: Spans<'_>,
+    (from_s, to_s): (f64, f64),
+    kept: Option<&KeptFits>,
+) -> Option<f64> {
     let to_s = to_s.min(log.duration_s).max(0.0);
     let from_s = from_s.max(0.0).min(to_s);
     let holes = Cuts::new(clock, breaks, masked);
@@ -166,7 +176,8 @@ pub fn lead_s(
     let in_range: Vec<Beat> = log.beats[stretch_beats(&log.beats, from_s, to_s)].to_vec();
     let beats = holes.beats(&in_range);
     let part = window_part_s(&log.amplitude_windows);
-    let windows = scatter_windows(&holes, &beats, log.bph, map(from_s), map(to_s), part);
+    let on_true = (map(from_s), map(to_s));
+    let windows = scatter_windows_kept(&holes, &beats, log.bph, on_true, part, kept);
     let jumps: Vec<f64> = log.jumps.iter().map(|&j| map(j)).collect();
     let listed = breaks.iter().filter(|b| !log.unlisted(b)).map(|b| {
         let t = b.audio_s;
@@ -224,43 +235,30 @@ pub fn measure_from_lead(
     read: &[(f64, f64)],
     counted_from: f64,
 ) -> Measurement {
+    let take = (log, clock, breaks);
     let masks = (masked, masked);
-    measure_from_lead_joined(
-        log,
-        clock,
-        breaks,
-        masks,
-        (from_s, to_s),
-        read,
-        counted_from,
-    )
+    measure_from_lead_joined(take, masks, (from_s, to_s), read, counted_from, None)
 }
 
 /// [`measure_from_lead`] of a reading whose `masked` stretches hold, besides
 /// the take's own masks `take_masked`, the time between its stretches, as
 /// [`measure_reading_joined`] reads it (#3069).
 pub(crate) fn measure_from_lead_joined(
-    log: &BeatLog,
-    clock: Option<&ClockFit>,
-    breaks: &[Break],
+    take: (&BeatLog, Option<&ClockFit>, &[Break]),
     (masked, take_masked): (Spans<'_>, Spans<'_>),
     (from_s, to_s): (f64, f64),
     read: &[(f64, f64)],
     counted_from: f64,
+    kept: Option<&KeptFits>,
 ) -> Measurement {
+    let log = take.0;
     // Another watch's part is no lead of noise: left out as masks are, and
     // not counted in one (#3702).
     let others = crate::other_rate::spans(&log.other_rates);
     let cut = super::with_holes(masked, &others);
-    let lead = lead_s(log, clock, breaks, &cut, from_s, to_s);
-    let mut m = measure_reading_joined(
-        log,
-        clock,
-        breaks,
-        (masked, take_masked),
-        (lead.unwrap_or(from_s), to_s),
-        read,
-    );
+    let lead = lead_kept(take, &cut, (from_s, to_s), kept);
+    let span = (lead.unwrap_or(from_s), to_s);
+    let mut m = measure_reading_joined(take, (masked, take_masked), span, read, kept);
     if let Some(t) = lead {
         let before = crate::other_rate::within(&log.other_rates, masked, (from_s, t));
         m.name_other_rates(&before);

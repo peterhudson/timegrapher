@@ -88,6 +88,8 @@ pub(super) struct Results {
     /// The next table while listening, read in the background, and what
     /// it is read from.
     pub(super) free_job: std::cell::RefCell<Option<FreeJob>>,
+    /// What the last table keeps for the next one to be read from.
+    pub(super) free_fits: std::cell::RefCell<timegrapher_core::session::KeptFits>,
     /// The whole take being read in the background for the window.
     pub(super) whole_job: std::cell::RefCell<Option<take_reads::Job<WholeKey, Option<WholeTake>>>>,
     /// The beat rate last heard in a stopped take that hears no watch at
@@ -140,6 +142,7 @@ impl Default for Results {
             own_span: Default::default(),
             free_table: Default::default(),
             free_job: Default::default(),
+            free_fits: Default::default(),
             whole_job: Default::default(),
             other_rate: Default::default(),
             other_rate_job: Default::default(),

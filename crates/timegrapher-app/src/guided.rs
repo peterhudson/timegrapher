@@ -3753,7 +3753,7 @@ pub enum FreeCell {
 /// A free take's table: each position in the card's order with its
 /// duration and readings, then the mean and the largest difference of
 /// rate, amplitude and beat error over the positions read. The figures
-/// are core `session::positions_table`'s.
+/// are core `session::take_tables`'s.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FreeTable {
     /// Each position's label, duration, cell and ±s (#2085).

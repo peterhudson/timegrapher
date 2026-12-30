@@ -524,7 +524,8 @@ pub struct Measurement {
     /// Per-figure nominal and measured windows within kept time.
     pub coverage: crate::confidence::FigureCoverage,
     /// Whether amplitude (from the 2 s windows) and rate (from 10 s
-    /// readings) sit at two levels the watch switches between.
+    /// readings) sit at two levels the watch switches between. Not looked
+    /// for in a table's rows ([`take_tables`]).
     pub amplitude_states: TwoState,
     pub rate_states: TwoState,
     /// Beats in the measured stretch with a clipped sample within their
@@ -1088,15 +1089,23 @@ pub fn scatter_windows(
     to_s: f64,
     part_s: f64,
 ) -> Vec<WindowFit> {
-    holes.windows(
-        beats,
-        bph,
-        from_s,
-        to_s,
-        RATE_WINDOW_S,
-        RATE_WINDOW_STEP_S,
-        part_s,
-    )
+    scatter_windows_kept(holes, beats, bph, (from_s, to_s), part_s, None)
+}
+
+/// [`scatter_windows`], each fit `kept` holds taken from it.
+pub(crate) fn scatter_windows_kept(
+    holes: &Cuts,
+    beats: &[Beat],
+    bph: u32,
+    span: (f64, f64),
+    part_s: f64,
+    kept: Option<&KeptFits>,
+) -> Vec<WindowFit> {
+    let lay = (RATE_WINDOW_S, RATE_WINDOW_STEP_S, part_s);
+    holes.windows_by(beats, span, lay, |beats, start_s| match kept {
+        Some(kept) => kept.fit(beats, bph, start_s),
+        None => timing::window_fit(beats, bph, start_s + RATE_WINDOW_S / 2.0),
+    })
 }
 
 /// Whether the stretch from `from_s` to `to_s` (true time) can hold a
@@ -1173,6 +1182,10 @@ fn judged_scatter(
 pub fn scatter_jitter_us(windows: &[WindowFit]) -> Option<f64> {
     median_of(windows.iter().map(|w| w.fit.jitter_us))
 }
+
+#[path = "session_kept.rs"]
+mod kept;
+pub use kept::{take_tables, KeptFits};
 
 #[path = "session_lead.rs"]
 mod lead;
@@ -1307,7 +1320,8 @@ pub fn measure_reading(
     (from_s, to_s): (f64, f64),
     read: &[(f64, f64)],
 ) -> Measurement {
-    measure_reading_joined(log, clock, breaks, (masked, masked), (from_s, to_s), read)
+    let take = (log, clock, breaks);
+    measure_reading_joined(take, (masked, masked), (from_s, to_s), read, None)
 }
 
 /// [`measure_reading`] of a reading whose `masked` stretches hold, besides
@@ -1317,17 +1331,18 @@ pub fn measure_reading(
 /// from as a stop read once does (#1624): its noise pool is cut by
 /// `take_masked` only, never by the time between its own stretches, or a
 /// stop read twice would find no stop to borrow from and give no ± (#3069).
+/// With `kept`, as [`take_tables`] reads it: its window fits from there, and
+/// its two levels not looked for.
 #[expect(
     clippy::too_many_lines,
     reason = "over the limit before it was set; split it (architecture guide, section 12)"
 )]
 pub(crate) fn measure_reading_joined(
-    log: &BeatLog,
-    clock: Option<&ClockFit>,
-    breaks: &[Break],
+    (log, clock, breaks): (&BeatLog, Option<&ClockFit>, &[Break]),
     (masked, take_masked): (Spans<'_>, Spans<'_>),
     (from_s, to_s): (f64, f64),
     read: &[(f64, f64)],
+    kept: Option<&KeptFits>,
 ) -> Measurement {
     // A test is two or more stops: one stretch alone reads as a plain
     // take, so every caller passing its own span gets the same figures.
@@ -1367,25 +1382,7 @@ pub(crate) fn measure_reading_joined(
         holes.fit_cuts(&beats)
     };
     let part = window_part_s(&log.amplitude_windows);
-    let windows = scatter_windows(&holes, &beats, log.bph, from_t, to_t, part);
-    let every_10_s = holes.windows(
-        &beats,
-        log.bph,
-        from_t,
-        to_t,
-        RATE_WINDOW_S,
-        RATE_WINDOW_S,
-        part,
-    );
-    let rate_samples: Vec<twostate::Sample> = counted(every_10_s, &beats)
-        .iter()
-        .map(|w| twostate::Sample {
-            start_s: w.start_s,
-            end_s: w.end_s,
-            value: w.fit.rate_s_per_day,
-            ..Default::default()
-        })
-        .collect();
+    let windows = scatter_windows_kept(&holes, &beats, log.bph, (from_t, to_t), part, kept);
     let mut amp = stretch_windows(&holes, &log.amplitude_windows, from_s, to_s);
     // A test's stop takes only the windows wholly inside it: one over its
     // edge holds the handling between stops (#1624).
@@ -1411,24 +1408,6 @@ pub(crate) fn measure_reading_joined(
             unlock_s: of(|w| w.beat_error_unlock_ms.is_some()),
         }
     };
-    // On true time, as the rate samples are, so a pause is a hole in the
-    // two-state blocks.
-    let amp_samples: Vec<twostate::Sample> = amp
-        .iter()
-        .filter_map(|w| {
-            Some(twostate::Sample {
-                start_s: map(w.start_s),
-                end_s: map(w.end_s),
-                value: w.mean()?,
-                tick: w.even_deg,
-                tock: w.odd_deg,
-                beat_error_unlock_ms: w.beat_error_unlock_ms,
-                beat_error_drop_ms: log.escapement.drop_beat_error(w.beat_error_ms),
-                tick_unlock_ms: w.even_unlock_ms,
-                tock_unlock_ms: w.odd_unlock_ms,
-            })
-        })
-        .collect();
     let gaps: f64 = on_time
         .iter()
         // A pause at the stretch's end is in `map(to_s)`, as one at its
@@ -1487,6 +1466,10 @@ pub(crate) fn measure_reading_joined(
             (&since_cut, from_t),
         ),
     );
+    let (amplitude_states, rate_states) = match kept {
+        Some(_) => (no_states(), no_states()),
+        None => two_levels(log, &holes, &beats, (from_t, to_t), part, &amp),
+    };
     let mut m = Measurement {
         recordings: Vec::new(),
         start_s: from_s,
@@ -1530,8 +1513,8 @@ pub(crate) fn measure_reading_joined(
                 .count() as f64
                 / amp.len() as f64
         }),
-        amplitude_states: twostate::find(&amp_samples, &twostate::Params::default()),
-        rate_states: twostate::find(&rate_samples, &twostate::Params::default()),
+        amplitude_states,
+        rate_states,
         clipped_beats: clipped,
         clipped_fraction: if beats.is_empty() {
             0.0
@@ -1558,7 +1541,8 @@ pub(crate) fn measure_reading_joined(
                 .into_iter()
                 .flat_map(|(a, b)| {
                     let near = pool_cuts.beats(&log.beats[stretch_beats(&log.beats, a, b)]);
-                    let w = scatter_windows(&pool_cuts, &near, log.bph, map(a), map(b), part);
+                    let on_true = (map(a), map(b));
+                    let w = scatter_windows_kept(&pool_cuts, &near, log.bph, on_true, part, kept);
                     counted(w, &near)
                 })
                 .collect()
@@ -1655,9 +1639,8 @@ pub(crate) fn measure_reading_joined(
         m.amplitude_p05 = None;
         m.amplitude_p95 = None;
         m.unlock_coverage = None;
-        let none = twostate::find(&[], &twostate::Params::default());
-        m.amplitude_states = none.clone();
-        m.rate_states = none;
+        m.amplitude_states = no_states();
+        m.rate_states = no_states();
     }
     m.beat_error_source =
         chosen_beat_error(m.beat_error_unlock_ms, m.beat_error_ms).map(|(_, source)| source);
@@ -1702,6 +1685,63 @@ pub(crate) fn measure_reading_joined(
     say_no_amplitude_why_floored(&mut m.caveats, &amp, &figures, cells, read);
     m.name_other_rates(&others);
     m
+}
+
+/// No two levels: a reading's where none were looked for.
+fn no_states() -> TwoState {
+    twostate::find(&[], &twostate::Params::default())
+}
+
+/// The two levels a reading's amplitude and its rate go between, over its
+/// `beats` and its amplitude windows `amp`, `on_true` its start and end on
+/// true time and `part` as [`Cuts::windows`] takes it.
+fn two_levels(
+    log: &BeatLog,
+    holes: &Cuts,
+    beats: &[Beat],
+    on_true: (f64, f64),
+    part: f64,
+    amp: &[&AmplitudeWindow],
+) -> (TwoState, TwoState) {
+    let every_10_s = holes.windows(
+        beats,
+        log.bph,
+        on_true.0,
+        on_true.1,
+        RATE_WINDOW_S,
+        RATE_WINDOW_S,
+        part,
+    );
+    let rate_samples: Vec<twostate::Sample> = counted(every_10_s, beats)
+        .iter()
+        .map(|w| twostate::Sample {
+            start_s: w.start_s,
+            end_s: w.end_s,
+            value: w.fit.rate_s_per_day,
+            ..Default::default()
+        })
+        .collect();
+    let map = |t: f64| holes.true_time(t);
+    // On true time, as the rate samples are, so a pause is a hole in the
+    // two-state blocks.
+    let amp_samples: Vec<twostate::Sample> = amp
+        .iter()
+        .filter_map(|w| {
+            Some(twostate::Sample {
+                start_s: map(w.start_s),
+                end_s: map(w.end_s),
+                value: w.mean()?,
+                tick: w.even_deg,
+                tock: w.odd_deg,
+                beat_error_unlock_ms: w.beat_error_unlock_ms,
+                beat_error_drop_ms: log.escapement.drop_beat_error(w.beat_error_ms),
+                tick_unlock_ms: w.even_unlock_ms,
+                tock_unlock_ms: w.odd_unlock_ms,
+            })
+        })
+        .collect();
+    let find = |samples: &[twostate::Sample]| twostate::find(samples, &twostate::Params::default());
+    (find(&amp_samples), find(&rate_samples))
 }
 
 /// Why a floored reading's amplitude is withheld:
@@ -2101,6 +2141,16 @@ pub fn measure_together(
     masked: &[(f64, f64)],
     (spans, read): (Spans<'_>, Spans<'_>),
 ) -> Option<Measurement> {
+    measure_together_kept((log, clock, breaks, masked), (spans, read), None)
+}
+
+/// [`measure_together`], with `kept` as [`measure_reading_joined`] reads
+/// with it.
+fn measure_together_kept(
+    (log, clock, breaks, masked): TakeRead<'_>,
+    (spans, read): (Spans<'_>, Spans<'_>),
+    kept: Option<&KeptFits>,
+) -> Option<Measurement> {
     let (&(from, _), &(_, to)) = (spans.first()?, spans.last()?);
     let pairs = |v: &[(f64, f64)]| v.iter().map(|&(a, b)| [a, b]).collect::<Vec<_>>();
     let mut cut = masked.to_vec();
@@ -2108,8 +2158,8 @@ pub fn measure_together(
     let cut = masked_spans(&pairs(&cut));
     // A lead of noise before the watch is left out, as every whole
     // reading of a stretch leaves it out (#844, #2177).
-    let mut m =
-        measure_from_lead_joined(log, clock, breaks, (&cut, masked), (from, to), read, from);
+    let take = (log, clock, breaks);
+    let mut m = measure_from_lead_joined(take, (&cut, masked), (from, to), read, from, kept);
     let hand = masked_spans(&pairs(masked));
     let by_hand: f64 = spans.iter().map(|&(a, b)| masked_within(&hand, a, b)).sum();
     m.caveats
