@@ -279,3 +279,44 @@ fn sound_that_reads_as_no_watch_gives_no_run_and_keeps_its_take() {
         let _ = fs::remove_dir_all(&d);
     }
 }
+
+/// Noise over a running watch, then over its stop, loud enough to be taken
+/// for beats in part: `record` reads the run from the sound it saved, with
+/// what listening told of the noise. It ends at the watch's own last beat
+/// (#4776), says that noise may have hidden it, and tells no stop on the way
+/// (#4777).
+#[test]
+fn a_run_under_noise_is_read_as_listening_told_it() {
+    use timegrapher_core::synth::{generate, noise_rms, Rng, SynthConfig, SCALE};
+    let cfg = SynthConfig {
+        duration_s: 300.0,
+        snr_db: 40.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    let peak = audio.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let floor = noise_rms(40.0) * SCALE;
+    let mut rng = Rng::new(21);
+    let quiet = (0..710 * 48_000).map(|_| (floor * rng.normal()) as f32);
+    audio.samples.extend(quiet);
+    for (from, to, level) in [(100, 170, 0.9), (290, 400, 0.4)] {
+        for v in &mut audio.samples[from * 48_000..to * 48_000] {
+            *v += level * peak * rng.normal() as f32;
+        }
+    }
+    let d = folder("under-noise");
+    let f = d.join("noise.wav");
+    timegrapher_core::audio::write_wav(&f, &audio).unwrap();
+    let (session, doc, text) = reserve_of(&f, &["--bph", "28800"]);
+    let r = published(&session, &doc);
+    assert_eq!(r["ending"], "stopped_under_noise", "{r}");
+    let (last, noise) = (r["last_beat_s"].as_f64(), r["noise_s"].as_f64());
+    assert!((285.0..301.0).contains(&last.unwrap()), "{r}");
+    assert!((100.0..120.0).contains(&noise.unwrap()), "{r}");
+    assert_eq!(r["pauses"], serde_json::json!([]), "{r}");
+    assert!(
+        text.contains("but noise may have hidden the watch for 1 min"),
+        "{text}"
+    );
+    let _ = fs::remove_dir_all(d);
+}

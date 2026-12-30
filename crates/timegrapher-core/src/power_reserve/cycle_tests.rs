@@ -414,6 +414,7 @@ fn a_visit_held_by_the_e_stop_gets_its_time_back() {
         pauses: Vec::new(),
         lost: Vec::new(),
         covered: Vec::new(),
+        clear_s: None,
     };
     // Held at 30 s, All Clear at 50 s, its settle to 60 s.
     c.hold(30.0);
@@ -447,6 +448,7 @@ fn a_visit_held_while_set_up_changed_the_stand_measures_it_all_again() {
         pauses: Vec::new(),
         lost: Vec::new(),
         covered: Vec::new(),
+        clear_s: None,
     };
     c.hold(30.0);
     assert_eq!(c.hold_whole(), Some(10.0));

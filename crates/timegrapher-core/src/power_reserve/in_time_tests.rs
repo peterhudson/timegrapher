@@ -1,4 +1,4 @@
-use super::super::{heard, Ending, Hearing, TestRate, STOP_AFTER_S};
+use super::super::{heard, Ending, Heard, Hearing, TestRate, STOP_AFTER_S};
 use super::*;
 use crate::live::{LiveAnalyzer, LiveConfig};
 use crate::synth::{generate, noise_rms, Rng, SynthConfig, SCALE};
@@ -189,4 +189,107 @@ fn only_a_louder_silence_does_not_count() {
     assert_eq!(ends(170..200, 3.0), late);
     // For good, as the gain raised after the stop: until Stop.
     assert_eq!(ends(170..500, 3.0), None);
+}
+
+/// `beats` over `floors`, listened to as they come in and in one go, the
+/// same either way; ended 10 minutes of quiet after `noise_to`.
+fn ended(beats: &[Beat], floors: &Arc<Vec<f32>>, noise_to: f64) -> Heard {
+    let mut h = Hearing::default();
+    h.over(floors);
+    for n in (0..beats.len()).step_by(160) {
+        h.listening(&beats[..n], 0.125);
+    }
+    let mut whole = Hearing::default();
+    whole.over(floors);
+    let mut heard = whole.listening(beats, 0.125);
+    assert_eq!(h.listening(beats, 0.125), heard);
+    let ends = |h: &Heard| h.ending(noise_to + STOP_AFTER_S + 5.0, 0.0);
+    // When it ends is as before.
+    assert_eq!(heard.ending(noise_to + STOP_AFTER_S - 5.0, 0.0), None);
+    let ending = ends(&heard);
+    assert_eq!(ending, Some(Ending::StoppedUnderNoise));
+    heard.end(ending.unwrap());
+    assert_eq!(ends(&heard), ending, "asked again");
+    heard
+}
+
+/// Floors of 1, and of 3 in the stretches `loud`, 5 s each.
+fn floors(loud: &[(usize, usize)]) -> Arc<Vec<f32>> {
+    let of = |i: usize| loud.iter().any(|l| (l.0..l.1).contains(&(i * 5)));
+    let level = |i| if of(i) { 3.0 } else { 1.0 };
+    (0..500).map(level).collect::<Vec<f32>>().into()
+}
+
+/// A test stopped under noise ends at the watch's own last beat, not at the
+/// noise's (#4776): beats out of time in the quiet before the noise are the
+/// watch's, and those in the noise, and in its last seconds, which no window
+/// tells as louder, are not. The stops told among them go.
+#[test]
+fn a_run_stopped_under_noise_ends_at_the_watchs_last_beat() {
+    let mut rng = Rng::new(9);
+    let mut b = beats(0.0, 3200, 0.001, &mut rng);
+    for (from, n) in [(400.0, 160), (425.0, 400), (520.0, 400), (650.0, 416)] {
+        b.extend(beats(from, n, 0.2, &mut rng));
+    }
+    let (noise, noise_to) = (floors(&[(420, 695)]), 702.0);
+    let main = heard(&b, 0.125);
+    assert_eq!(
+        (main.last_s.unwrap().round(), main.pauses.len()),
+        (702.0, 2)
+    );
+    let h = ended(&b, &noise, noise_to);
+    assert!((h.last_s.unwrap() - 420.0).abs() < 0.2, "{h:?}");
+    assert_eq!(h.pauses, []);
+    assert!((h.noise_s() - 280.0).abs() < 1.0, "{}", h.noise_s());
+    // Its saved sound says the same, at another beat rate first or not.
+    let ended = Some(Ending::StoppedUnderNoise);
+    let other = Hearing::default().as_listened(&b, 0.1, &h, ended);
+    assert_ne!(other.last_s, h.last_s);
+    let saved = Hearing::default().as_listened(&b, 0.125, &other, ended);
+    assert_eq!(saved, h);
+    // Ended otherwise, or in time again after the noise, it is all kept.
+    let by_hand = Hearing::default().as_listened(&b, 0.125, &h, Some(Ending::ByHand));
+    assert_eq!(by_hand.last_s, main.last_s);
+    b.extend(beats(710.0, 480, 0.001, &mut rng));
+    let mut again = Hearing::default();
+    again.over(&noise);
+    let again = again.listening(&b, 0.125);
+    assert_eq!(again.last_s, heard(&b, 0.125).last_s);
+    assert_eq!(again.noise_s(), 0.0);
+}
+
+/// A silence that noise covers is no stop on the way, though the watch is
+/// heard again (#4777), unless 30 s or more of it was quiet; and one in the
+/// quiet is told to the second, noise before and after it or not. Each noise
+/// is judged by the sound the watch was heard over before it, and listening
+/// piece by piece or in one go is the same.
+#[test]
+fn a_silence_under_noise_is_no_stop_on_the_way() {
+    let mut rng = Rng::new(13);
+    // The watch, silent from 400 to 700 s, 1000 to 1200 s and 1500 to 1535 s.
+    let on = [(0.0, 3200), (700.0, 2400), (1200.0, 2400), (1535.0, 800)];
+    let b: Vec<Beat> = (on.iter())
+        .flat_map(|&(from, n)| beats(from, n, 0.001, &mut rng))
+        .collect();
+    let told = |loud: &[(usize, usize)]| {
+        let mut h = Hearing::default();
+        h.over(&floors(loud));
+        for n in (0..b.len()).step_by(160) {
+            h.listening(&b[..n], 0.125);
+        }
+        let mut whole = Hearing::default();
+        whole.over(&floors(loud));
+        let whole = whole.listening(&b, 0.125);
+        assert_eq!(h.listening(&b, 0.125), whole);
+        let saved = Hearing::default().as_listened(&b, 0.125, &whole, None);
+        assert_eq!(saved.pauses, whole.pauses);
+        whole.pauses
+    };
+    let main = heard(&b, 0.125).pauses;
+    assert_eq!(main.len(), 3);
+    assert_eq!(told(&[]), main);
+    assert_eq!(told(&[(400, 695), (1000, 1195)]), main[2..]);
+    assert_eq!(told(&[(425, 695), (1000, 1175)]), main[2..], "25 s quiet");
+    assert_eq!(told(&[(435, 695), (1000, 1165)]), main, "35 s quiet");
+    assert_eq!(told(&[(300, 390), (710, 900), (1540, 1600)]), main);
 }

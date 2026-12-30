@@ -59,6 +59,7 @@ fn old(c: Option<&Cycle>, last_s: f64, ending: Ending, pauses: &[(f64, f64)]) ->
             .collect(),
         lost: Vec::new(),
         covered: Vec::new(),
+        clear_s: None,
     };
     let mut r = Results::of(&heard, ending, "", "DU", true, |s| s).unwrap();
     if let Some(c) = c {

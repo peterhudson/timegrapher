@@ -118,8 +118,41 @@ mod tests {
         assert_eq!(cut.windows()[..], w[..11]);
     }
 
-    /// The beat rate changed and set back brings the reading held back, and
-    /// the template built again another: each goes on with every floor.
+    /// A low hum, as mains makes, raises no floor: the beats are read over it.
+    #[test]
+    fn a_low_hum_raises_no_floor() {
+        let mut rng = Rng::new(3);
+        let mut quiet: Vec<f32> = (0..960_000)
+            .map(|_| (0.001 * rng.normal()) as f32)
+            .collect();
+        let floor = |sound: &[f32]| {
+            let mut f = Floors::default();
+            f.push(sound, 0, 48_000.0, 1500.0);
+            f.windows()[1]
+        };
+        let was = floor(&quiet);
+        for (i, v) in quiet.iter_mut().enumerate() {
+            *v += 0.1 * (std::f32::consts::TAU * 100.0 * (i % 48_000) as f32 / 48_000.0).sin();
+        }
+        assert!((floor(&quiet) / was - 1.0).abs() < 0.1);
+    }
+
+    /// The template built again, the sound read again takes over with every
+    /// floor.
+    #[test]
+    fn a_template_built_again_keeps_the_floors() {
+        let (mut l, sound) = steady_live(100.0, 0.0);
+        for s in sound.chunks(48_000) {
+            l.push(s);
+        }
+        assert!(l.template_switch_s().is_some());
+        let mut whole = Floors::default();
+        whole.push(&sound, 0, 48_000.0, 1500.0);
+        assert_eq!(l.floors()[..], whole.windows()[..]);
+    }
+
+    /// The beat rate changed and set back brings the reading held back: it
+    /// goes on with every floor.
     #[test]
     fn a_reading_taken_back_keeps_the_floors() {
         let (mut l, sound) = steady_live(100.0, 0.0);

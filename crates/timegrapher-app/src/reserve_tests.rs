@@ -112,6 +112,38 @@ fn a_silence_under_noise_is_no_stop() {
     assert_eq!(t.finish(|s| s).unwrap().ending_text(), r.ending_text());
 }
 
+/// Noise over the watch taken for beats once it stopped: the test ends at the
+/// watch's own last beat (#4776), its title counting no stop on the way
+/// (#4777), and read again at another beat rate and back it says the same.
+#[test]
+fn beats_heard_in_noise_after_the_stop_are_not_the_watchs() {
+    let step = 0.125;
+    let mut b = beats(0.0, 400.0, step);
+    for from in [440.0, 560.0] {
+        let mut noise = beats(from, from + 60.0, step);
+        for b in &mut noise {
+            b.time += step * 0.4 * (((b.index * 37) % 64) as f64 / 64.0 - 0.5);
+        }
+        b.extend(noise);
+    }
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    let fan = |i| if (80..120).contains(&i) { 3.0 } else { 1.0 };
+    t.over(&(0..260).map(fan).collect::<Vec<f32>>().into());
+    assert_eq!(t.update(&b, step, 1200.0), None);
+    let ending = Some(Ending::StoppedUnderNoise);
+    let said = |t: &mut Test| {
+        let r = t.finish(|s| s).unwrap().clone();
+        assert!((r.run_s - 400.0).abs() < 0.2, "{}", r.run_s);
+        (r.ending_text(), run_title(t))
+    };
+    assert_eq!(t.update(&b, step, 1240.0), ending);
+    let first = said(&mut t);
+    assert_eq!(first.1, "Ran 6 min 40 s \u{b7} No beat heard, with noise");
+    t.read_at(&b, Some(36_000), &[]);
+    t.read_at(&b, Some(28_800), &[]);
+    assert_eq!(said(&mut t), first);
+}
+
 /// #2502: the app writes a test's ending by core's one rule
 /// (`power_reserve::confirmed`), so a stop the beats it keeps don't
 /// show is written as not confirmed, and a real one as a stop.

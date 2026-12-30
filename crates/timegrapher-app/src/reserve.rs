@@ -217,6 +217,7 @@ impl Test {
         self.beat_heard |= self.heard.last_s.is_some();
         self.now_s = now_s;
         let ending = self.heard.ending(now_s, self.began_s)?;
+        self.heard.end(ending);
         self.ending = Some(ending);
         Some(ending)
     }
@@ -262,10 +263,8 @@ impl Test {
         self.hearing = power_reserve::Hearing::default();
         self.hearing.without(lost);
         let from = beats.partition_point(|b| b.time < self.began_s);
-        // Saved sound has no noise told: what listening told stays.
-        let covered = std::mem::take(&mut self.heard.covered);
-        self.heard = (self.hearing).update(&beats[from..], power_reserve::beat_s(bph));
-        self.heard.covered = covered;
+        let beat_s = power_reserve::beat_s(bph);
+        self.heard = (self.hearing).as_listened(&beats[from..], beat_s, &self.heard, self.ending);
     }
 
     /// End it by hand.

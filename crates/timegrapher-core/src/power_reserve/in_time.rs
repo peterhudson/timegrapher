@@ -32,6 +32,9 @@ pub(super) struct Looked {
     /// The last window a watch kept time in: None with no such window, as
     /// with a beat rate set wrong.
     in_time: Option<InTime>,
+    /// The louder stretches passed before it ([`InTime::louder`]), each
+    /// judged by the last window in time before it.
+    passed: Vec<(f64, f64)>,
     /// The last beat in a window that holds beats enough to judge and no
     /// watch. A silence is no such window, nor one the watch comes back in.
     noise_s: f64,
@@ -42,9 +45,9 @@ pub(super) struct Looked {
 /// The last window a watch kept time in.
 #[derive(Debug, Clone)]
 struct InTime {
-    /// Its last beat, and its end, audio seconds.
+    /// The step it ends at, and its last beat, audio seconds.
+    n: u64,
     last_s: f64,
-    end_s: f64,
     /// The median floor of the windows in time in the ten minutes up to it.
     floor: f32,
     /// Whether they are [`HELD_SHARE`] of those ten minutes or more.
@@ -53,27 +56,40 @@ struct InTime {
 
 impl Looked {
     /// Look on through the whole windows of `beats` (in time order), at
-    /// `beat_s` seconds a beat, that end by `to_s`, the newest first, the
-    /// sound having the `floors` given.
+    /// `beat_s` seconds a beat, that end by `to_s`, the sound having the
+    /// `floors` given.
     pub(super) fn on(&mut self, beats: &[Beat], beat_s: f64, to_s: f64, floors: &[f32]) {
-        let mut noise_s = None;
-        for n in (2..=(to_s / RATE_WINDOW_STEP_S) as u64).rev() {
-            let end = n as f64 * RATE_WINDOW_STEP_S;
-            if end <= self.to_s {
-                break;
-            }
-            let window = window(beats, end);
+        let step = |s: f64| (s / RATE_WINDOW_STEP_S) as u64;
+        // The last in time of those looked at now.
+        let mut newest: Option<(u64, f64)> = None;
+        for n in step(self.to_s).max(1) + 1..=step(to_s) {
+            let window = window(beats, n as f64 * RATE_WINDOW_STEP_S);
             if !judged(window) {
                 continue;
             }
-            if let Some(last_s) = in_time(window, beat_s) {
-                self.in_time = Some(InTime::of(beats, beat_s, (n, last_s), floors));
-                break;
+            let Some(last_s) = in_time(window, beat_s) else {
+                self.noise_s = window.last().map_or(self.noise_s, |b| b.time);
+                continue;
+            };
+            let was = newest.map(|w| w.0).or(self.in_time.as_ref().map(|w| w.n));
+            if was.is_some_and(|was| was + 1 < n) {
+                if let Some(w) = newest {
+                    self.in_time = Some(InTime::of(beats, beat_s, w, floors));
+                }
+                if let Some(w) = &self.in_time {
+                    w.louder(
+                        &floors[..floors.len().min(n as usize - 1)],
+                        w.last_s,
+                        &mut self.passed,
+                    );
+                }
             }
-            noise_s = noise_s.or(window.last().map(|b| b.time));
+            newest = Some((n, last_s));
         }
-        self.noise_s = noise_s.unwrap_or(self.noise_s);
-        self.to_s = to_s;
+        if let Some(w) = newest {
+            self.in_time = Some(InTime::of(beats, beat_s, w, floors));
+        }
+        self.to_s = self.to_s.max(to_s);
     }
 
     /// The last beat in time, where the watch was held well up to it and
@@ -84,27 +100,23 @@ impl Looked {
         (counted_s(last, self.noise_s) >= STOP_AFTER_S).then_some(last)
     }
 
-    /// Each stretch since the last window in time, or since the last beat
-    /// heard, `last_s`, if sooner, whose sound may hide the watch: over
-    /// [`LOUDER`] times the floor it was in time over. None with nothing to
-    /// compare with.
+    /// The last beat in time.
+    pub(super) fn last_s(&self) -> Option<f64> {
+        self.in_time.as_ref().map(|w| w.last_s)
+    }
+
+    /// Each stretch whose sound may hide the watch: those passed, and those
+    /// since the last window in time, or since the last beat heard,
+    /// `last_s`, if sooner. None with nothing to compare with.
     pub(super) fn covered(&self, floors: &[f32], last_s: Option<f64>) -> Vec<(f64, f64)> {
-        let mut out: Vec<(f64, f64)> = Vec::new();
-        let Some(w) = self.in_time.as_ref().filter(|w| w.floor > 0.0) else {
-            return out;
+        let Some(w) = &self.in_time else {
+            return Vec::new();
         };
         // Noise can keep time in a window by chance, with no beats in a run.
-        let since_s = last_s.map_or(w.end_s, |l| l.min(w.end_s));
-        let since = ((since_s / RATE_WINDOW_STEP_S) as usize).saturating_sub(1);
-        let floors = floors.iter().enumerate().skip(since);
-        for (i, _) in floors.filter(|f| *f.1 > LOUDER * w.floor) {
-            let from = i as f64 * RATE_WINDOW_STEP_S;
-            let (from, to) = (from.max(since_s), from + RATE_WINDOW_S);
-            match out.last_mut().filter(|l| l.1 >= from) {
-                Some(l) => l.1 = to,
-                None => out.push((from, to)),
-            }
-        }
+        let since_s = last_s.map_or(w.end_s(), |l| l.min(w.end_s()));
+        let passed = self.passed.iter().filter(|p| p.0 < since_s);
+        let mut out = passed.map(|&(a, b)| (a, b.min(since_s))).collect();
+        w.louder(floors, since_s, &mut out);
         out
     }
 }
@@ -122,10 +134,32 @@ impl InTime {
             .map(|(_, &floor)| floor)
             .collect();
         InTime {
+            n,
             last_s,
-            end_s: n as f64 * RATE_WINDOW_STEP_S,
             held: held.len() as f64 >= HELD_SHARE * LOOK_BACK as f64,
             floor: crate::dsp::median_f32(&mut held),
+        }
+    }
+
+    fn end_s(&self) -> f64 {
+        self.n as f64 * RATE_WINDOW_STEP_S
+    }
+
+    /// Add to `out` each stretch from `since_s` on whose sound may hide the
+    /// watch: over [`LOUDER`] times the floor it was in time over.
+    fn louder(&self, floors: &[f32], since_s: f64, out: &mut Vec<(f64, f64)>) {
+        if self.floor.is_nan() || self.floor <= 0.0 {
+            return;
+        }
+        let since = ((since_s / RATE_WINDOW_STEP_S) as usize).saturating_sub(1);
+        let floors = floors.iter().enumerate().skip(since);
+        for (i, _) in floors.filter(|f| *f.1 > LOUDER * self.floor) {
+            let from = i as f64 * RATE_WINDOW_STEP_S;
+            let (from, to) = (from.max(since_s), from + RATE_WINDOW_S);
+            match out.last_mut().filter(|l| l.1 >= from) {
+                Some(l) => l.1 = to.max(l.1),
+                None => out.push((from, to)),
+            }
         }
     }
 }

@@ -2191,7 +2191,10 @@ Stop With No Beat too (#4750). Louder is 1.25 times the floor of the sound
 between the beats (core `LiveAnalyzer::floors`), measured against the last 10
 minutes up to then. A stop found after 30 s or more of it ends the test as
 `stopped_under_noise`: "Power reserve at least 41 h 12 min in DU. No beat heard
-since 17 Nov 22:42, but noise may have hidden the watch for 13 min 00 s." Its
+since 17 Nov 22:42, but noise may have hidden the watch for 13 min 00 s." Beats heard in such noise can
+be the noise's own, so the run then ends at the last beat that kept time, or at
+a later one of a run heard outside the noise (core
+`power_reserve::Heard::clear_s`, #4776). Its
 title says "No beat heard, with noise", and while it listens the Info panel says
 how much time isn't counted. Beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
@@ -2199,7 +2202,9 @@ stop on the way, unless the watch ran on through it: where, in every 30 s of
 it, a quarter or more of the beats due were found, good or not, each two of
 the watch's own beats after another to within 2 ms, the watch was still
 ticking, as when its sound has changed near its end (core
-`power_reserve`'s `ran_on`, #4604). Silence is counted over sound listened to: seconds the
+`power_reserve`'s `ran_on`, #4604), or 30 s or more of it aren't left outside
+noise that may have hidden the watch, as told while the test listened (#4777).
+Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core
 `power_reserve::Heard::lost`, #3729). A run still going at 80 h ends there. While it runs the
 pane shows one line, the run time from the first beat heard and how the
@@ -2437,7 +2442,7 @@ gives the same run in `power_reserve`, with `source` `long_take`.
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
 `position`, `sound_kept`, `ending` (`stopped`, `stopped_under_noise`
 ("at least" as long as heard, with `noise_s`, the seconds of noise that may
-have hidden the watch since it last kept time), `by_hand`, `plan_ended`
+have hidden the watch since the last beat), `by_hand`, `plan_ended`
 (its test plan ended the step, or stopped on its own), `take_ended` (a
 recording ran out), `limit`,
 `stop_not_confirmed` (a stop the live check found that the saved reading
@@ -2448,7 +2453,7 @@ after Set Up), each of the last four "at least" as long as heard),
 (true seconds from the first to the last), `silent_s` (seconds listened to
 after the last beat; left out where not known), `pauses[]` (`from_s`, `to_s`:
 the silences of 30 s or more inside the run that the watch didn't run on
-through), `times` (below) and
+through, time under noise that may have hidden it not counted), `times` (below) and
 `hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
