@@ -9,6 +9,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+pub use timegrapher_core::doc_input::{input, with_usb_whine};
 
 /// Version of the document kinds that have not changed since the first.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -27,14 +28,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// isochronism's quadratic (`curve_centre_deg`, `curve`, `curve_explained`,
 /// `turn_deg`), and `series/4` left the wind not given unless set
 /// (`wind_h` null, never full wind's), and `series/5` gives `bph` null
-/// where no regular beat is heard on Auto (#2738); `session/2` dropped
-/// the tolerances, limits, verdicts and the findings' severity and advice,
-/// and `session/3` made a state of wind not given its own (`wind_h` null)
-/// instead of full wind's, and `session/4` gave `bph` null where the rate
-/// was only guessed from noise (#2566), and `session/5` counts a reading's
-/// `measurement.beats` 0 where no watch is heard (#2738), and `session/6`
-/// gives a Complication Test's take no averages (`report.states` empty,
-/// #3945);
+/// where no regular beat is heard on Auto (#2738);
+/// `session`'s is core's ([`timegrapher_core::session_doc::VERSION`]);
 /// `watch/2` dropped `at_end.rate_corrected_s_per_day`, a correction made
 /// twice (#4458);
 /// `analyze/2`, `doctor/2` and `regress-holdout/2` dropped their grades,
@@ -47,7 +42,7 @@ pub fn schema_version(kind: &str) -> u32 {
         "profile" => 2,
         "shape" => 2,
         "series" => 5,
-        "session" => 6,
+        "session" => timegrapher_core::session_doc::VERSION,
         "analyze" => timegrapher_core::analyze_doc::VERSION,
         "doctor" => 2,
         "stand" => 2,
@@ -119,26 +114,6 @@ pub fn print_line<T: Serialize>(kind: &str, input: Value, body: &T) -> Result<()
 /// Where the provenance of a recording is kept: `take.wav` -> `take.wav.json`.
 pub fn sidecar_path(file: &Path) -> PathBuf {
     timegrapher_core::clockstore::sidecar_path(file)
-}
-
-/// Describe the input files and the settings used. A recording made by
-/// `timegrapher doctor --save` (or anything else that writes the same
-/// sidecar) brings its device and mixer settings along.
-pub fn input(files: &[PathBuf], settings: Value) -> Value {
-    let files: Vec<Value> = files
-        .iter()
-        .map(|f| {
-            let mut v = json!({ "path": f.display().to_string() });
-            if let Some(info) = std::fs::read_to_string(sidecar_path(f))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            {
-                v["recording"] = info.get("recording").cloned().unwrap_or(info);
-            }
-            v
-        })
-        .collect();
-    json!({ "files": files, "settings": settings })
 }
 
 /// The file a path names once written: the canonical path of an existing
@@ -292,19 +267,6 @@ pub fn input_read(
     usb_whine: timegrapher_core::whine::UsbWhine,
 ) -> Value {
     input(files, with_usb_whine(settings, usb_whine))
-}
-
-/// `settings` with `usb_whine` where the take is read through the USB
-/// whine filter (#3015); without it, as every take kept before it, where
-/// the sound is read as it came.
-pub fn with_usb_whine(
-    mut settings: serde_json::Value,
-    usb_whine: timegrapher_core::whine::UsbWhine,
-) -> serde_json::Value {
-    if !usb_whine.is_off() {
-        settings["usb_whine"] = serde_json::json!(usb_whine);
-    }
-    settings
 }
 
 #[cfg(test)]

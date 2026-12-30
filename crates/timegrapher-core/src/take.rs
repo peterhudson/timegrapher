@@ -812,6 +812,61 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
     Some(calibre_of(&cat, cat.find(name)?))
 }
 
+/// What to say of a file's short name `name` that several in the table
+/// share, read as the calibre `taken` (#1878): nothing where the user's
+/// own calibre of that name was taken.
+pub fn also_named(name: &str, taken: &str) -> Option<String> {
+    crate::calibres::find(name).filter(|c| c.calibre == taken)?;
+    crate::calibres::also_named_note(name)
+}
+
+/// The calibre typed for `--calibre` ([`calibre_typed`]), or why it can't
+/// be read.
+pub fn calibre_given(
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<Calibre, String> {
+    calibre_typed(name, user)?.ok_or_else(|| {
+        format!(
+            "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
+        )
+    })
+}
+
+/// What to say where the calibre beats at another rate than `bph`, which
+/// the take is read at.
+pub fn rate_apart(calibre: Option<&Calibre>, bph: u32) -> Option<String> {
+    let c = calibre?;
+    let cb = (c.bph).filter(|&cb| cb != bph && crate::set_rate::in_range(cb))?;
+    Some(format!(
+        "the {} beats at {cb} bph; this is read at {bph}",
+        c.name
+    ))
+}
+
+/// The wheels to name in a take read at `bph`: the calibre's, its escape
+/// wheel filled in from `escape_teeth` or its own teeth, else none is
+/// named (Norm on #3493). With no calibre, only the escape wheel
+/// `escape_teeth` gives: which wheel turns once a minute or once an hour
+/// is the calibre's to say.
+pub fn wheels(
+    calibre: Option<&Calibre>,
+    escape_teeth: Option<u32>,
+    bph: u32,
+) -> Vec<crate::periodicity::Wheel> {
+    let mut wheels = calibre.map_or_else(Vec::new, |c| c.wheels.clone());
+    if !wheels.iter().any(|w| w.name == "escape wheel") {
+        let teeth = escape_teeth.or(calibre.and_then(|c| c.escape_teeth));
+        wheels.extend(
+            teeth
+                .into_iter()
+                .flat_map(|t| crate::periodicity::standard_wheels(bph, t))
+                .filter(|w| w.name == "escape wheel"),
+        );
+    }
+    wheels
+}
+
 /// [`calibre_named`] for a name a person typed: refused where several
 /// calibres share it ([`crate::calibre_store::Catalog::typed`]).
 pub fn calibre_typed(

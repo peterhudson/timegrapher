@@ -4,13 +4,13 @@
 //! found by core alone ([`poise_balance::trial_tests`]), and the answer is
 //! core's ([`poise_correction::correct`]); here the tests are only read.
 
-use super::{open_take, read_entries, Ctx, Options};
+use super::{open_take, read_entries, Ctx, Options, Say};
+use crate::library::{self, Library, WatchEntry};
+use crate::poise_balance::{self, Tested, TrialTests};
+use crate::poise_compare::State;
+use crate::poise_correction::{self, Correction, Test};
+use crate::session::Reading;
 use std::path::Path;
-use timegrapher_core::library::{self, Library, WatchEntry};
-use timegrapher_core::poise_balance::{self, Tested, TrialTests};
-use timegrapher_core::poise_compare::State;
-use timegrapher_core::poise_correction::{self, Correction, Test};
-use timegrapher_core::session::Reading;
 
 /// `poise_trial` in the session's JSON: the trial correction where the
 /// take is a Dynamic Poise test after a kept trial, or why it can't be
@@ -41,7 +41,7 @@ impl PoiseTrial {
     /// `PositionNames::poise_text`, #2940), or why none. An error is
     /// given as it is: the folder or path it names keeps its real name,
     /// "Poise 6H" never read as "Poise 12 Down" (Max 125 on #2972).
-    pub fn text_in(&self, names: timegrapher_core::position_names::PositionNames) -> String {
+    pub fn text_in(&self, names: crate::position_names::PositionNames) -> String {
         match self {
             PoiseTrial::Found { correction, .. } => names.poise_text(&correction.text),
             PoiseTrial::Unread { error } => error.clone(),
@@ -54,7 +54,12 @@ impl PoiseTrial {
 /// folder, or no older Dynamic Poise take of that watch keeps a trial.
 /// No two-amplitude comparison is passed, as in the app: a test it rests
 /// on is at one state of wind, or there is no answer.
-pub(super) fn of_take(folder: &Path, readings: &[Reading], o: &Options) -> Option<PoiseTrial> {
+pub(super) fn of_take(
+    folder: &Path,
+    readings: &[Reading],
+    o: &Options,
+    say: Say,
+) -> Option<PoiseTrial> {
     if !library::is_poise_test(folder) {
         return None;
     }
@@ -78,7 +83,7 @@ pub(super) fn of_take(folder: &Path, readings: &[Reading], o: &Options) -> Optio
         Err(error) => return Some(PoiseTrial::Unread { error }),
     };
     Some(
-        answer(entry, &folder, &tests, readings, o)
+        answer(entry, &folder, &tests, readings, o, say)
             .unwrap_or_else(|error| PoiseTrial::Unread { error }),
     )
 }
@@ -92,11 +97,13 @@ fn answer(
     tests: &TrialTests,
     readings: &[Reading],
     o: &Options,
+    say: Say,
 ) -> Result<PoiseTrial, String> {
     let state_of = |t: &Tested, test: Test| -> Result<State, String> {
         match t {
             Tested::Kept(dir) => {
-                let kept = kept_readings(dir, o).map_err(|e| poise_balance::tests_unread(&e))?;
+                let kept =
+                    kept_readings(dir, o, say).map_err(|e| poise_balance::tests_unread(&e))?;
                 one_test(&kept, entry, dir, test)
             }
             Tested::OnShow => one_test(readings, entry, folder, test),
@@ -167,17 +174,17 @@ fn wind_h(entry: &WatchEntry, dir: &Path) -> Option<f64> {
 /// own take with the same options ([`open_take`], [`read_entries`]):
 /// entries with nothing to read are left out, as from a session's
 /// readings.
-fn kept_readings(dir: &Path, o: &Options) -> Result<Vec<Reading>, String> {
-    let (m, base, selection) = open_take(std::slice::from_ref(&dir.to_path_buf()), o)?;
-    let ctx = Ctx::of(&m, &selection, &base, o, true);
+fn kept_readings(dir: &Path, o: &Options, say: Say) -> Result<Vec<Reading>, String> {
+    let (m, base, selection) = open_take(std::slice::from_ref(&dir.to_path_buf()), o, say)?;
+    let ctx = Ctx::of(&m, &selection, &base, o, say, true);
     Ok(read_entries(&m, &ctx, |_| {})?.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use timegrapher_core::poise::{amplitude_factor, Point};
-    use timegrapher_core::position_names::PositionNames::{Crown, HourDown};
+    use crate::poise::{amplitude_factor, Point};
+    use crate::position_names::PositionNames::{Crown, HourDown};
 
     /// A test of 8 stops whose heavy spot of size `u` is at `deg`.
     fn state(u: f64, deg: f64) -> State {

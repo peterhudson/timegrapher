@@ -67,7 +67,7 @@ fn take_with_a_pause(name: &str, first_s: f64) -> (std::path::PathBuf, std::path
     (dir, path, log)
 }
 
-/// `timegrapher session`'s own steps (session_cmd.rs), for comparison.
+/// `timegrapher session`'s own steps (core `session_doc`), for comparison.
 fn as_session_reads(
     log: &mut BeatLog,
     path: &std::path::Path,
