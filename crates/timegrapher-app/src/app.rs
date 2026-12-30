@@ -106,7 +106,7 @@ mod position_card;
 mod position_picker;
 mod positions_test;
 mod power_reserve_pane;
-mod read_progress;
+pub(crate) mod read_progress;
 mod readings_strip;
 mod readouts;
 mod recording;

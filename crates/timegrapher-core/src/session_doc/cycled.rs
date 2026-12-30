@@ -2,11 +2,10 @@
 //! reading for each position. Core splits the run and reads it
 //! ([`take::measure_cycled`]); here its readings are only put together.
 
-use super::{
-    analysing, position_of, shape_read, shape_wanted, stream_config, Ctx, Entries, LeftOut,
-};
-use timegrapher_core::session::{Reading, RecordingEntry};
-use timegrapher_core::{power_reserve, take};
+use super::entries::{shape_read, shape_wanted, stream_config, Ctx, Entries, LeftOut};
+use super::{position_of, Said};
+use crate::session::{Reading, RecordingEntry};
+use crate::{power_reserve, take};
 
 /// The entry `e` of a cycled `run`, read a position at a time (core
 /// [`take::measure_cycled`]): a reading for each position over all its
@@ -21,7 +20,10 @@ pub(super) fn read(
     let own = position_of(e)?;
     let (cfg, _) = stream_config(c)?;
     if !c.quiet {
-        analysing(c, &e.file, own);
+        (c.say)(Said::Reading {
+            file: &e.file,
+            position: own,
+        });
     }
     let settings = take::EntrySettings {
         stream: cfg.clone(),

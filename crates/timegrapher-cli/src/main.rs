@@ -1589,16 +1589,18 @@ fn session_command(c: Command) -> Result<(), String> {
             session_cmd::run(
                 &paths,
                 &session_cmd::Options {
-                    bph,
-                    lift,
-                    calibre,
-                    settle,
+                    read: timegrapher_core::session_doc::Options {
+                        bph,
+                        lift,
+                        calibre,
+                        settle,
+                        no_shape,
+                        no_cycles,
+                        position_names,
+                    },
                     out,
                     json,
                     init,
-                    no_shape,
-                    no_cycles,
-                    position_names,
                 },
             )
         }

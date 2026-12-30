@@ -394,6 +394,20 @@ fn a_test_cut_short_shows_its_last_positions_own_figures() {
     assert_eq!(app.sound_end_s(), app.strip_end_s());
 }
 
+/// "At the end of the take" is not said where the cards read an earlier
+/// moment, as those of a test cut short do.
+#[test]
+fn a_test_cut_short_does_not_say_its_cards_read_the_end() {
+    let no_beat = ("No Regular Beat".to_string(), String::new());
+    for (name, end, said) in [("cut-words", 70.0, false), ("uncut-words", 100.0, true)] {
+        let dir = take(name, &entry("DU", &format!("end_s = {end:.1}")));
+        let app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let words = app.at_end_texts(Some(&no_beat));
+        assert_eq!(words.is_some(), said, "{name}");
+    }
+}
+
 /// What an opened take's last reading rests on, changed one after the
 /// other with the cards already read: the cards give the new figures at
 /// once, those of an engine that kept nothing (#4274). Another beat rate
