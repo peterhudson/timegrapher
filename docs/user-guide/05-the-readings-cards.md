@@ -372,6 +372,9 @@ figures, only **No Regular Beat**. The hover gives the timing scatter: for
 example "(timing scatter 8.6 ms, 5.2% of a beat)". With no beats at all,
 such as a silent watch, they say **Waiting for Beats**.
 
+- **On a take you opened** the Rate card adds **At the end of the take**
+  (**Take's end** on a narrow card): the cards read its last beats, and the
+  watch may have stopped before then. Drag the Paper Strip to look back.
 - **The rule:** over 10 s or more, a scatter of 2% of a beat or more is
   not a watch. On Auto, where listening never settled on a beat rate, the
   app has only guessed it, and the limit is 0.35%: noise can pass for a
