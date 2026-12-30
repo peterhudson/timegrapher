@@ -9,6 +9,7 @@
 
 use crate::breaks::{self, Break};
 use crate::dsp::{median, robust_sd};
+use crate::waited::{Arrivals, Waited};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -87,6 +88,10 @@ pub struct ClockFit {
     /// the log's own steps miss ([`ClockFit::place_breaks`]).
     #[serde(skip)]
     entries: Vec<(f64, f64)>,
+    /// The blocks that brought sound that had waited
+    /// ([`ClockFit::new_across`]), for a fit made again.
+    #[serde(skip)]
+    waited: Vec<Waited>,
     /// Whether the fit is for correcting rates ([`ClockFit::for_rates`]),
     /// so one made again ([`ClockFit::place_breaks`]) is held to the same
     /// rule.
@@ -458,6 +463,65 @@ fn steps_of(p: &[Entry], at: &[f64], small: bool) -> (Vec<Break>, Vec<Break>, Op
     (gaps, back, small)
 }
 
+/// The share of a block over the log that a line across two or more steps
+/// of a staircase may be out by ([`staircase`]): the errors of 6,000
+/// made-up logs, by Norm 268 on #4764.
+const STAIRCASE_SHARE: f64 = 0.2;
+
+/// What the steps of a staircase do to a fit ([`staircase`]).
+#[derive(Default)]
+struct Staircase {
+    /// The steps to take out, at the first entry after each, below zero.
+    out: Vec<Break>,
+    /// What to add to the fit's ±, in quadrature, ppm.
+    unsure_ppm: f64,
+}
+
+/// How the blocks that `waited` are read in the log `p` (from `origin_s`)
+/// cut at each break and step, `cuts` ([`ClockFit::new_across`]). Left in,
+/// the ± adds [`STAIRCASE_SHARE`] of a block over the length of the stretch
+/// with the most steps. Taken out, the clock may be out by all of them, so
+/// it adds each one's block over the whole log.
+fn staircase(p: &[Entry], mut cuts: Vec<f64>, waited: &[Waited], origin_s: f64) -> Staircase {
+    cuts.sort_by(f64::total_cmp);
+    // Each step between two entries of one stretch, at the entry after it.
+    let steps: Vec<Break> = waited
+        .iter()
+        .filter_map(|w| {
+            let i = p.partition_point(|q| q.0 < w.audio_s - origin_s - 1e-6);
+            let after = p.get(i).filter(|_| i > 0)?.0;
+            (!cuts.contains(&after)).then_some(Break {
+                audio_s: after,
+                gap_s: -w.block_s,
+            })
+        })
+        .collect();
+    let Some(block_s) = steps.iter().map(|s| -s.gap_s).reduce(f64::max) else {
+        return Staircase::default();
+    };
+    let ends = [&[p[0].0][..], &cuts, &[p[p.len() - 1].0 + 1e-6]].concat();
+    let most = ends
+        .windows(2)
+        .map(|w| {
+            let held = steps.iter().filter(|s| (w[0]..w[1]).contains(&s.audio_s));
+            (held.count(), w[1] - w[0])
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    match most {
+        Some((n, len_s)) if n >= 2 => Staircase {
+            out: Vec::new(),
+            unsure_ppm: STAIRCASE_SHARE * block_s / len_s * 1e6,
+        },
+        _ => {
+            let all: f64 = steps.iter().map(|s| -s.gap_s).sum();
+            Staircase {
+                out: steps,
+                unsure_ppm: all / (p[p.len() - 1].0 - p[0].0) * 1e6,
+            }
+        }
+    }
+}
+
 /// [`take_out_offsets`] once more on the entries kept: the offsets at
 /// `steps` were set with late entries in, and moved by them (#3611).
 fn offsets_again(p: &mut [Entry], steps: &mut [Break]) {
@@ -737,7 +801,19 @@ impl ClockFit {
     /// every ten minutes, so slow temperature drift of the crystal is
     /// followed.
     pub fn new(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
-        Self::fit_at(pairs, &[], &[], true)
+        Self::new_across(pairs, &[])
+    }
+
+    /// [`ClockFit::new`] of a log whose sound came at the computer's pace,
+    /// with the blocks that brought what had waited (`waited`, #4754). Such
+    /// a log is a staircase, and only many of its steps show the card's
+    /// clock (Norm 268's ruling on #4764). Where a stretch with no break in
+    /// it holds two steps or more, all are left in. With one alone, a line
+    /// across it reads by where it falls, up to 1.5 times the block over
+    /// the log, so each is taken out, as a break's is, but is no break. The
+    /// ± then holds what the scatter doesn't show ([`staircase`]).
+    pub fn new_across(pairs: &[(f64, f64)], waited: &[Waited]) -> Result<ClockFit, ClockError> {
+        Self::fit_at(pairs, &[], &[], true, waited)
     }
 
     /// [`ClockFit::new`] for correcting rates: the clock error is applied
@@ -751,7 +827,16 @@ impl ClockFit {
     /// Left out, the rate keeps the crystal's own error, typically
     /// 10–50 ppm (1–4 s/d), which the measurement could not resolve.
     pub fn for_rates(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
-        let mut fit = Self::new(pairs)?;
+        Self::for_rates_across(pairs, &[])
+    }
+
+    /// [`ClockFit::for_rates`] of a log with sound that had waited
+    /// ([`ClockFit::new_across`]).
+    pub fn for_rates_across(
+        pairs: &[(f64, f64)],
+        waited: &[Waited],
+    ) -> Result<ClockFit, ClockError> {
+        let mut fit = Self::new_across(pairs, waited)?;
         fit.judged = true;
         fit.withhold_if_unsure();
         Ok(fit)
@@ -920,6 +1005,7 @@ impl ClockFit {
         at: &[f64],
         known: &[Break],
         small: bool,
+        waited: &[Waited],
     ) -> Result<ClockFit, ClockError> {
         let (mut p, origin) = from_origin(pairs)?;
         let ran_s = p[p.len() - 1].1;
@@ -949,9 +1035,13 @@ impl ClockFit {
         // after it have their own offset too, but it is no break, as the
         // sound and true time ran on (#3406).
         let at: Vec<f64> = at.iter().map(|a| a - origin.0).collect();
-        let (mut gaps, back, small) = steps_of(&p, &at, small);
+        let (mut gaps, mut back, small) = steps_of(&p, &at, small);
         let small_at = small.and_then(|s| gaps.iter().position(|g| g.audio_s == s.audio_s));
         let entry_before = entries_before(&mut gaps, &entries, &at, origin.0);
+        let cuts = gaps.iter().chain(&back).map(|b| b.audio_s);
+        let known_at = known.iter().map(|k| k.audio_s - origin.0);
+        let stairs = staircase(&p, cuts.chain(known_at).collect(), waited, origin.0);
+        back.extend(stairs.out);
         if ran_s - back.iter().map(|b| b.gap_s).sum::<f64>() <= 0.0 {
             return Err(ClockError::NotIncreasing);
         }
@@ -990,7 +1080,7 @@ impl ClockFit {
             span_s: span,
             ppm: ppm_of_scale(b),
             rate_error_s_per_day: rate_error_s_per_day(ppm_of_scale(b)),
-            ppm_sd: b_sd * 1e6,
+            ppm_sd: (b_sd * 1e6).hypot(stairs.unsure_ppm),
             residual_ms: 0.0,
             tracks_drift,
             breaks: Vec::new(),
@@ -999,6 +1089,7 @@ impl ClockFit {
             correction_ppm: None,
             entry_before,
             entries: pairs.to_vec(),
+            waited: waited.to_vec(),
             judged: false,
             small_after: None,
             knots,
@@ -1073,6 +1164,7 @@ impl ClockFit {
             correction_ppm: None,
             entry_before: Vec::new(),
             entries: Vec::new(),
+            waited: Vec::new(),
             judged: false,
             small_after: None,
             knots: vec![(0.0, 0.0), (d, d * b)],
@@ -1169,7 +1261,7 @@ impl ClockFit {
             at.retain(|&e| Some(e) != self.small_after);
             at.extend(&missed);
             known.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
-            if let Ok(f) = Self::fit_at(&self.entries, &at, &known, true) {
+            if let Ok(f) = Self::fit_at(&self.entries, &at, &known, true, &self.waited) {
                 let usb = self.withheld.filter(|w| w.reason == "usb_lines");
                 let (judged, ppm) = (self.judged, self.ppm);
                 let correction_ppm = self.correction_ppm;
@@ -1376,6 +1468,9 @@ pub struct ClockTracker {
     /// seconds and system seconds.
     best: Option<(u64, f64, f64)>,
     pairs: Vec<(f64, f64)>,
+    /// Tells the blocks that brought sound that had waited, and those told.
+    arrivals: Arrivals,
+    waited: Vec<Waited>,
 }
 
 impl ClockTracker {
@@ -1385,6 +1480,8 @@ impl ClockTracker {
             frames: 0,
             best: None,
             pairs: Vec::new(),
+            arrivals: Arrivals::new(sample_rate),
+            waited: Vec::new(),
         }
     }
 
@@ -1397,6 +1494,12 @@ impl ClockTracker {
         };
         let audio = self.frames as f64 / self.fs;
         let sys = t.as_secs_f64();
+        if self.arrivals.push(samples as u64, audio - sys) {
+            self.waited.push(Waited {
+                audio_s: audio,
+                block_s: samples as f64 / self.fs,
+            });
+        }
         let bucket = (audio / TRACK_BUCKET_S) as u64;
         match self.best {
             Some((b, a, s)) if b == bucket => {
@@ -1421,7 +1524,7 @@ impl ClockTracker {
     /// step under [`breaks::MIN_GAP_S`] isn't looked for while the sound
     /// still comes (#4040).
     pub fn fit(&self) -> Option<ClockFit> {
-        ClockFit::fit_at(&self.pairs, &[], &[], false).ok()
+        ClockFit::fit_at(&self.pairs, &[], &[], false, &self.waited).ok()
     }
 }
 

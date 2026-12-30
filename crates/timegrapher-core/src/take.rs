@@ -107,7 +107,8 @@ pub fn clock(
 ) -> Result<Option<ClockFit>, String> {
     let fitted = |text: &str| -> Result<Option<ClockFit>, String> {
         let pairs = clock::parse_log(text, sample_rate, bytes_per_frame)?;
-        crate::recorder::fit_unless_short(ClockFit::for_rates(&pairs), duration_s)
+        let waited = crate::waited::in_log(text, sample_rate);
+        crate::recorder::fit_unless_short(ClockFit::for_rates_across(&pairs, &waited), duration_s)
     };
     Ok(
         match (

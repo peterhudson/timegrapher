@@ -9,9 +9,8 @@
 
 use crate::audio;
 use crate::hearing::{Ear, Tap};
-use crate::recorder::GLITCH_SPAN_S;
+use crate::waited::Arrivals;
 use serde::Serialize;
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
@@ -194,12 +193,6 @@ pub const START_TEXT: &str = "the sound system didn't start the sound within 5 s
 pub const ANSWER_TEXT: &str = "the sound system didn't answer within 5 s. Restart the desktop's \
      sound server, or the computer";
 
-/// How much a block's arrival may vary, seconds, when a glitch is judged
-/// ([`LiveQueue`]): above the 0.84 ms the arrivals in a 3 h take on Windows
-/// spread over (#4754). Less sound than this lost in the very block that
-/// brings what had waited isn't told.
-pub const ARRIVAL_JITTER_S: f64 = 0.0015;
-
 /// The sending side of a live input's queue. A block that doesn't fit is
 /// dropped and counted, and the count goes as [`Event::Lost`] ahead of the
 /// next block that fits, so the loss is known where it fell. An input that
@@ -207,13 +200,9 @@ pub const ARRIVAL_JITTER_S: f64 = 0.0015;
 /// [`Event::Error`] with [`FAST_TEXT`] goes once, and nothing after it.
 ///
 /// A glitch the input reports ([`LiveQueue::glitches`]) goes as
-/// [`Event::Glitch`] ahead of the next block, unless that block shows that
-/// it is only the sound card's clock running fast of the computer's: Windows
-/// hands sound over at the computer's pace, so what the card heard beyond
-/// that waits, and once it makes a block, the block comes early and is
-/// reported as a glitch though the sound runs straight on (#4754). It is
-/// told by the sound sent getting a whole block further ahead of the wall
-/// clock than it was in the second before. Lost sound puts it behind.
+/// [`Event::Glitch`] ahead of the next block, unless that block brings
+/// sound that had waited ([`Arrivals::push`]): Windows reports that as a
+/// glitch too, though the sound runs straight on (#4754).
 pub struct LiveQueue {
     tx: SyncSender<Event>,
     lost: u64,
@@ -228,18 +217,7 @@ pub struct LiveQueue {
     told: bool,
     /// Set where the input reports a glitch; taken at the next block.
     glitched: Arc<AtomicBool>,
-    /// The blocks of the last [`GLITCH_SPAN_S`] of sound since the last
-    /// glitch sent, and the frames sent by that glitch.
-    lately: VecDeque<Sent>,
-    since: u64,
-}
-
-/// A block sent: the frames sent by its end, its own, and how far ahead of
-/// the wall clock they were then, seconds.
-struct Sent {
-    end: u64,
-    frames: u64,
-    ahead_s: f64,
+    arrivals: Arrivals,
 }
 
 impl LiveQueue {
@@ -253,8 +231,7 @@ impl LiveQueue {
             fast: false,
             told: false,
             glitched: Arc::default(),
-            lately: VecDeque::new(),
-            since: 0,
+            arrivals: Arrivals::new(rate),
         }
     }
 
@@ -280,9 +257,8 @@ impl LiveQueue {
             }
             return;
         }
-        let glitch = self.glitched.swap(false, Ordering::Relaxed)
-            && !self.brings_what_waited(frames, ahead_s);
-        self.keep_lately(frames, ahead_s, glitch);
+        let waited = self.arrivals.push(frames, ahead_s);
+        let glitch = self.glitched.swap(false, Ordering::Relaxed) && !waited;
         if self.lost > 0 {
             match self.tx.try_send(Event::Lost(self.lost)) {
                 Ok(()) => self.lost = 0,
@@ -312,40 +288,6 @@ impl LiveQueue {
         let listened = now.saturating_duration_since(first).as_secs_f64();
         let sent = self.frames as f64 / f64::from(self.rate.max(1));
         (sent - listened, listened)
-    }
-
-    /// Whether the block just counted, `frames` long and `ahead_s` ahead of
-    /// the wall clock, brings sound that had waited, with none missing: a
-    /// whole block, the longest of late, further ahead than any in the
-    /// second before, less [`ARRIVAL_JITTER_S`]. Never said without a whole
-    /// second to compare with since the last glitch: just after a loss the
-    /// blocks come late, and the next on time only looks early.
-    fn brings_what_waited(&self, frames: u64, ahead_s: f64) -> bool {
-        let rate = f64::from(self.rate.max(1));
-        let heard_s = (self.frames - frames - self.since) as f64 / rate;
-        let best = self.lately.iter().map(|b| b.ahead_s).reduce(f64::max);
-        let longest = self.lately.iter().map(|b| b.frames).fold(frames, u64::max);
-        let need = (longest as f64 / rate - ARRIVAL_JITTER_S).max(ARRIVAL_JITTER_S);
-        heard_s >= GLITCH_SPAN_S && best.is_some_and(|best| ahead_s - best >= need)
-    }
-
-    /// Keep the block just counted for the glitches after it; `glitch`,
-    /// one is sent before it, and what came before says nothing more.
-    fn keep_lately(&mut self, frames: u64, ahead_s: f64, glitch: bool) {
-        if glitch {
-            self.lately.clear();
-            self.since = self.frames - frames;
-        }
-        let end = self.frames;
-        self.lately.push_back(Sent {
-            end,
-            frames,
-            ahead_s,
-        });
-        let span = (GLITCH_SPAN_S * f64::from(self.rate)) as u64;
-        while self.lately.front().is_some_and(|b| end - b.end >= span) {
-            self.lately.pop_front();
-        }
     }
 }
 
@@ -2997,11 +2939,16 @@ mod tests {
         assert_eq!(got(&rx), ["audio 10", "audio 11"]);
     }
 
-    /// 10 ms blocks at 48 kHz for 9 s, up to 0.8 ms late, then the blocks
-    /// `then` gives as (frames, seconds behind the first 9 s, glitched),
+    /// [`after_blocks`] of 9 s.
+    fn after_steady(then: &[(usize, f64, bool)]) -> Vec<String> {
+        after_blocks(900, then)
+    }
+
+    /// `n` 10 ms blocks at 48 kHz, up to 0.8 ms late, then the blocks
+    /// `then` gives as (frames, seconds behind the first `n`, glitched),
     /// then 1 s more as late as the last of them: what came out from `then`
     /// on, sound as its frames.
-    fn after_steady(then: &[(usize, f64, bool)]) -> Vec<String> {
+    fn after_blocks(n: usize, then: &[(usize, f64, bool)]) -> Vec<String> {
         let (tx, rx) = sync_channel(2_000);
         let mut feed = LiveQueue::new(tx, 48_000);
         let glitched = feed.glitches();
@@ -3017,15 +2964,17 @@ mod tests {
             };
             feed.send_at(b, start + Duration::from_secs_f64(at));
         };
-        (0..900).for_each(|k| send(k, 480, 0.0));
+        (0..n).for_each(|k| send(k, 480, 0.0));
         for (k, &(frames, behind, glitch)) in then.iter().enumerate() {
-            glitched.store(glitch, Ordering::Relaxed);
+            if glitch {
+                glitched.store(true, Ordering::Relaxed);
+            }
             send(k + 1, frames, behind);
         }
         let behind = then.last().map_or(0.0, |t| t.1);
         (0..100).for_each(|k| send(k, 480, behind));
         rx.try_iter()
-            .skip(900)
+            .skip(n)
             .map(|e| match e {
                 Event::Audio(b) => b.samples.len().to_string(),
                 other => format!("{other:?}"),
@@ -3043,9 +2992,9 @@ mod tests {
         assert_eq!(after_steady(&extra), ["480", "480", "480"]);
     }
 
-    /// Lost sound is always said (#4754): the 8 ms the issue's recording
-    /// lost at a time, a loss of 2 ms hidden in a block more, and a
-    /// glitch the arrivals say nothing of.
+    /// Lost sound is always said, and once (#4754): the 8 ms the issue's
+    /// recording lost at a time, a loss of 2 ms hidden in a block more, a
+    /// glitch the arrivals say nothing of, and 10 ms after one late block.
     #[test]
     fn a_glitch_that_may_have_lost_sound_is_said() {
         for behind in [0.008, 0.0, -0.008] {
@@ -3054,6 +3003,39 @@ mod tests {
             let lost = [(480, behind, true), (480, behind, false)];
             assert_eq!(after_steady(&lost), ["Glitch", "480", "480"], "{behind}");
         }
+        let after_late = [(480, 0.02, false), (480, 0.01, true)];
+        assert_eq!(after_steady(&after_late), ["480", "Glitch", "480"]);
+    }
+
+    /// In the first second there is too little to tell a block more from one
+    /// on time after late ones, so a glitch is said (#4754).
+    #[test]
+    fn a_glitch_in_the_first_second_is_said() {
+        let extra = [(480, -0.01, true), (480, -0.01, false)];
+        assert_eq!(after_blocks(90, &extra), ["Glitch", "480", "480"]);
+    }
+
+    /// Blocks shorter than their arrival may vary by never count as sound
+    /// that waited: 1 ms ones, the last 0.3 ms late, its glitch said (#4754).
+    #[test]
+    fn a_glitch_among_very_short_blocks_is_said() {
+        let (tx, rx) = sync_channel(2_000);
+        let mut feed = LiveQueue::new(tx, 48_000);
+        let start = Instant::now() + Duration::from_secs(1);
+        for k in 1..=1_500 {
+            let last = k == 1_500;
+            if last {
+                feed.glitches().store(true, Ordering::Relaxed);
+            }
+            let at = 0.001 * f64::from(k) + if last { 0.0003 } else { 0.0 };
+            let b = Block {
+                samples: vec![0.0; 48],
+                at: SystemTime::UNIX_EPOCH,
+            };
+            feed.send_at(b, start + Duration::from_secs_f64(at));
+        }
+        let said = rx.try_iter().filter(|e| matches!(e, Event::Glitch));
+        assert_eq!(said.count(), 1);
     }
 
     /// The blocks just after a loss come late, so one on time after them
