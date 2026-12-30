@@ -899,7 +899,7 @@ struct StopWatch {
     /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
-    /// The beats heard so far, or once it has ended, its run.
+    /// The beats heard so far.
     heard: power_reserve::Heard,
 }
 
@@ -935,8 +935,7 @@ impl StopWatch {
         let lock = self.live.bph();
         self.rate.over(self.live.floors());
         (_, self.heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
-        let ending = self.heard.ending(self.live.duration_s(), 0.0);
-        ending.inspect(|&e| self.heard.end(e))
+        self.heard.ending(self.live.duration_s(), 0.0)
     }
 
     /// How the test ended when the recording did, unless the watch had

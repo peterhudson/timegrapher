@@ -3510,6 +3510,32 @@ mod tests {
         assert_eq!(r.ending_text(), "Ended early while the watch still ran");
     }
 
+    /// The silence of a run stopped under noise runs from the watch's own
+    /// last beat in the take's own beats too, not from the noise's (#4776).
+    #[test]
+    fn a_silence_under_noise_runs_from_the_watchs_last_beat() {
+        let (at_rate, own) = (take_of(300.0, 950.0), take_of(600.0, 650.0));
+        let listened = Heard {
+            clear_s: at_rate.beats.last().map(|b| b.time),
+            ..NONE
+        };
+        let live = Ending::StoppedUnderNoise;
+        let r = of_test(
+            &at_rate,
+            None,
+            &own,
+            None,
+            &[],
+            live,
+            &listened,
+            "",
+            "DU",
+            true,
+        );
+        let silent_s = r.unwrap().silent_s.unwrap();
+        assert!((silent_s - 950.2).abs() < 1e-6, "{silent_s}");
+    }
+
     /// Beats at random times, as a detector finds them in noise, over
     /// `from..to` seconds: the same each run.
     fn noise(from: f64, to: f64) -> Vec<Beat> {

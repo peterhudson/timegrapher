@@ -2191,12 +2191,12 @@ Stop With No Beat too (#4750). Louder is 1.25 times the floor of the sound
 between the beats (core `LiveAnalyzer::floors`), measured against the last 10
 minutes up to then. A stop found after 30 s or more of it ends the test as
 `stopped_under_noise`: "Power reserve at least 41 h 12 min in DU. No beat heard
-since 17 Nov 22:42, but noise may have hidden the watch for 13 min 00 s." Beats heard in such noise can
-be the noise's own, so the run then ends at the last beat that kept time, or at
-a later one of a run heard outside the noise (core
-`power_reserve::Heard::clear_s`, #4776). Its
-title says "No beat heard, with noise", and while it listens the Info panel says
-how much time isn't counted. Beats that come back sooner
+since 17 Nov 22:42, but noise may have hidden the watch for 13 min 00 s." Beats
+heard in such noise can be the noise's own, so the run then ends at the last
+beat that kept time, or at a later one of a run heard outside the noise (core
+`power_reserve::Heard::clear_s`, #4776). Its title says "No beat heard, with
+noise", and while it listens the Info panel says how much time isn't counted.
+Beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way, unless the watch ran on through it: where, in every 30 s of
 it, a quarter or more of the beats due were found, good or not, each two of
@@ -2322,8 +2322,8 @@ settle.", each position in the user's Position Names (Hour Down: "DU, DD,
 3 Down, 12 Down, 9 Down, 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
 visit, the position of each pause and of the stop, in `hidden` (`from_s`,
 `to_s`, left out with none) the silences noise covers and, in a run stopped
-under noise, the time from its last beat to the noise's (#4777), and in a visit left
-out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
+under noise, the time from its last beat to the noise's (#4777), and in a visit
+left out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
 once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
@@ -2335,9 +2335,9 @@ Its figures are read over whole rounds (#3430, Norm 263; core
 never move its figures: a round is consecutive whole visits
 (`plan::until::spans`) until every different position has one, and its rate,
 amplitude and beat error are each the mean of the positions' means, with that
-mean's ±. A visit cut
-by a pause or a silence noise covers, a lost turn or the end, or measured for less than its Each
-Position (#3408), drops the round under way.
+mean's ±. A visit cut by a pause or a silence noise covers, a lost turn or the
+end, or measured for less than its Each Position (#3408), drops the round under
+way.
 Where one pass of the positions takes an hour or more by the Cycle's settings
 (its visits × (Settle + Each Position), the turns not counted; core
 `rounds::by_round`, #4637), each whole round is a row and a bar of its own over
