@@ -55,6 +55,9 @@ pub(super) struct Bench {
     /// a microphone ([`TimegrapherApp::mic_refused`]), no station counts
     /// it as its bench, and closing it keeps nothing for a station.
     pub(super) take_only: bool,
+    /// Which of the take tabs opened since the start this is, from 1, for
+    /// a message to know it by ([`tabs::TabOf`]); 0 on a station's.
+    pub(super) take_tab: u64,
     /// On a take's own tab until its take first shows: the tab and view
     /// shown before it opened, to go back to if the open fails or is
     /// called off. A take tab with no take goes whenever it is let go
@@ -157,6 +160,7 @@ impl Bench {
             },
             station: 0,
             take_only: false,
+            take_tab: 0,
             back_to: None,
             stopped_why: None,
         }
@@ -374,6 +378,8 @@ impl TimegrapherApp {
         let mut b = Bench::new(None, Some(&take.to_path_buf()));
         b.recording.devices_listed = self.bench.recording.devices_listed;
         b.take_only = true;
+        self.take_tabs += 1;
+        b.take_tab = self.take_tabs;
         b.panes_view = pane_view::PaneView::from_kept(self.bench.panes_view.kept());
         let i = self.push_bench(b);
         applog::info("bench added for a take of its own");
