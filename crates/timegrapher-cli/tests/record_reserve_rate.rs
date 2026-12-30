@@ -307,16 +307,19 @@ fn a_run_under_noise_is_read_as_listening_told_it() {
     let d = folder("under-noise");
     let f = d.join("noise.wav");
     timegrapher_core::audio::write_wav(&f, &audio).unwrap();
-    let (session, doc, text) = reserve_of(&f, &["--bph", "28800"]);
-    let r = published(&session, &doc);
+    let take = d.join("take");
+    let [f, t] = [&f, &take].map(|p| p.to_str().unwrap());
+    let place = ["record", t, "--position", "DU", "--file", f];
+    let how = ["--bph", "28800", "--power-reserve", "--json"];
+    let out = run(&[&place[..], &how].concat()).stdout;
+    let doc: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let r = &doc["power_reserve"];
     assert_eq!(r["ending"], "stopped_under_noise", "{r}");
     let (last, noise) = (r["last_beat_s"].as_f64(), r["noise_s"].as_f64());
     assert!((285.0..301.0).contains(&last.unwrap()), "{r}");
     assert!((100.0..120.0).contains(&noise.unwrap()), "{r}");
     assert_eq!(r["pauses"], serde_json::json!([]), "{r}");
-    assert!(
-        text.contains("but noise may have hidden the watch for 1 min"),
-        "{text}"
-    );
+    let kept = timegrapher_core::power_reserve::read_in(&take).unwrap();
+    assert_eq!(&serde_json::to_value(kept).unwrap(), r);
     let _ = fs::remove_dir_all(d);
 }
