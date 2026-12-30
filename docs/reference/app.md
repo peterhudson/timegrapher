@@ -3861,7 +3861,7 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   its serial number (#4176). **Show every input** lists everything the system offers, with
   ids, as `timegrapher devices` does (the switch is in Settings under
   Microphone). With more than one station a microphone menu that offers
-  the system default says it may be one of these microphones. If the input can't be opened, stops,
+  the system default says it may be one of these microphones. If the input can't be opened, fails in another way than below,
   or sends no sound in its first 3 s, the app stops and says why above the
   readings, rather than showing an empty strip. An input that has sent
   sound and falls silent for 3 s is opened again, then every 10 s while

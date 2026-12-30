@@ -369,8 +369,8 @@ delivers sound less evenly, so the offer can come later.
 
 ## When Listening Stops
 
-- If the input can't be opened, stops, or sends no sound at all in its
-  first 3 s, the app stops listening and says why. A Power Reserve Test
+- If the input can't be opened, fails in another way than below, or sends
+  no sound at all in its first 3 s, the app stops listening and says why. A Power Reserve Test
   waits instead, as below.
 - If an input that has sent sound falls silent, the app opens it again
   after 3 s, then every 10 s, and carries on with the same take, the time
@@ -382,7 +382,7 @@ delivers sound less evenly, so the offer can come later.
   with Remote Desktop, the same happens, starting at once. The status bar
   says "This microphone was unplugged, or the computer took it away. The
   take carries on, and ends if it isn't back in 10 min." Plug it back into
-  the same port. No other microphone is used in its place.
+  the same port. The take never goes on with another microphone.
 - A watch that is silent or too quiet is different: listening carries
   on, and the cards say **Waiting for Beats**. **Stop With No Beat** ends
   a take whose watch has stopped

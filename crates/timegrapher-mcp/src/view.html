@@ -2909,6 +2909,7 @@ function recordView(doc, heard, noBeat) {
   if (doc.session_file) {
     html += `<p class="hint">Added to the test in ${esc(String(doc.session_file).split(/[\\/]/).slice(-2, -1)[0] || doc.session_file)}. The watch can be moved.</p>`;
   }
+  if (c.input_failed) html += `<div class="card notice"><b>Input Failed</b>That ended the take: ${esc(c.input_failed)}</div>`;
   const clipped = c.clipping && c.clipping.beats > 0 ? `${num(c.clipping.beat_fraction * 100, 1)}% of beats were clipped.` : "";
   if (c.watch_heard === false) {
     html += `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b>${esc(noBeat || "")}${clipped ? ` ${clipped}` : ""}</div>`;

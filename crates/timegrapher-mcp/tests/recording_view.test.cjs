@@ -27,7 +27,7 @@ const context = vm.createContext({ MINUS,
   stripCards: () => "", limitsCard: (l) => (l && l.length ? "<limits>" : ""),
   profileCard: (p, title, dropBeatError) => `<profile drop="${dropBeatError}">`,
 });
-vm.runInContext(["chosenBeatError", "esc", "fixedDigits", "num", "signed", "abs", "tile", "rateBasis", "recordingView", "readingTiles", "recordingCards", "takeTiles", "leftOutCard"]
+vm.runInContext(["chosenBeatError", "esc", "fixedDigits", "num", "signed", "abs", "tile", "rateBasis", "recordingView", "readingTiles", "recordingCards", "takeTiles", "leftOutCard", "recordView"]
   .map(n => definition(n)).concat(definition("analyzeRate", true)).join("\n"), context);
 
 function render(doc) { return context.recordingView(doc, null, null); }
@@ -72,6 +72,15 @@ test("corrected headline identifies raw percentile basis and escapes the source"
   assert.ok(markup.includes("Card-clock 90% of windows +5 to +8"), "whole s/d, the guide's base for p05 to p95");
   assert.ok(markup.includes("&lt;img"));
   assert.ok(!markup.includes("<img"));
+});
+
+test("a recorded take whose input failed says so, with a watch heard or not", () => {
+  for (const watch_heard of [true, false]) {
+    const take = (check) => context.recordView({ position: "DU", seconds: 12, check: { watch_heard, ...check } }, null, "");
+    const markup = take({ input_failed: "I/O error <5>" });
+    assert.ok(markup.includes("<b>Input Failed</b>That ended the take: I/O error &lt;5&gt;"), markup);
+    assert.ok(!take({}).includes("Input Failed"));
+  }
 });
 
 // A file its take lists: the whole file read alone says +9.0 s/d, the take's

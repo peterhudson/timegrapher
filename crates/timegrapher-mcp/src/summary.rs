@@ -341,6 +341,11 @@ fn take(doc: &Value) -> String {
         Some(s) => format!("Recorded {pos} for {s:.0} s."),
         None => format!("Recorded {pos}."),
     }];
+    // In the words of `record`'s own report (#4755).
+    if let Some(why) = c["input_failed"].as_str() {
+        let why = why.trim_end_matches('.');
+        lines.push(format!("The input failed, which ended the take: {why}."));
+    }
     let window = match (c["from_s"].as_f64(), c["to_s"].as_f64()) {
         (Some(a), Some(b)) => format!(" from {a:.0} to {b:.0} s"),
         _ => String::new(),
@@ -1243,6 +1248,24 @@ mod tests {
              beats (2.5%) were clipped. The take was added to the test."
         );
         assert!(!s.contains("not added"));
+    }
+
+    /// A take its input's failure ended is kept, and `record` exits 0: the
+    /// summary says why it is short (#4755).
+    #[test]
+    fn a_take_whose_input_failed_says_so() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 12.0,
+            "session_file": "/tests/ym42/session.toml",
+            "check": { "from_s": 6.0, "to_s": 12.0, "watch_heard": true,
+                "input_failed": "I/O error (5)" },
+        });
+        assert_eq!(
+            lead(&doc).unwrap(),
+            "Recorded Dial Up (DU) for 12 s. The input failed, which ended the take: \
+             I/O error (5). The take was added to the test."
+        );
     }
 
     /// A take recorded at a wrong beat rate names the rate heard, never a
