@@ -1479,17 +1479,28 @@ impl TimegrapherApp {
     /// none for No Watch. A take opened from outside the Watches folder
     /// keeps the name it gives over a watch picked since (#3049).
     pub(super) fn named_watch(&self) -> Option<(String, bool)> {
+        let (name, id) = self.named_watch_on(&self.bench)?;
+        Some((name, id.is_some()))
+    }
+
+    /// [`Self::named_watch`] for bench `b`, on show or not: the watch's name
+    /// and, for one in Watches, its id.
+    pub(super) fn named_watch_on(&self, b: &bench::Bench) -> Option<(String, Option<String>)> {
         // As a session file wrote it, spaces at the ends dropped.
-        let own = Some(self.bench.take.watch.trim())
+        let own = Some(b.take.watch.trim())
             .filter(|n| !n.is_empty())
-            .map(|n| (n.to_string(), false));
-        let open = self
-            .open_watch()
-            .map(|e| e.watch.name.clone())
-            .filter(|n| !n.is_empty())
-            .map(|n| (n, true));
-        match self.shown_outside_watches() {
-            true => own.or(open),
+            .map(|n| (n.to_string(), None));
+        let picked = match std::ptr::eq(b, &self.bench) {
+            true => &self.watches_view.watch_open,
+            false => &b.picked.watch,
+        };
+        let open = picked
+            .as_deref()
+            .and_then(|id| self.watch_entry(id))
+            .filter(|e| !e.watch.name.is_empty())
+            .map(|e| (e.watch.name.clone(), Some(e.watch.id.clone())));
+        match own.is_some() && open.is_some() && self.outside_watches(b) {
+            true => own,
             false => open.or(own),
         }
     }
@@ -1589,7 +1600,12 @@ impl TimegrapherApp {
     /// Watches folder: in no watch and not in Unsorted Takes. Picking or
     /// adding a watch leaves it as it was measured (#1966).
     pub(super) fn shown_outside_watches(&self) -> bool {
-        let Some(t) = self.take_on_show() else {
+        self.outside_watches(&self.bench)
+    }
+
+    /// [`Self::shown_outside_watches`] for bench `b`, on show or not.
+    fn outside_watches(&self, b: &bench::Bench) -> bool {
+        let Some(t) = b.take_on_show() else {
             return false;
         };
         match &self.library {

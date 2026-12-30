@@ -1,6 +1,7 @@
 //! The readouts and the status bar: the figures shown, the clocks behind them, the status line and notices, and what shows when nothing is open.
 
 use super::heard_line::{heard_band, heard_line, heard_texts};
+use super::read_progress::{self, analysing_lines, ReadProgress};
 use super::*;
 use crate::sparkline;
 use timegrapher_core::figure_text::{figure, figure_with_pm as with_pm, true_minus};
@@ -1174,10 +1175,10 @@ impl TimegrapherApp {
             egui::CornerRadius::same(theme::CARD_RADIUS),
             pal.card,
         );
-        let done = f64::from_bits(s.progress.load(std::sync::atomic::Ordering::Relaxed));
+        let read = ReadProgress::new(&s.progress, Some(s.duration_s), s.started);
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            analysing_lines(ui, pal, &s.label, done, Some(s.duration_s), s.started);
+            analysing_lines(ui, pal, &s.label, &read);
         });
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
@@ -1265,7 +1266,8 @@ impl TimegrapherApp {
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let on_trend = c.short || low;
         let chipped = trend_chip_with(ui, spark, "Rate", chip, on_trend);
-        let (spark, moved) = match line {
+        let under = line.or_else(|| self.at_end_texts(status.as_ref()));
+        let (spark, moved) = match under {
             Some(texts) => {
                 let (band, spark) = heard_band(fig, rows.controls, chipped, (place, spark));
                 (spark, heard_line(ui, band, &texts))
@@ -2421,27 +2423,17 @@ impl TimegrapherApp {
         self.shown_caveats_chip(ui);
         // A take opening, or one just stopped being read as its saved
         // take opens (#2151): how far, as one bar.
-        let reading = match (&self.bench.recording.batch, self.stop_read_waits()) {
-            (Some(b), _) => Some((&b.progress, b.duration_s)),
-            (None, Some(s)) => Some((&s.progress, Some(s.duration_s))),
-            (None, None) => None,
+        let batch = self.bench.recording.batch.as_ref().map(ReadProgress::of);
+        let stopped = || {
+            let s = self.stop_read_waits()?;
+            Some(ReadProgress::new(
+                &s.progress,
+                Some(s.duration_s),
+                s.started,
+            ))
         };
-        if let Some((progress, duration_s)) = reading {
-            let done = f64::from_bits(progress.load(std::sync::atomic::Ordering::Relaxed));
-            let frac = duration_s.map_or(0.0, |d| (done / d).clamp(0.0, 1.0));
-            ui.add(
-                egui::ProgressBar::new(frac as f32)
-                    .desired_width(240.0)
-                    .desired_height(14.0)
-                    .fill(pal.accent)
-                    .text(
-                        RichText::new(batch_words(
-                            frac,
-                            duration_s.is_some_and(|d| !all_read(done, d)),
-                        ))
-                        .small(),
-                    ),
-            );
+        if let Some(read) = batch.or_else(stopped) {
+            read_progress::status_bar(ui, &read);
         }
         if let Some(k) = &self.wav_keep {
             // Its count moves and its end comes with no input to wake the
@@ -2709,8 +2701,7 @@ impl TimegrapherApp {
         let Some(b) = &self.bench.recording.batch else {
             return;
         };
-        let done = f64::from_bits(b.progress.load(std::sync::atomic::Ordering::Relaxed));
-        analysing_lines(ui, pal, &b.label, done, b.duration_s, b.started);
+        analysing_lines(ui, pal, &b.label, &ReadProgress::of(b));
         if b.files > 1 {
             ui.label(
                 RichText::new(format!(
@@ -2734,63 +2725,6 @@ impl TimegrapherApp {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
     }
-}
-
-/// Whether all of a take's `duration_s` is read, its files' lengths added up
-/// to within a hundredth of a second.
-fn all_read(done: f64, duration_s: f64) -> bool {
-    done > duration_s - 0.01
-}
-
-/// How far the reading of a take has got, as an open shows it: `Analysing
-/// {label}`, a bar with its %, and the sound read so far of the take's
-/// `duration_s`, with the time left at the pace so far. Once all of it is
-/// read, what is still done: no 100% and no time left while it waits (#4693).
-fn analysing_lines(
-    ui: &mut egui::Ui,
-    pal: &theme::Palette,
-    label: &str,
-    done: f64,
-    duration_s: Option<f64>,
-    started: Instant,
-) {
-    ui.label(RichText::new(format!("Analysing {label}")).font(theme::semibold(18.0)));
-    let frac = duration_s.map(|d| (done / d.max(1e-9)).clamp(0.0, 1.0));
-    let all_read = duration_s.is_some_and(|d| all_read(done, d));
-    // The bar's track in the control colour, to stand out on the card.
-    ui.scope(|ui| {
-        ui.visuals_mut().extreme_bg_color = pal.control;
-        ui.add(
-            egui::ProgressBar::new(frac.unwrap_or(0.0) as f32)
-                .desired_width(ui.available_width())
-                .desired_height(16.0)
-                .fill(pal.accent)
-                .text(RichText::new(match frac {
-                    Some(f) if !all_read => format!("{:.0}%", 100.0 * f),
-                    _ => String::new(),
-                })),
-        );
-    });
-    let elapsed = started.elapsed().as_secs_f64();
-    let mut line = match duration_s {
-        Some(d) if all_read => format!(
-            "{} of sound read · checking any quiet parts for another watch",
-            length_text(d)
-        ),
-        Some(d) => format!(
-            "{} of {} of sound analysed",
-            length_text(done),
-            length_text(d)
-        ),
-        None => format!("{} of sound analysed", length_text(done)),
-    };
-    // Time left at the pace so far, once there is a pace to go by.
-    let paced = done > 0.0 && elapsed > 3.0 && !all_read;
-    if let (Some(d), true) = (duration_s, paced) {
-        let left = (d - done).max(0.0) * elapsed / done;
-        line += &format!(" · about {} to go", length_text(left));
-    }
-    ui.label(RichText::new(line).color(pal.text_secondary));
 }
 
 /// Where a galley's first line sits: its baseline, down from its top.

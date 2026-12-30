@@ -59,12 +59,13 @@ tab of its own.") lists three groups, a separator between each:
 
 In a narrow window the tab names are cut, keeping their last word and
 at least four letters before it ("Stat… 2"; the hover names the station
-in full), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
+in full; a take's date and time stay together, "41mm Dat… 2026-12-23
+09.54", and only where that is too wide for the tab on show does it read
+"… 09.54", or "… 12-23" for a date alone), and tabs past the room are listed first in **+**, which then shows how many ("+ 2"); the tab on
 show always stays on the row.
 
 A take opened, from **+**, Watches or the File menu, dropped on the window
-or given on the command line, always opens in a tab of its own, named for
-the take, and the stations are left as they are (#4685); only sound found
+or given on the command line, always opens in a tab of its own, and the stations are left as they are (#4685); only sound found
 unsaved after a crash opens on the tab of the station that recorded it.
 A take's tab belongs to no station
 and never listens: Listen, the tests' New Take and Quick Listen are
@@ -77,6 +78,23 @@ positions over another's. A watch clicked in Watches while a take's tab
 shows opens that watch's page and leaves the tab and its take (#3454).
 A take's tab shows **×** on hover; closing it keeps nothing
 for a station. Take tabs are not reopened at the next start.
+
+A take's tab is named for its watch (#4758). Where two or more open takes
+are of one watch, or of watches of one name, each adds its date ("Datejust · 2026-12-23"), and where
+they share the date too, its time ("Datejust · 2026-12-23 09.54"). The
+tab says the take's own name instead when the take has no watch, when its
+name holds no date where one is needed, or when two were begun in the
+same minute. The name follows a watch renamed or another one picked. An
+opened run of a plan keeps the plan's name.
+
+While a take opens, its tab shows a small ring where the × goes, filling
+clockwise with the part of its sound read, or a short piece going round
+once all of it is read, or where its length isn't known. The × takes the
+ring's place under the pointer. A tab listed in **+** shows the ring
+before its name. The tab's hover says how far it is and about how long is
+left ("Opening 2026-12-23 09.54: 43%, about 5:10 to go."), and the bar on the Paper
+Strip and in the status bar moves a short piece back and forth while the
+quiet parts are still checked for another watch.
 
 A station's tab has no **×**: it goes only with its station, by Remove
 Station in Settings › Stations. Where that tab is listening, Remove
@@ -4393,7 +4411,9 @@ With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
 beats' averaged sound for no unlock or drop, nothing more for a run too
-short (#2119). Where every second beat comes regularly and those between
+short (#2119). At the end of an opened take the Rate card adds "At the end
+of the take" under it, "Take's end" where the card is narrow: the watch may
+have stopped before the take did (#4758). Where every second beat comes regularly and those between
 aren't heard (core's `measure::one_side::heard`), as with one side of the
 watch silent, they say "Every 2nd Beat Heard" instead, and so does the
 strip's note, over the beats it draws (#4355). Listening, a watch at another
