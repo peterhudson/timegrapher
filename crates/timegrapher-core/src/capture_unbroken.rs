@@ -122,27 +122,32 @@ mod tests {
     }
 
     /// An input that keeps losing sound is not listened to for ever: the
-    /// longest stretch is given, wherever it lies.
+    /// longest stretch is given with its own start, wherever it lies.
     #[test]
     fn with_more_losses_the_longest_stretch_is_given() {
-        let g = || Event::Glitch;
-        let a = |v| audio(v, 100);
-        let first = vec![
-            a(0.1),
-            a(0.1),
-            g(),
-            a(0.2),
-            g(),
-            a(0.3),
-            g(),
-            a(0.4),
-            a(0.5),
-        ];
-        let h = heard(first).unwrap();
-        assert_eq!((h.samples, h.losses), (vec![0.1; 20], 3));
-        let last = vec![a(0.1), g(), a(0.2), g(), a(0.3), a(0.3), a(0.4)];
-        let h = heard(last).unwrap();
-        assert_eq!((h.samples, h.losses), (vec![0.3; 20], 2));
+        // Stretches of so many seconds, a loss between each two; the
+        // listening ends 3 s after the first.
+        for (stretches, longest) in [([2, 1, 1, 1], 0), ([1, 2, 1, 0], 1), ([1, 1, 2, 0], 2)] {
+            let (mut events, mut from) = (Vec::new(), 0);
+            for (i, &secs) in stretches.iter().enumerate() {
+                if i > 0 {
+                    events.push(Event::Glitch);
+                }
+                // Each starts at its own hundred.
+                for s in 1..=secs {
+                    events.push(audio(i as f32, 100 * (i as u64 + 1) + s));
+                }
+                if i == longest {
+                    from = 100 * (i as u64 + 1);
+                }
+            }
+            let h = heard(events).unwrap();
+            assert_eq!(h.samples, [longest as f32; 20], "{stretches:?}");
+            let from = SystemTime::UNIX_EPOCH + Duration::from_secs(from);
+            assert_eq!(h.from, Some(from), "{stretches:?}");
+            let losses = if longest == 0 { 3 } else { 2 };
+            assert_eq!(h.losses, losses, "{stretches:?}");
+        }
     }
 
     /// With nothing lost it is the sound asked for; a glitch before any
