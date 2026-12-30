@@ -10,6 +10,8 @@ pub(super) enum Written {
     Take,
     /// A take, copied into a watch.
     Copy,
+    /// The Positions Test session document being exported.
+    Json,
     /// The Watches folder, moved.
     Watches,
 }
@@ -27,6 +29,11 @@ impl Written {
                 "Copying a Take…",
                 "Open Timegrapher closes once the take is copied.",
                 "The copy carries on",
+            ],
+            Self::Json => [
+                "Saving JSON…",
+                "Open Timegrapher closes once the Positions Test is exported.",
+                "The export carries on",
             ],
             Self::Watches => [
                 "Moving Your Watches…",
@@ -56,6 +63,11 @@ impl TimegrapherApp {
         }
         let add = self.benches().find_map(|b| b.keeping.take_add.as_ref());
         add.map(|a| (Written::Copy, Some(a.progress())))
+            .or_else(|| {
+                self.benches()
+                    .any(|b| b.keeping.positions_json.is_some())
+                    .then_some((Written::Json, None))
+            })
     }
 
     /// Whether the window closes by itself once nothing is being written.
