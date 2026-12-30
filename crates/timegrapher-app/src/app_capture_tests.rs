@@ -552,6 +552,23 @@ fn an_input_taken_away_is_opened_again_and_its_take_goes_on() {
     tx.send(Event::Error(gone)).unwrap();
     app.poll_for(Duration::from_secs(60));
     assert!(app.running() && said(&app) == words, "{}", said(&app));
+    // Back with no break to tell of: the words go with the loss.
+    let last = app.heard_s();
+    send_after(&tx, 14_500, 5);
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    assert!(app.heard_s() > last);
+    assert_ne!(said(&app), words, "back, and still said to be gone");
+    let gone = format!("{} (OS Error 1)", capture::GONE_TEXT);
+    tx.send(Event::Error(gone)).unwrap();
+    app.poll_for(Duration::from_secs(60));
+    // Opened anew, as Resume opens it, it isn't gone.
+    assert!(app.input_quiet());
+    let r = &mut app.bench.recording;
+    let (gone, at) = (r.gone.clone(), r.audio_at);
+    r.input_opened();
+    assert!(!app.input_quiet());
+    let r = &mut app.bench.recording;
+    (r.gone, r.audio_at) = (gone, at);
     let past = timegrapher_core::power_reserve::STOP_AFTER_S + 1.0;
     app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs_f64(past));
     app.poll_for(Duration::from_secs(60));

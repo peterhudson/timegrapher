@@ -423,10 +423,11 @@ impl TimegrapherApp {
         }
     }
 
-    /// Open the bench's input again, gone silent or taken away, for the take to go on with (#4530): at once, then every
-    /// [`capture::OPEN_AGAIN_EVERY_S`] while none comes. Off the frame, as the sound
-    /// system can take a while; what is lost is a break by core's gap rule,
-    /// as after a sleep.
+    /// Open the bench's input again, gone silent or taken away, for the take
+    /// to go on with (#4530): at once, then every
+    /// [`capture::OPEN_AGAIN_EVERY_S`] while none comes. Off the frame, as the
+    /// sound system can take a while; what is lost is a break by core's gap
+    /// rule, as after a sleep.
     pub(super) fn open_silent_again(&mut self) {
         let n = self.bench.station + 1;
         let rec = &mut self.bench.recording;

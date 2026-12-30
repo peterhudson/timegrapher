@@ -48,10 +48,10 @@ impl Quiet {
         };
     }
 
-    /// The input stopped with the error `e`: opened again when it went after
-    /// it had sent sound, else the error it failed with.
+    /// The input stopped with the error `e`: [`Self::wait`] opens it
+    /// again when it was taken away, else the error it failed with.
     pub(super) fn stopped(&mut self, e: String, cap: &Capture) -> Result<(), String> {
-        if !(self.sent && capture::is_gone(&e)) {
+        if !capture::is_gone(&e) {
             return Err(e);
         }
         self.gone = Some(e);
@@ -259,6 +259,25 @@ mod tests {
         let said = got.map(|_| ()).unwrap_err();
         assert_eq!(said, format!("recording failed: {took_away}"));
         drop(cap);
+        // A Power Reserve Test ends as its input failed; an input too fast
+        // to be a watch's keeps none, though it sent sound.
+        o.power_reserve = true;
+        for e in ["broken", capture::FAST_TEXT] {
+            let cap = mic(&base, move |_, tx| {
+                let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+                let samples = vec![0.0; 48_000];
+                tx.send(Event::Audio(Block { samples, at })).unwrap();
+                tx.send(Event::Error(e.into())).unwrap();
+                Ok(())
+            });
+            let set = settings(&o).unwrap();
+            let got = listen(&o, pos, &set, about(), (&cap, false));
+            let ending = got.map(|c| c.3.unwrap().0 .0);
+            match e {
+                "broken" => assert_eq!(ending, Ok(power_reserve::Ending::InputFailed)),
+                _ => assert_eq!(ending, Err(format!("recording failed: {e}"))),
+            }
+        }
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -302,6 +321,11 @@ mod tests {
         assert_eq!(at(&mut q, 30_000.0), (Ok(()), 61));
         assert_eq!(at(&mut q, 30_009.9), (Ok(()), 61));
         assert_eq!(at(&mut q, 30_010.0), (failed(), 61));
+        // One that went says so when its time is up.
+        q.heard();
+        let gone = capture::GONE_TEXT.to_string();
+        assert_eq!(q.stopped(gone.clone(), &cap), Ok(()));
+        assert_eq!(at(&mut q, 605.0), (Err(gone), 62));
         drop(cap);
         let _ = fs::remove_dir_all(&base);
     }
