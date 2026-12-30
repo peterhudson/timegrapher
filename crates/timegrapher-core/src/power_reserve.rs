@@ -372,7 +372,7 @@ pub struct Heard {
     pub covered: Vec<(f64, f64)>,
     /// The last beat that isn't the noise's own, while a test listens: the
     /// last in time, or the last after it of a run outside
-    /// [`Heard::covered`]. A test stopped under noise ends there
+    /// [`Heard::covered`] and the 5 s after each stretch. A test stopped under noise ends there
     /// ([`Heard::end`], Norm 268 on #4776).
     pub clear_s: Option<f64>,
 }
@@ -731,20 +731,24 @@ impl Hearing {
     /// [`Heard::clear_s`] of the run `closed`.
     fn clear_s(&self, beats: &[Beat], beat_s: f64, closed: &Heard) -> Option<f64> {
         let last = closed.last_s?;
-        let (Some(in_time), Some(end)) = (self.looked.last_s(), closed.covered.last()) else {
+        let Some(noise_to) = closed.covered.last().map(|c| c.1) else {
             return Some(last);
         };
-        if in_time >= last || in_time >= end.1 {
+        // The newest beats too, which stay the newest once the watch stops.
+        let newest = beats.last().map_or(0.0, |b| b.time);
+        let mut looked = self.looked.clone();
+        looked.on(beats, beat_s, newest + RATE_WINDOW_STEP_S, &self.floors);
+        let Some(in_time) = looked.last_s().filter(|t| *t < last.min(noise_to)) else {
             return Some(last);
-        }
+        };
         let at = |s: f64| beats.partition_point(|b| b.time < s);
         let (mut clear, mut from) = (in_time, in_time - RATE_WINDOW_S);
         let noise = closed.covered.iter().filter(|c| c.1 > in_time);
         for &(a, b) in noise.chain([&(f64::INFINITY, f64::INFINITY)]) {
             let run = heard(&beats[at(from)..at(a.max(from))], beat_s).last_s;
             clear = run.map_or(clear, |t| t.max(clear));
-            // A window half in the noise is no louder: its last seconds are
-            // told by none.
+            // A window half in the noise is no louder, so none tells of the
+            // noise's last seconds.
             from = b + RATE_WINDOW_STEP_S;
         }
         Some(clear.min(last))
@@ -2571,6 +2575,17 @@ mod chart_tests {
 mod tests {
     use super::*;
 
+    /// What listening told of no noise.
+    const NONE: Heard = Heard {
+        first_s: None,
+        last_s: None,
+        one_side: false,
+        pauses: Vec::new(),
+        lost: Vec::new(),
+        covered: Vec::new(),
+        clear_s: None,
+    };
+
     /// [`super::from_long_take`] with nothing masked by hand: `settlings`
     /// left out of its hours alone.
     fn from_long_take(
@@ -3177,7 +3192,7 @@ mod tests {
             None,
             &[],
             Ending::Stopped,
-            &Heard::default(),
+            &NONE,
             "",
             "DU",
             true,
@@ -3398,19 +3413,7 @@ mod tests {
         let mut at_rate = jittered(700.0);
         at_rate.duration_s = own.duration_s;
         for live in [Ending::ByHand, Ending::Stopped] {
-            let r = of_test(
-                &at_rate,
-                None,
-                &own,
-                None,
-                &[],
-                live,
-                &Heard::default(),
-                "",
-                "DU",
-                true,
-            )
-            .unwrap();
+            let r = of_test(&at_rate, None, &own, None, &[], live, &NONE, "", "DU", true).unwrap();
             assert_eq!(r.ending, live, "the take on its own shows a stop");
             assert_eq!(r.last_beat_s, at_rate.beats.last().unwrap().time);
             assert!(r.pauses.is_empty());
@@ -3427,7 +3430,7 @@ mod tests {
             None,
             &[],
             Ending::Stopped,
-            &Heard::default(),
+            &NONE,
             "",
             "DU",
             true,
@@ -3444,16 +3447,7 @@ mod tests {
     fn a_tests_silence_runs_from_the_later_last_beat() {
         let of = |at_rate: &_, own: &_, breaks: &[_], live| {
             of_test(
-                at_rate,
-                None,
-                own,
-                None,
-                breaks,
-                live,
-                &Heard::default(),
-                "",
-                "DU",
-                true,
+                at_rate, None, own, None, breaks, live, &NONE, "", "DU", true,
             )
             .unwrap()
         };
@@ -3507,7 +3501,7 @@ mod tests {
                 None,
                 &[],
                 Ending::ByHand,
-                &Heard::default(),
+                &NONE,
                 "",
                 "DU",
                 true,
