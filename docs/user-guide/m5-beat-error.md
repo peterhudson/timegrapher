@@ -145,15 +145,15 @@ hairspring is at rest.
 ## When Another Timegrapher Shows a Bigger Beat Error
 
 Another timegrapher can show a much bigger beat error than the app on
-the same watch, such as 2.7 ms where the app shows 0.17 ms (#4782). When
-one side's unlock is much quieter than the other's, a timegrapher that
+the same watch, such as 2.7 ms where the app shows 0.17 ms. When one
+side's unlock is quieter than the other's, a timegrapher that
 times every beat from the first sound over one fixed level can time the
 two sides from different events.
 
 ![The average Tick and Tock of a Grand Seiko 9S55, with the band of
 trigger levels that reads 2.7 ms shaded](images/beat-error-one-trigger-level.png)
 
-On the recording behind that report, Tick's unlock is a little over half
+In the recording drawn here, Tick's unlock is a little over half
 as loud as Tock's. Any single level between the two unlocks' heights (the
 shaded band) catches Tock's unlock but misses Tick's, and catches Tick on
 its impulse, about 2.9 ms after its unlock. That reads a beat error of
@@ -167,13 +167,13 @@ the drop: no sound shows an error near 2.7 ms.
 We don't know how your timegrapher triggers, so this may or may not be
 why it disagrees. To check:
 
-- **Look at the Profile** (chapter 7). If one side's unlock is much
-  quieter than the other's, a fixed-level trigger may read the two sides
+- **Look at the Profile** (chapter 7). If one side's unlock is quieter
+  than the other's, a fixed-level trigger may read the two sides
   from different events.
-- **Move the watch on the microphone, or change its position.** If this
-  is the cause, the other timegrapher's figure should jump between small
-  and large rather than change gradually, as the unlock's loudness
-  crosses its level.
+- **Move the watch a little on the other timegrapher's microphone, in
+  the same position.** If this is the cause, its beat error should jump
+  between a small figure and a large one, not change gradually, while
+  the app's stays small.
 
 ---
 
