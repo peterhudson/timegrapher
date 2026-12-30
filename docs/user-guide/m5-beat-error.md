@@ -156,15 +156,16 @@ trigger levels that reads 2.7 ms shaded](images/beat-error-one-trigger-level.png
 On the recording behind that report, Tick's unlock is a little over half
 as loud as Tock's. Any single level between the two unlocks' heights (the
 shaded band) catches Tock's unlock but misses Tick's, and catches Tick on
-its impulse about 2.7 ms later. That reads a beat error of 2.7 ms. A level
-below the band catches both unlocks, and one above it catches both
-impulses, and both read about 0.1 ms. The app finds the unlock on each
-side's own shape, so it times both sides from the same event: 0.16 ms
-from the unlock on that recording, 0.11 ms from the impulse and 0.30 ms
-from the drop.
+its impulse, about 2.9 ms after its unlock. That reads a beat error of
+about 2.7 ms. A level below the band catches both unlocks, and one a
+little above it catches both impulses, and both read about 0.1 ms. The
+app finds the unlock on each side's own shape, so it times both sides
+from the same event, and read 0.17 ms. Timing the raw sound separately
+gave 0.16 ms from the unlock, 0.11 ms from the impulse and 0.30 ms from
+the drop: no sound shows an error near 2.7 ms.
 
-How a given timegrapher triggers isn't published, so this may or may not
-be why yours disagrees. To check:
+We don't know how your timegrapher triggers, so this may or may not be
+why it disagrees. To check:
 
 - **Look at the Profile** (chapter 7). If one side's unlock is much
   quieter than the other's, a fixed-level trigger may read the two sides
