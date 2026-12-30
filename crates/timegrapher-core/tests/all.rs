@@ -64,4 +64,5 @@ mod usb_lines_checked;
 mod usb_lines_not_used;
 mod usb_parts;
 mod usb_whine;
+mod waited_log;
 mod wav_stale_header;

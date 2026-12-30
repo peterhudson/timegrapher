@@ -29,6 +29,7 @@ use crate::capture::Block;
 use crate::copied::Copied;
 use crate::stand::note::StandNote;
 use crate::take;
+use crate::waited;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, Write};
@@ -332,6 +333,9 @@ pub struct Recorder {
     /// (#3899).
     late: bool,
     glitch: glitch_gap::GlitchGap,
+    /// Tells the blocks that bring sound that had waited, for the clock log
+    /// ([`waited::log_line`]).
+    arrivals: waited::Arrivals,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
     /// The input's endpoint id, and whether another input offered had
@@ -481,6 +485,7 @@ impl Recorder {
         let dir = new_dir(parent, &name)?;
         let lock = hold(&dir);
         let mut clock = BufWriter::new(File::create(dir.join(take::CLOCK_LOG))?);
+        let rate = info.sample_rate;
         writeln!(
             clock,
             "# system time (Unix seconds) against audio frames captured"
@@ -511,6 +516,7 @@ impl Recorder {
             lost_s: None,
             late: false,
             glitch: Default::default(),
+            arrivals: waited::Arrivals::new(rate),
             resumed_on: None,
             device_id: None,
             device_twin: false,
@@ -753,6 +759,11 @@ impl Recorder {
             self.seg_frames += 1;
         }
         self.frames += b.samples.len() as u64;
+        let ahead_s = -crate::breaks::offset_s(b.at, self.duration_s());
+        if self.arrivals.push(b.samples.len() as u64, ahead_s) {
+            let line = waited::log_line(b.samples.len() as u64, self.frames);
+            writeln!(self.clock, "{line}")?;
+        }
         if let Some((i, gap)) = self.glitch.block(b.at, self.frames, self.info.sample_rate) {
             self.breaks[i].gap_s = gap;
         }

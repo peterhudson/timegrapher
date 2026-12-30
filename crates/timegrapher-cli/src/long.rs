@@ -93,6 +93,7 @@ pub(crate) fn reference_lines(
 /// The wheels to name with no calibre: the escape wheel `--escape-teeth`
 /// gives, or none. Which wheel turns once a minute or once an hour is the
 /// calibre's to say.
+#[cfg(test)]
 fn uncalibred(bph: u32, teeth: Option<u32>) -> Vec<Wheel> {
     teeth.map_or_else(Vec::new, |t| {
         standard_wheels(bph, t)
@@ -175,7 +176,9 @@ impl Train<'_> {
             .calibre
             .and_then(|name| take::calibre_named(name, user));
         if let (Some(name), Some(c)) = (self.calibre, calibre.as_ref()) {
-            note_also_named(name, &c.name);
+            if let Some(note) = take::also_named(name, &c.name) {
+                say_also_named(&note);
+            }
         }
         ResolvedTrain {
             calibre,
@@ -185,11 +188,9 @@ impl Train<'_> {
 
     /// The calibre typed for `--calibre` ([`take::calibre_typed`]).
     pub(crate) fn resolve_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
-        let calibre = self.calibre.map(|name| {
-            take::calibre_typed(name, user)?.ok_or_else(|| format!(
-                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
-            ))
-        }).transpose()?;
+        let calibre = (self.calibre)
+            .map(|name| take::calibre_given(name, user))
+            .transpose()?;
         Ok(ResolvedTrain {
             calibre,
             escape_teeth: self.escape_teeth,
@@ -198,16 +199,10 @@ impl Train<'_> {
 }
 
 /// Say, once a run, which calibre a file's short name several in
-/// the table share was read as, and the others it names (core's words, #1878); nothing
-/// when the user's own calibre of that name was taken.
-fn note_also_named(name: &str, taken: &str) {
+/// the table share was read as, and the others it names (core's words, #1878).
+pub(crate) fn say_also_named(note: &str) {
     static SAID: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    use timegrapher_core::calibres;
-    if calibres::find(name).is_some_and(|c| c.calibre == taken) {
-        if let Some(note) = calibres::also_named_note(name) {
-            SAID.get_or_init(|| eprintln!("note: {note}"));
-        }
-    }
+    SAID.get_or_init(|| eprintln!("note: {note}"));
 }
 
 impl ResolvedTrain {
@@ -219,26 +214,11 @@ impl ResolvedTrain {
     /// Preserve the direct long/series train behavior: fill a missing escape
     /// wheel only. Their --calibre still does not set analysis BPH.
     pub(crate) fn wheels(&self, bph: u32) -> Vec<Wheel> {
-        let Some(c) = &self.calibre else {
-            return uncalibred(bph, self.escape_teeth);
-        };
-        if let Some(cb) = c.bph.filter(|&cb| cb != bph && set_rate::in_range(cb)) {
-            eprintln!(
-                "note: the {} beats at {cb} bph; this is read at {bph}",
-                c.name
-            );
+        let calibre = self.calibre.as_ref();
+        if let Some(note) = take::rate_apart(calibre, bph) {
+            eprintln!("note: {note}");
         }
-        let mut wheels = c.wheels.clone();
-        if !wheels.iter().any(|w| w.name == "escape wheel") {
-            let teeth = self.escape_teeth.or(c.escape_teeth);
-            wheels.extend(
-                teeth
-                    .into_iter()
-                    .flat_map(|t| standard_wheels(bph, t))
-                    .filter(|w| w.name == "escape wheel"),
-            );
-        }
-        wheels
+        take::wheels(calibre, self.escape_teeth, bph)
     }
 
     /// The calibre's meshes, marked beside its wheels

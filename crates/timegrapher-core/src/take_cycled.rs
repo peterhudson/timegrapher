@@ -239,8 +239,8 @@ pub fn measure_cycled(
 
 /// The cycled `run` of `opened`, its take's entry `e`, read a position
 /// at a time: each over all its visits' measured stretches together
-/// ([`cycle::measured_in`]), by the call the app's This Take table reads
-/// it with ([`session::position_rows`]), and with the doubts and the clock
+/// ([`cycle::measured_in`]), as the app's This Take table reads it
+/// ([`session::position_rows`]), and with the doubts and the clock
 /// every entry's reading names ([`measure_opened`]). A rate that differs
 /// between a take's entries ([`rate_heard_instead`]) is not looked for: a
 /// cycled run has one entry.
