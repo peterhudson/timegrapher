@@ -24,7 +24,7 @@ pub(super) fn hear(
     rx: &Receiver<Event>,
     want: usize,
     rate: u32,
-    deadline: Instant,
+    mut deadline: Instant,
 ) -> Result<Unbroken, String> {
     let mut longest = Unbroken::default();
     let mut now = Unbroken::default();
@@ -33,12 +33,7 @@ pub(super) fn hear(
         .map_err(|e| format!("could not reserve the recording buffer: {e}"))?;
     let (mut left, mut losses) = (want, 0);
     while left > 0 {
-        // Lost sound puts the end off by a time not known, so from then on
-        // only an input that sends nothing for the grace has stopped.
-        let wait = match losses {
-            0 => deadline.saturating_duration_since(Instant::now()),
-            _ => DELIVERY_GRACE,
-        };
+        let wait = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(wait) {
             Ok(Event::Audio(b)) => {
                 now.from
@@ -46,6 +41,12 @@ pub(super) fn hear(
                 let take = b.samples.len().min(left);
                 now.samples.extend_from_slice(&b.samples[..take]);
                 left -= take;
+                // Lost sound puts the end off by a time not known, so from
+                // then on an input has stopped once no sound comes for the
+                // grace.
+                if losses > 0 {
+                    deadline = Instant::now() + DELIVERY_GRACE;
+                }
             }
             // With no sound since the last, it is the same loss; before
             // any sound, there is nothing it breaks.
@@ -53,6 +54,7 @@ pub(super) fn hear(
             Ok(Event::Lost(_) | Event::Glitch) => {
                 if losses == 0 {
                     left = want;
+                    deadline = Instant::now() + DELIVERY_GRACE;
                 }
                 losses += 1;
                 if now.samples.len() > longest.samples.len() {
@@ -174,5 +176,48 @@ mod tests {
         let mut failed = lost();
         failed.push(Event::Error("gone".into()));
         assert_eq!(said(failed), "recording failed: gone");
+    }
+
+    /// `at_once`, then `events` each `gap_ms` after the last, heard for 2.5 s
+    /// of sound with no time left for it to come in.
+    fn heard_as_sent(
+        at_once: [Event; 2],
+        gap_ms: u64,
+        events: Vec<Event>,
+    ) -> Result<Unbroken, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for e in at_once {
+            tx.send(e).unwrap();
+        }
+        std::thread::spawn(move || {
+            for e in events {
+                std::thread::sleep(Duration::from_millis(gap_ms));
+                if tx.send(e).is_err() {
+                    return;
+                }
+            }
+        });
+        hear(&rx, 25, 10, Instant::now())
+    }
+
+    /// The sound after a loss comes past the time the listening was given,
+    /// for longer than the grace, and is waited for; no more of it is taken
+    /// than was asked for.
+    #[test]
+    fn the_sound_after_a_loss_is_waited_for() {
+        let sound = (3..6).map(|s| audio(0.2, s)).collect();
+        let h = heard_as_sent([audio(0.1, 1), Event::Glitch], 800, sound).unwrap();
+        assert_eq!((h.samples, h.losses), (vec![0.2; 25], 1));
+    }
+
+    /// An input that only loses sound from then on has stopped, however
+    /// often it says so.
+    #[test]
+    fn an_input_that_only_loses_sound_has_stopped() {
+        let losses = (0..100).map(|_| Event::Glitch).collect();
+        let began = Instant::now();
+        let said = heard_as_sent([audio(0.1, 1), Event::Glitch], 50, losses).err();
+        assert_eq!(said.as_deref(), Some("the input stopped delivering audio"));
+        assert!(began.elapsed() < Duration::from_secs(4));
     }
 }
