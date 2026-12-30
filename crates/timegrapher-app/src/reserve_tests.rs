@@ -112,6 +112,82 @@ fn a_silence_under_noise_is_no_stop() {
     assert_eq!(t.finish(|s| s).unwrap().ending_text(), r.ending_text());
 }
 
+/// Noise over the watch taken for beats once it stopped: the test ends at the
+/// watch's own last beat (#4776), its title counting no stop on the way
+/// (#4777), and read again at another beat rate and back it says the same.
+#[test]
+fn beats_heard_in_noise_after_the_stop_are_not_the_watchs() {
+    let step = 0.125;
+    let mut b = beats(0.0, 400.0, step);
+    for from in [440.0, 560.0] {
+        let mut noise = beats(from, from + 60.0, step);
+        for b in &mut noise {
+            b.time += step * 0.4 * (((b.index * 37) % 64) as f64 / 64.0 - 0.5);
+        }
+        b.extend(noise);
+    }
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    let fan = |i| if (80..123).contains(&i) { 3.0 } else { 1.0 };
+    t.over(&(0..260).map(fan).collect::<Vec<f32>>().into());
+    assert_eq!(t.update(&b, step, 1200.0), None);
+    let ending = Some(Ending::StoppedUnderNoise);
+    let said = |t: &mut Test| {
+        let r = t.finish(|s| s).unwrap().clone();
+        assert!((r.run_s - 400.0).abs() < 0.2, "{}", r.run_s);
+        (r.ending_text(), run_title(t))
+    };
+    assert_eq!(t.update(&b, step, 1240.0), ending);
+    let first = said(&mut t);
+    assert_eq!(
+        first.1,
+        "Ran at least 6 min 39 s \u{b7} No beat heard, with noise"
+    );
+    t.read_at(&b, Some(36_000), &[]);
+    t.read_at(&b, Some(28_800), &[]);
+    assert_eq!(said(&mut t), first);
+}
+
+/// In a run a stand turns, a silence noise covers is no stop, but its visit
+/// wasn't heard throughout: the next turn is due as the watch is back, and no
+/// round takes the visit in, as it runs and from the file it keeps
+/// (Vernon 424 and Norm 268 on #4777).
+#[test]
+fn a_visit_noise_hid_the_watch_in_is_not_whole() {
+    use power_reserve::cycle::{Cycle, Next};
+    use timegrapher_core::{plan::until, session::Position as Core};
+    let step = 0.125;
+    let mut b = beats(0.0, 820.0, step);
+    b.extend(beats(1000.0, 1500.0, step));
+    b.extend(beats(1800.0, 2500.0, step));
+    let heard_to = |s: f64| &b[..b.partition_point(|b| b.time < s)];
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    let loud = |i| (164..199).contains(&i) || (300..359).contains(&i);
+    let fan = |i| if loud(i) { 3.0 } else { 1.0 };
+    t.over(&(0..520).map(fan).collect::<Vec<f32>>().into());
+    let mut c = Cycle::start(&[Core::CH, Core::H9], 20.0, 600.0, 0.0).unwrap();
+    c.turned(620.0, 623.0);
+    t.update(heard_to(990.0), step, 990.0);
+    assert_eq!(c.next(&t.heard, 990.0, step), Next::Held);
+    t.update(heard_to(1012.0), step, 1012.0);
+    assert_eq!(c.next(&t.heard, 1012.0, step), Next::Turn(Core::CH));
+    c.turned(1012.0, 1015.0);
+    // Held past its time, this one is as long as a whole visit.
+    c.turned(1812.0, 1815.0);
+    c.turned(2435.0, 2438.0);
+    t.update(&b, step, 2500.0);
+    let whole = |spans: Vec<until::Span>| spans.iter().map(|s| s.whole).collect::<Vec<_>>();
+    let live = whole(t.heard.spans(c.visits(), 2, 600.0, 2500.0));
+    assert_eq!(live, [true, false, false, true]);
+    t.cycle = Some(c);
+    t.stop();
+    let kept = Results::from_json(&t.finish(|s| s).unwrap().to_json()).unwrap();
+    assert_eq!(kept.pauses, []);
+    let c = kept.cycle.unwrap();
+    assert_eq!(c.pause_positions, []);
+    let hidden = until::spans(&c.visits, 2, 600.0, &c.hidden, 2500.0);
+    assert_eq!(whole(hidden), live);
+}
+
 /// #2502: the app writes a test's ending by core's one rule
 /// (`power_reserve::confirmed`), so a stop the beats it keeps don't
 /// show is written as not confirmed, and a real one as a stop.

@@ -512,19 +512,15 @@ fn keep(
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = match ending {
-        Some(((ending, test_bph), noise_s)) => {
+        Some(((ending, test_bph), listened)) => {
             // The take that keeps its run itself keeps its wind too, or the
             // run would read as from full wind (#4516).
             if o.wind_h.is_some() {
                 timegrapher_core::full_wind::set_take_wind_h(&dir, o.wind_h)?;
             }
             let settings = (&set, test_bph);
-            let run = reserve_results(&dir, &started, pos, settings, ending)?;
-            Some(run.map(|mut r| {
-                let under_noise = r.ending == power_reserve::Ending::StoppedUnderNoise;
-                r.noise_s = under_noise.then_some(noise_s);
-                r.begun_at(o.wind_h)
-            }))
+            let run = reserve_results(&dir, &started, pos, settings, (ending, &listened))?;
+            Some(run.map(|r| r.begun_at(o.wind_h)))
         }
         None => None,
     };
@@ -780,14 +776,13 @@ fn gives_settings(
 
 /// The take's station, its source, its sample rate, how a Power Reserve
 /// Test ended and the rates it read its beats at ([`StopWatch::ended`]),
-/// with its seconds of noise ([`power_reserve::Heard::noise_s`]),
-/// whether `--stop-file` ended it early, and why its input failed, if that
-/// ended it.
+/// with what it heard, whether `--stop-file` ended it early, and why its
+/// input failed, if that ended it.
 type Captured = (
     Station,
     String,
     u32,
-    Option<(TestEnd, f64)>,
+    Option<(TestEnd, power_reserve::Heard)>,
     bool,
     Option<String>,
 );
@@ -873,7 +868,7 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
             station,
             label,
             fs_hz,
-            stop.map(|mut s| (s.ended(asked.seen, false), s.noise_s)),
+            stop.map(|mut s| (s.ended(asked.seen, false), s.heard)),
             asked.seen,
             None,
         ));
@@ -927,8 +922,8 @@ struct StopWatch {
     /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
-    /// Seconds of noise that may hide the watch now.
-    noise_s: f64,
+    /// The beats heard so far.
+    heard: power_reserve::Heard,
 }
 
 impl StopWatch {
@@ -942,7 +937,7 @@ impl StopWatch {
             next_s: 2.0,
             rate: power_reserve::TestRate::default(),
             bph: set.bph,
-            noise_s: 0.0,
+            heard: power_reserve::Heard::default(),
         }
     }
 
@@ -962,9 +957,8 @@ impl StopWatch {
     fn ending(&mut self) -> Option<power_reserve::Ending> {
         let lock = self.live.bph();
         self.rate.over(self.live.floors());
-        let (_, heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
-        self.noise_s = heard.noise_s();
-        heard.ending(self.live.duration_s(), 0.0)
+        (_, self.heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
+        self.heard.ending(self.live.duration_s(), 0.0)
     }
 
     /// How the test ended when the recording did, unless the watch had
@@ -987,7 +981,8 @@ impl StopWatch {
 /// time and each hour. `bph` is the rate given (`None` on Auto) and
 /// `test_bph` and `run_bph` the rates the test read its hours and its runs
 /// at ([`power_reserve::TestRate`]): both are read at them again, as the
-/// live check and the app read them (#2543). It ended as `ending`
+/// live check and the app read them (#2543), with what that check
+/// `listened` to told of noise. It ended as `ending`
 /// says, as decided while it listened, unless the take read at its own
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
@@ -998,7 +993,7 @@ fn reserve_results(
     started: &str,
     pos: Position,
     (set, [test_bph, run_bph]): (&Settings, [Option<u32>; 2]),
-    ending: power_reserve::Ending,
+    (ending, listened): (power_reserve::Ending, &power_reserve::Heard),
 ) -> Result<Option<power_reserve::Results>, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
     // its own session file): its beats, clock log and breaks. A take with
@@ -1046,6 +1041,7 @@ fn reserve_results(
         ctx.clock.as_ref(),
         &ctx.breaks,
         ending,
+        listened,
         started,
         pos.common(),
         true,
@@ -1341,7 +1337,7 @@ fn listen(
         station,
         cap.label.clone(),
         fs_hz,
-        stop.map(|mut s| (s.ended(asked.seen, failed.is_some()), s.noise_s)),
+        stop.map(|mut s| (s.ended(asked.seen, failed.is_some()), s.heard)),
         asked.seen,
         failed,
     ))
@@ -2336,7 +2332,7 @@ mod tests {
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
             (&reserve_set(Some(28800)), [Some(28800); 2]),
-            power_reserve::Ending::ByHand,
+            (power_reserve::Ending::ByHand, &Default::default()),
         )
         .unwrap()
         .unwrap();
@@ -2360,7 +2356,7 @@ mod tests {
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
             (&reserve_set(Some(28800)), [Some(28800); 2]),
-            power_reserve::Ending::ByHand,
+            (power_reserve::Ending::ByHand, &Default::default()),
         )
         .unwrap()
         .unwrap();
@@ -3270,7 +3266,7 @@ mod tests {
             "2026-11-28T09:00:00Z",
             du,
             (&reserve_set(None), [None; 2]),
-            ending,
+            (ending, &Default::default()),
         )
         .unwrap()
         .unwrap()

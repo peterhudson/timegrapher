@@ -178,6 +178,8 @@ pub struct Rounds<'a> {
     pub(super) each_s: f64,
     pub(super) visits: &'a [Visit],
     pub(super) pauses: &'a [Pause],
+    /// [`Cycled::hidden`].
+    pub(super) hidden: &'a [Pause],
     /// [`Cycled::lost_s`].
     pub(super) lost_s: Option<(f64, f64)>,
 }
@@ -197,6 +199,7 @@ impl Cycled {
             each_s: self.each_s,
             visits: &self.visits,
             pauses,
+            hidden: &self.hidden,
             lost_s: self.lost_s,
         })
     }
@@ -225,6 +228,7 @@ impl Cycle {
             each_s,
             visits: self.visits(),
             pauses,
+            hidden: &[],
             lost_s: self.lost_s(),
         })
     }
@@ -248,8 +252,9 @@ impl Rounds<'_> {
     /// The rounds closed so far, each its whole visits in order.
     fn closed(&self) -> Vec<Vec<Span>> {
         let (mut out, mut open) = (Vec::new(), Vec::<Span>::new());
+        let silences = [self.pauses, self.hidden].concat();
         // Only closed visits are read, so no end is needed.
-        for s in until::spans(self.visits, self.positions, self.each_s, self.pauses, 0.0) {
+        for s in until::spans(self.visits, self.positions, self.each_s, &silences, 0.0) {
             if !s.whole {
                 open.clear();
                 continue;

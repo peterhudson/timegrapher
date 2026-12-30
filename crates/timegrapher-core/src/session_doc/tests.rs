@@ -486,6 +486,8 @@ fn a_power_reserve_take_gives_its_run() {
         pauses: Vec::new(),
         lost: Vec::new(),
         covered: Vec::new(),
+        clear_s: None,
+        hidden: Vec::new(),
     };
     let r = Results::of(
         &heard,
