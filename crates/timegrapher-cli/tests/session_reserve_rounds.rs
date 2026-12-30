@@ -44,6 +44,7 @@ fn an_old_cycled_runs_hours_are_read_again_never_shown() {
         one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
+        covered: Vec::new(),
     };
     let mut old = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     cycle.keep(&mut old);
@@ -106,6 +107,7 @@ fn a_run_kept_before_with_sound_lost_reads_as_one_kept_now() {
             one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let mut r = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
         cycle.keep(&mut r);
@@ -153,6 +155,7 @@ fn a_moved_runs_hours_are_read_at_the_lift_of_its_watch_now() {
         one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
+        covered: Vec::new(),
     };
     let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
@@ -299,6 +302,7 @@ fn a_run_opened_whole_is_read_with_its_calibre() {
         one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
+        covered: Vec::new(),
     };
     let mut kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     kept.read_at = Some(timegrapher_core::power_reserve::ReadAt {
@@ -343,6 +347,7 @@ fn an_older_coaxial_runs_hours_are_known_to_be_one() {
         one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
+        covered: Vec::new(),
     };
     let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
@@ -410,6 +415,7 @@ fn hours_with_sound_gone_are_left_out_at_another_lift() {
             one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let kept = Results::of(&heard, Ending::ByHand, started, "DU", true, |s| s).unwrap();
         let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
@@ -482,6 +488,7 @@ fn a_mask_saved_since_is_out_of_a_runs_hours() {
         one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
+        covered: Vec::new(),
     };
     let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
@@ -595,6 +602,7 @@ fn hours_read_with_no_clock_are_put_on_the_takes() {
             one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
         let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
@@ -646,6 +654,7 @@ fn a_run_of_long_rounds_kept_by_the_hour_is_read_by_round() {
         one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
+        covered: Vec::new(),
     };
     let mut old = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
     cycle.keep(&mut old);

@@ -1328,7 +1328,6 @@ fn hear_run_at(
     silent_s: usize,
     now: f64,
 ) -> usize {
-    let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
         duration_s: ticks_s as f64,
         bph: 21_600,
@@ -1336,6 +1335,13 @@ fn hear_run_at(
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    hear_sound(b, &ticks, from_s, silent_s, now)
+}
+
+/// [`hear_run_on`] with whole seconds of any sound for the watch's.
+fn hear_sound(b: &mut Bench, ticks: &[f32], from_s: usize, silent_s: usize, now: f64) -> usize {
+    let tx = b.input.clone().expect("the run-down's input");
+    let ticks_s = ticks.len() / 48_000;
     let silence = vec![0.0f32; 48_000];
     let mut turns_at_silence = 0;
     for k in 0..ticks_s + silent_s {
@@ -1608,6 +1614,40 @@ fn a_run_downs_positions_go_with_a_plan_that_stops_before_its_run() {
     assert!(b.turns().is_empty());
     let t = b.app.bench.test.reserve.as_ref().unwrap();
     assert!(t.cycle.is_none() && t.first_turn.is_none(), "one position");
+}
+
+/// Eleven minutes of a fan over the watch end no run of a plan, and the stop
+/// found once it is off says so (#4750).
+#[test]
+fn a_fan_ends_no_run_of_a_plan() {
+    let mut b = bench("fan", &[run_down_only()]);
+    b.timings(5.0, 3600.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    let mut rng = timegrapher_core::synth::Rng::new(5);
+    let mut sound = generate(
+        &SynthConfig {
+            duration_s: 730.0,
+            bph: 21_600,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    )
+    .samples;
+    let peak = sound.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    for v in &mut sound[70 * 48_000..] {
+        *v += 0.9 * peak * rng.normal() as f32;
+    }
+    hear_sound(&mut b, &sound, 0, 0, T0);
+    assert!(b.app.reserve_running(), "ended under the fan");
+    let quiet = vec![0.0f32; 48_000];
+    hear_sound(&mut b, &quiet, 730, 650, T0 + 730.0);
+    assert!(!b.app.reserve_running(), "never ended");
+    let t = b.app.bench.test.reserve.as_ref().unwrap();
+    assert_eq!(t.ending, Some(Ending::StoppedUnderNoise));
+    let noise_s = t.results.as_ref().and_then(|r| r.noise_s).unwrap();
+    assert!((640.0..680.0).contains(&noise_s), "{noise_s}");
 }
 
 /// The run begins where the stand's first turn arrives: beats heard

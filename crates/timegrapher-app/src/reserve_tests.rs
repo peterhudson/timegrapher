@@ -67,6 +67,51 @@ fn a_run_ends_ten_minutes_after_the_last_beat_and_keeps_its_results() {
     assert_eq!(t.update(&b, step, 1e6), None);
 }
 
+/// Beats that keep no time, as a microphone's own clicks give after the
+/// watch stops, end the test at the last beat in time (#4738).
+#[test]
+fn beats_that_keep_no_time_end_the_test() {
+    let step = 0.125;
+    let mut b = beats(0.0, 1050.0, step);
+    for b in &mut b[2800..] {
+        b.time += step * 0.4 * (((b.index * 37) % 64) as f64 / 64.0 - 0.5);
+    }
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    t.over(&vec![1.0; 210].into());
+    assert_eq!(t.update(&b, step, 1050.0), Some(Ending::Stopped));
+    assert!((t.run_so_far_s() - 350.0).abs() < 5.0);
+    // Its saved sound, read again, is never cut so.
+    t.read_at(&b, Some(28_800), &[]);
+    assert!(t.run_so_far_s() > 1049.0);
+}
+
+/// Noise louder than the watch was heard over may hide it, so its time counts
+/// towards no stop, and a stop found once it goes says so (#4750).
+#[test]
+fn a_silence_under_noise_is_no_stop() {
+    let step = 0.125;
+    let b = beats(0.0, 400.0, step);
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    let floors = |to: usize| -> std::sync::Arc<Vec<f32>> {
+        let fan = |i| if (80..240).contains(&i) { 3.0 } else { 1.0 };
+        (0..to).map(fan).collect::<Vec<f32>>().into()
+    };
+    t.over(&floors(240));
+    assert_eq!(t.update(&b, step, 1200.0), None);
+    t.over(&floors(361));
+    assert_eq!(t.update(&b, step, 1800.0), None);
+    assert_eq!(t.update(&b, step, 1810.0), Some(Ending::StoppedUnderNoise));
+    let r = t.finish(|s| s).unwrap().clone();
+    assert_eq!(r.ending, Ending::StoppedUnderNoise);
+    assert_eq!(
+        r.ending_text(),
+        "No beat heard, but noise may have hidden the watch for 13 min 25 s"
+    );
+    // Read again at a beat rate set since, it still says so.
+    t.read_at(&b, Some(28_800), &[]);
+    assert_eq!(t.finish(|s| s).unwrap().ending_text(), r.ending_text());
+}
+
 /// #2502: the app writes a test's ending by core's one rule
 /// (`power_reserve::confirmed`), so a stop the beats it keeps don't
 /// show is written as not confirmed, and a real one as a stop.

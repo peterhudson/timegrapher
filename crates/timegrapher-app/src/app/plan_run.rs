@@ -529,7 +529,7 @@ impl TimegrapherApp {
             }
             _ => None,
         };
-        let stopped = !met && ending == Some(Ending::Stopped);
+        let stopped = !met && ending.is_some_and(Ending::found_stopped);
         if let Some(why) = cut_short.filter(|_| ended) {
             self.plan_doing(Doing::RunDown { i });
             self.stop_plan_because(now, why);

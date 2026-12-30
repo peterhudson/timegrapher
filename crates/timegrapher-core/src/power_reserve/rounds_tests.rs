@@ -148,6 +148,7 @@ impl Run {
             one_side: false,
             pauses: self.pauses.clone(),
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
         self.cycle.keep(&mut r);

@@ -11,15 +11,18 @@
 //! The run ends at the last beat heard before [`STOP_AFTER_S`] with none;
 //! beats that come back sooner join the run, and each such silence of
 //! [`PAUSE_S`] or more is listed as a stop on the way, but for one the
-//! watch ran on through ([`ran_on`]). Run time is the
+//! watch ran on through ([`ran_on`]). While a test listens, runs that go on
+//! for [`in_time::OUT_OF_TIME_S`] with none in time end it too. Run time is the
 //! true time from the first beat heard to the last, through the take's
 //! clock correction.
 
 use crate::beats::Beat;
 use crate::steadiness::SeriesKind;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub mod cycle;
+mod in_time;
 mod ran_on;
 pub mod rounds;
 mod times;
@@ -79,6 +82,10 @@ pub const READ_COLUMN: (&str, &str, &str) = (
 pub enum Ending {
     /// No beat was heard for [`STOP_AFTER_S`] after the last.
     Stopped,
+    /// No beat was heard for [`STOP_AFTER_S`] after the last, less the time
+    /// louder sound may have hidden the watch ([`Heard::covered`]): it may
+    /// have run on under it, so the run is at least as long as heard (#4750).
+    StoppedUnderNoise,
     /// A person stopped the test.
     ByHand,
     /// The test plan it was a step of ended it before the watch stopped:
@@ -124,7 +131,7 @@ impl Ending {
     pub fn text(self) -> String {
         let ended = self.ended();
         match self {
-            Ending::Stopped | Ending::Listening => ended,
+            Ending::Stopped | Ending::StoppedUnderNoise | Ending::Listening => ended,
             _ => format!("{ended} while the watch still ran"),
         }
     }
@@ -135,7 +142,7 @@ impl Ending {
     /// watch still ran (Norm 268 on #4513). Not known, it says neither.
     pub fn text_after(self, silent_s: Option<f64>) -> String {
         match (self, silent_s) {
-            (Ending::Stopped | Ending::Listening, _) => self.text(),
+            (Ending::Stopped | Ending::StoppedUnderNoise | Ending::Listening, _) => self.text(),
             (_, None) => self.ended(),
             (_, Some(s)) if s >= PAUSE_S => {
                 let (ended, silent) = (self.ended(), run_text(s));
@@ -145,10 +152,16 @@ impl Ending {
         }
     }
 
+    /// Whether the watch was found stopped, noise over it before or not.
+    pub fn found_stopped(self) -> bool {
+        matches!(self, Ending::Stopped | Ending::StoppedUnderNoise)
+    }
+
     /// What ended the run, saying nothing of whether the watch still ran.
     fn ended(self) -> String {
         match self {
             Ending::Stopped => format!("No beat heard for {} min", STOP_AFTER_S / 60.0),
+            Ending::StoppedUnderNoise => under_noise(None, None),
             Ending::ByHand => "Stopped by hand".to_string(),
             Ending::PlanEnded => "Ended by its test plan".to_string(),
             Ending::TurnBackFailed => {
@@ -179,6 +192,7 @@ impl Ending {
     pub fn short(self) -> String {
         match self {
             Ending::Stopped => "No beat heard".to_string(),
+            Ending::StoppedUnderNoise => "No beat heard, with noise".to_string(),
             Ending::ByHand => "Stopped by hand".to_string(),
             Ending::PlanEnded => "Ended by its test plan".to_string(),
             Ending::TurnBackFailed => "Stand couldn't turn back".to_string(),
@@ -190,6 +204,16 @@ impl Ending {
             Ending::StopNotConfirmed => "Ended early".to_string(),
         }
     }
+}
+
+/// How a run ended with noise over the watch after it was last in time, its
+/// last beat heard at `last_beat` where known, and the noise `noise_s` long:
+/// "No beat heard since 17 Nov 22:42, but noise may have hidden the watch for
+/// 13 min 00 s".
+fn under_noise(last_beat: Option<&str>, noise_s: Option<f64>) -> String {
+    let since = last_beat.map_or_else(String::new, |t| format!(" since {t}"));
+    let hidden = noise_s.map_or_else(String::new, |s| format!(" for {}", run_text(s)));
+    format!("No beat heard{since}, but noise may have hidden the watch{hidden}")
 }
 
 /// Where a run's results came from.
@@ -338,6 +362,10 @@ pub struct Heard {
     /// audio leaves them out), and in a take read as a run, what was masked
     /// by hand (#4379).
     pub lost: Vec<(f64, f64)>,
+    /// Each stretch while a test listens, since the watch was last in time,
+    /// so much louder than then that it may hide the watch: a silence that
+    /// doesn't count towards a stop (Norm 268 on #4750). None in saved sound.
+    pub covered: Vec<(f64, f64)>,
 }
 
 impl Heard {
@@ -359,8 +387,18 @@ impl Heard {
     pub fn stopped_after(&self, now_s: f64, after_s: f64, listened_from_s: Option<f64>) -> bool {
         self.last_s.is_some_and(|l| {
             let from = listened_from_s.map_or(l, |r| r.max(l));
-            self.listened_s(from, now_s) >= after_s
+            self.counted_s(from, now_s) >= after_s
         })
+    }
+
+    /// The seconds from `from_s` to `to_s` that count towards a stop: those
+    /// listened to, less those the watch may have been hidden in.
+    fn counted_s(&self, from_s: f64, to_s: f64) -> f64 {
+        if self.covered.is_empty() {
+            return self.listened_s(from_s, to_s);
+        }
+        let out = crate::session::with_holes(&self.lost, &self.covered);
+        without_s(&out, from_s, to_s)
     }
 
     /// The seconds of sound listened to from `from_s` to `to_s`: those
@@ -368,8 +406,7 @@ impl Heard {
     /// silence, for a pause, a position held and the stop (Norm 262 on
     /// #3729).
     pub(crate) fn listened_s(&self, from_s: f64, to_s: f64) -> f64 {
-        let lost = self.lost.iter().map(|&(a, b)| b.min(to_s) - a.max(from_s));
-        to_s - from_s - lost.filter(|s| *s > 0.0).sum::<f64>()
+        without_s(&self.lost, from_s, to_s)
     }
 
     /// How a test that began at `began_s` has ended by `now_s` (audio
@@ -378,7 +415,10 @@ impl Heard {
     /// either is ended by hand ([`Ending::ByHand`]).
     pub fn ending(&self, now_s: f64, began_s: f64) -> Option<Ending> {
         if self.stopped(now_s) {
-            Some(Ending::Stopped)
+            Some(match self.noise_s() >= PAUSE_S {
+                true => Ending::StoppedUnderNoise,
+                false => Ending::Stopped,
+            })
         } else if now_s - began_s >= LIMIT_S {
             Some(Ending::Limit)
         } else {
@@ -386,10 +426,24 @@ impl Heard {
         }
     }
 
+    /// Seconds of sound since the watch was last in time that may hide it
+    /// ([`Heard::covered`]). Beats heard in it can be the noise's own, so it
+    /// counts from there, not from the last beat (Norm 268 on #4750).
+    pub fn noise_s(&self) -> f64 {
+        let covered = self.covered.iter();
+        covered.map(|&(a, b)| self.listened_s(a, b)).sum()
+    }
+
     /// Seconds of sound listened to since the last beat heard, at `now_s`.
     pub fn silent_s(&self, now_s: f64) -> Option<f64> {
         self.last_s.map(|l| self.listened_s(l, now_s).max(0.0))
     }
+}
+
+/// The seconds from `from_s` to `to_s` outside the stretches `out`.
+fn without_s(out: &[(f64, f64)], from_s: f64, to_s: f64) -> f64 {
+    let out = out.iter().map(|&(a, b)| b.min(to_s) - a.max(from_s));
+    to_s - from_s - out.filter(|s| *s > 0.0).sum::<f64>()
 }
 
 /// The ending a test's results are written with (#2502): `live`, the
@@ -408,7 +462,7 @@ impl Heard {
 pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
     let ran_on = saved.last_s.is_some() && !saved.stopped(end_s);
     match live {
-        Ending::Stopped if ran_on => Ending::StopNotConfirmed,
+        Ending::Stopped | Ending::StoppedUnderNoise if ran_on => Ending::StopNotConfirmed,
         e => e,
     }
 }
@@ -491,9 +545,16 @@ pub struct TestRate {
     run: Option<u32>,
     /// The beats read at each rate in use.
     read: Vec<(Option<u32>, Hearing)>,
+    /// What [`Hearing::over`] takes.
+    floors: Arc<Vec<f32>>,
 }
 
 impl TestRate {
+    /// [`Hearing::over`] for the beats read at every rate.
+    pub fn over(&mut self, floors: &Arc<Vec<f32>>) {
+        self.floors = floors.clone();
+    }
+
     /// The rate `held` (the one the test's hours are read at, `None`
     /// before it has one) after the beats heard so far in `beats` (in time
     /// order), with Auto locked at `lock` now; and the beats heard, at the
@@ -530,14 +591,16 @@ impl TestRate {
         self.run
     }
 
-    /// All of `beats` read at `bph`.
+    /// All of `beats` read at `bph`, listening.
     fn at(&mut self, bph: Option<u32>, beats: &[Beat]) -> Hearing {
         let i = self.read.iter().position(|r| r.0 == bph);
         let i = i.unwrap_or_else(|| {
             self.read.push((bph, Hearing::default()));
             self.read.len() - 1
         });
-        self.read[i].1.carried(beats, beat_s(bph))
+        let read = &mut self.read[i].1;
+        read.over(&self.floors);
+        read.listened(beats, beat_s(bph))
     }
 }
 
@@ -574,6 +637,10 @@ pub struct Hearing {
     /// How far the good beats are from one beat after the one before, in
     /// beats, added up: one that starts a run counts as a whole beat.
     off: f64,
+    /// Whether the beats have kept time, while a test listens.
+    looked: in_time::Looked,
+    /// How loud the sound is ([`Self::over`]).
+    floors: Arc<Vec<f32>>,
 }
 
 impl Hearing {
@@ -584,10 +651,39 @@ impl Hearing {
         self.closed.lost = lost.to_vec();
     }
 
+    /// The sound the beats are heard over, as
+    /// [`crate::live::LiveAnalyzer::floors`] gives it: what
+    /// [`Self::listening`] tells noise by. With none, nothing is noise.
+    pub fn over(&mut self, floors: &Arc<Vec<f32>>) {
+        self.floors = floors.clone();
+    }
+
     /// What the beats heard in `beats` (in time order) at `beat_s` seconds
     /// a beat put the run at, as [`heard`] reads it.
     pub fn update(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
         self.carried(beats, beat_s).closed
+    }
+
+    /// [`Self::update`] while a test listens: a run that is noise by now
+    /// ([`in_time`]) ends at the last beat in time, and louder sound since
+    /// is told ([`Heard::covered`]). A saved take's run is never read so
+    /// (Norm 268 on #4738).
+    pub fn listening(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
+        self.listened(beats, beat_s).closed
+    }
+
+    /// [`Self::listening`], all it holds with every beat read. Only beats
+    /// settled on are asked whether they are in time.
+    fn listened(&mut self, beats: &[Beat], beat_s: f64) -> Hearing {
+        let mut out = self.carried(beats, beat_s);
+        let to = beats.last().map_or(0.0, |b| b.time) - RETIMED_S;
+        self.looked.on(beats, beat_s, to, &self.floors);
+        out.closed.covered = self.looked.covered(&self.floors, out.closed.last_s);
+        if let Some(t) = self.looked.left(|a, b| out.closed.counted_s(a, b)) {
+            out.closed.last_s = Some(t);
+            out.closed.pauses.retain(|p| p.to_s <= t);
+        }
+        out
     }
 
     /// [`Self::update`], all it holds with every beat read.
@@ -604,6 +700,7 @@ impl Hearing {
                     lost: std::mem::take(&mut self.closed.lost),
                     ..Heard::default()
                 },
+                floors: std::mem::take(&mut self.floors),
                 ..Hearing::default()
             };
         }
@@ -673,7 +770,7 @@ fn close(run: Option<(f64, f64, usize)>, one_side: bool, out: &mut Heard) {
 /// #4368). They pass over the key that names it, and read the nearest thing
 /// they do know. A quote inside a name is escaped in JSON, so no name holds
 /// any of these.
-const KEPT_AS: [(&str, &str); 5] = [
+const KEPT_AS: [(&str, &str); 6] = [
     (r#""reason": "rate_guessed""#, r#""rate_guessed": true"#),
     (
         r#""reason": "every_second_beat""#,
@@ -693,6 +790,11 @@ const KEPT_AS: [(&str, &str); 5] = [
     (
         r#""ending": "turn_back_failed""#,
         r#""turn_back_failed": true, "ending": "stop_not_confirmed""#,
+    ),
+    // The same.
+    (
+        r#""ending": "stopped_under_noise""#,
+        r#""stopped_under_noise": true, "ending": "stop_not_confirmed""#,
     ),
 ];
 
@@ -1204,6 +1306,11 @@ pub struct Results {
     /// where not known, as in a file kept before #4513.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_s: Option<f64>,
+    /// Seconds of noise that may have hidden the watch since it was last in
+    /// time ([`Heard::noise_s`]), for a run ended
+    /// [`Ending::StoppedUnderNoise`]; left out for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise_s: Option<f64>,
     /// True time from the watch's full wind to the first beat heard,
     /// seconds: a plan's Cycle begun after the wind Start Plan set counts
     /// its power reserve from that wind ([`Results::reserve_s`], #3272).
@@ -1273,6 +1380,7 @@ impl Results {
             last_beat_s: b,
             run_s: to_true(b) - to_true(a),
             silent_s: None,
+            noise_s: None,
             wind_s: 0.0,
             wind_h: None,
             pauses: heard.pauses.clone(),
@@ -1783,6 +1891,7 @@ pub fn run_words(run_s: f64, ending: Ending, source: Source) -> String {
                 | Ending::InputFailed
                 | Ending::TurnBackFailed
                 | Ending::StopNotConfirmed
+                | Ending::StoppedUnderNoise
         )
     {
         format!("at least {run}")
@@ -1820,6 +1929,7 @@ pub fn sentence(
 fn ended_text(ending: Ending, silent_s: Option<f64>, last_beat: Option<&str>) -> String {
     match ending {
         Ending::Stopped => ending.text_since(last_beat),
+        Ending::StoppedUnderNoise => under_noise(last_beat, None),
         _ => ending.text_after(silent_s),
     }
 }
@@ -1982,11 +2092,11 @@ impl Results {
     /// How this run ended, with the time of its last beat where no beat
     /// ended it, or how long none was heard ([`Results::silent_s`]).
     pub fn ending_text(&self) -> String {
-        ended_text(
-            self.ending,
-            self.silent_s,
-            self.last_beat_words().as_deref(),
-        )
+        let last_beat = self.last_beat_words();
+        match self.ending {
+            Ending::StoppedUnderNoise => under_noise(last_beat.as_deref(), self.noise_s),
+            e => ended_text(e, self.silent_s, last_beat.as_deref()),
+        }
     }
 
     /// [`sentence`] of this run.
@@ -2656,6 +2766,49 @@ mod tests {
         assert_eq!(v, "stop_not_confirmed");
     }
 
+    /// #4750: a stop found after noise that may have hidden the watch is no
+    /// confirmed one: at least as long as heard, and for how long the noise
+    /// was there.
+    #[test]
+    fn a_stop_under_noise_reads_at_least() {
+        let live = Ending::StoppedUnderNoise;
+        let heard = Heard {
+            first_s: Some(0.0),
+            last_s: Some(7260.0),
+            ..Heard::default()
+        };
+        let mut r = Results::of(&heard, live, "", "DU", false, |s| s).unwrap();
+        r.noise_s = Some(780.0);
+        assert_eq!(
+            r.sentence("DU"),
+            "Power reserve at least 2 h 01 min in DU. No beat heard, but noise may have hidden \
+             the watch for 13 min 00 s."
+        );
+        assert_eq!(Results::from_json(&r.to_json()).unwrap(), r);
+        assert_eq!(
+            under_noise(Some("17 Nov 22:42"), Some(780.0)),
+            "No beat heard since 17 Nov 22:42, but noise may have hidden the watch for 13 min 00 s"
+        );
+        assert_eq!(
+            sentence(7260.0, live, None, Source::Test, "DU", None),
+            "Power reserve at least 2 h 01 min in DU. No beat heard, but noise may have hidden \
+             the watch."
+        );
+        assert_eq!(
+            title(7260.0, Ending::StoppedUnderNoise, Source::Test, 0),
+            "Ran at least 2 h 01 min \u{b7} No beat heard, with noise"
+        );
+        let saved = |last: f64| Heard {
+            last_s: Some(last),
+            ..Heard::default()
+        };
+        assert_eq!(confirmed(live, &saved(100.0), 800.0), live);
+        assert_eq!(
+            confirmed(live, &saved(500.0), 800.0),
+            Ending::StopNotConfirmed
+        );
+    }
+
     /// #2502 (Norm on #2527): a live stop stands only while the saved
     /// beats show STOP_AFTER_S with none before the end. A saved run whose
     /// last beat is nearer the end makes it not confirmed; a saved reading
@@ -2668,6 +2821,7 @@ mod tests {
             one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let end = 1000.0;
         let quiet_since = |s: f64| saved(Some(end - s));
@@ -3724,6 +3878,11 @@ mod tests {
         for (ending, name, then) in [
             (Ending::PlanEnded, "plan_ended", "take_ended"),
             (
+                Ending::StoppedUnderNoise,
+                "stopped_under_noise",
+                "stop_not_confirmed",
+            ),
+            (
                 Ending::TurnBackFailed,
                 "turn_back_failed",
                 "stop_not_confirmed",
@@ -4242,6 +4401,7 @@ mod tests {
             one_side: false,
             pauses: vec![],
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let r = Results::of(
             &h,
@@ -4269,6 +4429,7 @@ mod tests {
             one_side: false,
             pauses: vec![],
             lost: Vec::new(),
+            covered: Vec::new(),
         };
         let r = Results::of(
             &h,

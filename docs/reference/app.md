@@ -2179,7 +2179,21 @@ Stopped by hand") and the Info panel say so (#4561). The run ends at the last be
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
 the last, or, where one side is silent, each two beats after the last to
-within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
+within 2% of a beat, so a lone click is not the watch; #4134). While it
+listens, a run whose beats keep no time for 10 minutes, their timing
+scatter 2% of a beat or more in every 10 s, is noise, as a microphone's own
+clicks after the watch stopped, and the test ends at the last beat that
+kept time (core `power_reserve`'s `in_time`, #4738): only where the watch
+kept time in half or more of the 10 minutes before. Sound louder than while the
+watch last kept time, as a fan over it makes, may hide the watch, so while it
+lasts neither a silence nor beats out of time count towards the 10 minutes, for
+Stop With No Beat too (#4750). Louder is 1.25 times the floor of the sound
+between the beats (core `LiveAnalyzer::floors`), measured against the last 10
+minutes up to then. A stop found after 30 s or more of it ends the test as
+`stopped_under_noise`: "Power reserve at least 41 h 12 min in DU. No beat heard
+since 17 Nov 22:42, but noise may have hidden the watch for 13 min 00 s." Its
+title says "No beat heard, with noise", and while it listens the Info panel says
+how much time isn't counted. Beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way, unless the watch ran on through it: where, in every 30 s of
 it, a quarter or more of the beats due were found, good or not, each two of
@@ -2421,7 +2435,9 @@ Watches view, and the pane is not brought forward. `timegrapher session`
 gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
-`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `plan_ended`
+`position`, `sound_kept`, `ending` (`stopped`, `stopped_under_noise`
+("at least" as long as heard, with `noise_s`, the seconds of noise that may
+have hidden the watch since it last kept time), `by_hand`, `plan_ended`
 (its test plan ended the step, or stopped on its own), `take_ended` (a
 recording ran out), `limit`,
 `stop_not_confirmed` (a stop the live check found that the saved reading
@@ -2463,13 +2479,14 @@ opened, where it has one, and nothing written into it; with a sound file gone
 as above they stay as they are (#4534). An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
 file (#4115), and one where only every second beat was heard as
-`"every_second_beat": true` (#4355). For the same reason the file keeps three other values as the
+`"every_second_beat": true` (#4355). For the same reason the file keeps four other values as the
 nearest one v1.2.1 knows, with their own name beside it (#4368):
 `plan_ended` as `"plan_ended": true, "ending": "take_ended"`,
 `turn_back_failed` as `"turn_back_failed": true, "ending": "stop_not_confirmed"`,
+`stopped_under_noise` in the same way,
 and an hour's caveat `unlock_too_faint` as `"unlock_too_faint": true` in a
-`reading_windows` for the amplitude with `windows_used` 0. `--json` gives all
-four as themselves. A cycled run's also holds `hours_read`, `whole_rounds`: each
+`reading_windows` for the amplitude with `windows_used` 0. `--json` gives them
+all as themselves. A cycled run's also holds `hours_read`, `whole_rounds`: each
 row of `hours` is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so

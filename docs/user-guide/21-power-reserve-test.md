@@ -95,7 +95,8 @@ running, so the time only says how long it was heard.
 before 10 minutes with none. A stopped watch and a pickup that slipped
 sound the same, so the pane says only what it heard: "No beat heard
 since 17 Nov 22:42", the last beat's time in this computer's time
-zone. A beat counts when it matches the watch's
+zone. Noise loud enough to hide the watch, a fan's say, doesn't count
+towards the 10 minutes, so the run goes on under it. A beat counts when it matches the watch's
 sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
 watch. With only the Tick or only the Tock heard, eight of those in a row,
@@ -256,6 +257,7 @@ The title gives how a run ended in a few words, and the Info panel in full.
 | "Waiting for the first beats" | The test has started, but no beat of a watch has been heard yet. The run starts at the first. | If it stays, check the microphone, its level and the beat rate. |
 | "No beat for 4:05" | While running: nothing heard for that long. At 10 minutes the run ends at the last beat heard. | If the watch still runs, put it back on the pickup within the 10 minutes and the run goes on. |
 | "No beat heard" | The run ended: 10 minutes passed with no beat. This is how a run to the watch's stop ends. | Nothing: the run time is the power reserve, if the watch was fully wound. |
+| "No beat heard, with noise" | The run ended with no beat heard, after noise loud enough to hide the watch, a fan's say. The watch may have run on under it, so the time is "at least". | For the full power reserve, test again somewhere quiet. |
 | "Restarted once", "Restarted 2 times" | The beats stopped for 30 s or more and came back, so the run went on. | See **Stops on the way** in [What to Look For](#what-to-look-for). |
 | "Stopped by hand" | You pressed Stop Test. | The watch may have run longer. |
 | "Ended by its test plan" | The plan it was a step of ended it before the watch stopped. | See [chapter 20d](20d-test-plans.md). |
