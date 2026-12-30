@@ -15,8 +15,11 @@
 //! - A take opened, from "+", Watches, the File menu, a drop on the window
 //!   or the command line, opens in a tab of its own (M8b, #4685): a bench
 //!   that shows the take and belongs to no station
-//!   ([`bench::Bench::take_only`]). It is named for the take, never
-//!   listens, and its × closes it.
+//!   ([`bench::Bench::take_only`]). It is named for the take's watch, with
+//!   the date where another take of that watch is open, or for the take
+//!   where it has no watch ([`watch_tab_name`], #4758); a ring in the ×'s
+//!   room shows how far it has opened; it never listens, and its × closes
+//!   it.
 
 use super::*;
 use eframe::egui::AtomExt as _;
@@ -42,6 +45,10 @@ const TAB_PAD: f32 = 10.0;
 const SHARE_STEP_W: f32 = 0.5;
 /// Room the tab row leaves spare, against rounding and the frame's edge.
 const ROW_SLACK: f32 = 12.0;
+/// How far right of the ×'s middle the opening ring's is, clear of the name.
+const RING_SHIFT: f32 = 3.0;
+/// Between a watch's name and its take's date on a tab.
+const DATED: &str = " · ";
 /// The "+" button's hover while it holds tabs with no room on the row,
 /// after their number.
 const MORE_HINT: [&str; 2] = [
@@ -126,11 +133,22 @@ pub(super) enum TakePick {
 }
 
 /// The tab that said a message: its station, by number so a new name
-/// follows, or the name of a take's own tab.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// follows, or a take's own tab ([`bench::Bench::take_tab`]), as two may
+/// hold takes of one name, and what a tab is called changes (#4758).
+#[derive(Clone, Debug, Default)]
 pub(super) struct TabOf {
     pub(super) station: usize,
+    pub(super) take_tab: u64,
+    /// The take's [`own_name`], for once its tab is closed.
     pub(super) take: Option<String>,
+}
+
+/// The same tab, whatever its take is called by now.
+impl PartialEq for TabOf {
+    fn eq(&self, other: &Self) -> bool {
+        (self.station, self.take_tab) == (other.station, other.take_tab)
+            && self.take.is_some() == other.take.is_some()
+    }
 }
 
 impl TimegrapherApp {
@@ -138,13 +156,19 @@ impl TimegrapherApp {
     pub(super) fn tab_of(&self, b: &bench::Bench) -> TabOf {
         TabOf {
             station: b.station,
-            take: b.take_only.then(|| self.name_of_tab(b)),
+            take_tab: b.take_tab,
+            take: b.take_only.then(|| own_name(b)),
         }
     }
 
     /// The name `tab` goes by now.
     pub(super) fn name_of(&self, tab: &TabOf) -> String {
-        (tab.take.clone()).unwrap_or_else(|| self.station_title(tab.station))
+        let Some(take) = &tab.take else {
+            return self.station_title(tab.station);
+        };
+        let mut tabs = self.benches().filter(|b| b.take_only);
+        let of = tabs.find(|b| b.take_tab == tab.take_tab);
+        of.map_or_else(|| take.clone(), |b| self.name_of_tab(b))
     }
 
     /// Bench `i` in tab order, the one on show among them.
@@ -156,8 +180,8 @@ impl TimegrapherApp {
     }
 
     /// Bench `i`'s tab name: its station's name as shown; on a take's own
-    /// tab, the take's folder or file name, or the plan whose run is open
-    /// there (#3437).
+    /// tab, the take's watch ([`watch_tab_name`]), or with none the take's
+    /// folder or file name; or the plan whose run is open there (#3437).
     pub(super) fn tab_name(&self, i: usize) -> String {
         self.name_of_tab(self.bench_at(i))
     }
@@ -166,31 +190,38 @@ impl TimegrapherApp {
         if !b.take_only {
             return self.station_title(b.station);
         }
-        if let Some(r) = &b.test.run_down {
-            return r.plan().to_string();
-        }
-        let k = &b.keeping.opened_path;
-        let path = if k.is_empty() {
-            &b.recording.file_path
-        } else {
-            k
+        let own = own_name(b);
+        let of = |b: &bench::Bench| {
+            let a_take = b.take_only && b.test.run_down.is_none();
+            self.named_watch_on(b).filter(|_| a_take)
         };
-        capture_label(Path::new(path.trim()))
+        let Some(watch) = of(b) else {
+            return own;
+        };
+        // By the name shown, so two watches of one name don't read alike.
+        let others: Vec<String> = (self.benches())
+            .filter(|o| !std::ptr::eq(*o, b) && of(o).is_some_and(|w| w.0 == watch.0))
+            .map(own_name)
+            .collect();
+        watch_tab_name(&watch.0, &own, &others)
     }
 
     /// Bench `i`'s tab hover: what it listens to, as the status line names
     /// it; or, not listening, its station's microphone, or where to pick one.
+    /// A take's: which take, of which watch, or how far it has opened.
     pub(super) fn tab_hint(&self, i: usize) -> String {
         let b = self.bench_at(i);
         if b.take_only {
-            let what = match b.test.run_down {
-                Some(_) => "run-down",
-                None => "take",
-            };
-            return format!(
-                "{} is a {what} in a tab of its own. It doesn't listen.",
-                self.tab_name(i)
-            );
+            let own = own_name(b);
+            if b.test.run_down.is_some() {
+                return format!("{own} is a run-down in a tab of its own. It doesn't listen.");
+            }
+            if let Some(read) = opening(b) {
+                return read.tab_hint(&own);
+            }
+            let of = (self.named_watch_on(b))
+                .map_or_else(|| "with no watch".to_string(), |w| format!("of {}", w.0));
+            return format!("{own}, a take {of}. This tab doesn't listen.");
         }
         let station = self.station_title(b.station);
         if b.running() {
@@ -265,9 +296,9 @@ impl TimegrapherApp {
     }
 
     /// A tab with no room on the row, listed in "+": the live dot, as on
-    /// a tab, while it listens, then its name. Returns whether it was
-    /// picked.
-    fn folded_tab(&self, ui: &mut egui::Ui, i: usize) -> bool {
+    /// a tab, while it listens, or the ring while its take opens, then its
+    /// name. Returns whether it was picked.
+    pub(super) fn folded_tab(&self, ui: &mut egui::Ui, i: usize) -> bool {
         let live = theme::pal(ui).live;
         ui.horizontal(|ui| {
             let (dot, _) = ui.allocate_exact_size(Vec2::new(DOT_W, TAB_H), egui::Sense::hover());
@@ -277,6 +308,8 @@ impl TimegrapherApp {
                     DOT_R,
                     live,
                 );
+            } else if let Some(read) = opening(self.bench_at(i)) {
+                read_progress::ring(ui, dot.center(), &read);
             }
             ui.button(self.tab_name(i))
                 .on_hover_text(self.tab_hint(i))
@@ -435,7 +468,8 @@ impl TimegrapherApp {
 
     /// Bench `i`'s tab: the live dot while it listens, its station's icon
     /// in its colour (in the text colour on show, over the tint), its
-    /// name, and on hover a × where it can close. On show, a station's tab
+    /// name, and on hover a × where it can close, in whose room a ring
+    /// shows while a take opens. On show, a station's tab
     /// is tinted its colour (#3225). Returns what was pressed on it.
     fn bench_tab(
         &self,
@@ -512,6 +546,9 @@ impl TimegrapherApp {
                 let stroke = egui::Stroke::new(CLOSE_STROKE, c);
                 painter.line_segment([at + Vec2::new(-r, -r), at + Vec2::new(r, r)], stroke);
                 painter.line_segment([at + Vec2::new(-r, r), at + Vec2::new(r, -r)], stroke);
+            } else if let Some(read) = opening(b) {
+                let at = egui::pos2(rect.right() - TAB_PAD - CLOSE_W / 2.0, rect.center().y);
+                read_progress::ring(ui, at + Vec2::new(RING_SHIFT, 0.0), &read);
             }
             if x.on_hover_text(CLOSE_HINT).clicked() {
                 press = Some(TabPress::Close(i));
@@ -999,15 +1036,77 @@ impl TimegrapherApp {
     }
 }
 
+/// How far bench `b` has got with opening its take, on a take's own tab.
+fn opening(b: &bench::Bench) -> Option<read_progress::ReadProgress> {
+    let read = b.recording.batch.as_ref().filter(|_| b.take_only)?;
+    Some(read_progress::ReadProgress::of(read))
+}
+
+/// What a take's own tab `b` holds, by its own name: the take's folder or
+/// file name, or the plan whose run is open there.
+fn own_name(b: &bench::Bench) -> String {
+    if let Some(r) = &b.test.run_down {
+        return r.plan().to_string();
+    }
+    let k = &b.keeping.opened_path;
+    let path = if k.is_empty() {
+        &b.recording.file_path
+    } else {
+        k
+    };
+    capture_label(Path::new(path.trim()))
+}
+
+/// The tab name of the take `own`, by its folder, of `watch` (#4758):
+/// "Datejust"; with other takes of that watch open, `others` by their
+/// folders, its date too, "Datejust · 2026-12-23", and with one of them of
+/// that date, its time, "Datejust · 2026-12-23 09.54". The take's own name
+/// where its folder doesn't give them, or one of them began that very
+/// minute.
+fn watch_tab_name(watch: &str, own: &str, others: &[String]) -> String {
+    if others.is_empty() {
+        return watch.to_string();
+    }
+    // `2026-12-23T09:54`: the date, then the time.
+    let start = |name: &str| {
+        let s = library::named_start(name)?;
+        let (date, time) = s.split_once('T')?;
+        Some((date.to_string(), time.replace(':', ".")))
+    };
+    let Some((date, time)) = start(own) else {
+        return own.to_string();
+    };
+    let others: Vec<_> = others.iter().filter_map(|o| start(o)).collect();
+    if others.contains(&(date.clone(), time.clone())) {
+        return own.to_string();
+    }
+    match others.iter().any(|o| o.0 == date) {
+        true => format!("{watch}{DATED}{date} {time}"),
+        false => format!("{watch}{DATED}{date}"),
+    }
+}
+
+/// Whether `t` is a take's date, or its date and time, as on a tab.
+fn is_date(t: &str) -> bool {
+    library::named_start(t).is_some() || library::named_start(&format!("{t} 00.00")).is_some()
+}
+
+/// A tab's name as the text that may be cut and the end kept whole: a
+/// take's date, with its time where it has one ([`watch_tab_name`]), else
+/// the last word. None for a name of one word.
+fn kept_end(name: &str) -> Option<(&str, &str)> {
+    (name.rsplit_once(DATED).filter(|(_, end)| is_date(end))).or_else(|| name.rsplit_once(' '))
+}
+
 /// A bench tab's name no wider than `cap` by `w`, as far as it can be:
-/// whole if it fits; else its last word kept whole and the text before it
-/// cut with "…" ("Sta… 12", "Grand… Datejust"), down to "… 12". A name of
-/// one word is never cut.
+/// whole if it fits; else its end ([`kept_end`]) kept whole and the text
+/// before it cut with "…" ("Sta… 12", "Grand… Datejust"), down to
+/// "… 12", and for a take's date "… 12-23". A name of one word is never cut.
 pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String {
     if w(name) <= cap {
         return name.to_string();
     }
-    let Some((head, tail)) = name.rsplit_once(' ') else {
+    let Some((head, tail)) = kept_end(name) else {
         return name.to_string();
     };
     let cuts = head.char_indices().map(|(i, _)| i).rev();
@@ -1017,15 +1116,21 @@ pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String 
             return t;
         }
     }
-    format!("… {tail}")
+    // Narrower still, a take's date and time go down to the time, and its
+    // date alone to the month and day.
+    let whole = format!("… {tail}");
+    let least = (tail.split_once(' '))
+        .or_else(|| tail.split_once('-'))
+        .filter(|_| is_date(tail) && w(&whole) > cap);
+    least.map_or(whole, |(_, end)| format!("… {end}"))
 }
 
 /// A bench tab's shortest form (#3354): the first four letters of the
-/// text before its last word, "…" and its last word ("Stat… 1"); the
+/// text before its end ([`kept_end`]), "…" and that end ("Stat… 1"); the
 /// name whole where that text is four letters or fewer, or the name is
 /// one word.
 fn least_name(name: &str) -> String {
-    match name.rsplit_once(' ') {
+    match kept_end(name) {
         Some((head, tail)) if head.chars().nth(4).is_some() => {
             let head: String = head.chars().take(4).collect();
             format!("{head}… {tail}")
