@@ -95,6 +95,21 @@ fn one_step_is_withheld_wherever_it_falls() {
     }
 }
 
+/// A short listed pause has the fit made again, and it still corrects
+/// nothing.
+#[test]
+fn one_step_stays_withheld_with_a_short_pause() {
+    let (mut pairs, waited) = staircase(300.0, &[95.0]);
+    for p in pairs.iter_mut().filter(|p| p.0 > 200.0) {
+        p.1 += 0.3;
+    }
+    let mut fit = fit(&pairs, &waited);
+    assert!(!fit.corrects());
+    let (audio_s, gap_s) = (201.0, 0.3);
+    fit.place_breaks(&[Break { audio_s, gap_s }]);
+    assert!(!fit.corrects(), "{fit:?}");
+}
+
 /// A pause leaves each stretch its own offset, so one step either side of
 /// it says no more than one: both are taken out, and the ± holds both. The
 /// listed pause is still the log's one break, also one of 0.3 s, which the
