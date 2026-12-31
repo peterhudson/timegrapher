@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// A take being copied into a watch.
 pub(super) struct TakeAdd {
-    pub(super) plan: library::AddPlan,
+    plan: library::AddPlan,
     /// The watch it goes into, by id.
     pub(super) watch: String,
     rx: Receiver<Result<PathBuf, String>>,
@@ -78,7 +78,7 @@ impl TimegrapherApp {
         };
         if let Some(to) = plan.moved().map(Path::to_path_buf) {
             let done = lib.finish_add(&plan, Ok(to));
-            return self.take_added(&plan, id, done, said);
+            return self.take_added(&plan.from, id, done, said);
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let done = Arc::new(AtomicU64::new(0));
@@ -136,24 +136,18 @@ impl TimegrapherApp {
             ));
         }
         if in_use {
-            return self.added_in_use(&a.plan.from, a.watch, done);
+            return self.added_in_use(a.watch, done);
         }
-        self.take_added(&a.plan, a.watch, done, a.said);
+        self.take_added(&a.plan.from, a.watch, done, a.said);
     }
 
     /// A move copied in whose original was in use when the copy ended:
     /// the watch shown, and the original said to be left where it was.
     /// What is on show stays the original, in use.
-    fn added_in_use(
-        &mut self,
-        from: &Path,
-        id: String,
-        done: Result<(PathBuf, Option<String>), String>,
-    ) {
+    fn added_in_use(&mut self, id: String, done: Result<(PathBuf, Option<String>), String>) {
         match done {
             Ok((to, _)) => {
-                let stays = self.kept_elsewhere(from, &id);
-                self.show_added(id, stays);
+                self.pick_answered(watches_view::Picked::watch(id));
                 match self.file_added(&to) {
                     Some(why) => self.add_failed(why),
                     None => self.info_msg(in_use_words(&file_name(&to))),
@@ -163,11 +157,10 @@ impl TimegrapherApp {
         }
     }
 
-    /// Say how the add planned in `plan` to the watch `id` went, and show
-    /// the watch.
+    /// Say how adding `from` to the watch `id` went, and show the watch.
     fn take_added(
         &mut self,
-        plan: &library::AddPlan,
+        from: &Path,
         id: String,
         done: Result<(PathBuf, Option<String>), String>,
         said: Option<String>,
@@ -176,10 +169,8 @@ impl TimegrapherApp {
             Ok((to, left)) => {
                 // What is on show is now the watch's take, copied or
                 // moved.
-                let copied = plan.keep_original.then_some(id.as_str());
-                let stays = copied.is_some_and(|id| self.kept_elsewhere(&plan.from, id));
-                self.take_went(&plan.from, &to, copied);
-                self.show_added(id, stays);
+                self.take_moved(from, &to);
+                self.pick_answered(watches_view::Picked::watch(id));
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {
                     Some(why) => self.add_failed(why),
@@ -189,16 +180,6 @@ impl TimegrapherApp {
                 }
             }
             Err(e) => self.add_failed(format!("The take couldn't be added: {e}")),
-        }
-    }
-
-    /// Show the watch `id` a take was added to. Where the session on show
-    /// `stays` with the watch it was kept in since, only its page (#4677).
-    fn show_added(&mut self, id: String, stays: bool) {
-        let watch = watches_view::Picked::watch(id);
-        match stays {
-            true => self.watches_view.look_at(watch),
-            false => self.pick_answered(watch),
         }
     }
 

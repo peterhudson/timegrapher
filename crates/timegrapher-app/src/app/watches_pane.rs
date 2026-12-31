@@ -751,15 +751,11 @@ impl TimegrapherApp {
     /// On every bench, as each names the new watch (#3663). One holding what
     /// the take lacks, its new settings too where they couldn't be `filed`
     /// in it, keeps that and takes the settings itself, so every later save
-    /// writes them (#3669), and so does one still heard, added to the watch
-    /// by a copy its sound now goes into (#4678).
+    /// writes them (#3669).
     pub(super) fn read_moved_again(&mut self, to: &Path, w: &library::Watch, filed: bool) {
         let opened = self.take_on_show().filter(|t| t.starts_with(to));
-        let own = self.bench.session.saved_to() == Some(to);
-        let session = !self.running() && own;
-        if self.running() && own {
-            self.put_watch_settings(w);
-        } else if let Some(t) = opened.as_deref().filter(|_| filed && self.marks_unsaved()) {
+        let session = !self.running() && self.bench.session.saved_to() == Some(to);
+        if let Some(t) = opened.as_deref().filter(|_| filed && self.marks_unsaved()) {
             self.put_file_settings(t);
             self.read_on_show_again(t);
         } else if self.holds_own_settings(to, filed) {
@@ -1038,26 +1034,12 @@ impl TimegrapherApp {
     }
 
     /// Whether the bench is saving into `take`: a save being written, or
-    /// one its Stop has waiting behind that. Or saving the session kept in
-    /// `take` somewhere else, which can read its earlier hours from there.
+    /// one its Stop has waiting behind that.
     pub(super) fn saving_into(&self, take: &Path) -> bool {
         let k = &self.bench.keeping;
         let saved = self.bench.session.saved_to();
         k.saving.as_ref().is_some_and(|s| s.dest.starts_with(take))
-            || (k.saving.is_some() || !k.after_save.is_empty())
-                && saved.is_some_and(|p| p.starts_with(take))
-    }
-
-    /// Whether the bench's session, saved in `take`, is kept somewhere else
-    /// since: being saved there now, or in a watch it isn't in yet. A copy
-    /// of `take` made meanwhile into the watch `id` isn't its take (#4677),
-    /// but where it is kept in that same watch, and in it only by the copy.
-    pub(super) fn kept_elsewhere(&self, take: &Path, id: &str) -> bool {
-        let saving = self.bench.keeping.saving.as_ref();
-        let theirs = self.watches_view.watch_open.as_deref() == Some(id);
-        (self.bench.session.saved_to()).is_some_and(|p| p.starts_with(take))
-            && (saving.is_some_and(|s| !s.dest.starts_with(take))
-                || self.saved_before_its_watch() && !theirs)
+            || !k.after_save.is_empty() && saved.is_some_and(|p| p.starts_with(take))
     }
 
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
@@ -1158,22 +1140,10 @@ impl TimegrapherApp {
     /// A take moved: the recording opened from it follows, and so does
     /// Save Again.
     pub(super) fn take_moved(&mut self, from: &Path, to: &Path) {
-        self.take_went(from, to, None);
-    }
-
-    /// [`Self::take_moved`], or, `copied` into the watch of that id, with the
-    /// original left: what is on show is the copy from now, but not on a
-    /// bench whose session is kept elsewhere since
-    /// ([`Self::kept_elsewhere`]).
-    pub(super) fn take_went(&mut self, from: &Path, to: &Path, copied: Option<&str>) {
         self.report.paths_moved(from, to);
         self.kept_take_moved(from, to);
         for i in 0..self.bench_count() {
-            self.with_bench(i, |a| {
-                if !copied.is_some_and(|id| a.kept_elsewhere(from, id)) {
-                    a.bench_take_moved(from, to);
-                }
-            });
+            self.with_bench(i, |a| a.bench_take_moved(from, to));
         }
     }
 

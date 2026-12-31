@@ -907,10 +907,7 @@ watch's calibre, lift angle and beat rate, where the watch has them
 no other beat rate (#4647). A take keeps a calibre, lift angle or beat rate
 its session file gives. Where that names no calibre and has no lift angle, or
 only an assumed one, what was picked on the cards before the take was added
-goes into the file (#4679). One still being heard as it is added has the
-watch's settings on the cards too, so its next save keeps them (#4678). A take
-kept in one watch while its folder is still being copied into another stays
-the first watch's on the cards; only the copy is the second's (#4677).
+goes into the file (#4679).
 
 **Open Recording…** or **Open Folder…** in the File menu first asks where
 the recording goes (when there are watches and it isn't in them already):
