@@ -21,9 +21,11 @@
 //! the first beat. A Power Reserve take's run time (`run_s`) counts from
 //! its first beat; a plan Cycle's power reserve
 //! ([`crate::power_reserve::Results::reserve_s`]) counts from the run's
-//! wind, since a run is one wind (#3272, Norm 246, Hugh 199). They are
-//! different quantities (Norm 175 on #3062, Q5).
+//! wind (#3272, Norm 246, Hugh 199). They are different quantities (Norm
+//! 175 on #3062, Q5). A Full Wind pause ended by Resume is a new wind
+//! ([`pause`], #4789): each step counts from the latest before it.
 
+pub mod pause;
 pub mod picks;
 pub mod run_down;
 pub mod store;
@@ -205,6 +207,19 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         each_s: Option<f64>,
     },
+    /// The plan waits, recording nothing, until Resume, showing `note`
+    /// (#4789). With `full_wind` the watch is wound then, and what comes
+    /// after counts from that wind. With `each`, before a Cycle through
+    /// several positions, it pauses before each of them
+    /// ([`Plan::laid_out`]).
+    Pause {
+        #[serde(default)]
+        full_wind: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        each: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
 }
 
 /// A step as a plans file or a run file keeps it: today's kinds, and the
@@ -241,6 +256,14 @@ enum StepFile {
         settle_s: Option<f64>,
         #[serde(default)]
         each_s: Option<f64>,
+    },
+    Pause {
+        #[serde(default)]
+        full_wind: bool,
+        #[serde(default)]
+        each: bool,
+        #[serde(default)]
+        note: String,
     },
     HoldAPosition {
         position: String,
@@ -281,6 +304,15 @@ impl From<StepFile> for Step {
                 note,
                 settle_s,
                 each_s,
+            },
+            StepFile::Pause {
+                full_wind,
+                each,
+                note,
+            } => Step::Pause {
+                full_wind,
+                each,
+                note,
             },
             StepFile::HoldAPosition { position, for_s } => {
                 Step::hold(&position, for_s).without_timings()
@@ -340,6 +372,27 @@ impl Step {
     /// The step's Settle and Each Position (a Dynamic Poise's time at
     /// each stop), seconds.
     pub fn timings(&self) -> (f64, f64) {
+        let kept = match self {
+            Step::PositionsTest {
+                settle_s, each_s, ..
+            }
+            | Step::DynamicPoise {
+                settle_s, each_s, ..
+            }
+            | Step::Cycle {
+                settle_s, each_s, ..
+            } => (*settle_s, *each_s),
+            Step::Pause { .. } => (None, None),
+        };
+        (
+            kept.0.unwrap_or_else(settle_default),
+            kept.1.unwrap_or_else(each_default),
+        )
+    }
+
+    /// Where the step keeps its Settle and Each Position; none for a
+    /// Pause, which measures nothing.
+    fn timings_mut(&mut self) -> Option<(&mut Option<f64>, &mut Option<f64>)> {
         match self {
             Step::PositionsTest {
                 settle_s, each_s, ..
@@ -349,10 +402,8 @@ impl Step {
             }
             | Step::Cycle {
                 settle_s, each_s, ..
-            } => (
-                settle_s.unwrap_or_else(settle_default),
-                each_s.unwrap_or_else(each_default),
-            ),
+            } => Some((settle_s, each_s)),
+            Step::Pause { .. } => None,
         }
     }
 
@@ -424,68 +475,32 @@ impl Step {
     /// Felix 64 on #3281). Tests read it; the app only fills them.
     #[cfg(test)]
     pub(crate) fn untimed(&self) -> bool {
-        let (Step::PositionsTest {
-            settle_s, each_s, ..
-        }
-        | Step::DynamicPoise {
-            settle_s, each_s, ..
-        }
-        | Step::Cycle {
-            settle_s, each_s, ..
-        }) = self;
-        settle_s.is_none() || each_s.is_none()
+        (self.clone().timings_mut()).is_some_and(|(s, e)| s.is_none() || e.is_none())
     }
 
     /// The step with its Settle and Each Position `settle_s` and `each_s`.
     pub fn timed(mut self, settle_s: f64, each_s: f64) -> Step {
-        let (Step::PositionsTest {
-            settle_s: s,
-            each_s: e,
-            ..
+        if let Some((s, e)) = self.timings_mut() {
+            (*s, *e) = (Some(settle_s), Some(each_s));
         }
-        | Step::DynamicPoise {
-            settle_s: s,
-            each_s: e,
-            ..
-        }
-        | Step::Cycle {
-            settle_s: s,
-            each_s: e,
-            ..
-        }) = &mut self;
-        (*s, *e) = (Some(settle_s), Some(each_s));
         self
     }
 
     /// The step keeping no Settle and Each Position of its own, as a step
     /// kept before #3272 did.
     fn without_timings(mut self) -> Step {
-        let (Step::PositionsTest {
-            settle_s, each_s, ..
+        if let Some((s, e)) = self.timings_mut() {
+            (*s, *e) = (None, None);
         }
-        | Step::DynamicPoise {
-            settle_s, each_s, ..
-        }
-        | Step::Cycle {
-            settle_s, each_s, ..
-        }) = &mut self;
-        (*settle_s, *each_s) = (None, None);
         self
     }
 
     /// The step with `settle` and `each` where it keeps none of its own.
     fn fill_timings(&mut self, settle: f64, each: f64) {
-        let (Step::PositionsTest {
-            settle_s, each_s, ..
+        if let Some((s, e)) = self.timings_mut() {
+            s.get_or_insert(settle);
+            e.get_or_insert(each);
         }
-        | Step::DynamicPoise {
-            settle_s, each_s, ..
-        }
-        | Step::Cycle {
-            settle_s, each_s, ..
-        }) = self;
-        settle_s.get_or_insert(settle);
-        each_s.get_or_insert(each);
     }
 
     /// A Cycle's Until; none for the other steps.
@@ -549,6 +564,7 @@ impl Step {
                 positions.as_ref().map_or(Ok(()), RunDownPositions::check)
             }
             Step::DynamicPoise { .. } => Ok(()),
+            Step::Pause { note, .. } => pause::check_note(note),
             Step::Cycle {
                 positions, until, ..
             } => {
@@ -596,10 +612,13 @@ impl Plan {
         filled
     }
 
-    /// Whether step `i` comes after a Cycle until it stops, so never
-    /// starts: the plan ends when the watch stops.
+    /// Whether step `i` comes after a Cycle until it stops, with no Full
+    /// Wind pause between, so never starts: the watch has stopped by then.
+    /// For `i` past the last step, whether the plan ends so.
     pub(crate) fn never_starts(&self, i: usize) -> bool {
-        self.steps.iter().take(i).any(Step::ends_on_stop)
+        let since = &self.steps[self.wind_from(i)..i.min(self.steps.len())];
+        !self.steps.get(i).is_some_and(Step::is_full_wind_pause)
+            && since.iter().any(Step::ends_on_stop)
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
@@ -656,6 +675,9 @@ pub struct StepRun {
     /// stand moved, each position measured again (#3855).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<(String, crate::power_reserve::LeftOut)>,
+    /// What a Pause keeps for a launch that finds the plan paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<pause::Kept>,
 }
 
 /// One run of a plan on one watch.
@@ -732,18 +754,19 @@ impl Run {
         started: &str,
         wound: Option<&str>,
     ) -> Result<Run, String> {
+        let steps = plan.laid_out().steps;
         let run = Run {
             schema: store::RUN_SCHEMA.to_string(),
             id,
             watch: watch.to_string(),
             plan: Plan {
                 name: plan.name.clone(),
-                steps: plan.steps.iter().map(Step::as_run).collect(),
+                steps: steps.iter().map(Step::as_run).collect(),
             },
             started: started.to_string(),
             wound: wound.unwrap_or(started).to_string(),
             wound_given: wound.is_some(),
-            steps: vec![StepRun::default(); plan.steps.len()],
+            steps: vec![StepRun::default(); steps.len()],
             stopped: None,
             held: Vec::new(),
         };
@@ -761,12 +784,13 @@ impl Run {
         &self.started
     }
 
-    /// The wound moment, Unix seconds (checked readable on load).
+    /// The latest wound moment, Unix seconds (checked readable on load):
+    /// what the step under way or next counts from.
     pub fn wound_unix(&self) -> f64 {
-        unix_of_utc(&self.wound).unwrap_or(f64::NAN)
+        self.wound_for(self.steps.len())
     }
 
-    /// Hours since the run's wind at `at_unix`, to a tenth, as a step's
+    /// Hours since the run's latest wind at `at_unix`, to a tenth, as a step's
     /// take records them: a 24 Hours After step's included, whatever its
     /// pair's start (Norm 175 Q5, Norm 190 on #3095).
     pub fn wind_h_at(&self, at_unix: f64) -> f64 {
@@ -774,7 +798,7 @@ impl Run {
     }
 
     /// Whether a Full Wind test that began at `began_unix` can be a 24
-    /// Hours After step's pair in this run: begun at or after its wind,
+    /// Hours After step's pair in this run: begun at or after its latest wind,
     /// so the watch was neither wound nor let down between (Norm 190).
     pub fn pairs_with(&self, began_unix: f64) -> bool {
         began_unix >= self.wound_unix()
@@ -948,9 +972,11 @@ impl Run {
         (self.holding() || now_unix < to).then_some(to)
     }
 
-    /// Whether a step of the run ended because the watch stopped.
+    /// Whether a step of the run ended because the watch stopped, and it
+    /// hasn't been wound since.
     pub fn watch_stopped(&self) -> bool {
-        self.steps.iter().any(|s| s.watch_stopped)
+        let from = self.wind_from(self.steps.len());
+        self.steps[from..].iter().any(|s| s.watch_stopped)
     }
 
     /// Step `i` ended at `at` (UTC), its take kept as `take` (the folder
@@ -995,13 +1021,15 @@ impl Run {
     }
 
     /// Whether a step to come needs the take `made` by one of its steps: a
-    /// 24 Hours After not yet ended, a Full Wind test's before it (#4242).
+    /// 24 Hours After not yet ended, a Full Wind test's before it on the
+    /// same wind (#4242).
     pub fn needs(&self, made: &PlanLink) -> bool {
         let steps = self.plan.steps.iter().zip(&self.steps);
         let mut from_it = steps.skip((made.step as usize).saturating_sub(1));
         made.run == self.id
             && from_it.next().is_some_and(|(s, _)| s.is_full_wind_test())
-            && from_it.any(|(s, ran)| s.waits_for_wind() && ran.ended.is_none())
+            && (from_it.take_while(|(s, _)| !s.is_full_wind_pause()))
+                .any(|(s, ran)| s.waits_for_wind() && ran.ended.is_none())
     }
 
     /// Whether the take in the folder `dir` is step `i`'s: its session file
@@ -1110,8 +1138,12 @@ pub struct Interrupted {
 /// Whether `run`, one of a watch's whose takes are `takes`, was left
 /// running when the app stopped, as a launch at `now_unix` finds it: a
 /// step under way, ending or due ([`cut_step`]), and nothing running it
-/// now. None for a run that is done or was stopped.
+/// now. None for a run that is done or was stopped, and for one paused
+/// ([`Run::paused`]), which comes back paused (#4789).
 pub fn interrupted(run: &Run, takes: &[Take], now_unix: f64) -> Option<Interrupted> {
+    if run.paused().is_some() {
+        return None;
+    }
     let step = cut_step(run, now_unix)?;
     let linked = |t: &&Take| t.plan_run.as_ref().is_some_and(|l| l.run == run.id);
     let start = |t: &Take| t.started_utc.as_deref().and_then(unix_of_utc);
@@ -1144,20 +1176,14 @@ pub fn interrupted(run: &Run, takes: &[Take], now_unix: f64) -> Option<Interrupt
 /// step waits for its due time; a Dynamic Poise due with the verticals
 /// under [`POISE_SKIP_UNDER_DEG`] is skipped; a Cycle ends when its Until
 /// is met, by the clock or by its visits ([`until::judge`]); nothing
-/// starts after the watch stopped or after a Cycle until it stops; Stop
-/// Plan ends it. A Cycle until Continue, or until it stops, is ended by
-/// the runner.
+/// starts after the watch stopped or after a Cycle until it stops, but
+/// the next Full Wind pause; Stop Plan ends it. A Cycle until Continue, or
+/// until it stops, is ended by the runner, and so is a Pause.
 pub fn next(run: &Run, now_unix: f64, reads: &[Read]) -> Next {
-    if run.stopped.is_some() || run.watch_stopped() {
-        return Next::Done;
-    }
-    let wound = run.wound_unix();
-    let Some(i) = run.steps.iter().position(|s| s.ended.is_none()) else {
+    let Some(i) = run.current().filter(|_| run.stopped.is_none()) else {
         return Next::Done;
     };
-    if run.plan.never_starts(i) {
-        return Next::Done;
-    }
+    let (wound, reads) = (run.wound_for(i), run.reads_since_wind(i, reads));
     let step = &run.plan.steps[i];
     let began = run.steps[i].began.as_deref().and_then(unix_of_utc);
     // Held, nothing ends but by the watch stopping, which the runner
@@ -1204,6 +1230,11 @@ pub enum RowState {
     /// A Cycle that the watch stopping ended `wind_h` hours after the
     /// wind, before its Until (`until`) was met (#3272).
     WatchStopped { wind_h: f64, until: Until },
+    /// A Pause under way, for `for_s` so far.
+    Paused { for_s: f64 },
+    /// Passed over: the watch stopped, and the plan went on to the next
+    /// Full Wind pause.
+    PassedOver,
     /// A Dynamic Poise skipped: the verticals averaged `mean_deg`.
     Skipped { mean_deg: f64 },
     /// Running for `elapsed_s` of `length_s`, where its length is known
@@ -1237,6 +1268,9 @@ pub enum RowState {
     /// Comes after a Cycle until it stops, or the watch stopped first:
     /// never starts.
     NeverStarts,
+    /// As [`RowState::NeverStarts`], but a Full Wind pause after it goes on
+    /// with the plan.
+    StoppedByThen,
     /// Never began: Stop Plan ended the run first.
     NotRun,
 }
@@ -1251,8 +1285,7 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let began = rec.began.as_deref().and_then(unix_of_utc);
     let ended = rec.ended.as_deref().and_then(unix_of_utc);
     let stopped = run.stopped.as_deref().and_then(unix_of_utc);
-    let wound = run.wound_unix();
-    let after_stop = run.steps[..i].iter().any(|s| s.watch_stopped);
+    let wound = run.wound_for(i);
     match (began, ended, stopped) {
         _ if rec.skipped_deg.is_some() => rec
             .skipped_deg
@@ -1260,27 +1293,34 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
         (Some(_), Some(e), _) if rec.watch_stopped && !step.ends_on_stop() => {
             let last = rec.last_beat.as_deref().and_then(unix_of_utc);
             step.until().map(|until| RowState::WatchStopped {
-                wind_h: run.wind_h_at(last.unwrap_or(e)),
+                wind_h: crate::full_wind::hours_since(wound, last.unwrap_or(e)),
                 until,
             })
         }
         (Some(b), Some(e), _) => Some(RowState::Done {
             ended_unix: e,
-            length_s: e - b,
+            // Never under 0, where the computer's clock was set back in it.
+            length_s: (e - b).max(0.0),
         }),
         (Some(b), None, Some(s)) => Some(RowState::Stopped {
             stopped_unix: s,
             length_s: (s - b).max(0.0),
         }),
+        (Some(b), None, None) if step.is_pause() => Some(RowState::Paused {
+            for_s: (now_unix - b).max(0.0),
+        }),
         (Some(b), None, None) => Some(RowState::Now {
             elapsed_s: (now_unix - b - run.owed_s(i, now_unix)).max(0.0),
             length_s: step.ends_unix(b, wound).map(|e| e - b),
         }),
+        _ if run.passed_over(i) => Some(RowState::PassedOver),
         (None, _, Some(_)) => Some(RowState::NotRun),
-        _ if after_stop || run.plan.never_starts(i) => Some(RowState::NeverStarts),
+        _ if run.stopped_before(i) || run.plan.never_starts(i) => Some(never_starts(&run.plan, i)),
         _ if needs_full_wind_before(&run.plan, i) => Some(RowState::NeedsFullWind),
         _ if set_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
+            // Its wind is still to come.
+            Some(_) if run.plan.wind_from(i) > run.wind_from(i) => Some(RowState::DueAfterWind),
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
             _ if run.holding() && run.steps[..i].iter().all(|s| s.ended.is_some()) => {
                 Some(RowState::AfterAllClear)
@@ -1299,7 +1339,7 @@ pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     if no_positions(step) {
         Some(RowState::NeedsPositions)
     } else if plan.never_starts(i) {
-        Some(RowState::NeverStarts)
+        Some(never_starts(plan, i))
     } else if needs_full_wind_before(plan, i) {
         Some(RowState::NeedsFullWind)
     } else if set_before_h(plan, i).is_some() {
@@ -1311,11 +1351,20 @@ pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     }
 }
 
+/// How step `i` of `plan`, which the watch stops before, reads.
+fn never_starts(plan: &Plan, i: usize) -> RowState {
+    match plan.full_wind_pause_from(i) {
+        Some(_) => RowState::StoppedByThen,
+        None => RowState::NeverStarts,
+    }
+}
+
 /// When step `i` of `plan`, begun `at` seconds after the wind, ends as
 /// planned, on the same clock: a test after its stops times its Settle and
 /// Each Position, a Cycle after its hours or at its hours after the wind.
-/// The stand's turns aren't counted. None for a Cycle that its visits, the
-/// watch or the user ends.
+/// The stand's turns aren't counted. A Full Wind pause ends at 0, the new
+/// wind. None for a Cycle that its visits, the watch or the user ends, and
+/// for any other pause.
 fn planned_end_s(plan: &Plan, i: usize, at: f64) -> Option<f64> {
     let s = &plan.steps[i];
     let (settle, each) = s.timings();
@@ -1327,6 +1376,7 @@ fn planned_end_s(plan: &Plan, i: usize, at: f64) -> Option<f64> {
         }
         Step::DynamicPoise { .. } => Some(at + stops(Position::UPRIGHT.len())),
         Step::Cycle { .. } => s.ends_unix(at, 0.0),
+        Step::Pause { full_wind, .. } => full_wind.then_some(0.0),
     }
 }
 
@@ -1343,7 +1393,7 @@ fn test_positions(plan: &Plan, i: usize) -> Vec<Position> {
         .map_or_else(|| Position::ALL.to_vec(), RunDownPositions::picked)
 }
 
-/// Seconds after the wind at which the steps before step `i` have ended
+/// Seconds after its wind at which the steps before step `i` have ended
 /// at the soonest, by their set lengths ([`planned_end_s`]): a Cycle of no
 /// set length adds nothing (Hugh 155 on #3076, with Norm 184; the tests'
 /// lengths, #3429).
@@ -1373,9 +1423,14 @@ pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
 }
 
 /// The Full Wind Positions Test a 24 Hours After step `i` of `plan` is
-/// set against, from 0: the last before it.
+/// set against, from 0: the last before it on the same wind.
 pub fn full_wind_step(plan: &Plan, i: usize) -> Option<usize> {
-    plan.steps.iter().take(i).rposition(Step::is_full_wind_test)
+    let from = plan.wind_from(i);
+    let before = plan.steps.get(from..i)?;
+    before
+        .iter()
+        .rposition(Step::is_full_wind_test)
+        .map(|k| from + k)
 }
 
 /// Whether `s`, kept before #3705, goes through the Positions Test's list,
@@ -1424,6 +1479,9 @@ pub fn needs_reference(plan: &Plan, i: usize) -> Option<Position> {
             if at + q as f64 * (settle + each) <= limit {
                 sure.push(p);
             }
+        }
+        if s.is_full_wind_pause() {
+            sure.clear();
         }
         at = planned_end_s(plan, j, at).unwrap_or(f64::INFINITY);
     }

@@ -2,7 +2,8 @@
 //! plan kept, at least 700 pt wide, in the shared masonry grid of
 //! `settings_cards` (up to three across), then New Plan's dashed
 //! tile. A card's header holds the plan's name as a field and its caption;
-//! then a row per step: its number, kind, settings, Until and the number
+//! then a row per step: its number, kind, settings (a Pause's message
+//! under them, #4789), Until and the number
 //! it needs, its own Settle and Each Position (a Dynamic Poise's Each
 //! Stop), and ↑ ↓ ×; then Add Step, Duplicate and Delete Plan…. Every
 //! change is kept at once in core's store ([`PlanStore`]); every word of
@@ -34,6 +35,7 @@ const LINE_2_GAP: f32 = 8.0;
 const ROW_NUMBER_W: f32 = 12.0;
 const NUMBER_W: f32 = 48.0;
 const NOTE_W: f32 = 120.0;
+const PAUSE_W: f32 = 160.0;
 /// A time typed or picked: as much room for its text as a number's box, and
 /// the ⏷.
 const TIME_W: f32 = NUMBER_W + fields::COMBO_CHROME_W;
@@ -49,6 +51,10 @@ const HOURS_HINT: &str = "Type a time, such as 36 h or 30 min, or pick one with 
 
 /// The picker's hover on a step with no positions yet.
 const PICK_HINT: &str = "The positions the stand turns the watch through in this step";
+/// A Pause's message with nothing typed, and its Full Wind's hover.
+const PAUSE_NOTE_HINT: &str = "Your message, shown when the plan pauses";
+const FULL_WIND_HINT: &str =
+    "The plan asks for a full wind, and the hours after winding start again at Resume";
 /// The plan name field's hover, and why an empty one isn't kept.
 const NAME_HINT: &str = "The plan's name, as the Test Plan pane's Plan menu lists it";
 const NEEDS_NAME: &str = "Give the plan a name";
@@ -289,6 +295,7 @@ fn plan_card(
                 if steps != plan.steps {
                     let mut p = plan.clone();
                     p.steps = steps;
+                    p.settle_pauses();
                     asked = Some(CardAsk::Changed(p));
                 }
                 if let Some(a) = foot {
@@ -435,15 +442,20 @@ fn step_row(
         // before one are centred on it.
         ui.set_min_height(theme::CONTROL_H);
         ui.add_space(indent);
-        if let Step::Cycle { until, note, .. } = step {
-            until_group(ui, (c, i), until, note, verticals);
+        match step {
+            Step::Pause { note, .. } => return pause_note(ui, (c, i), note),
+            Step::Cycle { until, note, .. } => until_group(ui, (c, i), until, note, verticals),
+            _ => {}
         }
-        // One position is held throughout, so its times say nothing (#3706).
-        if !step.one_position() {
+        // One position is held throughout, so its times say nothing (#3706):
+        // each of a Cycle's paused before each is.
+        if plan.paused_each(i) {
+            ui.label(words::IN_EACH_POSITION);
+        } else if !step.one_position() {
             timing_fields(ui, (c, i), step);
         }
     });
-    for line in row_lines(plan, i, ctx) {
+    for line in words::card_lines(plan, i, ctx.names) {
         ui.add(
             egui::Label::new(
                 RichText::new(line)
@@ -464,12 +476,39 @@ pub(super) fn verticals_of(step: &Step) -> bool {
     plan::until::reads_verticals(&positions.positions(CorePosition::CH))
 }
 
-/// The lines core has under step `i`: a 24 Hours After step's, and a
-/// fall's that has no full-wind visit before it.
-fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
-    let holds = words::holds_line(plan, i);
-    let reference = words::reference_line(plan, i, ctx.names);
-    holds.into_iter().chain(reference).collect()
+/// Pause row `(c, i)`'s message, across the card. Kept as it is typed, so
+/// never longer than core takes.
+fn pause_note(ui: &mut egui::Ui, (c, i): (usize, usize), note: &mut String) {
+    ui.add(
+        egui::TextEdit::singleline(note)
+            .id_salt(("plan pause note", c, i))
+            .hint_text(PAUSE_NOTE_HINT)
+            .char_limit(plan::pause::NOTE_MAX)
+            .desired_width(ui.available_width()),
+    );
+}
+
+/// Pause row `(c, i)`'s settings: when it pauses, to choose where a Cycle
+/// through several positions comes next, and Full Wind.
+fn pause_settings(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step, plan: &Plan) {
+    let Step::Pause {
+        full_wind, each, ..
+    } = step
+    else {
+        return;
+    };
+    if plan.can_pause_each(i) {
+        egui::ComboBox::from_id_salt(("plan pause each", c, i))
+            .selected_text(words::pause_kind(*each))
+            .width(PAUSE_W)
+            .show_ui(ui, |ui| {
+                for e in [false, true] {
+                    ui.selectable_value(each, e, words::pause_kind(e));
+                }
+            });
+    }
+    ui.checkbox(full_wind, words::wind_name(Wind::FullWind))
+        .on_hover_text(FULL_WIND_HINT);
 }
 
 /// Row `(c, i)`'s Settle and Each Position (a Dynamic Poise's Each Stop)
@@ -539,20 +578,22 @@ fn step_kind_menu(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step, ap
                 }
             }
         });
+    // A Pause has none to keep.
     if let Some(k) = picked {
-        let (settle, each) = step.timings();
-        *step = k.timed(settle, each);
+        let timings = if step.is_pause() { app } else { step.timings() };
+        *step = k.timed(timings.0, timings.1);
     }
 }
 
 /// The step kinds, as the kind menu and Add Step offer them, each as it
 /// starts: with the app's Settle and Each Position now, `timings`.
-pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
+pub(super) fn kinds(timings: (f64, f64)) -> [Step; 4] {
     let (settle_s, each_s) = timings;
     [
         Step::positions_test(Wind::FullWind),
         Step::dynamic_poise(),
         Step::cycle(RunDownPositions::CycleSix, Until::Stops),
+        Step::pause(),
     ]
     .map(|s| s.timed(settle_s, each_s))
 }
@@ -580,6 +621,7 @@ fn step_setting_menu(
             });
             return;
         }
+        Step::Pause { .. } => return pause_settings(ui, (c, i), step, plan),
         Step::PositionsTest { .. } => wind_menu(ui, (c, i), step),
         Step::Cycle { .. } => {}
     }

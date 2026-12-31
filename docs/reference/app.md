@@ -1295,7 +1295,22 @@ from the box's ⏷, as Settle and Each Position are, #4686), until it is under a
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
-Until It Stops no step starts. A Cycle, of one position too, runs as the
+Until It Stops no step starts before the next Full Wind pause; and
+**Pause** (#4789, core's `plan::pause`): the plan waits, listening to
+nothing and recording nothing, until **Resume**, showing a message of 200
+characters at most (`NOTE_MAX`). It is set to **Once**, or, before a Cycle
+through two or more positions, to **Before Each Position**, which runs as a
+pause and a one-position Cycle for each (`Plan::laid_out`; no pause first
+where the plan would begin with it), so the card says "Runs as 11 steps"
+and the pane lists all 11. With **Full Wind** ticked its Resume is the
+watch's new wind: every step counts from, and reads visits since, the
+latest wind before it (`Run::wound_for`), and a step the watch stopped in
+goes on to the next such pause, the steps between "Skipped: the watch
+stopped". The pause shows on a sheet (what to do, "Resume starts step 3:
+Dial Down for 24 h.", "Paused for 3 h 12 min. Nothing is recorded until
+Resume.", **Later**, which Esc is too, and **Resume**, which Return never
+presses), on the pane and on the status bar, each with Resume; the window
+asks for attention once when it isn't in front. A Cycle, of one position too, runs as the
 Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
 `plan::Step`). A Cycle in one position shows neither: it is read in 5 min
@@ -1314,7 +1329,9 @@ a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
-the station, a 24 Hours After step with nothing to pair with, a Cycle
+the station where a step has to turn the watch (`plan::pause::needs_stand`:
+none does where each step holds one position and a pause comes wherever it
+changes; the watch is then put in each by hand), a 24 Hours After step with nothing to pair with, a Cycle
 kept at Current Position Only before #3705 (core's `plan::needs_positions`,
 hover "Step 2 needs its positions: choose them in Settings, Test Plans"),
 a Cycle until fallen with no step
@@ -1365,7 +1382,10 @@ watch and is greyed, and so is New Test in every test's pane, each hover
 saying why. The plan runs only while the
 app is open: Quit, or closing the window, asks Stop Plan…'s question
 first, on the plan's station, and closes once the plan is stopped, also
-when the stop can't be written to the watch's folder (#3664). **After a cut** (#3198: no Resume): at launch the app ends
+when the stop can't be written to the watch's folder (#3664). A paused
+plan isn't asked about: it stays paused in its run's file, with its station
+and the visits its rules can still need (`plan::pause::Kept`), and the next
+launch has it paused still, the one exception to what follows (#4789). **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,
 the latest time the run notes or the end of the sound of a take of the
@@ -1378,10 +1398,11 @@ lock does. A copy that takes the library over ends none either: the
 other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
-ended run's rows, where two or more of its Cycle steps have a take
+ended run's rows, where two or more of its Cycle steps on one wind have a take
 (`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`. **Open** on the run's row in Watches does the
 same from the run's file in the watch's folder, so a run opens after another
-plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`),
+plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`), those of the
+latest wind with two or more, the others named as left out,
 never a Positions Test or a Dynamic Poise. It opens in a tab of its own, named for the plan, as a
 take does (#4685); a run already open is read again in the tab it has. It writes a Cycle's results
 still waiting for the disk first, and opens nothing while they can't be written

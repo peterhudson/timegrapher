@@ -819,7 +819,12 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "2. New Test sets the plan up on a clear Bench.".into(),
         format!("3. {BEFORE_START}"),
         "## Notes".into(),
-        "- A plan turns the watch, so the station needs a stand set up.".into(),
+        "- A plan turns the watch, so the station needs a stand set up. With none, it runs \
+     where a Pause comes before each turn: you put the watch in each position."
+            .into(),
+        "- A Pause waits for you, recording nothing, and shows your message. Resume goes on; \
+     with Full Wind, the hours after winding start again then."
+            .into(),
         "- A 24 Hours After step is due 24 h after winding.".into(),
         format!("- {AFTER_RUN_DOWN}"),
         "- Each step keeps its own Settle and Each Position, the app's when the step was added."

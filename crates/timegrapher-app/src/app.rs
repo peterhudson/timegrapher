@@ -98,6 +98,7 @@ mod paper_strip;
 mod picks;
 mod plan_cards;
 mod plan_mic;
+mod plan_pause;
 mod plan_reads;
 mod plan_run;
 mod poise_pane;
@@ -1866,6 +1867,7 @@ impl TimegrapherApp {
             app.bench.test.test_positions.picked(),
         );
         app.stop_cut_short_plans();
+        app.restore_paused_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
         app
@@ -3403,6 +3405,7 @@ impl eframe::App for TimegrapherApp {
         self.stand_confirm_dialog(ctx);
         self.all_clear_dialog(ctx);
         self.stop_plan_dialog(ctx);
+        self.plan_pause_dialog(ctx, esc);
         self.delete_plan_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
