@@ -341,8 +341,10 @@ impl TimegrapherApp {
     /// the temperature given, if any.
     pub(super) fn temperature_hover(&self) -> String {
         let (given, words) = self.temperature_field_shows();
-        let says = given.is_some() || self.temperature_live().is_some();
-        says.then(|| format!("\n\n{words}.")).unwrap_or_default()
+        match given.is_some() || self.temperature_live().is_some() {
+            true => format!("\n\n{words}."),
+            false => String::new(),
+        }
     }
 
     /// The temperature logged with the take on show or the session's.

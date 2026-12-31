@@ -59,6 +59,7 @@ mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
+pub(crate) use on_disk::hour_in_take;
 pub use on_disk::{
     gone_before_s, hours_gone, is_another_take, keep_placed, mend_positions, mend_stopped,
     of_sound_left, placed_to_s, sound_gone_at_s, sound_not_in, sound_on_disk_s, NotIn,

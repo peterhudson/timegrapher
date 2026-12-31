@@ -341,3 +341,34 @@ fn a_take_being_recorded_has_its_copys_figures() {
     assert_eq!((none.over, none.at(Position::CB)), (typed, typed));
     let _ = fs::remove_dir_all(d);
 }
+
+/// A session file by hand can list a take's hours one by one, each with
+/// its own seconds: an hour's rows are its own (Vernon on #4831).
+#[test]
+fn an_hour_listed_alone_has_its_own_rows() {
+    let hours = ["audio-001.wav", "audio-002.wav"];
+    let about = serde_json::json!({ "sample_rate": 1, "segments": hours }).to_string();
+    let of = |file: &str, p: &str, to: &str| {
+        format!("[[recording]]\nfile = \"{file}\"\nposition = \"{p}\"\n{to}")
+    };
+    let toml = [
+        of(hours[0], "DU", ""),
+        of(hours[1], "DD", "start_s = 0\nend_s = 15\n"),
+        of("audio-009.wav", "9H", ""),
+    ];
+    let mut c = vec![22.0; 360];
+    c.extend([23.0, 24.0]);
+    let d = logged("log-hours", &about, &toml.concat(), &c);
+    let has = |p: Position| Given::of_take(&d).at(p).map(|t| t.figures());
+    let figures = |c: &str| Some(c.to_string());
+    for f in hours {
+        fs::write(d.join(f), b"").unwrap();
+    }
+    assert_eq!(has(Position::CH), figures("22.0"));
+    assert_eq!(has(Position::CB), figures("23.0"));
+    assert_eq!(has(Position::H9), None, "not one of its hours");
+    // The first gone, the second still has its own.
+    fs::remove_file(d.join(hours[0])).unwrap();
+    assert_eq!(has(Position::CB), figures("23.0"));
+    let _ = fs::remove_dir_all(d);
+}

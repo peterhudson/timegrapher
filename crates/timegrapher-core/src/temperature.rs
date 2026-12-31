@@ -277,6 +277,24 @@ struct Own {
     t: Option<Temperature>,
 }
 
+impl Own {
+    /// Its stretches in seconds of the take in `folder`, as the log is: an
+    /// entry that names one of a take's hours counts from that hour's start.
+    /// None where that isn't known.
+    fn in_take(&self, base: &Path, folder: &Path) -> Vec<(f64, f64)> {
+        let file = base.join(&self.file);
+        if file.is_dir() {
+            return self.spans.clone();
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let Some((start, end)) = crate::recorder::hour_in_take(folder, &name) else {
+            return Vec::new();
+        };
+        let within = |(from, to): &(f64, f64)| ((start + from).max(start), (start + to).min(end));
+        self.spans.iter().map(within).collect()
+    }
+}
+
 /// The stretch of its recording the entry `e` is read over.
 fn span(e: &RecordingEntry) -> (f64, f64) {
     let (from, to) = WHOLE;
@@ -343,7 +361,7 @@ impl Given {
             let mut logged = false;
             if let Some(log) = logs.get(f) {
                 for (_, i) in own() {
-                    each[i].t = log.over(&each[i].spans);
+                    each[i].t = log.over(&each[i].in_take(base, f));
                     logged |= each[i].t.is_some();
                 }
             }
