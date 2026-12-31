@@ -354,6 +354,31 @@ fn a_plan_left_paused_comes_back_paused_and_one_in_a_cycle_ends() {
     assert!(kept.iter().all(|r| r.stopped.is_some()));
 }
 
+/// A plan back after a restart in a pause with no new wind has the visits
+/// it had, which a later step may read (Vernon 424 on #4801).
+#[test]
+fn a_plan_left_paused_comes_back_with_its_visits() {
+    let one = |at: &str| {
+        let at = RunDownPositions::One(at.into());
+        Step::cycle(at, Until::ForH { h: 1.0 })
+    };
+    let steps = vec![one("CH"), pause(false, false, ""), one("CB")];
+    let mut b = begun_by_hand("visits-back", plan(steps));
+    hear_run(&mut b, 200, 0, T0);
+    b.until(T0 + H, "paused", |a| a.plan_paused().is_some());
+    let reads = |b: &Bench| b.app.bench.test.plan_run.as_ref().unwrap().reads.clone();
+    // The harness's sound runs a second ahead, so its first visit begins
+    // before the wind, where no rule reads it and the run file keeps none.
+    let mut before = reads(&b);
+    before.retain(|r| r.visit_unix >= T0);
+    assert!(before.len() > 10, "{}", before.len());
+    b.app.bench.test.plan_run = None;
+    b.app.scan_library();
+    b.app.stop_cut_short_plans_at(T0 + 2.0 * H);
+    b.app.restore_paused_plans_at(T0 + 2.0 * H);
+    assert_eq!(reads(&b), before);
+}
+
 /// It comes back on the station it ran on, found by its name.
 #[test]
 fn a_plan_left_paused_comes_back_on_its_own_station() {
