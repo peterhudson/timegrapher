@@ -574,6 +574,16 @@ impl TimegrapherApp {
         .collect()
     }
 
+    /// Why what is on show can't go into any watch yet: it is being copied
+    /// into one (#4829), or is a recording still played. A Quick Listen heard
+    /// is kept in one and goes on.
+    fn keep_waits(&self) -> Option<String> {
+        if self.addable_take().is_some() && self.bench.keeping.take_add.is_some() {
+            return Some(self.adding_already());
+        }
+        (self.running() && !self.bench.recording.quick_listen).then(|| KEEP_AFTER_STOP.into())
+    }
+
     pub(super) fn save_menu(&mut self, ui: &mut egui::Ui, size: f32) {
         let pal = theme::pal(ui);
         let can = self.bench.session.allows(Action::Save) && !self.saving_asked();
@@ -581,15 +591,14 @@ impl TimegrapherApp {
         // is no Save Again.
         let recording_in = self.streams().then(|| self.kept_place());
         let watches = self.keep_rows();
-        let addable = self.addable_take().is_some();
-        let into_watch = addable || self.holds_quick_listen();
+        let into_watch = self.addable_take().is_some() || self.holds_quick_listen();
         let into_unsorted = can && self.saves_into_unsorted();
         let listening = self.running();
         // A take opened with painting or masks changed: kept in its folder.
         let changes = self.marks_unsaved();
         let mut picked = None;
         let (mut new, mut folder, mut unsorted, mut marks) = (false, false, false, false);
-        ui.add_enabled_ui(can || changes || addable, |ui| {
+        ui.add_enabled_ui(can || changes || self.addable_take().is_some(), |ui| {
             let button = theme::icon_button(
                 ui,
                 Icon::Save,
@@ -631,14 +640,7 @@ impl TimegrapherApp {
                             ui.separator();
                         }
                         if into_watch {
-                            // A Quick Listen heard is kept in one and goes on.
-                            // A take being copied into one goes into no other.
-                            let waits = if addable && self.bench.keeping.take_add.is_some() {
-                                Some(self.adding_already())
-                            } else {
-                                (listening && !self.bench.recording.quick_listen)
-                                    .then(|| KEEP_AFTER_STOP.into())
-                            };
+                            let waits = self.keep_waits();
                             let heard = (listening && self.bench.recording.quick_listen)
                                 .then_some(KEEP_HEARD_HINT);
                             let (at, add) = (&mut picked, &mut new);
