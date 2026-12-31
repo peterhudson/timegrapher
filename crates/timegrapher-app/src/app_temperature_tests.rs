@@ -377,19 +377,7 @@ fn opening_a_take_lets_go_of_the_one_typed() {
 /// their room, the field shown or its choices in the Wind menu.
 #[test]
 fn a_range_leaves_the_length_and_state_their_room() {
-    let base = std::env::temp_dir().join(format!("tg-app-temp-range-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    for (n, c) in [("a", 22.5), ("b", 23.0)] {
-        std::fs::create_dir_all(base.join(n)).unwrap();
-        let text = format!("{{\"typed_temperature_c\": {c:?}}}");
-        std::fs::write(base.join(n).join(timegrapher_core::take::RECORD), text).unwrap();
-    }
-    let toml = "[[recording]]\nfile = \"a\"\nposition = \"DU\"\n\
-                [[recording]]\nfile = \"b\"\nposition = \"DD\"\n";
-    std::fs::write(base.join(MANIFEST), toml).unwrap();
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.keeping.opened_path = base.display().to_string();
-    app.bench.session.analyse();
+    let (base, mut app) = opened_two("range", "{\"typed_temperature_c\": 23.0}");
     let ctx = themed();
     let out = window(&mut app, &ctx, Vec2::new(2560.0, 1440.0), &[]);
     let _ = std::fs::remove_dir_all(&base);
@@ -401,4 +389,61 @@ fn a_range_leaves_the_length_and_state_their_room() {
             "{state:?} meets the box at {box_left}"
         );
     }
+}
+
+/// A take of two positions in folders of their own, opened: 22.5 °C typed
+/// on the first, `second` the other's session.json.
+fn opened_two(tag: &str, second: &str) -> (PathBuf, TimegrapherApp) {
+    let base = std::env::temp_dir().join(format!("tg-app-temp-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (n, text) in [("a", "{\"typed_temperature_c\": 22.5}"), ("b", second)] {
+        std::fs::create_dir_all(base.join(n)).unwrap();
+        std::fs::write(base.join(n).join(timegrapher_core::take::RECORD), text).unwrap();
+    }
+    let toml = "[[recording]]\nfile = \"a\"\nposition = \"DU\"\n\
+                [[recording]]\nfile = \"b\"\nposition = \"DD\"\n";
+    std::fs::write(base.join(MANIFEST), toml).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.opened_path = base.display().to_string();
+    app.bench.session.analyse();
+    (base, app)
+}
+
+/// A write that reached one position's file and failed on the next: what is
+/// shown is what the files now say.
+#[test]
+fn a_write_that_fails_part_way_shows_what_is_kept() {
+    let (base, mut app) = opened_two("part", "not json");
+    let (ctx, size) = (themed(), Vec2::new(2560.0, 1440.0));
+    window(&mut app, &ctx, size, &[]);
+    assert_eq!(app.temperature().unwrap().figures(), "22.5");
+    app.set_temperature(Some(21.0));
+    let kept = temperature::of_take(&base);
+    assert_eq!(
+        temperature::of_take(&base.join("a")),
+        typed(21.0),
+        "written first"
+    );
+    window(&mut app, &ctx, size, &[]);
+    assert_eq!(app.temperature(), kept);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The Typed box opens empty on a take whose positions differ: a range
+/// can't be typed.
+#[test]
+fn the_typed_box_opens_empty_on_a_range() {
+    let (base, mut app) = opened_two("box", "{\"typed_temperature_c\": 23.0}");
+    let (ctx, size) = (themed(), Vec2::new(1000.0, 700.0));
+    let out = window(&mut app, &ctx, size, &[]);
+    let wind = wind_box(&mut app, &out);
+    let at = drawn(&out, &wind).unwrap().center();
+    let out = window(&mut app, &ctx, size, &click(at));
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(drawn(&out, "°C").is_some(), "{}", painted_text(&out));
+    assert!(
+        drawn(&out, "22.5 to 23.0").is_none(),
+        "{}",
+        painted_text(&out)
+    );
 }
