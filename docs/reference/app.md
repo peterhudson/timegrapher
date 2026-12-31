@@ -2710,8 +2710,9 @@ them.
 **Tucked panes** (#4802, `app/tucked.rs`). The **–** beside a tab's ×
 tucks its pane away as a tab on the window's nearest edge, left, right
 or bottom (the bottom for a pane across the whole width); so does its tab
-let go on that edge, marked as it is dragged there, and an edge's tab can
-be dragged to another edge. The edge's tabs, 28 pt deep, partly in the window's
+let go past the panes at that edge, marked as it is dragged there (nearer
+in it docks beside the others), and an edge's tab can be dragged to
+another edge. The edge's tabs, 28 pt deep, partly in the window's
 margin, show each pane's icon and name, at a side turned a quarter; where
 the edge is too short for the names they show icons, the name in the
 hover. The pointer resting on a tab for 0.3 s

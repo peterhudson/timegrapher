@@ -116,7 +116,7 @@ Every other pane starts hidden.
 - **The arrangement is kept** between sessions.
 - **Tucking a pane away:** the **–** beside a tab's ✕ turns the pane into
   a small tab on the nearest edge of the window: left, right or bottom. You can
-  also drag a pane's tab onto one of those edges. Rest the pointer on the
+  also drag a pane's tab right to one of those edges, past the other panes. Rest the pointer on the
   small tab and the pane comes out over the others; move away and it goes
   back. Click the small tab to hold the pane out while you work elsewhere, and
   click it again to put it away. Drag the pane's inner edge to make it

@@ -84,15 +84,13 @@ impl Edge {
         self != Edge::Bottom
     }
 
-    /// The edge a tab let go at `p` is tucked at: `p` on it or past it.
-    fn at(p: egui::Pos2, bench: Rect) -> Option<Edge> {
-        let deep = [
-            p.x - bench.left(),
-            bench.right() - p.x,
-            bench.bottom() - p.y,
-        ];
+    /// The edge a tab let go at `p` is tucked at: `p` past the panes in
+    /// `room`, in the window's margin or among the edge's own tabs. Nearer
+    /// in, the tab docks beside the others.
+    fn at(p: egui::Pos2, room: Rect) -> Option<Edge> {
+        let deep = Edge::ALL.map(|e| e.depth(p, room));
         let (edge, d) = (Edge::ALL.into_iter().zip(deep)).min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (p.y >= bench.top() && d < TAB - REACH).then_some(edge)
+        (p.y >= room.top() && d < 0.0).then_some(edge)
     }
 
     /// The edge nearest a pane at `row` among the panes in `room`: a side
@@ -335,11 +333,11 @@ fn repaint_in(ctx: &egui::Context, s: f64) {
     }
 }
 
-/// The edge of `bench` the pointer is at.
-fn edge_under(ctx: &egui::Context, bench: Rect) -> Option<Edge> {
+/// The edge the pointer is at, past the panes in `room`.
+fn edge_under(ctx: &egui::Context, room: Rect) -> Option<Edge> {
     let p = ctx.input(|i| i.pointer.interact_pos())?;
     let inside = ctx.content_rect().contains(p);
-    Edge::at(p, bench).filter(|_| inside)
+    Edge::at(p, room).filter(|_| inside)
 }
 
 /// Where a tab let go now is tucked: the edge's strip, marked as the
@@ -387,7 +385,8 @@ impl TimegrapherApp {
         dragged: Option<Pane>,
         bench: Rect,
     ) -> Option<(Pane, Edge)> {
-        let at = dragged.zip(edge_under(ui.ctx(), bench));
+        let room = self.bench.panes_view.tucks.room(bench);
+        let at = dragged.zip(edge_under(ui.ctx(), room));
         if let Some((_, edge)) = at {
             mark_edge(ui, edge, bench);
         }
@@ -447,7 +446,7 @@ impl TimegrapherApp {
                 }
                 if r.dragged() || r.drag_stopped() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    let to = edge_under(ui.ctx(), bench).filter(|&to| to != edge);
+                    let to = edge_under(ui.ctx(), room).filter(|&to| to != edge);
                     if let Some(to) = to {
                         mark_edge(ui, to, bench);
                     }
@@ -493,7 +492,7 @@ impl TimegrapherApp {
                 // The area's first pass only measures it.
                 if !ui.is_sizing_pass() {
                     self.tucked_pane(ui, &t, rect);
-                    self.tucked_resize(ui, &t, rect, room, least);
+                    self.tucked_resize(ui, &t, rect, room);
                 }
             });
         // Not while a menu opened from it is open, or a field in it is
@@ -548,7 +547,7 @@ impl TimegrapherApp {
     }
 
     /// The inner edge of `t`, out in `rect`: dragged, it sizes the pane.
-    fn tucked_resize(&mut self, ui: &egui::Ui, t: &Tucked, rect: Rect, room: Rect, least: f32) {
+    fn tucked_resize(&mut self, ui: &egui::Ui, t: &Tucked, rect: Rect, room: Rect) {
         let handle = t.edge.handle(rect);
         let r = ui
             .interact(handle, ui.id().with("size"), egui::Sense::drag())

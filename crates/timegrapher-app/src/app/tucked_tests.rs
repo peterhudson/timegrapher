@@ -329,6 +329,18 @@ fn a_tab_dragged_to_an_edge_is_tucked_there() {
     assert_eq!(w.places(), places);
 }
 
+/// A tab let go just inside the panes' edge docks there, as before.
+#[test]
+fn a_tab_let_go_inside_the_edge_docks() {
+    let mut w = Window::at_start();
+    let from = w.pane_tab(Pane::Scope).0.left_center() + Vec2::new(20.0, 0.0);
+    w.drag_drop(from, pos2(1280.0 - BENCH_MARGIN - 5.0, 330.0));
+    w.rest(0.2);
+    assert_eq!(w.tucked(), []);
+    let at = |w: &Window, pane| w.places().into_iter().find(|p| p.0 == pane).unwrap().1;
+    assert!(at(&w, Pane::Scope).left() > at(&w, Pane::Strip).right());
+}
+
 /// Esc is the E-STOP's alone: a pane held out stays out, and one dragged to
 /// an edge is let go of where it was.
 #[test]
