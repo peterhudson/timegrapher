@@ -78,12 +78,8 @@ fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> 
 /// The page of the take in `dir`, one text a line, and the text report's
 /// table of the same readings.
 fn page_and_table(dir: &Path, watch: Option<&Watch>, report: &Template) -> (String, String) {
-    let shop = Shop::default();
-    let about = about(watch, report, &shop);
-    with_session(dir, about.names, |s| {
-        let (title, parts) = (title(s, dir, &about), parts(s, about.names, report));
-        let sheet = draw(&title, &parts, &[], (&shop, None), about.paper);
-        let page: Vec<String> = (texts(&sheet).into_iter().flatten()).map(|t| t.1).collect();
+    with_session(dir, PositionNames::Crown, |s| {
+        let page = page_lines(s, dir, watch, report);
         let (readings, _) = shown(s);
         let (order, list) = positions_over(s, &readings);
         let table = text_report::positions_listed(
@@ -96,6 +92,15 @@ fn page_and_table(dir: &Path, watch: Option<&Watch>, report: &Template) -> (Stri
         (page.join("\n"), table)
     })
     .unwrap()
+}
+
+/// Every text of `report`'s page on the test `s`, in `dir`.
+fn page_lines(s: &Session, dir: &Path, watch: Option<&Watch>, report: &Template) -> Vec<String> {
+    let shop = Shop::default();
+    let about = about(watch, report, &shop);
+    let (title, parts) = (title(s, dir, &about), parts(s, about.names, report));
+    let sheet = draw(&title, &parts, &[], (&shop, None), about.paper);
+    (texts(&sheet).into_iter().flatten()).map(|t| t.1).collect()
 }
 
 /// A watch with every field, and notes, filled in.
@@ -341,11 +346,14 @@ fn each_tick_adds_its_part_and_no_other_and_no_caveat_goes() {
                 start_s = 9.0\nend_s = 9.0\n";
     let text = format!("notes = \"Cleaned and oiled\"\n{text}\n{none}");
     std::fs::write(&toml, text).unwrap();
+    with_session(&dir, PositionNames::Crown, |s| each_tick(s, &dir)).unwrap();
+}
+
+/// [`each_tick_adds_its_part_and_no_other_and_no_caveat_goes`] of the test
+/// `s`, read once.
+fn each_tick(s: &Session, dir: &Path) {
     let watch = full_watch();
-    let lines = |report: &Template| -> Vec<String> {
-        let page = page_and_table(&dir, Some(&watch), report).0;
-        page.lines().map(String::from).collect()
-    };
+    let lines = |report: &Template| page_lines(s, dir, Some(&watch), report);
     let off = Template {
         fields: Vec::new(),
         take_note: false,
