@@ -1254,7 +1254,7 @@ impl PoiseFit {
 
     /// The wave's line where two tests are drawn together (#2672, Hugh
     /// 79's spec): its amplitude range first, as the two waves are told
-    /// apart by it, "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near
+    /// apart by it, "At 156–176°: 6.9 ± 1.0 s/d each way, fastest near
     /// 12H30 at the top"; [`PoiseFit::short`]'s lead where no amplitude
     /// is known.
     pub fn wave_line(&self) -> String {
