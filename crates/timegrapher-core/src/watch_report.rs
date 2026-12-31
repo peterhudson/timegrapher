@@ -104,7 +104,7 @@ struct Title {
 
 /// A part of the page under its title.
 enum Part {
-    Averages(Averages),
+    Averages(Box<Averages>),
     Chart(Vec<Bar>),
     Table(Table),
     Differences(Vec<[String; 2]>),
@@ -211,11 +211,11 @@ fn parts(s: &Session, names: PositionNames) -> Vec<Part> {
     let clocks = (s.report.findings.iter()).filter(|f| f.code == "clocks_differ");
     about.extend(clocks.map(|f| f.evidence.clone()));
     let mut parts = vec![
-        Part::Averages(averages_part(
+        Part::Averages(Box::new(averages_part(
             averages(&figures, &rows, list),
             &readings,
             &name,
-        )),
+        ))),
         Part::Chart(bars),
         Part::Table(Table {
             rows: table.ix.positions.iter().map(|v| row(v, &name)).collect(),

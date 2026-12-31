@@ -214,11 +214,11 @@ fn made(positions: usize, notes: &str, paper: Paper) -> Sheet {
     };
     let figures = ["Average Rate", "Average Amplitude", "Average Beat Error"];
     let parts = [
-        Part::Averages(Averages {
+        Part::Averages(Box::new(Averages {
             figures: figures.map(|f| [f.into(), "+1.0".into(), "s/d".into()]),
             beside_rate: None,
             under: vec!["Each average is of them all.".into(), "The clock.".into()],
-        }),
+        })),
         Part::Chart((0..positions).map(bar).collect()),
         Part::Table(Table {
             rows: (0..positions).map(row).collect(),
