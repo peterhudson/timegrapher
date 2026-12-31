@@ -84,8 +84,8 @@ pub const STATIONS: &[&str] = &[
     "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is \
      off by the same amount.",
     "- While a station listens, its microphone's clock is timed against the computer's. \
-     After 20 minutes, Keep stores that error, and rates read on it are corrected as True \
-     Clock.",
+     After 20 minutes (70 on Windows), Keep stores that error, and rates read on it are \
+     corrected as True Clock.",
     "- It is only right if the computer's clock is kept by internet time.",
     "- Forget asks first, then removes it, here, on the command line and in the MCP server.",
     "- Clocks kept for microphones no station has are listed under the cards.",
@@ -139,8 +139,8 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- That moves every rate read on it by 1 to 4 seconds a day. The app times the \
      card's clock against the computer's while it listens."
             .into(),
-        "- After 20 minutes, once the timing is known to half a part per million, a chip on \
-     this card and the station's card in Settings > Stations offer the result with a Keep \
+        "- After 20 minutes (70 on Windows), once the timing is known to half a part per \
+     million, a chip on this card and the station's card in Settings > Stations offer the result with a Keep \
      button."
             .into(),
         "- A busy computer delivers sound less evenly, so the offer can come later. The \
@@ -1257,8 +1257,8 @@ mod tests {
     #[test]
     fn quartz_correction_help_answers_in_true_clock() {
         assert!(STATIONS.iter().any(|l| l.contains(
-            "After 20 minutes, Keep stores that error, and rates read on it are corrected as \
-             True Clock."
+            "After 20 minutes (70 on Windows), Keep stores that error, and rates read on it are \
+             corrected as True Clock."
         )));
     }
 

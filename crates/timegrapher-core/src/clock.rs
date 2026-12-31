@@ -9,7 +9,7 @@
 
 use crate::breaks::{self, Break};
 use crate::dsp::{median, robust_sd};
-use crate::waited::{Arrivals, Waited};
+use crate::waited::{self, Arrivals, Waited};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -97,6 +97,9 @@ pub struct ClockFit {
     /// rule.
     #[serde(skip)]
     judged: bool,
+    /// See [`ClockFit::bound_ppm`].
+    #[serde(skip)]
+    bound_ppm: Option<f64>,
     /// The log's last entry before a step too small to be one of the log's
     /// breaks on its own ([`small_step`]), where one was found: a listed
     /// break there is still placed as one the log missed.
@@ -150,6 +153,8 @@ pub struct Withheld {
     /// is over [`MAX_SD_PPM`], as uncertain as the error a correction
     /// would take out. `usb_lines`: the recording's USB lines measured the
     /// card, and correct the rates instead ([`ClockFit::rate_from_usb`]).
+    /// `known_correction`: the sound came at the computer's pace, and too few
+    /// blocks waited to rule out the correction known ([`ClockFit::bound_ppm`]).
     pub reason: &'static str,
 }
 
@@ -213,6 +218,7 @@ impl Withheld {
         let why = match self.reason {
             FEW_ENTRIES => format!("too few entries to trust (under {MIN_POINTS})"),
             "usb_lines" => "the recording's USB lines measure it instead".into(),
+            KNOWN_CORRECTION => "it is too rough to rule out the known correction".into(),
             _ => format!("its uncertainty is over {MAX_SD_PPM:.0} ppm"),
         };
         format!(
@@ -324,6 +330,10 @@ pub const DISAGREE_SE: f64 = 2.0;
 /// How long `clock measure` listens by default, seconds: twenty minutes
 /// gives a card's error to a fraction of a ppm.
 pub const MEASURE_S: f64 = 1200.0;
+/// The same for an input whose sound comes at the computer's pace
+/// ([`waited::paced`]), 70 minutes: with two 10 ms blocks that waited in it,
+/// that gives half a ppm ([`STAIRCASE_SHARE`]).
+pub const PACED_MEASURE_S: f64 = 4200.0;
 
 /// Fewest log entries a clock correction is applied from.
 pub const MIN_POINTS: usize = 10;
@@ -333,6 +343,9 @@ pub const FEW_ENTRIES: &str = "few_entries";
 /// The reason a fit whose standard error is over [`MAX_SD_PPM`] is
 /// withheld ([`Withheld::reason`]).
 pub const UNSURE: &str = "unsure";
+/// The reason a log that can't rule out the known correction, as its sound
+/// came at the computer's pace, is withheld ([`Withheld::reason`], #4769).
+pub const KNOWN_CORRECTION: &str = "known_correction";
 /// Largest standard error, ppm (1.7 s/d), a clock correction is applied
 /// with: about the error a crystal typically has (10–50 ppm), which is
 /// what leaving the correction out leaves in. A log every minute for
@@ -468,6 +481,16 @@ fn steps_of(p: &[Entry], at: &[f64], small: bool) -> (Vec<Break>, Vec<Break>, Op
 /// made-up logs, by Norm 268 on #4764.
 const STAIRCASE_SHARE: f64 = 0.2;
 
+/// How much further than a block over its longest stretch without a step a
+/// log may be from the card's clock: its lines are 10 s apart, so a step may
+/// be off by that (Norm 268's ruling on #4769).
+const BOUND_SLACK: f64 = 1.1;
+
+/// The longest stretch between two of `at`, in order.
+fn longest_of(at: &[f64]) -> f64 {
+    at.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max)
+}
+
 /// What the steps of a staircase do to a fit ([`staircase`]).
 #[derive(Default)]
 struct Staircase {
@@ -475,13 +498,18 @@ struct Staircase {
     out: Vec<Break>,
     /// What to add to the fit's ±, in quadrature, ppm.
     unsure_ppm: f64,
+    /// See [`ClockFit::bound_ppm`].
+    bound_ppm: Option<f64>,
 }
 
 /// How the blocks that `waited` are read in the log `p` (from `origin_s`)
 /// cut at each break and step, `cuts` ([`ClockFit::across`]). Left in,
 /// the ± adds [`STAIRCASE_SHARE`] of a block over the length of the stretch
 /// with the most steps. Taken out, the clock may be out by all of them, so
-/// it adds each one's block over the whole log.
+/// it adds each one's block over the whole log. With none, in a log that
+/// says its sound comes so ([`crate::waited::pace_line`]), a clock further
+/// out than a block over the longest stretch would have made one there, so
+/// that is the ± (#4769).
 fn staircase(p: &[Entry], mut cuts: Vec<f64>, waited: &[Waited], origin_s: f64) -> Staircase {
     cuts.sort_by(f64::total_cmp);
     // Each step between two entries of one stretch, at the entry after it.
@@ -496,10 +524,16 @@ fn staircase(p: &[Entry], mut cuts: Vec<f64>, waited: &[Waited], origin_s: f64) 
             })
         })
         .collect();
-    let Some(block_s) = steps.iter().map(|s| -s.gap_s).reduce(f64::max) else {
-        return Staircase::default();
-    };
     let ends = [&[p[0].0][..], &cuts, &[p[p.len() - 1].0 + 1e-6]].concat();
+    let Some(block_s) = steps.iter().map(|s| -s.gap_s).reduce(f64::max) else {
+        let paced = waited.iter().find(|w| w.audio_s <= origin_s);
+        let longest_s = longest_of(&ends);
+        return Staircase {
+            out: Vec::new(),
+            unsure_ppm: paced.map_or(0.0, |w| w.block_s / longest_s * 1e6),
+            bound_ppm: paced.map(|w| BOUND_SLACK * w.block_s / longest_s * 1e6),
+        };
+    };
     let most = ends
         .windows(2)
         .map(|w| {
@@ -511,12 +545,17 @@ fn staircase(p: &[Entry], mut cuts: Vec<f64>, waited: &[Waited], origin_s: f64) 
         Some((n, len_s)) if n >= 2 => Staircase {
             out: Vec::new(),
             unsure_ppm: STAIRCASE_SHARE * block_s / len_s * 1e6,
+            bound_ppm: None,
         },
         _ => {
             let all: f64 = steps.iter().map(|s| -s.gap_s).sum();
+            let mut at: Vec<f64> = steps.iter().map(|s| s.audio_s).chain(ends).collect();
+            at.sort_by(f64::total_cmp);
+            let bound_ppm = Some(BOUND_SLACK * block_s / longest_of(&at) * 1e6);
             Staircase {
                 out: steps,
                 unsure_ppm: all / (p[p.len() - 1].0 - p[0].0) * 1e6,
+                bound_ppm,
             }
         }
     }
@@ -853,11 +892,26 @@ impl ClockFit {
     /// (#3623). [`ClockFit::withheld`] still says what the log measured and
     /// why it isn't applied. A log that corrects keeps its own rate; the
     /// correction is kept for a fit [`ClockFit::place_breaks`] makes again.
+    /// But one too rough to rule the correction out ([`ClockFit::bound_ppm`])
+    /// gives way to it (#4769).
     pub fn or_correction(&mut self, ppm: f64) {
         self.correction_ppm = Some(ppm);
-        if let Some(w) = self.withheld.filter(|w| w.reason != "usb_lines") {
-            self.withhold(w.reason);
+        match self.withheld {
+            Some(w) if w.reason == "usb_lines" => {}
+            Some(w) => self.withhold(w.reason),
+            None if self.judged => self.withhold_if_unsure(),
+            None => {}
         }
+    }
+
+    /// How far from what the log reads the card's clock may be, ppm, where
+    /// the sound came at the computer's pace with no two blocks that waited
+    /// in one stretch: such a log only bounds the clock. A block over its
+    /// longest stretch with no break and no step ([`BOUND_SLACK`]), as a
+    /// clock further out would have made a step there (Norm 268's ruling on
+    /// #4769). None where the log measures it.
+    pub fn bound_ppm(&self) -> Option<f64> {
+        self.bound_ppm
     }
 
     /// Correct rates by the card's error read from the recording's USB
@@ -952,8 +1006,11 @@ impl ClockFit {
     }
 
     fn withhold_if_unsure(&mut self) {
+        let known = self.correction_ppm.zip(self.bound_ppm);
         if let Some(w) = self.unsure() {
             self.withhold(w.reason);
+        } else if known.is_some_and(|(c, bound)| (c - self.ppm).abs() <= bound) {
+            self.withhold(KNOWN_CORRECTION);
         }
     }
 
@@ -1090,6 +1147,7 @@ impl ClockFit {
             entries: pairs.to_vec(),
             waited: waited.to_vec(),
             judged: false,
+            bound_ppm: stairs.bound_ppm,
             small_after: None,
             knots,
             origin,
@@ -1165,6 +1223,7 @@ impl ClockFit {
             entries: Vec::new(),
             waited: Vec::new(),
             judged: false,
+            bound_ppm: None,
             small_after: None,
             knots: vec![(0.0, 0.0), (d, d * b)],
             origin: (0.0, 0.0),
@@ -1470,6 +1529,8 @@ pub struct ClockTracker {
     /// Tells the blocks that brought sound that had waited, and those told.
     arrivals: Arrivals,
     waited: Vec<Waited>,
+    /// Whether the sound comes at the computer's pace ([`waited::paced`]).
+    paced: bool,
 }
 
 impl ClockTracker {
@@ -1481,12 +1542,26 @@ impl ClockTracker {
             pairs: Vec::new(),
             arrivals: Arrivals::new(sample_rate),
             waited: Vec::new(),
+            paced: false,
         }
+    }
+
+    /// The input timed, by its id ([`crate::capture::InputDevice::id`]).
+    pub fn of_input(self, id: Option<&str>) -> ClockTracker {
+        let paced = waited::paced(id);
+        ClockTracker { paced, ..self }
     }
 
     /// Add a block of `samples` frames that arrived at `at` (its last
     /// sample's arrival).
     pub fn push(&mut self, samples: usize, at: SystemTime) {
+        if self.paced && self.frames == 0 {
+            let block_s = samples as f64 / self.fs;
+            self.waited = vec![Waited {
+                audio_s: 0.0,
+                block_s,
+            }];
+        }
         self.frames += samples as u64;
         let Ok(t) = at.duration_since(UNIX_EPOCH) else {
             return;
@@ -1511,6 +1586,14 @@ impl ClockTracker {
                 self.best = Some((bucket, audio, sys));
             }
             None => self.best = Some((bucket, audio, sys)),
+        }
+    }
+
+    /// How long the input is to be timed for before its clock is known.
+    pub fn needed_s(&self) -> f64 {
+        match self.paced {
+            true => PACED_MEASURE_S,
+            false => MEASURE_S,
         }
     }
 
