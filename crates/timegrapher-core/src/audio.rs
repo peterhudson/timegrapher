@@ -130,8 +130,14 @@ pub fn kept<T>(
 ) -> Result<T, AudioError> {
     let path = recording(path)?;
     let path = path.as_path();
+    let probe = |at: &str, p: &Path, e: &AudioError| {
+        eprintln!("PROBE {at}: {} {:?} {e}", p.display(), io_error(e).map(|e| e.raw_os_error()));
+    };
     let mut got = read(path);
-    for _ in 0..100 {
+    for i in 0..100 {
+        if let Err(e) = &got {
+            probe(&format!("try {i} listed {}", path.exists()), path, e);
+        }
         let refused = got.as_ref().is_err_and(delete_pending);
         let listed = crate::flac::is_wav(path) && path.exists();
         let going = refused && listed && crate::flac::flac_path(path).is_file();
@@ -143,8 +149,11 @@ pub fn kept<T>(
     }
     match got {
         Err(e) if not_found(&e) || delete_pending(&e) => match kept_path(path) {
-            Some(flac) => read(&flac),
-            None => Err(e),
+            Some(flac) => read(&flac).inspect_err(|e| probe("its flac", &flac, e)),
+            None => {
+                probe("gives up", path, &e);
+                Err(e)
+            }
         },
         r => r,
     }

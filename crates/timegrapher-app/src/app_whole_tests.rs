@@ -2984,3 +2984,86 @@ fn a_folder_listed_whole_and_by_file_compares_as_it_shows() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Throwaway probe for #2945, never to land.
+#[test]
+fn probe_2945_stops() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let secs: u64 = std::env::var("PROBE_S").map_or(5, |s| s.parse().unwrap());
+    let start = std::time::Instant::now();
+    let (mut runs, mut bad) = (0, 0);
+    while start.elapsed().as_secs() < secs {
+        for stop_s in [1.0, 1.5, 2.0, 3.0] {
+            let base = std::env::temp_dir().join(format!("otg-probe-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let _ = std::fs::create_dir_all(&base);
+            let cfg = SynthConfig {
+                bph: 28_800,
+                duration_s: stop_s,
+                ..Default::default()
+            };
+            let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+            runs += 1;
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let (app, _) = stopped_listened_locked(&base, &audio, |_| {});
+                let opened = opened_take(&base.join("live"));
+                assert!(opened.card_reading().is_some(), "{:?}", opened.message);
+                drop(app);
+            }));
+            if r.is_err() {
+                bad += 1;
+                eprintln!("PROBE FAILED at {stop_s} s, run {runs}");
+            }
+        }
+    }
+    eprintln!("PROBE DONE {runs} runs, {bad} failed");
+}
+
+/// Throwaway probe for #2945, never to land.
+#[cfg(windows)]
+#[test]
+fn probe_2945_held() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-probe-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 12.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let (app, _) = stopped_listened_locked(&base, &audio, |_| {});
+    drop(app);
+    let live = std::fs::read_dir(base.join("live")).unwrap().next().unwrap().unwrap().path();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let flac = live.join("audio-001.flac");
+    eprintln!("PROBE flac there {}", flac.is_file());
+    for share in [7u32, 3, 1, 0] {
+        for (name, file) in [("flac", flac.clone()), ("json", live.join("session.json"))] {
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(share)
+                .open(&file);
+            let held = match held {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("PROBE held {name} share {share}: can't hold {e:?}");
+                    continue;
+                }
+            };
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                drop(held);
+            });
+            let opened = opened_take(&live);
+            eprintln!(
+                "PROBE held {name} share {share}: reading {} message {:?}",
+                opened.card_reading().is_some(),
+                opened.message
+            );
+            t.join().unwrap();
+        }
+    }
+}
