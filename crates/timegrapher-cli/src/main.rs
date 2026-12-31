@@ -968,14 +968,17 @@ enum WatchesAction {
 #[derive(clap::Args)]
 struct StandController {
     /// The controller: its port (/dev/ttyACM0, COM3, sim:1) or its USB
-    /// serial number, as `stand list` shows them (default: the only one).
+    /// serial number, as `stand list` shows them (default: the only one,
+    /// or, but for `jog`, `set-bus-id` and `wiggle --id`, the only one
+    /// with a stand kept for it).
     #[arg(long)]
     controller: Option<String>,
 }
 
 #[derive(Subcommand)]
 enum StandAction {
-    /// The stand controllers on this computer: each one's port, its USB
+    /// The USB serial devices on this computer, any of which may be a stand
+    /// controller: each one's port, its USB
     /// serial number or that it reports none, and the stands kept for it.
     /// Opens no port.
     List,

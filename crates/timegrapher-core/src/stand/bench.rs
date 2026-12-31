@@ -1078,6 +1078,22 @@ impl Bench {
         Bench::open_by(which, Controller::open)
     }
 
+    /// [`Bench::open`], for a command that turns a stand kept in the store
+    /// or turns nothing: with none named and several listed, the one a
+    /// stand is kept for (#4810). A USB device that is no stand can't be
+    /// told from one by listing it.
+    pub fn open_kept(which: Option<&str>) -> Result<Bench, String> {
+        let kept = match which {
+            None => {
+                let infos = port::list().map_err(|e| e.to_string())?;
+                let (_, store, _) = load_store();
+                only_kept(&infos, &store).map(|i| i.port.clone())
+            }
+            Some(_) => None,
+        };
+        Bench::open(which.or(kept.as_deref()))
+    }
+
     fn open_by(
         which: Option<&str>,
         open: fn(&ControllerInfo) -> Result<Controller, PortError>,
@@ -1924,6 +1940,15 @@ impl Bench {
     }
 }
 
+/// The one controller among `infos` the store `store` keeps a stand for;
+/// None where it keeps one for none or several, or where the stand kept
+/// may be on another board ([`told_apart`]).
+fn only_kept<'a>(infos: &'a [ControllerInfo], store: &StandStore) -> Option<&'a ControllerInfo> {
+    let mut kept = (infos.iter()).filter(|i| store.stands.iter().any(|s| i.has(&s.controller)));
+    let one = kept.next()?;
+    (kept.next().is_none() && told_apart(infos, one, store)).then_some(one)
+}
+
 /// The controller `which` names among `infos`, or the only one.
 fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo, String> {
     let names = || {
@@ -1949,7 +1974,7 @@ fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo,
             [one] => Ok(one.clone()),
             [] => Err("no stand controller found".into()),
             _ => Err(format!(
-                "several stand controllers: say which with --controller ({})",
+                "several USB devices that may be stand controllers: say which with --controller ({})",
                 names()
             )),
         },
