@@ -1032,7 +1032,11 @@ until something else is said or done there (#4372). A recording that can't be op
 shown in place. The app follows the
 desktop's light or dark setting (Appearance, in Settings, overrides it),
 and uses the Inter typeface with figures of even width, so readings don't
-shift as they change.
+shift as they change. A name or note in letters the app has no font for,
+such as Japanese, Chinese, Korean or Arabic, is drawn in one of the
+computer's own fonts, found the first time such a letter is shown. Where the
+computer has none, the letter shows as an empty box. Arabic letters are not
+joined, and run from left to right.
 
 **A folder of segments.** A long take saved as segments (the recorder's
 hourly files, or an overnight run split into 10-minute FLACs) opens as one
