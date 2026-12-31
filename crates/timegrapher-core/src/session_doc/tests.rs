@@ -31,7 +31,7 @@ fn a_defaulted_lift_angle_is_unknown() {
             say: &silent,
             quiet: true,
             card_clock: false,
-            usb: Default::default(),
+            opened: Default::default(),
         };
         lift_known(&c, cal)
     };
@@ -75,7 +75,7 @@ fn persisted_lift_context_follows_the_winning_value() {
             say: &silent,
             quiet: true,
             card_clock: false,
-            usb: Default::default(),
+            opened: Default::default(),
         };
         let (cfg, cal) = stream_config(&c).unwrap();
         assert_eq!(lift_known(&c, cal), expected, "{text}, {flag:?}");
@@ -197,7 +197,7 @@ fn analysis_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> AnalysisC
         say: &silent,
         quiet: true,
         card_clock: false,
-        usb: Default::default(),
+        opened: Default::default(),
     };
     stream_config(&ctx).unwrap().0.analysis
 }
@@ -423,7 +423,7 @@ fn usb_lines_set_the_rate_without_a_clock_log() {
             say: &silent,
             quiet: true,
             card_clock,
-            usb: Default::default(),
+            opened: Default::default(),
         };
         read_one(&m.recordings[0], &c).unwrap().measurement
     };
@@ -575,4 +575,90 @@ fn a_left_out_line_gives_its_stretch_and_ended_in_settle() {
         LeftOut::new(&entry(Some(90.0), None), &outside).text(),
         "audio-001.flac, Dial Up (DU), from 90 s, left out: out"
     );
+}
+
+/// The same `duration_s` of a watch in each of `files`.
+fn write_watch(files: &[PathBuf], duration_s: f64) {
+    use crate::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        duration_s,
+        sample_rate: 16_000,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 3.0);
+    for f in files {
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        audio::write_wav(f, &audio).unwrap();
+    }
+}
+
+/// A take's entries of one recording are measured from one read of its
+/// sound, each over its own stretch (#4298): the second is still read once
+/// the sound is gone, and as it is when read alone.
+#[test]
+fn entries_of_one_recording_are_read_from_its_sound_once() {
+    let dir = std::env::temp_dir().join(format!("tg-session-once-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wav = dir.join("take.wav");
+    write_watch(std::slice::from_ref(&wav), 60.0);
+    let m: Manifest = toml::from_str(
+        "bph = 28800\nlift = 52\nsettle_s = 0.0\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nend_s = 25.0\n\
+         masked = [[10.0, 12.0]]\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"CD\"\nstart_s = 30.0\n",
+    )
+    .unwrap();
+    let o = Options {
+        no_shape: true,
+        no_cycles: true,
+        ..Default::default()
+    };
+    let selection = o.calibre(&m, &silent).unwrap();
+    let ctx = || Ctx::of(&m, &selection, &dir, &o, &silent, true);
+    let json = |r: Reading| serde_json::to_value(r).unwrap();
+    let alone = json(read_one(&m.recordings[1], &ctx()).unwrap());
+    let c = ctx();
+    read_one(&m.recordings[0], &c).unwrap();
+    fs::remove_file(&wav).unwrap();
+    assert_eq!(json(read_one(&m.recordings[1], &c).unwrap()), alone);
+    assert!(read_one(&m.recordings[1], &ctx()).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The files of a long take, named from another folder, are read whole for
+/// its run from the folder they are in; of files in two folders, or in two
+/// positions, no run is asked for. Each gives its report (#4751).
+#[test]
+fn a_long_takes_files_named_from_another_folder_are_reported() {
+    let dir = std::env::temp_dir().join(format!("tg-session-named-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let at = |name: &str| dir.join(name);
+    let files = ["a/DU_1.wav", "a/DU_2.wav", "a/DD_2.wav", "b/DU_2.wav"].map(at);
+    write_watch(&files, 300.0);
+    let [first, same, turned, elsewhere] = &files;
+    let o = Options {
+        no_shape: true,
+        no_cycles: true,
+        ..Default::default()
+    };
+    for (second, whole) in [(same, 1), (turned, 0), (elsewhere, 0)] {
+        // Ten minutes named over and over: as much sound as a long run.
+        let times = (crate::power_reserve::LONG_TAKE_S / 600.0).ceil() as usize;
+        let named: Vec<PathBuf> = std::iter::repeat_n([first, second], times)
+            .flatten()
+            .cloned()
+            .collect();
+        let read_whole = std::cell::Cell::new(0);
+        let say = |said: Said| {
+            if matches!(said, Said::ReadingWhole) {
+                read_whole.set(read_whole.get() + 1);
+            }
+        };
+        let take = Take::open(&named, &o, &say).unwrap();
+        let read = take.read(&o, serde_json::json!({}), &say);
+        let n = read.map(|s| s.readings.len());
+        assert_eq!(n, Ok(2 * times), "{}", second.display());
+        assert_eq!(read_whole.get(), whole, "{}", second.display());
+    }
+    let _ = fs::remove_dir_all(&dir);
 }

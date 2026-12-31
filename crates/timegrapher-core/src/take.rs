@@ -1013,23 +1013,6 @@ pub fn usb(files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
     clock::usb_lines(files)
 }
 
-/// [`usb`] for one read of a take by its entries: those kept in the same
-/// files share the lines read for the first of them. Made anew for each
-/// read, since the breaks the lines are cut at can change between two.
-#[derive(Default)]
-pub struct UsbOnce(std::cell::RefCell<Option<(Vec<PathBuf>, Option<UsbClock>)>>);
-
-impl UsbOnce {
-    pub fn read(&self, files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
-        if let Some((_, usb)) = self.0.borrow().as_ref().filter(|(f, _)| f == files) {
-            return Ok(*usb);
-        }
-        let read = usb(files)?;
-        *self.0.borrow_mut() = Some((files.to_vec(), read));
-        Ok(read)
-    }
-}
-
 /// The correction known for a take with session file `m` whose first
 /// recording is `first`, as [`open_entry`] and [`measure_entry`] take it,
 /// with where it came from in words: `card_ppm` when the reader gives it,
@@ -1280,6 +1263,21 @@ pub fn open_entry(
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
+    let opened = open_unmasked(base, m, e, s, usb, correction, progress)?;
+    Ok(with_masks(opened, &e.masked))
+}
+
+/// [`open_entry`] before the entry's masks are cut ([`with_masks`], which
+/// every open ends with): what entries of one recording share.
+fn open_unmasked(
+    base: &Path,
+    m: &Manifest,
+    e: &RecordingEntry,
+    s: &EntrySettings,
+    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
+    correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
+    progress: impl FnMut(f64, f64),
+) -> Result<OpenedEntry, String> {
     let s = &crate::set_rate::as_recorded(base, s);
     let path = base.join(&e.file);
     let kept = kept_take(&path, m, e)?;
@@ -1302,7 +1300,6 @@ pub fn open_entry(
         files,
         first,
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
-        masked: &e.masked,
     };
     let mut opened = open_sound(sound, s, usb, correction, progress)?;
     opened.recording = Some(recording_of(base, e));
@@ -1316,6 +1313,45 @@ pub fn entry_sound(base: &Path, e: &RecordingEntry) -> Result<Vec<PathBuf>, Stri
         return Ok(Vec::new());
     }
     sound_files(&[path])
+}
+
+/// The entries of a take opened for one read of it, each as [`open_entry`]
+/// opens it: those of one recording on one clock log are opened once, and
+/// each takes its own masks from that one read (#1958, #4298). Made anew for
+/// each read of a take, which is at one set of settings.
+#[derive(Default)]
+pub struct OpenedOnce(std::cell::RefCell<Vec<(RecordingEntry, Result<OpenedEntry, String>)>>);
+
+impl OpenedOnce {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what open_entry takes, and the opened entries"
+    )]
+    pub fn open(
+        &self,
+        base: &Path,
+        m: &Manifest,
+        e: &RecordingEntry,
+        s: &EntrySettings,
+        usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
+        correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
+        progress: impl FnMut(f64, f64),
+    ) -> Result<OpenedEntry, String> {
+        let same = |r: &RecordingEntry| r.file == e.file && r.clock == e.clock;
+        let known = (self.0.borrow().iter())
+            .find(|(r, _)| same(r))
+            .map(|(_, o)| o.clone());
+        let opened = known.unwrap_or_else(|| {
+            let o = open_unmasked(base, m, e, s, usb, correction, progress);
+            // Held only where another entry asks for it: a long take's
+            // beats are many.
+            if m.recordings.iter().filter(|r| same(r)).count() > 1 {
+                self.0.borrow_mut().push((e.clone(), o.clone()));
+            }
+            o
+        });
+        Ok(with_masks(opened?, &e.masked))
+    }
 }
 
 /// Open the sound `files` as one recording with no session file, as
@@ -1341,9 +1377,9 @@ pub fn open_files(
         files,
         first,
         clock_path: clock_log.map(Path::to_path_buf),
-        masked: &[],
     };
-    open_sound(sound, s, usb, correction, progress)
+    let opened = open_sound(sound, s, usb, correction, progress)?;
+    Ok(with_masks(opened, &[]))
 }
 
 /// What [`open_sound`] opens: a take's entry, or loose sound files.
@@ -1361,11 +1397,9 @@ struct Sound<'a> {
     /// too ([`crate::clockstore::recorded_device`]).
     first: PathBuf,
     clock_path: Option<PathBuf>,
-    /// The stretches masked by hand, as the session file lists them.
-    masked: &'a [[f64; 2]],
 }
 
-/// Open `sound`, as [`open_entry`] says.
+/// Open `sound`, as [`open_entry`] says, its masks not yet cut.
 fn open_sound(
     sound: Sound,
     s: &EntrySettings,
@@ -1380,7 +1414,6 @@ fn open_sound(
         files,
         first,
         clock_path,
-        masked,
     } = sound;
     let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
     let (mut log, peak, unkept) = entry_log(kept.as_ref(), &paths, &s.stream, name, progress)?;
@@ -1411,7 +1444,7 @@ fn open_sound(
         |fit| found = breaks(&mut log, listed, fit),
     )?;
     let breaks::Found { breaks, unlisted } = found;
-    let opened = OpenedEntry {
+    Ok(OpenedEntry {
         recording: None,
         files,
         kept,
@@ -1428,8 +1461,7 @@ fn open_sound(
         peak,
         bph_set: s.stream.analysis.bph,
         unkept,
-    };
-    Ok(with_masks(opened, masked))
+    })
 }
 
 /// `opened`, opened with no masks, with the stretches `masked` by hand
@@ -1995,7 +2027,8 @@ fn clock_said(
 /// for a reader of the whole take (`series`, `long`) to open with
 /// [`open_entry`]: the recording its entries name when they all name the
 /// same one (a take the app saved, one entry per position), with every
-/// entry's masks; else the take's folder, read as one recording. The
+/// entry's masks; else the folder they are all named in, read as one
+/// recording (the take's own where they are named in several). The
 /// clock log is the one the entries name. Positions, stretches and
 /// settling are left out: the whole take is read.
 ///
@@ -2034,7 +2067,13 @@ pub fn whole_take(m: &Manifest) -> Result<RecordingEntry, String> {
                 files.len()
             ))
         }
-        _ => ".".to_string(),
+        _ => {
+            let mut folders = files.iter().map(|f| Path::new(f).parent());
+            let first = folders.next().flatten();
+            first
+                .filter(|p| !p.as_os_str().is_empty() && folders.all(|f| f == first))
+                .map_or(".".into(), |p| p.to_string_lossy().into_owned())
+        }
     };
     Ok(RecordingEntry {
         file,
@@ -2060,24 +2099,31 @@ mod tests {
             with_usb_lines(silence(40.0, 2), -30.0),
             silence(40.0, 3),
         ];
-        let files: Vec<Vec<PathBuf>> = (sounds.into_iter().enumerate())
-            .map(|(i, samples)| {
-                let path = dir.join(format!("{i}.wav"));
-                let sample_rate = 48_000;
-                crate::audio::write_wav(
-                    &path,
-                    &crate::audio::Audio {
-                        samples,
-                        sample_rate,
-                    },
-                )
-                .unwrap();
-                vec![path]
-            })
-            .collect();
-        let once = UsbOnce::default();
-        for i in [0, 1, 2, 0, 0] {
-            let ppm = once.read(&files[i]).unwrap().map(|u| u.ppm.round());
+        for (i, samples) in sounds.into_iter().enumerate() {
+            let sample_rate = 48_000;
+            let audio = crate::audio::Audio {
+                samples,
+                sample_rate,
+            };
+            crate::audio::write_wav(&dir.join(format!("{i}.wav")), &audio).unwrap();
+        }
+        let order = [0, 1, 2, 0, 0];
+        let m = Manifest {
+            bph: Some(28_800),
+            recordings: (order.iter())
+                .map(|i| entry(&format!("{i}.wav"), None, &[]))
+                .collect(),
+            ..Default::default()
+        };
+        let s = EntrySettings {
+            stream: stream_settings(&m, None, Given::default()),
+            card_clock: false,
+            settle_s: None,
+        };
+        let once = OpenedOnce::default();
+        for (e, i) in m.recordings.iter().zip(order) {
+            let opened = once.open(&dir, &m, e, &s, usb, |_| Ok(None), |_, _| {});
+            let ppm = opened.unwrap().clock_ppm.map(f64::round);
             assert_eq!(ppm, [Some(-20.0), Some(30.0), None][i], "file {i}");
         }
         std::fs::remove_dir_all(&dir).ok();
@@ -2614,6 +2660,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(whole_take(&m).unwrap().file, ".");
+        // Named from elsewhere, the folder they are named in (#4751).
+        let named = |a: &str, b: &str| {
+            let recordings = vec![entry(a, None, &[]), entry(b, None, &[])];
+            let m = Manifest {
+                recordings,
+                ..Default::default()
+            };
+            whole_take(&m).unwrap().file
+        };
+        assert_eq!(named("x/take/a.flac", "x/take/b.flac"), "x/take");
+        assert_eq!(named("/x/take/a.flac", "/x/take/b.flac"), "/x/take");
+        assert_eq!(named("x/a.flac", "y/b.flac"), ".");
+        assert_eq!(named("x/a.flac", "b.flac"), ".");
         m.recordings[1].masked = vec![[5.0, 6.0]];
         assert!(whole_take(&m).unwrap_err().contains("masks"));
         m.recordings[1].masked.clear();

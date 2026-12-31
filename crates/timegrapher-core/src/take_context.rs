@@ -404,6 +404,21 @@ impl TakeContext {
         correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
         progress: impl FnMut(f64, f64),
     ) -> Result<(TakeContext, BeatLog), String> {
+        TakeContext::open_by(base, m, settings, masks, |e, s| {
+            take::open_entry(base, m, e, s, usb, correction, progress)
+        })
+    }
+
+    /// [`Self::open`], its one recording opened by `open`: from the read
+    /// its entries were measured from, where they are of that recording
+    /// ([`take::OpenedOnce`]).
+    pub(crate) fn open_by(
+        base: &Path,
+        m: &Manifest,
+        settings: EntrySettings,
+        masks: Masks,
+        open: impl FnOnce(&RecordingEntry, &EntrySettings) -> Result<take::OpenedEntry, String>,
+    ) -> Result<(TakeContext, BeatLog), String> {
         let whole = whole_recording(m)?;
         let kept = crate::checkpoint::is_kept(&base.join(&whole.file));
         let (files, mut places) = if kept {
@@ -421,7 +436,7 @@ impl TakeContext {
             },
             ..whole
         };
-        let opened = take::open_entry(base, m, &entry, &settings, usb, correction, progress)?;
+        let opened = open(&entry, &settings)?;
         if kept {
             for p in &mut places {
                 p.length_s = opened.log.duration_s;
@@ -727,24 +742,10 @@ pub fn measure_entries(
     correction: impl Fn(&Path) -> Result<Option<(f64, String)>, String>,
     mut progress: impl FnMut(f64, f64),
 ) -> Vec<Result<take::EntryRead, take::EntryError>> {
-    type Key = (String, Option<String>);
-    let mut opened: Vec<(Key, Result<take::OpenedEntry, String>)> = Vec::new();
-    let mut read = |e: &RecordingEntry| -> Result<take::EntryRead, take::EntryError> {
-        let key = (e.file.clone(), e.clock.clone());
-        let i = match opened.iter().position(|(k, _)| *k == key) {
-            Some(i) => i,
-            None => {
-                let bare = RecordingEntry {
-                    masked: Vec::new(),
-                    ..e.clone()
-                };
-                let o = take::open_entry(base, m, &bare, s, &usb, &correction, &mut progress);
-                opened.push((key, o));
-                opened.len() - 1
-            }
-        };
-        let o = opened[i].1.clone()?;
-        take::measure_opened(take::with_masks(o, &e.masked), m, e, s)
+    let once = take::OpenedOnce::default();
+    let mut read = |e: &RecordingEntry| {
+        let opened = once.open(base, m, e, s, &usb, &correction, &mut progress)?;
+        take::measure_opened(opened, m, e, s)
     };
     m.recordings.iter().map(&mut read).collect()
 }
