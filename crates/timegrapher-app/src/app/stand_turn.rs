@@ -1298,6 +1298,11 @@ impl TestStand {
         self.asking.is_some()
     }
 
+    /// Where the stand is as it waits so.
+    pub(super) fn asked_pose(&self) -> Option<setup::Pose> {
+        self.asking.as_ref().map(|a| a.0)
+    }
+
     /// The person's answer: the stand matches its drawing (`yes`), and
     /// turns; or it doesn't, and it turns nothing, its torque off.
     pub(super) fn confirm(&mut self, yes: bool) {
