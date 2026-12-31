@@ -2724,16 +2724,10 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
         at_end,
         power_reserve: run.ok().flatten().map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
-        temperature: about
-            .as_ref()
-            .and_then(crate::temperature::in_record)
-            .or_else(|| {
-                let files = manifest
-                    .iter()
-                    .flat_map(|m| &m.recordings)
-                    .map(|r| &*r.file);
-                crate::temperature::of_entries(dir, files)
-            }),
+        temperature: match &manifest {
+            Some(m) => crate::temperature::Given::listed(dir, m).over,
+            None => crate::temperature::of_take(dir),
+        },
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,

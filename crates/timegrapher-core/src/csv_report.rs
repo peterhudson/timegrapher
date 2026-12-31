@@ -19,7 +19,7 @@ use crate::poise;
 use crate::power_reserve::Results;
 use crate::session::{self, Position, PositionValue, Reading, SourcedFigures};
 use crate::stop::table::PositionsFigures;
-use crate::temperature::{self, Temperature};
+use crate::temperature::{self, Given};
 use crate::text_report::{self, Earlier};
 
 /// The file names `timegrapher session` writes the tables to, beside the
@@ -66,7 +66,7 @@ pub struct Head {
     pub unread: Vec<String>,
     /// The temperature of the one take the test is ([`crate::temperature`]),
     /// for readings that don't say their own.
-    pub temperature: Option<Temperature>,
+    pub temperature: Given,
 }
 
 /// The lines about the watch and the test, one `name sep value` each.
@@ -217,12 +217,13 @@ pub fn positions_listed(
     let pf = crate::stop::table::positions_figures(figures, order, list);
     let label = |p: Position| p.label_in(h.names);
     let own: Vec<_> = (readings.iter())
-        .map(|r| r.temperature.or(h.temperature))
+        .map(|r| r.temperature.or_else(|| h.temperature.at(r.position)))
         .collect();
-    let warmth = temperature::line_over(&own);
+    let warmth = temperature::over(&own).map(|t| t.line());
     let at = |p: Position| {
         let of = readings.iter().zip(&own).filter(|(r, _)| r.position == p);
-        temperature::over(of.filter_map(|(_, t)| *t)).map_or_else(String::new, |t| t.figures())
+        temperature::over(&of.map(|(_, t)| *t).collect::<Vec<_>>())
+            .map_or_else(String::new, |t| t.figures())
     };
     let warm: Option<&dyn Fn(Position) -> String> = warmth.is_some().then_some(&at);
     out += &table(&pf, &label, warm, sep);

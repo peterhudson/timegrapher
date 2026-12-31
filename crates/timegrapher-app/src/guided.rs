@@ -315,7 +315,7 @@ pub struct About {
     /// them, where a test on the Bench doesn't say it itself.
     pub unread: Vec<String>,
     /// The temperature of the take it is of, where one was given (#739).
-    pub temperature: Option<timegrapher_core::temperature::Temperature>,
+    pub temperature: timegrapher_core::temperature::Given,
 }
 
 impl About {
@@ -4164,7 +4164,7 @@ fn saved_about(s: &FullWind, about: &About) -> About {
         lift_angle_deg: s.lift_angle_deg.unwrap_or(about.lift_angle_deg),
         names: about.names,
         unread: about.unread.clone(),
-        temperature: about.temperature,
+        temperature: about.temperature.clone(),
     }
 }
 
@@ -4194,7 +4194,7 @@ fn csv_head(about: &About) -> csv_report::Head {
         lift_angle_deg: Some(about.lift_angle_deg),
         names: about.names,
         unread: about.unread_in_names(Vec::new()),
-        temperature: about.temperature,
+        temperature: about.temperature.clone(),
         ..Default::default()
     }
 }

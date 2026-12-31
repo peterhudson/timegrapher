@@ -36,17 +36,19 @@ fn a_typed_temperature_is_kept_to_a_tenth_from_minus_40_to_125() {
 fn its_words() {
     assert_eq!(t(22.5).line(), "Temperature: 22.5 °C, typed in.");
     assert_eq!(t(21.0).words(), "21.0 °C, typed in");
-    let line = |all: &[Option<Temperature>]| line_over(all);
+    let line = |all: &[Option<Temperature>]| over(all).map(|t| t.line());
     assert_eq!(line(&[]), None);
     assert_eq!(line(&[None, None]), None);
     assert_eq!(
         line(&[Some(t(22.5)), Some(t(22.5))]).unwrap(),
         "Temperature: 22.5 °C, typed in."
     );
-    assert_eq!(
-        line(&[Some(t(23.0)), Some(t(21.5))]).unwrap(),
-        "Temperature: 21.5 to 23.0 °C, typed in."
-    );
+    for (first, then) in [(23.0, 21.5), (21.5, 23.0)] {
+        assert_eq!(
+            line(&[Some(t(first)), Some(t(then))]).unwrap(),
+            "Temperature: 21.5 to 23.0 °C, typed in."
+        );
+    }
     assert_eq!(
         line(&[Some(t(22.5)), None, None]).unwrap(),
         "Temperature: 22.5 °C, typed in, for 1 of 3 readings."
@@ -86,6 +88,49 @@ fn a_saved_take_is_given_one_changed_and_cleared() {
     let v: serde_json::Value = serde_json::from_str(&now()).unwrap();
     assert_eq!(v["watch"], "Pepsi");
     assert_eq!(v["later_key"], serde_json::json!([1, 2]));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A sound file listed by name has its folder's, and a take whose
+/// positions are in folders of their own has each one's, how many it is of
+/// where some have none, and one typed for it in every folder; never
+/// written where a folder is not in the take (Vernon on #4818).
+#[test]
+fn a_take_of_folders_has_each_ones() {
+    let d = dir("folders");
+    let keep = |of: &str, text: &str| {
+        fs::create_dir_all(d.join(of)).unwrap();
+        fs::write(d.join(of).join(take::RECORD), text).unwrap();
+    };
+    let list = |files: [(&str, &str); 2]| {
+        let toml =
+            files.map(|(f, p)| format!("[[recording]]\nfile = \"{f}\"\nposition = \"{p}\"\n"));
+        fs::write(d.join("take").join(take::MANIFEST), toml.concat()).unwrap();
+    };
+    keep("take", "{\"typed_temperature_c\": 19.0}");
+    assert_eq!(of_entry(&d.join("take"), "a.flac"), Some(t(19.0)));
+    fs::remove_file(d.join("take").join(take::RECORD)).unwrap();
+    keep("take/a", "{\"typed_temperature_c\": 22.5}");
+    keep("take/b", "{}");
+    let whole = d.join("take");
+    list([("a", "DU"), ("b", "DD")]);
+    let given = Given::of_take(&whole);
+    let words = given.over.unwrap().words();
+    assert_eq!(words, "22.5 °C, typed in, for 1 of 2 readings");
+    assert_eq!(given.at(Position::CH), Some(t(22.5)));
+    assert_eq!(given.at(Position::CB), None);
+    assert!(can_keep(&whole));
+    set_typed(&whole, Some(20.0)).unwrap();
+    assert_eq!(of_take(&whole), Some(t(20.0)));
+    assert_eq!(in_folder(&whole.join("b")), Some(t(20.0)));
+    set_typed(&whole, None).unwrap();
+    assert_eq!(of_take(&whole), None);
+
+    keep("other", "{}");
+    list([("a", "DU"), ("../other", "DD")]);
+    assert!(!can_keep(&whole));
+    assert!(set_typed(&whole, Some(20.0)).is_err());
+    assert_eq!(in_folder(&whole.join("a")), None);
     let _ = fs::remove_dir_all(&d);
 }
 

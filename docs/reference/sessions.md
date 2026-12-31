@@ -248,11 +248,14 @@ or null once cleared, where none was given. It is not in `session.toml`:
 v1.3.0 and before refuse a session file with a key they don't know, and
 would drop the take from Watches, while they ignore one in `session.json`.
 So recordings listed by hand, with no `session.json` beside them, can't be
-given one.
+given one. A take whose session file lists folders, as `timegrapher record`
+writes it, has each folder's own, and one typed on it in the app goes into
+each of them.
 
 It is one take's, and no figure is changed by it. Core `temperature` reads
 and writes it for every surface: a reading's `temperature` in the JSON
-(`source` `typed`, `low_c` and `high_c`), the last column of
+(`source` `typed`, `low_c` and `high_c`, and for a take where some readings
+have none, `readings`: how many have one, and how many there are), the last column of
 `positions-report.csv` and of `readings.csv`, and one line in core's words,
 "Temperature: 22.5 °C, typed in.", under the app's Positions Test table, in
 the CSV's notes, in the text output and as `report.temperature`. Where the

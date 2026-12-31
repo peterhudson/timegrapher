@@ -511,7 +511,7 @@ fn six_positions_read_their_own_rates() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let full = t.kept(&about).unwrap();
     assert_eq!(full.positions.len(), 6);
@@ -1611,7 +1611,7 @@ fn the_text_report_is_cores() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1665,7 +1665,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1708,7 +1708,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
                 measure_s: s.measure_s,
                 names: about.names,
                 unread: Vec::new(),
-                temperature: None,
+                temperature: Default::default(),
             },
             &rows,
             &[],
@@ -1804,7 +1804,7 @@ fn the_poise_text_report_is_cores() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::poise();
@@ -1837,7 +1837,7 @@ fn a_reopened_poise_take_reports_as_the_cli_does() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let text = kept_report_text(
@@ -3245,7 +3245,7 @@ fn a_24_hour_half_runs_the_list_of_its_full_wind_test() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(full.positions.len(), 10);
@@ -3279,7 +3279,7 @@ fn a_ten_tests_pane_report_and_csv_agree() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let pane = table_in(test.readings_so_far(), Kind::Positions, test.order());
     let report = report_text(&test, &about, false, None).expect("a Positions Test reports");
@@ -3344,7 +3344,7 @@ fn the_pane_names_the_list_the_next_test_runs() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(
@@ -3454,7 +3454,7 @@ fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Default::default(),
     };
     let mut full = Test::of_stops(&stops).expect("a list of positions runs");
     full.readings = Some(read(0.0));

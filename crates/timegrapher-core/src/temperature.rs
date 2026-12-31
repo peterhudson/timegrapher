@@ -6,9 +6,11 @@
 //! over one here.
 
 use crate::figure_text::fixed_text;
+use crate::session::{Manifest, Position};
+use crate::session_doc::position_of;
 use crate::take;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The `session.json` key of a temperature typed in, °C to a tenth: under
@@ -34,6 +36,10 @@ pub struct Temperature {
     pub source: Source,
     pub low_c: f64,
     pub high_c: f64,
+    /// Of how many readings, where some of them were given none: how many
+    /// were, and how many there are. Left out where all were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readings: Option<[usize; 2]>,
 }
 
 /// A temperature typed in, to the tenth it is kept at; refused outside
@@ -58,6 +64,7 @@ impl Temperature {
             source: Source::Typed,
             low_c: c,
             high_c: c,
+            readings: None,
         })
     }
 
@@ -72,10 +79,14 @@ impl Temperature {
         }
     }
 
-    /// "22.5 °C, typed in".
+    /// "22.5 °C, typed in", and how many readings it is of where some were
+    /// given none: "22.5 °C, typed in, for 1 of 3 readings".
     pub fn words(&self) -> String {
+        let of = self.readings.map_or_else(String::new, |[given, all]| {
+            format!(", for {given} of {all} readings")
+        });
         match self.source {
-            Source::Typed => format!("{} °C, typed in", self.figures()),
+            Source::Typed => format!("{} °C, typed in{of}", self.figures()),
         }
     }
 
@@ -85,29 +96,19 @@ impl Temperature {
     }
 }
 
-/// The lowest and highest of `all`; none where there are none.
-pub fn over(all: impl IntoIterator<Item = Temperature>) -> Option<Temperature> {
-    all.into_iter().reduce(|a, b| Temperature {
+/// The lowest and highest over readings, `each` one's own, and how many it
+/// is of where some were given none; none where all were.
+pub fn over(each: &[Option<Temperature>]) -> Option<Temperature> {
+    let given = each.iter().flatten().count();
+    let all = each.iter().flatten().copied().reduce(|a, b| Temperature {
         source: a.source,
         low_c: a.low_c.min(b.low_c),
         high_c: a.high_c.max(b.high_c),
-    })
-}
-
-/// [`Temperature::line`] over a session's readings, `each` one's own:
-/// where some were given none, it says how many it is of.
-pub fn line_over(each: &[Option<Temperature>]) -> Option<String> {
-    let given: Vec<Temperature> = each.iter().flatten().copied().collect();
-    let t = over(given.iter().copied())?;
-    Some(if given.len() == each.len() {
-        t.line()
-    } else {
-        format!(
-            "Temperature: {}, for {} of {} readings.",
-            t.words(),
-            given.len(),
-            each.len()
-        )
+        readings: None,
+    })?;
+    Some(Temperature {
+        readings: (given < each.len()).then_some([given, each.len()]),
+        ..all
     })
 }
 
@@ -131,68 +132,151 @@ pub fn hover_words(t: Option<Temperature>) -> String {
     )
 }
 
-/// The temperature a take's `session.json`, read as `about`, gives.
-pub fn in_record(about: &serde_json::Value) -> Option<Temperature> {
+/// The temperature the `session.json` in the folder `dir` gives; none where
+/// none was given, or there is no file that can be read.
+fn in_folder(dir: &Path) -> Option<Temperature> {
+    let about = crate::breaks::read_session(&dir.join(take::RECORD)).ok()??;
     Temperature::typed(about.get(TYPED_KEY)?.as_f64()?)
 }
 
-/// The temperature of the take in the folder `take`; none where none was
-/// given, or it has no `session.json` that can be read.
-pub fn of_take(take: &Path) -> Option<Temperature> {
-    let about = crate::breaks::read_session(&take.join(take::RECORD));
-    in_record(&about.ok()??)
-}
-
-/// [`of_take`] for the recording `file` a session file in `base` lists: a
-/// take's folder, or a sound file in one.
-pub(crate) fn of_entry(base: &Path, file: &str) -> Option<Temperature> {
-    of_take(&folder(base, file)?)
-}
-
-/// The folder of the recording `file` a session file in `base` lists.
-fn folder(base: &Path, file: &str) -> Option<PathBuf> {
+/// The folder whose `session.json` speaks for the recording `file` a
+/// session file in `base` lists: the folder it is or lies in, where that
+/// has one (`timegrapher record` keeps each position in a folder of its
+/// own), else `base`.
+fn folder(base: &Path, file: &str) -> PathBuf {
     let at = base.join(file);
-    if at.is_dir() {
-        Some(at)
-    } else {
-        at.parent().map(Path::to_path_buf)
+    let own = if at.is_dir() { Some(&*at) } else { at.parent() };
+    own.filter(|d| can_keep_in(d)).unwrap_or(base).to_path_buf()
+}
+
+/// Whether the folder `dir` has the file a temperature is kept in.
+fn can_keep_in(dir: &Path) -> bool {
+    dir.join(take::RECORD).is_file()
+}
+
+/// The temperature of the recording `file` a session file in `base` lists.
+pub(crate) fn of_entry(base: &Path, file: &str) -> Option<Temperature> {
+    in_folder(&folder(base, file))
+}
+
+/// The temperature a take was given: over it all, and in each position of
+/// one whose recordings are in folders of their own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Given {
+    /// Over the take.
+    pub over: Option<Temperature>,
+    /// Each recording's position and its own, where they differ in folder.
+    each: Vec<(Option<Position>, Option<Temperature>)>,
+}
+
+impl Given {
+    /// One for the whole take.
+    pub fn one(t: Option<Temperature>) -> Given {
+        Given {
+            over: t,
+            each: Vec::new(),
+        }
+    }
+
+    /// The take in the folder `take`'s, by its session file, else by its
+    /// own `session.json` alone.
+    pub fn of_take(take: &Path) -> Given {
+        match crate::library::manifest_of(take) {
+            Ok(m) => Given::listed(take, &m),
+            Err(_) => Given::one(in_folder(take)),
+        }
+    }
+
+    /// [`Given::of_take`] for the session file `m` in `base`. Each folder's
+    /// file is read once, however many of its stretches are listed (Felix
+    /// on #4818).
+    pub(crate) fn listed(base: &Path, m: &Manifest) -> Given {
+        let folders = folders(base, m);
+        let apart: BTreeSet<&PathBuf> = folders.iter().collect();
+        if apart.len() < 2 {
+            return Given::one(in_folder(folders.first().map_or(base, |f| f)));
+        }
+        let read: BTreeMap<_, _> = apart.into_iter().map(|f| (f, in_folder(f))).collect();
+        let own: Vec<_> = folders.iter().map(|f| read[f]).collect();
+        let positions = m.recordings.iter().map(|e| position_of(e).ok());
+        Given {
+            over: over(&own),
+            each: positions.zip(own).collect(),
+        }
+    }
+
+    /// The one of `position`: the take's, or its own recordings'.
+    pub fn at(&self, position: Position) -> Option<Temperature> {
+        if self.each.is_empty() {
+            return self.over;
+        }
+        let own = self.each.iter().filter(|(p, _)| *p == Some(position));
+        over(&own.map(|(_, t)| *t).collect::<Vec<_>>())
     }
 }
 
-/// The temperature over the recordings `files` a session file in `base`
-/// lists, for a take whose own folder gives none: `timegrapher record`
-/// keeps each position in a folder of its own. Each folder's file is read
-/// once, however many of its stretches are listed (Felix on #4818).
-pub(crate) fn of_entries<'a>(
-    base: &Path,
-    files: impl Iterator<Item = &'a str>,
-) -> Option<Temperature> {
-    let folders: BTreeSet<PathBuf> = files.filter_map(|f| folder(base, f)).collect();
-    over(folders.iter().filter_map(|f| of_take(f)))
+/// The folder of each recording `m` in `base` lists ([`folder`]).
+fn folders(base: &Path, m: &Manifest) -> Vec<PathBuf> {
+    let mut known = BTreeMap::new();
+    let of = |f| known.entry(f).or_insert_with(|| folder(base, f)).clone();
+    m.recordings.iter().map(|e| &*e.file).map(of).collect()
+}
+
+/// The temperature over the take in the folder `take` ([`Given::of_take`]).
+pub fn of_take(take: &Path) -> Option<Temperature> {
+    Given::of_take(take).over
+}
+
+/// The folders a temperature typed in for the take in `take` is written
+/// in, those it is read from; none where one has no `session.json`, or is
+/// not in the take: another take's is never changed from this one.
+fn kept_in(take: &Path) -> BTreeSet<PathBuf> {
+    let listed =
+        crate::library::manifest_of(take).map_or_else(|_| Vec::new(), |m| folders(take, &m));
+    let mut all: BTreeSet<PathBuf> = listed.into_iter().collect();
+    if all.is_empty() {
+        all.insert(take.to_path_buf());
+    }
+    let inside = |d: &PathBuf| {
+        let real = |p: &Path| p.canonicalize().ok();
+        can_keep_in(d)
+            && real(d)
+                .zip(real(take))
+                .is_some_and(|(d, t)| d.starts_with(t))
+    };
+    if all.iter().all(inside) {
+        all
+    } else {
+        BTreeSet::new()
+    }
 }
 
 /// Whether the take in `take` has the `session.json` a temperature is
 /// kept in: one saved by hand, from sound files alone, has none.
 pub fn can_keep(take: &Path) -> bool {
-    take.join(take::RECORD).is_file()
+    !kept_in(take).is_empty()
 }
 
-/// Why a take without one ([`can_keep`]) can't be given a temperature.
+/// Why a take can't be given one ([`can_keep`]).
 pub const NOT_KEPT: &str = "The take has no session.json, which its temperature is kept in";
 
 /// Give the saved take in `take` the temperature typed in `c`, or none:
 /// the rest of its `session.json` stays, and so does the reading kept for
-/// it, which nothing here changes.
+/// it, which nothing here changes. One whose positions are in folders of
+/// their own has it in each.
 pub fn set_typed(take: &Path, c: Option<f64>) -> Result<(), String> {
     let c = c.map(typed_c).transpose()?;
-    if !can_keep(take) {
+    let folders = kept_in(take);
+    if folders.is_empty() {
         return c.map_or(Ok(()), |_| Err(NOT_KEPT.into()));
     }
-    if of_take(take) == c.and_then(Temperature::typed) {
+    let want = c.and_then(Temperature::typed);
+    if folders.iter().all(|f| in_folder(f) == want) {
         return Ok(());
     }
     crate::library::keeping_reading(take, || {
-        crate::recorder::put_key(take, TYPED_KEY, c.into()).map(|_| ())
+        (folders.iter())
+            .try_for_each(|f| crate::recorder::put_key(f, TYPED_KEY, c.into()).map(|_| ()))
     })
 }
 

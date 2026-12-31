@@ -81,7 +81,7 @@ fn test_head() -> Head {
         measure_s: Some(60.0),
         names: Default::default(),
         unread: Vec::new(),
-        temperature: None,
+        temperature: Given::default(),
     }
 }
 
@@ -465,7 +465,7 @@ fn a_typed_temperature_is_the_last_column() {
     assert!(table.iter().all(|n| *n == 8), "{text}");
     // The app's one take gives it to readings that don't say their own.
     let head = Head {
-        temperature: given(21.0),
+        temperature: crate::temperature::Given::one(given(21.0)),
         ..test_head()
     };
     readings[0].temperature = None;

@@ -234,7 +234,7 @@ impl Take {
         say(Said::Read);
         let mut report = report_of(&readings, m, folder.as_deref(), say)?;
         let given: Vec<_> = readings.iter().map(|r| r.temperature).collect();
-        report.temperature = crate::temperature::line_over(&given);
+        report.temperature = crate::temperature::over(&given).map(|t| t.line());
         let bph = readings.first().and_then(Reading::rate);
         let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
         let settings = serde_json::json!({

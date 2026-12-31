@@ -353,7 +353,7 @@ impl TimegrapherApp {
             lift_angle_deg: self.bench.take.lift_deg,
             names: self.position_names,
             unread: Vec::new(),
-            temperature: self.temperature(),
+            temperature: self.temperature_given(),
         }
     }
 

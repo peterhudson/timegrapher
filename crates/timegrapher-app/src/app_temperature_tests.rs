@@ -51,6 +51,16 @@ fn click(at: egui::Pos2) -> Vec<egui::Event> {
     vec![egui::Event::PointerMoved(at), button(true), button(false)]
 }
 
+/// What the Wind box says in `out`.
+fn wind_box(app: &mut TimegrapherApp, out: &egui::FullOutput) -> String {
+    let words = app.wind_field().words;
+    let forms = listen_card::FIELD_FORMS.iter();
+    forms
+        .map(|f| f.wind(&words).to_string())
+        .find(|t| drawn(out, t).is_some())
+        .expect("a Wind box")
+}
+
 /// Open the box saying `words`, and type `figure` in its Typed field with
 /// Return.
 fn type_in(app: &mut TimegrapherApp, ctx: &egui::Context, size: Vec2, words: &str, figure: &str) {
@@ -85,12 +95,7 @@ fn the_field_or_the_wind_menu_takes_a_temperature() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let ctx = themed();
         let out = window(&mut app, &ctx, size, &[]);
-        let wind = app.wind_field().words;
-        let wind = listen_card::FIELD_FORMS
-            .iter()
-            .map(|f| f.wind(&wind).to_string())
-            .find(|t| drawn(&out, t).is_some())
-            .expect("a Wind box");
+        let wind = wind_box(&mut app, &out);
         let none = drawn(&out, "Temp \u{2014}");
         assert_eq!(none.is_some(), field, "{w}: {}", painted_text(&out));
         let open = if let Some(at) = none {
@@ -258,7 +263,7 @@ fn a_take_opened_has_its_own_temperature() {
     app.set_temperature(Some(20.0));
     assert_eq!(app.temperature(), typed(20.0));
     let about = app.guided_about();
-    assert_eq!(about.temperature, typed(20.0), "for its table's CSV");
+    assert_eq!(about.temperature.over, typed(20.0), "for its table's CSV");
     assert_eq!(temperature::of_take(&with), typed(20.0));
     app.set_temperature(None);
     assert_eq!(app.temperature(), None);
@@ -280,5 +285,90 @@ fn a_take_opened_has_its_own_temperature() {
         .map(|m| m.0.clone())
         .unwrap_or_default();
     assert!(said.contains(temperature::NOT_KEPT), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take `timegrapher record` made keeps each position in a folder of its
+/// own: opened, it says what Watches says of it, and one typed on it goes
+/// into each (Vernon on #4818). Read once, not on every frame, at every
+/// width.
+#[test]
+fn a_recorded_session_opened_says_what_watches_says() {
+    let base = std::env::temp_dir().join(format!("tg-app-temp-of-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (n, c) in [("a", 22.5), ("b", 23.0)] {
+        std::fs::create_dir_all(base.join(n)).unwrap();
+        let text = format!("{{\"typed_temperature_c\": {c:?}}}");
+        std::fs::write(base.join(n).join(timegrapher_core::take::RECORD), text).unwrap();
+    }
+    let toml = "[[recording]]\nfile = \"a\"\nposition = \"DU\"\n\
+                [[recording]]\nfile = \"b\"\nposition = \"DD\"\n";
+    std::fs::write(base.join(MANIFEST), toml).unwrap();
+    for w in [2560.0, 1000.0] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.keeping.opened_path = base.display().to_string();
+        app.bench.session.analyse();
+        window(&mut app, &themed(), Vec2::new(w, 700.0), &[]);
+        let read = &app.bench.take.temperature.shown;
+        assert!(read.is_some(), "{w}: read once, not on every frame");
+        let figures = app.temperature().map(|t| t.figures());
+        assert_eq!(figures.as_deref(), Some("22.5 to 23.0"), "{w}");
+        let at = |p| app.guided_about().temperature.at(p);
+        assert_eq!(
+            at(timegrapher_core::session::Position::CB),
+            typed(23.0),
+            "{w}: its own"
+        );
+        assert_eq!(app.temperature_not_kept(), None, "{w}");
+        assert!(app.temperature_hover().contains("22.5 to 23.0 °C"), "{w}");
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.opened_path = base.display().to_string();
+    app.bench.session.analyse();
+    app.set_temperature(Some(21.0));
+    assert_eq!(app.temperature(), typed(21.0), "{:?}", app.message);
+    assert_eq!(temperature::of_take(&base.join("b")), typed(21.0));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// On a narrow window one can be typed in the Wind menu while a Positions
+/// Test fixes the wind, and the pane then says it under the test's table.
+#[test]
+fn one_is_typed_during_a_positions_test_and_said_under_its_table() {
+    let size = Vec2::new(1000.0, 700.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48_000, "test".into());
+    app.bench.test.guided = Some(guided::Test::new());
+    assert!(!app.position_editable(), "its wind is fixed");
+    let ctx = themed();
+    let out = window(&mut app, &ctx, size, &[]);
+    let wind = wind_box(&mut app, &out);
+    type_in(&mut app, &ctx, size, &wind, "22.5");
+    assert_eq!(app.temperature(), typed(22.5));
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.positions_pane(ui));
+    });
+    let said = painted_text(&out);
+    assert!(said.contains("Temperature: 22.5 °C, typed in."), "{said}");
+}
+
+/// A figure typed for the next take goes when a take is opened: the take
+/// after it begins with none.
+#[test]
+fn opening_a_take_lets_go_of_the_one_typed() {
+    let base = std::env::temp_dir().join(format!("tg-app-temp-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let sound = timegrapher_core::audio::Audio {
+        samples: vec![0.0; 80_000],
+        sample_rate: 8_000,
+    };
+    let wav = base.join("a.wav");
+    timegrapher_core::audio::write_wav(&wav, &sound).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_temperature(Some(22.5));
+    app.open_recording(&wav, false);
+    assert!(app.take_on_show().is_some(), "{:?}", app.message);
+    assert_eq!(app.typed_temperature_c(), None);
     let _ = std::fs::remove_dir_all(&base);
 }

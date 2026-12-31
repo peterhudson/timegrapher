@@ -2038,7 +2038,7 @@ pub struct SessionReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
     /// The temperature the readings were made at, in words
-    /// ([`crate::temperature::line_over`]); left out where none was given
+    /// ([`crate::temperature::over`]); left out where none was given
     /// (#739).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<String>,

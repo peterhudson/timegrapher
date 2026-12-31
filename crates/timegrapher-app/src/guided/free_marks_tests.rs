@@ -686,7 +686,7 @@ fn the_pane_says_a_typed_temperature_once_under_its_table() {
     }
     for temperature in [None, given] {
         let about = About {
-            temperature,
+            temperature: timegrapher_core::temperature::Given::one(temperature),
             ..Default::default()
         };
         let csv = kept_rows_text(&poise_stop_read(), Kind::Positions, &about, ',');

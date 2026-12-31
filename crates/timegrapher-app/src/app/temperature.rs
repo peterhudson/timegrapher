@@ -4,7 +4,7 @@
 //! the next goes back to Not Given.
 
 use super::*;
-use timegrapher_core::temperature::{self, Temperature};
+use timegrapher_core::temperature::{self, Given, Temperature};
 
 /// The temperature the card keeps.
 #[derive(Default)]
@@ -13,9 +13,9 @@ pub(super) struct Temp {
     typed: Option<f64>,
     /// A take has begun with it: the next one starts with none.
     of_take: bool,
-    /// The take on show, and the temperature its folder gives, read once
-    /// for it.
-    shown: Option<(PathBuf, Option<Temperature>)>,
+    /// The take on show, the temperature it was given, and whether it can
+    /// be given one ([`temperature::can_keep`]), read once for it.
+    shown: Option<(PathBuf, Given, bool)>,
     /// The figure being typed in, while its menu is open.
     pub(super) edit: Option<String>,
 }
@@ -64,20 +64,31 @@ impl TimegrapherApp {
     /// The temperature of the take on show, or of the session's, or the
     /// one typed for the next.
     pub(super) fn temperature(&self) -> Option<Temperature> {
+        self.temperature_given().over
+    }
+
+    /// [`Self::temperature`], with each position's own.
+    pub(super) fn temperature_given(&self) -> Given {
         let t = &self.bench.take.temperature;
         match self.take_on_show() {
             Some(take) => match &t.shown {
-                Some((of, given)) if *of == take => *given,
-                _ => temperature::of_take(&folder(&take)),
+                Some((of, given, _)) if *of == take => given.clone(),
+                _ => Given::of_take(&folder(&take)),
             },
-            None => t.typed.and_then(Temperature::typed),
+            None => Given::one(t.typed.and_then(Temperature::typed)),
         }
     }
 
-    /// Read the take on show's, once for it.
-    fn read_temperature(&mut self) {
-        let given = self.temperature();
-        self.bench.take.temperature.shown = self.take_on_show().map(|take| (take, given));
+    /// Read the take on show's, once for it, before a frame asks for it.
+    pub(super) fn read_temperature(&mut self) {
+        let take = self.take_on_show();
+        let t = &self.bench.take.temperature;
+        if t.shown.as_ref().map(|(of, ..)| of) != take.as_ref() {
+            self.bench.take.temperature.shown = take.map(|take| {
+                let keeps = temperature::can_keep(&folder(&take));
+                (take, self.temperature_given(), keeps)
+            });
+        }
     }
 
     /// Set the temperature typed in, or none: into the file of a take
@@ -128,7 +139,11 @@ impl TimegrapherApp {
     /// in.
     fn temperature_not_kept(&self) -> Option<&'static str> {
         let take = self.take_on_show()?;
-        (!temperature::can_keep(&folder(&take))).then_some(temperature::NOT_KEPT)
+        let keeps = match &self.bench.take.temperature.shown {
+            Some((of, _, keeps)) if *of == take => *keeps,
+            _ => temperature::can_keep(&folder(&take)),
+        };
+        (!keeps).then_some(temperature::NOT_KEPT)
     }
 
     /// The width the Listen card's field takes at its widest, in `ui`'s
@@ -141,7 +156,6 @@ impl TimegrapherApp {
 
     /// The Listen card's field, at the right end of `top`.
     pub(super) fn temperature_field(&mut self, ui: &mut egui::Ui, top: egui::Rect) {
-        self.read_temperature();
         let pal = theme::pal(ui);
         let given = self.temperature();
         let words = temperature::field_words(given);
@@ -179,7 +193,6 @@ impl TimegrapherApp {
     /// The choices at the end of the Wind menu, where the card has no room
     /// for the field.
     pub(super) fn temperature_in_wind(&mut self, ui: &mut egui::Ui) {
-        self.read_temperature();
         ui.separator();
         let grey = theme::pal(ui).text_secondary;
         ui.label(RichText::new(HEADING).small().color(grey));
