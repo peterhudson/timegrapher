@@ -64,6 +64,7 @@ mod stand;
 mod text_reports;
 mod trend_csv;
 mod typed_rate;
+mod typed_temperature;
 mod usb_over_correction;
 mod usb_parts_surfaces;
 mod usb_whine_take;

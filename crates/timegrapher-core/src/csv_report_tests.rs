@@ -81,6 +81,7 @@ fn test_head() -> Head {
         measure_s: Some(60.0),
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Given::default(),
     }
 }
 
@@ -359,6 +360,7 @@ fn read_at(p: Position) -> crate::session::Reading {
         cycles: Vec::new(),
         shape: None,
         reference: None,
+        temperature: None,
     }
 }
 
@@ -429,4 +431,45 @@ fn a_name_that_starts_as_a_formula_is_written_as_text() {
         ..Default::default()
     };
     assert!(head(&h, &[], ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
+}
+
+/// Where a temperature was given, a last column has each position's, empty
+/// on the summary rows and where a position has none, and a note says it
+/// was typed in; with none, the table is as it was (#739).
+#[test]
+fn a_typed_temperature_is_the_last_column() {
+    let given = crate::temperature::Temperature::typed;
+    let mut readings = [read_at(Position::CH), read_at(Position::CB)];
+    let write = |h: &Head, r: &[crate::session::Reading]| {
+        let figures = text_report::figures(r);
+        positions(h, &figures, r, None, &order_of(&figures), ',')
+    };
+    let without = write(&test_head(), &readings);
+    assert!(!without.contains("Temperature"), "{without}");
+    readings[0].temperature = given(22.5);
+    let text = write(&test_head(), &readings);
+    let ends = |text: &str, start: &str, end: &str| {
+        let l = text.lines().find(|l| l.starts_with(start)).unwrap();
+        assert!(l.ends_with(end), "{l}");
+    };
+    ends(&text, "Position,", ",Temperature (°C)");
+    ends(&text, "Dial Up", ",22.5");
+    ends(&text, "Dial Down", ",");
+    ends(&text, "Average", ",");
+    ends(&text, "Largest", ",");
+    ends(&text, "\"Temperature:", "for 1 of 2 readings.\"");
+    let rows = text.lines().skip_while(|l| !l.starts_with("Position,"));
+    let cells = |l: &str| l.replace(", ", "").matches(',').count();
+    let table: Vec<usize> = rows.take_while(|l| !l.is_empty()).map(cells).collect();
+    assert_eq!(table.len(), 5, "{text}");
+    assert!(table.iter().all(|n| *n == 8), "{text}");
+    // The app's one take gives it to readings that don't say their own.
+    let head = Head {
+        temperature: crate::temperature::Given::one(given(21.0)),
+        ..test_head()
+    };
+    readings[0].temperature = None;
+    let text = write(&head, &readings);
+    ends(&text, "Dial Down", ",21.0");
+    ends(&text, "\"Temperature:", "Temperature: 21.0 °C, typed in.\"");
 }

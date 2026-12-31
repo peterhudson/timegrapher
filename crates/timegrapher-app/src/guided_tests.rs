@@ -159,6 +159,7 @@ fn drawn_with(
                         [true; 3],
                         false,
                         (List::Six, "Dial Up"),
+                        None,
                     ),
                 );
             });
@@ -510,6 +511,7 @@ fn six_positions_read_their_own_rates() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let full = t.kept(&about).unwrap();
     assert_eq!(full.positions.len(), 6);
@@ -1292,6 +1294,7 @@ fn drawn_info(saved: Option<&FullWind>, info: bool) -> Vec<String> {
                     [true; 3],
                     false,
                     (List::Six, "Dial Up"),
+                    None,
                 );
                 pane(
                     ui, None, None, None, saved, None, None, 20.0, false, None, card,
@@ -1609,6 +1612,7 @@ pub(super) fn six_readings() -> Vec<Reading> {
                 cycles: Vec::new(),
                 shape: None,
                 reference: None,
+                temperature: None,
             }
         })
         .collect()
@@ -1628,6 +1632,7 @@ fn the_text_report_is_cores() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1681,6 +1686,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1723,6 +1729,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
                 measure_s: s.measure_s,
                 names: about.names,
                 unread: Vec::new(),
+                temperature: Default::default(),
             },
             &rows,
             &[],
@@ -1818,6 +1825,7 @@ fn the_poise_text_report_is_cores() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::poise();
@@ -1913,6 +1921,7 @@ fn a_reopened_poise_take_reports_as_the_cli_does() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let readings = six_readings();
     let text = kept_report_text(
@@ -2349,6 +2358,7 @@ fn a_click_on_the_banner_never_scrolls_the_pane() {
                     [true; 3],
                     false,
                     (List::Six, "Dial Up"),
+                    None,
                 );
                 action = pane(
                     ui,
@@ -2433,7 +2443,7 @@ fn the_banner_stays_in_view_however_far_the_pane_is_scrolled() {
             let out = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let first = (List::Six, "Dial Up");
-                    let card = ("Current Position", false, [true; 3], false, first);
+                    let card = ("Current Position", false, [true; 3], false, first, None);
                     let test = (Some(&test), Some(phase));
                     let none = (None, None, None, None);
                     pane(
@@ -3320,6 +3330,7 @@ fn a_24_hour_half_runs_the_list_of_its_full_wind_test() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(full.positions.len(), 10);
@@ -3353,6 +3364,7 @@ fn a_ten_tests_pane_report_and_csv_agree() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let pane = table_in(test.readings_so_far(), Kind::Positions, test.order());
     let report = report_text(&test, &about, false, None).expect("a Positions Test reports");
@@ -3417,6 +3429,7 @@ fn the_pane_names_the_list_the_next_test_runs() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(
@@ -3477,6 +3490,7 @@ fn a_my_list_tests_charts_draw_its_tables_average() {
             ready: false,
             list: List::Picked,
             first: "",
+            temperature: None,
         };
         let lines = body.lines([true; 3]);
         let rate = &lines[0];
@@ -3525,6 +3539,7 @@ fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: Default::default(),
     };
     let mut full = Test::of_stops(&stops).expect("a list of positions runs");
     full.readings = Some(read(0.0));
@@ -3547,6 +3562,7 @@ fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
         ready: false,
         list: List::Picked,
         first: "",
+        temperature: None,
     };
     let lines = body.lines([true; 3]);
     let avg: Vec<(&str, f64)> = lines[0]

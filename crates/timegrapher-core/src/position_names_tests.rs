@@ -292,6 +292,7 @@ fn a_finding_names_its_position_as_chosen() {
         cycles: Vec::new(),
         shape: None,
         reference: None,
+        temperature: None,
     };
     let f = Finding {
         code: "measurement_short",

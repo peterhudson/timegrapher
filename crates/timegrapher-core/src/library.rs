@@ -78,8 +78,8 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// own sound (#4227). 15: USB lines past 100 ppm correct a take
 /// whose clock log agrees with them (#3920). 16: an unlock is read past a
 /// faint sound before it (#4527). 17: a Power Reserve run gained
-/// `silent_s` (#4513).
-const CACHE_FORMAT: u32 = 17;
+/// `silent_s` (#4513). 18: a take gained its `temperature` (#739).
+const CACHE_FORMAT: u32 = 18;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -777,6 +777,10 @@ pub struct Take {
     /// ([`crate::full_wind::take_wind_h`]): none where not given (#1665).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind_h: Option<f64>,
+    /// The temperature it was made at ([`crate::temperature`]): none where
+    /// not given (#739).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<crate::temperature::Temperature>,
     /// The person's own note on the take, as its session file gives it
     /// ([`crate::take_note::take_notes`]): none where it has none (#2222).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2720,6 +2724,10 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
         at_end,
         power_reserve: run.ok().flatten().map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
+        temperature: match &manifest {
+            Some(m) => crate::temperature::Given::listed(dir, m).over,
+            None => crate::temperature::of_take(dir),
+        },
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,
@@ -2960,6 +2968,20 @@ pub fn added_takes_settings(
     };
     never_saved(take)
         || (added_folders(take).iter()).all(|d| manifest_of(d).is_ok_and(|m| bare(&m)))
+}
+
+/// What the take in `take`, never saved, with no session.toml, was recorded
+/// with and where the watch was, as a session file: what it is given once it
+/// is added to a watch ([`file_take_under`], #4469). None where its
+/// `session.json` doesn't say, and for one that has a session.toml.
+pub fn recorded_manifest(
+    take: &Path,
+    user: &crate::calibre_store::UserCalibres,
+) -> Option<Manifest> {
+    if take.join(take::MANIFEST).exists() {
+        return None;
+    }
+    toml::from_str(&recorded_doc(take, user).ok()??.to_string()).ok()
 }
 
 /// The session file of the take in `take`, which has none, from what its

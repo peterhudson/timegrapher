@@ -5,7 +5,8 @@ use egui_tiles::{Container, Tile};
 
 impl TimegrapherApp {
     /// The panes' tiles, drawn, each tab row kept to panes (#2213). A tab
-    /// let go on an edge of `bench` tucks its pane there (#4802).
+    /// let go on an edge of `bench` tucks its pane there (#4802), and one
+    /// just inside the edge takes that side (#4803).
     pub(super) fn tiles_ui(&mut self, ui: &mut egui::Ui, bench: egui::Rect) {
         let room = ui.max_rect();
         let mut panes =
@@ -27,11 +28,20 @@ impl TimegrapherApp {
             _ => None,
         });
         let tuck = self.tuck_under(ui, pane, bench);
+        let at = dragged.zip(ui.input(|i| i.pointer.interact_pos()));
+        let landing = at.and_then(|(id, p)| {
+            let tab = |id| ui.ctx().data(|d| d.get_temp(tab_rect_id(id)));
+            edge_dock::landing(&panes, id, p, room, tab, |p| need.get(&p).copied())
+        });
+        if let Some(place) = landing.as_ref().and_then(|l| l.mark) {
+            mark_drop(ui, place);
+        }
         let dropped = ui.input(|i| i.pointer.any_released());
+        let ours = tuck.is_some() || landing.is_some();
         // The tiles as they were, for egui_tiles drops the tab in them too.
-        let kept = tuck.filter(|_| dropped).map(|_| panes.clone());
+        let kept = (ours && dropped).then(|| panes.clone());
         let mut behavior = PaneBehavior::new(self);
-        behavior.to_edge = tuck.is_some();
+        behavior.ours = ours;
         panes.ui(&mut behavior, ui);
         panes = kept.unwrap_or(panes);
         // Shares changed while drawn were dragged by hand: they stand.
@@ -40,9 +50,13 @@ impl TimegrapherApp {
                 self.bench.panes_view.panes_dragged.insert(id);
             }
         }
+        let dropped = dropped && !e_stop::drag_let_go(ui.ctx());
+        if let Some(l) = landing.filter(|_| dropped) {
+            panes = l.tree;
+        }
         mend_tabs(&mut panes, dragged);
         self.bench.panes_view.panes = panes;
-        if let Some((pane, edge)) = tuck.filter(|_| dropped && !e_stop::drag_let_go(ui.ctx())) {
+        if let Some((pane, edge)) = tuck.filter(|_| dropped) {
             self.tuck(pane, edge);
         }
         self.tuck_asked(room);
@@ -238,9 +252,9 @@ pub(super) struct PaneBehavior<'a> {
     pub(super) app: &'a mut TimegrapherApp,
     /// The tab row being drawn, set before its tabs are.
     pub(super) row: Option<TabRow>,
-    /// The tab dragged is over an edge of the window, to be tucked there:
-    /// no place among the panes is marked for it.
-    pub(super) to_edge: bool,
+    /// The tab dragged is at an edge of the panes, where the app finds its
+    /// place and marks it: egui_tiles marks none.
+    pub(super) ours: bool,
 }
 
 /// A tab row too long for its width: its two arrows stay in their places,
@@ -268,8 +282,8 @@ pub(super) struct TabRow {
 
 impl<'a> PaneBehavior<'a> {
     pub(super) fn new(app: &'a mut TimegrapherApp) -> Self {
-        let (row, to_edge) = (None, false);
-        PaneBehavior { app, row, to_edge }
+        let (row, ours) = (None, false);
+        PaneBehavior { app, row, ours }
     }
 
     /// The – beside a tab's ×, which is at `close`: it tucks the tab's
@@ -470,10 +484,7 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
-        SimplificationOptions {
-            all_panes_must_have_tabs: true,
-            ..Default::default()
-        }
+        TIDY
     }
 
     // The tabs sit on the window like captions over their cards, with no
@@ -510,7 +521,7 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         let rect = button_response.rect;
         button_response
             .ctx
-            .data_mut(|d| d.insert_temp(egui::Id::new(("tab rect", tile_id)), rect));
+            .data_mut(|d| d.insert_temp(tab_rect_id(tile_id), rect));
         let Some(egui_tiles::Tile::Pane(p)) = tiles.get(tile_id) else {
             return button_response;
         };
@@ -518,14 +529,14 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
     }
 
     fn drag_preview_stroke(&self, visuals: &egui::Visuals) -> egui::Stroke {
-        match self.to_edge {
+        match self.ours {
             true => egui::Stroke::NONE,
             false => drop_marks(visuals).0,
         }
     }
 
     fn drag_preview_color(&self, visuals: &egui::Visuals) -> Color32 {
-        match self.to_edge {
+        match self.ours {
             true => Color32::TRANSPARENT,
             false => drop_marks(visuals).1,
         }
@@ -560,12 +571,9 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
             .copied()
             .filter(|&c| tiles.is_visible(c))
             .collect();
-        let rects: Vec<Option<egui::Rect>> = ui.ctx().data(|d| {
-            shown
-                .iter()
-                .map(|&c| d.get_temp(egui::Id::new(("tab rect", c))))
-                .collect()
-        });
+        let rects: Vec<Option<egui::Rect>> = ui
+            .ctx()
+            .data(|d| shown.iter().map(|&c| d.get_temp(tab_rect_id(c))).collect());
         let tabs_w: f32 = rects.iter().flatten().map(|r| r.width()).sum();
         // The row's own arrows: buttons of at least 20 points and a gap,
         // which it counts as 20. It draws the left one once scrolled past
@@ -750,6 +758,34 @@ pub(super) fn drop_marks(visuals: &egui::Visuals) -> (egui::Stroke, Color32) {
         )
     }
 }
+
+/// Mark `place` as where what is dragged would land, over the panes.
+pub(super) fn mark_drop(ui: &egui::Ui, place: egui::Rect) {
+    let (stroke, fill) = drop_marks(ui.visuals());
+    let over = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop here"));
+    ui.ctx().layer_painter(over).rect(
+        place,
+        egui::CornerRadius::same(theme::CONTROL_RADIUS),
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Where a tab was last drawn is kept under this.
+fn tab_rect_id(tile: TileId) -> egui::Id {
+    egui::Id::new(("tab rect", tile))
+}
+
+/// How egui_tiles tidies the tiles: every pane in a tab row, even alone.
+pub(super) const TIDY: SimplificationOptions = SimplificationOptions {
+    prune_empty_tabs: true,
+    prune_single_child_tabs: true,
+    prune_empty_containers: true,
+    prune_single_child_containers: true,
+    all_panes_must_have_tabs: true,
+    join_nested_linear_containers: true,
+};
 
 /// The room a tab's – takes, beside its ×, and what it does.
 const TUCK_W: f32 = 18.0;

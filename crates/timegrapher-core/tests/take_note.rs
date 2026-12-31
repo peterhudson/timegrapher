@@ -64,6 +64,11 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
         notes(&mut lib, "Pepsi"),
         [Some("New balance complete.\nRoom 21 °C".to_string())]
     );
+    // So does a temperature typed in (#739).
+    fs::write(t.join(take::RECORD), "{}").unwrap();
+    let reading = library::reading(&t).unwrap();
+    timegrapher_core::temperature::set_typed(&t, Some(22.5)).unwrap();
+    assert_eq!(library::kept_reading(&t), Some(reading));
     // An edit that does change what it reads is still read again.
     timegrapher_core::full_wind::set_take_wind_h(&t, Some(2.0)).unwrap();
     assert_eq!(library::kept_reading(&t), None);

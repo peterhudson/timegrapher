@@ -376,13 +376,16 @@ pub fn wind(r: &Reading) -> String {
 }
 
 /// `readings.csv`. A Complication Test's take has a last column more,
-/// which stretch each reading is (#3945).
+/// which stretch each reading is (#3945); where a temperature was given,
+/// the last column is each reading's (#739).
 fn csv(s: &Session) -> String {
     let test = s.report.complication.is_some();
     let mut t = String::from(
         "recording,position,wind_h,measured_s,beats,clean_fraction,calibrated,rate_s_per_day,rate_window_median_s_per_day,amplitude_deg,beat_error_unlock_ms,beat_error_drop_ms,jitter_us,rate_p05,rate_p95,clipped_fraction,ref_rate,ref_amplitude,ref_beat_error",
     );
-    t.push_str(if test { ",complication\n" } else { "\n" });
+    t.push_str(if test { ",complication" } else { "" });
+    let warm = s.report.temperature.is_some();
+    t.push_str(if warm { ",temperature_c\n" } else { "\n" });
     // An unknown number is an empty field. Each number is emptied on its
     // own, so a dash in a recording's quoted name is kept as it is.
     let num = |v: Option<f64>, digits: usize| match opt(v, digits) {
@@ -421,6 +424,10 @@ fn csv(s: &Session) -> String {
         if test {
             t.push(',');
             t.push_str(r.complication.map_or("", |c| c.saved_name()));
+        }
+        if warm {
+            t.push(',');
+            t.push_str(&r.temperature.map_or_else(String::new, |t| t.figures()));
         }
         t.push('\n');
     }
@@ -671,6 +678,9 @@ fn print_notes(s: &Session) {
     }
     if let Some(n) = s.report.run_note {
         println!("{n}");
+    }
+    if let Some(t) = &s.report.temperature {
+        println!("{t}");
     }
     if (s.readings.iter()).any(|r| r.wind_h.is_none() && r.run.is_none()) {
         println!(

@@ -554,7 +554,9 @@ pub const TOOLS: &[ToolSpec] = &[
             where run_session gives each reading), and the readings the app showed when it saved the \
             take (`at_end`, to be retired), and its hours from full wind to its start \
             (`wind_h`, null where the wind was not given: never take that as full wind), and \
-            `notes`, the person's own note on the take, or null. \
+            `notes`, the person's own note on the take, or null, and `temperature`, the \
+            temperature it was made at (`low_c` and `high_c`, °C, `source` typed for one a \
+            person typed in), or null. \
             The watch's `full_wind` is when it was last fully wound, UTC, or null. Pass a take's `path` to run_session, long_run or \
             check_steadiness to analyse it; a take with `audio` false holds only its \
             analysis. It changes nothing in the library.",
@@ -626,6 +628,15 @@ pub const TOOLS: &[ToolSpec] = &[
                 "Hours since the watch was fully wound: 0 for the fully wound half of a \
                  test, 24 for the run-down half. Left out, the wind is not given: its own \
                  state, never taken as fully wound.",
+            ),
+            p(
+                "temperature_c",
+                Kind::Number,
+                Arg::Flag("--temperature-c"),
+                false,
+                "The temperature the watch is at, °C, from -40 to 125, as the person gives it: \
+                 ask, never guess one. Kept to a tenth with the take as typed in. Left out, none \
+                 is given. No reading is changed by it.",
             ),
             p(
                 "watch",
@@ -1309,6 +1320,21 @@ mod tests {
         )
         .unwrap();
         assert!(!line.iter().any(|a| a.contains("DU-1")), "{line:?}");
+    }
+
+    /// A temperature the person gives reaches the CLI as given, one below
+    /// zero too (#739).
+    #[test]
+    fn a_typed_temperature_reaches_the_command_line() {
+        let t = find("record_position").unwrap();
+        for (c, flag) in [(json!(22.5), "22.5"), (json!(-5), "-5")] {
+            let given = json!({"folder": full("test"), "position": "DU", "temperature_c": c});
+            let line = command_line(t, &args(given)).unwrap();
+            assert!(
+                line.contains(&format!("--temperature-c={flag}")),
+                "{line:?}"
+            );
+        }
     }
 
     #[test]
