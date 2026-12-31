@@ -431,9 +431,9 @@ fn track_slides(
     // once the track is lost half a beat before each span's highest peak,
     // so a loud noise over, the watch is told from the noise now, not from
     // that one (#4787): after a peak of the noise, the watch's first beat
-    // back may be. A noise twice as loud while lost is a new one, taken at
-    // once: rising slowly, a noise that starts in the quiet after the watch
-    // stops passed for beats.
+    // back may be. A noise that much louder while lost ([`NEW_NOISE`]) is a
+    // new one, taken at once: learnt slowly, a noise that starts in the
+    // quiet after the watch stops passed for beats.
     let mut noise: Option<f32> = None;
     // Where the track was carried off the watch ([`Slide`]).
     let mut slide = Slide::carrying(carried);
@@ -564,7 +564,7 @@ fn track_slides(
         if (held || lost) && mid >= w && mid + w < n as f64 {
             let m = rms(&x[(mid - w) as usize..(mid + w) as usize]);
             noise = Some(match noise {
-                Some(o) if !lost || m < 2.0 * o => 0.95 * o + 0.05 * m,
+                Some(o) if !lost || m < NEW_NOISE * o => 0.95 * o + 0.05 * m,
                 _ => m,
             });
         }
@@ -653,6 +653,13 @@ const TRACK_FLOOR: f32 = 0.25;
 /// noise's strongest points, which give a rate tens of s/d out. Every
 /// beat of the stored takes clears it; at 6 a few on the Dandong do not.
 const CLEAR: f32 = 4.0;
+
+/// How many times the noise so far a noise must be, once the track is lost,
+/// to be a new one, taken at once (#4787). Measured on 336 made runs of
+/// 45 minutes, loud noise over six takes (Norm 268): at 2 a stopped watch
+/// was heard running half an hour longer in one; with no limit, a watch
+/// 20 dB down over a quiet stand lost four beats in ten.
+const NEW_NOISE: f32 = 1.5;
 
 /// Faint peaks in a row, each where its beat is due (or, for a lost
 /// track, each a beat after the last), that are the watch heard more
