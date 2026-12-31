@@ -365,7 +365,7 @@ fn a_plan_left_paused_comes_back_with_its_visits() {
     let steps = vec![one("CH"), pause(false, false, ""), one("CB")];
     let mut b = begun_by_hand("visits-back", plan(steps));
     hear_run(&mut b, 200, 0, T0);
-    b.until(T0 + H, "paused", |a| a.plan_paused().is_some());
+    b.until_within(T0 + H, "paused", 120, |a| a.plan_paused().is_some());
     let reads = |b: &Bench| b.app.bench.test.plan_run.as_ref().unwrap().reads.clone();
     // The harness's sound runs a second ahead, so its first visit begins
     // before the wind, where no rule reads it and the run file keeps none.
