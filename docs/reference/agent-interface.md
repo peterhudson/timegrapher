@@ -983,7 +983,12 @@ the stand base, which turns the watch about its dial axis, and the tilt
 servo it carries. `list` names each controller on this computer and opens
 no port; every other action opens one, named by `--controller` as its
 port (`/dev/ttyACM0`, `COM3`, `sim:1`) or its USB serial number, or the
-only one found. `OTG_SIM_STAND=N` (1 to 8) lists N simulated controllers
+only one found. Any USB serial device is listed, as only asking it tells
+whether servos answer. So with several found and none named, `read`,
+`move`, `release` and `wiggle` without `--id` open the one a stand is kept
+for (`stands` in `list`), and exit 1 where a stand is kept for none or
+several, or `told_apart` is false; `jog`, `set-bus-id` and `wiggle --id`
+exit 1, since another stand's servos can have the same bus IDs (#4810). `OTG_SIM_STAND=N` (1 to 8) lists N simulated controllers
 too, each with servos on bus IDs 1 (tilt) and 2 (rotation) at count
 2048. A simulated stand lives only as long as the command, so each
 command starts from count 2048. With `OTG_SIM_STAND_PACED=1` too, its servos take

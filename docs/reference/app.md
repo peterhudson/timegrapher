@@ -2729,6 +2729,31 @@ and changing the strip's direction keeps the choice. **Reset Panes**
 shown. Periodicity views will join
 them.
 
+**Tucked panes** (#4802, `app/tucked.rs`). The **–** beside a tab's ×
+tucks its pane away as a tab on the window's nearest edge, left, right
+or bottom (the bottom for a pane across the whole width); so does its tab
+let go past the panes at that edge, marked as it is dragged there (nearer
+in it docks beside the others), and an edge's tab can be dragged to
+another edge. The edge's tabs, 28 pt deep, partly in the window's
+margin, show each pane's icon and name, at a side turned a quarter; where
+the edge is too short for the names they show icons, the name in the
+hover. The pointer resting on a tab for 0.3 s
+brings its pane out over the others, which don't move or change size; it
+goes back 0.4 s after the pointer leaves both, but not while a button is
+down, a menu is open or a field in it is typed in. A click on the tab holds the pane
+out until the tab is clicked again. One is out at a time. Esc doesn't
+close it: it is the E-STOP's alone. Its inner edge dragged sizes it, from
+40% of the panes' width at a side and 45% of their height at the bottom,
+never under a pane's least size nor over all the others, and the pin at its top right puts it back
+among the panes where it was. A tucked pane counts as shown: its icon stays
+lit and its View item ticked, and either hides its tab and brings it back. It is
+drawn, and so worked out, only while it is out; a test goes on
+without it. Start Test, New Test and a test's take opened hold a tucked pane out where
+they would bring it to the front; a plan going on to its next step
+leaves it tucked. Each station keeps its own tucked panes and their
+sizes with its layout (`panes_tucked`), Reset Panes clears them, and an
+older build finds the panes hidden.
+
 **Tick Tock Profile.** The typical sound of the ticks (blue) and of
 the tocks (deep orange) over the averaging time (Average Over, up to 60 s, so
 it describes the same beats as the readings; a longer time gives a

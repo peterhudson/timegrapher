@@ -75,9 +75,15 @@
      "constants": 0,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/read_progress.rs": {
+     "bounds": 1,
+     "comparisons": 1,
+     "constants": 3,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/readouts.rs": {
-     "bounds": 7,
-     "comparisons": 4,
+     "bounds": 6,
+     "comparisons": 3,
      "constants": 0,
      "defaults": 0
     },
@@ -157,6 +163,12 @@
      "bounds": 0,
      "comparisons": 0,
      "constants": 1,
+     "defaults": 0
+    },
+    "crates/timegrapher-app/src/app/tucked.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 2,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/unsaved.rs": {
@@ -355,7 +367,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 86,
-    "constants": 128,
+    "constants": 130,
     "defaults": 1
    }
   },

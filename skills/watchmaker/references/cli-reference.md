@@ -621,7 +621,10 @@ way the message names. A move that starts but doesn't arrive is not a
 refusal: it exits 1 with both servos' torque off where they stopped, so
 `read` before the next move (#3187). A servo not yet set up moves only by small jogs
 and wiggles. If the stands' settings file can't be read (`store_error`),
-only `list`, `read` and `release` work. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
+only `list`, `read` and `release` work. `list` names every USB serial
+device, a stand or not. With several, `jog`, `set-bus-id` and
+`wiggle --id` need `--controller PORT`; the others open the one a stand is
+kept for, and need it only when that isn't clear. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
 trying commands without hardware.
 
 ## synth
