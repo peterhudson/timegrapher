@@ -1735,9 +1735,9 @@ impl Results {
 /// the sound's seconds ([`crate::clean::Cuts::audio_time`]) only to pick
 /// the sound it holds; an hour wholly inside a pause holds none, so it
 /// reads nothing and has no figures. Each hour
-/// is measured as `timegrapher session` measures a stretch
-/// ([`crate::session::measure_masked`], with the take's `clock`, `breaks`
-/// and `masked` stretches), and `read_s` counts its whole 10 s bins
+/// is measured as `timegrapher session` measures a stretch, its two levels
+/// aside ([`crate::session::measure_masked`], with the take's `clock`,
+/// `breaks` and `masked` stretches), and `read_s` counts its whole 10 s bins
 /// ([`crate::clean::Cuts::bins`]), so a mostly cut hour says how little
 /// of it was read.
 pub fn hours(
@@ -1766,8 +1766,8 @@ pub fn hours_from(
     let cuts = crate::clean::Cuts::new(clock, breaks, masked);
     let on_true = cuts.beats(&log.beats);
     let t_end = cuts.true_time(last_s);
-    let mut out = Vec::new();
-    for (hour, ta, tb) in grid(&cuts, first_s, last_s, from) {
+    let grid = grid(&cuts, first_s, last_s, from);
+    crate::cores::on_every_core(&grid, |&(hour, ta, tb)| {
         let a = if hour == 0 {
             first_s
         } else {
@@ -1785,8 +1785,9 @@ pub fn hours_from(
             .filter(|x| x.whole)
             .count() as f64
             * 10.0;
-        let m = (b > a).then(|| crate::session::measure_masked(log, clock, breaks, masked, a, b));
-        out.push(Hour {
+        let m = (b > a)
+            .then(|| crate::session::measure_hour((log, clock, breaks), masked, (a, b), &[]));
+        Hour {
             hour,
             start_s: None,
             span_s: tb - ta,
@@ -1801,9 +1802,8 @@ pub fn hours_from(
             caveats: m.as_ref().map(|m| m.caveats.clone()).unwrap_or_default(),
             read_s,
             bph: Some(log.bph),
-        });
-    }
-    out
+        }
+    })
 }
 
 /// The run's true hours from `from` on: each its number and its ends on
