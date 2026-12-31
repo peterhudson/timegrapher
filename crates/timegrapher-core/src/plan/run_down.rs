@@ -15,6 +15,8 @@
 //!   ([`isochronism_by_position`]). A take at another rate is left out
 //!   and named. The walk is never read over joined takes: their time
 //!   between is taken out.
+//! - **One wind:** only Cycles on one wind are joined, never over a Full
+//!   Wind pause ([`read_steps`]; Norm 268 on #4789).
 
 use super::{Plan, Run, RunDownPositions, Step};
 use crate::breaks::Break;
@@ -315,23 +317,57 @@ pub fn run_s(run: &Run, last: usize, last_reserve_s: Option<f64>) -> Option<f64>
         return last_reserve_s;
     }
     let unix = |s: &Option<String>| s.as_deref().and_then(crate::full_wind::unix_of_utc);
-    let last = run.steps.get(last)?;
+    let (at, last) = (last, run.steps.get(last)?);
     let end = unix(&last.last_beat)
         .or_else(|| unix(&last.ended))
         .or_else(|| unix(&run.stopped))?;
-    let s = end - run.wound_unix();
+    let s = end - run.wound_for(at);
     s.is_finite().then_some(s.max(0.0))
 }
 
 /// The steps of `run` with a take the run-down reads: each Cycle that
-/// kept one, never a Positions Test or a Dynamic Poise (#3437).
+/// kept one, never a Positions Test or a Dynamic Poise (#3437), on one
+/// wind: the latest with two or more, else the latest with any (Norm 268
+/// on #4789).
 pub fn read_steps(plan: &Plan, run: &Run) -> Vec<(usize, String)> {
+    let kept = cycles_kept(plan, run);
+    let of = |wind: usize| kept.iter().filter(move |(i, _)| run.wind_from(*i) == wind);
+    let mut winds = kept.iter().rev().map(|(i, _)| run.wind_from(*i));
+    let two = winds.clone().find(|&w| of(w).count() >= 2);
+    let wind = two.or_else(|| winds.next());
+    wind.map_or_else(Vec::new, |w| of(w).cloned().collect())
+}
+
+/// Every Cycle of `run` that kept a take, and the take's folder name.
+fn cycles_kept(plan: &Plan, run: &Run) -> Vec<(usize, String)> {
     run.steps
         .iter()
         .enumerate()
         .filter(|(i, _)| matches!(plan.steps.get(*i), Some(Step::Cycle { .. })))
         .filter_map(|(i, s)| s.take.clone().map(|t| (i, t)))
         .collect()
+}
+
+/// The Cycles of `run` left out of its run-down, which reads the steps
+/// `read`, for being on another wind, in words.
+pub(super) fn other_wind_words(plan: &Plan, run: &Run, read: &[(usize, String)]) -> Option<String> {
+    let first = read.first()?.0;
+    let kept = cycles_kept(plan, run).into_iter().map(|(i, _)| i);
+    let out: Vec<usize> = kept
+        .filter(|&i| run.wind_from(i) != run.wind_from(first))
+        .collect();
+    match out.iter().all(|&i| i < first) {
+        true => steps_words(
+            &out,
+            "left out: it ran on an earlier wind.",
+            "left out: they ran on an earlier wind.",
+        ),
+        false => steps_words(
+            &out,
+            "left out: it ran on another wind.",
+            "left out: they ran on another wind.",
+        ),
+    }
 }
 
 /// Whether step `i` of `plan`, a Cycle, turns the watch: only its results
@@ -355,7 +391,7 @@ pub const OPEN_RUN_DOWN_HINT: &str =
     "Power Reserve and Isochronism from this run's Cycle steps, joined as one run-down";
 
 /// Whether an ended run opens as one run-down, by either way: two or more
-/// of its steps have a take the run-down reads ([`read_steps`]); a run of
+/// of its steps on one wind have a take the run-down reads ([`read_steps`]); a run of
 /// one Cycle already has its own Power Reserve.
 pub fn offered(plan: &Plan, run: &Run) -> bool {
     read_steps(plan, run).len() >= 2
@@ -379,7 +415,7 @@ pub struct RunDown {
     /// The caption over its hours, saying what they are the mean of
     /// ([`hours_caption`]).
     pub hours_caption: String,
-    /// The steps not read at all, in words: a take that is gone, one that
+    /// The steps not read at all, in words: a Cycle on another wind, a take that is gone, one that
     /// isn't the step's own, one cut before its positions were kept.
     pub unread: Vec<String>,
     /// The steps left out of the isochronism alone ([`left_out_words`]).
@@ -417,6 +453,7 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
         hours_caption: hours_caption(&caption, &takes),
         caption,
         unread: [
+            other_wind_words(plan, run, &read_steps(plan, run)),
             gone_words(&gone),
             not_its_own_words(&not_its_own),
             unplaced_words(&unplaced),

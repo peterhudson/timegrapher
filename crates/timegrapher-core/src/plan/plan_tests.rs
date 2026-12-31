@@ -268,7 +268,8 @@ fn the_pane_and_status_bar_say_the_specs_words_whole() {
     );
     assert_eq!(
         words::AFTER_RUN_DOWN,
-        "Steps after a Cycle until it stops never start: the plan ends when the watch stops."
+        "Steps after a Cycle until it stops never start: the plan ends when the watch stops, or \
+         goes on at the next Full Wind pause."
     );
     assert_eq!(
         words::NEEDS_STAND,

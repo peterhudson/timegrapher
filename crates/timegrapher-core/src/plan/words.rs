@@ -33,11 +33,18 @@ pub const NEEDS_WATCH: &str =
 
 /// The help's line on steps after a Cycle until it stops.
 pub const AFTER_RUN_DOWN: &str =
-    "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
+    "Steps after a Cycle until it stops never start: the plan ends when the watch stops, or \
+     goes on at the next Full Wind pause.";
+
+/// The button that ends a pause: listen again from now.
+pub const RESUME: &str = "Resume";
 
 /// A step after a Cycle until it stops, on its plan's card and in the
 /// Test Plan pane.
 const NEVER_STARTS: &str = "Never starts: the plan ends when the watch stops";
+
+/// The same with a Full Wind pause after it, where the plan goes on.
+const STOPPED_BY_THEN: &str = "Never starts: the watch has stopped by then";
 
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
@@ -153,6 +160,7 @@ pub fn step_name(step: &Step) -> &'static str {
         Step::PositionsTest { .. } => "Positions Test",
         Step::DynamicPoise { .. } => "Dynamic Poise",
         Step::Cycle { .. } => "Cycle",
+        Step::Pause { .. } => "Pause",
     }
 }
 
@@ -168,7 +176,8 @@ pub fn wind_name(wind: Wind) -> &'static str {
 /// `names`: "Full Wind: 6 Positions" ("Full Wind" alone in a run made
 /// before #3705, which doesn't say them), "24 Hours After", "8 Stops",
 /// "Crown Left for 2 h", "Crown Left until 24 h after winding", "6
-/// Positions until the verticals average 190°".
+/// Positions until the verticals average 190°"; a Pause's "Full Wind ·
+/// Note the dial time".
 pub fn settings_line(step: &Step, names: PositionNames) -> String {
     match step {
         Step::PositionsTest {
@@ -182,6 +191,14 @@ pub fn settings_line(step: &Step, names: PositionNames) -> String {
             None => wind_name(*wind).into(),
         },
         Step::DynamicPoise { .. } => format!("{} Stops", Position::UPRIGHT.len()),
+        Step::Pause {
+            full_wind, note, ..
+        } => match (full_wind, note.trim()) {
+            (true, "") => wind_name(Wind::FullWind).into(),
+            (true, note) => format!("{} · {note}", wind_name(Wind::FullWind)),
+            (false, "") => "Until Resume".into(),
+            (false, note) => note.into(),
+        },
         Step::Cycle {
             positions, until, ..
         } => {
@@ -272,15 +289,26 @@ pub fn until_after(until: Until) -> Option<&'static str> {
 }
 
 /// A plan card's caption: "6 steps · ends when the watch stops", or
-/// "3 steps · ends after step 3".
+/// "3 steps · ends after step 3"; "Runs as 11 steps · ends after step 11"
+/// where it runs as more than its rows ([`Plan::laid_out`]).
 pub fn plan_caption(plan: &Plan) -> String {
-    let n = plan.steps.len();
-    let steps = if n == 1 { "step" } else { "steps" };
-    let ends = match plan.steps.iter().position(Step::ends_on_stop) {
-        Some(_) => "ends when the watch stops".to_string(),
-        None => format!("ends after step {n}"),
+    let laid = plan.laid_out();
+    let n = laid.steps.len();
+    let runs = if n == plan.steps.len() {
+        ""
+    } else {
+        "Runs as "
     };
-    format!("{n} {steps} · {ends}")
+    let ends = match laid.never_starts(n) {
+        true => "ends when the watch stops".to_string(),
+        false => format!("ends after step {n}"),
+    };
+    format!("{runs}{} · {ends}", steps_count(n))
+}
+
+/// "1 step", "5 steps".
+fn steps_count(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "step" } else { "steps" })
 }
 
 /// A plan New Plan makes is called this (then "New Plan 2"…).
@@ -348,7 +376,7 @@ pub fn current_item(current: Position, names: PositionNames) -> String {
 /// the steps before it last 36 h". None for every other step.
 pub fn holds_line(plan: &Plan, i: usize) -> Option<String> {
     if plan.never_starts(i) {
-        return Some(NEVER_STARTS.into());
+        return Some(row_state(super::never_starts(plan, i)));
     }
     if super::needs_full_wind_before(plan, i) {
         return Some(NEEDS_FULL_WIND.into());
@@ -357,11 +385,33 @@ pub fn holds_line(plan: &Plan, i: usize) -> Option<String> {
         .map(|h| format!("Starts {h} h or more after winding: the steps before it last {h} h"))
 }
 
+/// The lines under row `i` of `plan`'s card, of the steps it runs as
+/// ([`Plan::laid_out`]): the first [`holds_line`] and the first
+/// [`reference_line`] among them.
+pub fn card_lines(plan: &Plan, i: usize, names: PositionNames) -> Vec<String> {
+    let (laid, rows) = (plan.laid_out(), plan.runs_as(i));
+    let holds = rows.iter().find_map(|&k| holds_line(&laid, k));
+    let reference = (rows.iter()).find_map(|&k| reference_line(&laid, k, names));
+    holds.into_iter().chain(reference).collect()
+}
+
+/// A Pause's menu on its plan's card: once, or before each position of the
+/// Cycle after it.
+pub fn pause_kind(each: bool) -> &'static str {
+    match each {
+        true => "Before Each Position",
+        false => "Once",
+    }
+}
+
+/// After the time on the row of a Cycle paused before each position: the
+/// time is one position's.
+pub const IN_EACH_POSITION: &str = "in each position";
+
 /// The pane's title line before the start: "Morning Check · 5 steps".
 pub fn plan_title(plan: &Plan) -> String {
-    let n = plan.steps.len();
-    let steps = if n == 1 { "step" } else { "steps" };
-    format!("{} · {n} {steps}", plan.name.trim())
+    let steps = steps_count(plan.steps.len());
+    format!("{} · {steps}", plan.name.trim())
 }
 
 /// The pane's title line while `run` runs on the watch `watch`: "Morning
@@ -460,6 +510,9 @@ where
         RowState::After(n) => format!("After step {n}"),
         RowState::AfterAllClear => "After All Clear".into(),
         RowState::NeverStarts => NEVER_STARTS.into(),
+        RowState::StoppedByThen => STOPPED_BY_THEN.into(),
+        RowState::PassedOver => "Skipped: the watch stopped".into(),
+        RowState::Paused { for_s } => super::pause::paused_for(for_s),
         RowState::Skipped { .. } => format!(
             "Skipped: the verticals had fallen under {}°",
             num(super::POISE_SKIP_UNDER_DEG)
@@ -486,10 +539,7 @@ pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
             )
         })
         .count();
-    let count = format!(
-        "{done} of {n} {} done",
-        if n == 1 { "step" } else { "steps" }
-    );
+    let count = format!("{done} of {} done", steps_count(n));
     if running {
         format!("Running · {count}")
     } else if run.stopped.is_some() {
@@ -610,14 +660,12 @@ pub fn waiting(
         return None;
     };
     let ps = run.positions(i);
+    let (wound, reads) = (run.wound_for(i), run.reads_since_wind(i, reads));
     let unread = |read: &[Position]| match until::no_amplitude_in(read, i, reads) {
         Some(p) => format!("no amplitude read in {} yet", p.short_in(names)),
         None => "no whole visit read yet".into(),
     };
-    let what = match (
-        u,
-        until::judge(*u, &ps, i, reads, run.wound_unix(), now_unix),
-    ) {
+    let what = match (u, until::judge(*u, &ps, i, reads, wound, now_unix)) {
         (Until::Continue, _) => continue_line(note),
         (Until::VerticalsAtOrUnder { deg }, Some(Judged::Mean(m))) => {
             let who = if until::reads_verticals(&ps) {
