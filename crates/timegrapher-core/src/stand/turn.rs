@@ -49,10 +49,10 @@ use crate::position_names::PositionNames;
 use crate::session::Position;
 use crate::stop::Stop;
 
-use super::bench::{load_store, Bench};
+use super::bench::{load_store, Bench, MAX_UNSET_JOG_DEG};
 #[cfg(doc)]
 use super::controller::ARRIVE_DEG;
-use super::controller::{ControlError, Controller, Pace, REST_DEG, TURN_DEG_PER_S};
+use super::controller::{ControlError, Controller, Pace, REST_DEG};
 use super::geometry::{
     Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
@@ -1039,14 +1039,20 @@ pub fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
     at.is_some_and(|at| within(at, planned, REST_DEG))
 }
 
-/// How old a picture of a turning stand may be and still be shown, seconds.
-const PICTURE_S: f64 = 1.0 / 3.0;
+/// How far a stand followed as it turns may turn from one look at it to
+/// the next, degrees: two of Set Up's steps, each at most
+/// [`MAX_UNSET_JOG_DEG`], where a look missed one, and the rest a servo
+/// settles by. A turn between positions takes about a second over it.
+const FOLLOWED_DEG: f64 = 2.0 * MAX_UNSET_JOG_DEG + REST_DEG;
+/// Two named positions are never one look apart: the nearest are 45° apart.
+const _: () = assert!(FOLLOWED_DEG < 45.0);
 
-/// Whether a picture made at `made` can stand for the stand at `now`: no
-/// further than it turns in [`PICTURE_S`], so never one of another
-/// position (#3707).
-pub fn pictures(made: Pose, now: Pose) -> bool {
-    within(made, now, TURN_DEG_PER_S * PICTURE_S)
+/// Whether a stand last seen at `before` and now at `now` was followed
+/// from one to the other. If so, a picture of it on the way can stay until
+/// the next is drawn; if not, as after a turn nothing drew, that picture
+/// is of another position (#3707).
+pub fn followed(before: Pose, now: Pose) -> bool {
+    within(before, now, FOLLOWED_DEG)
 }
 
 fn within(a: Pose, b: Pose, deg: f64) -> bool {

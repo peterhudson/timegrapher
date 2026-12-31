@@ -856,13 +856,13 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
-    /// Whether a picture of `self` can stand for `of`.
-    fn near(self, of: Pose) -> bool {
+    /// Whether the stand was followed from `before` to here.
+    fn followed_from(self, before: Pose) -> bool {
         let core = |p: Pose| timegrapher_core::stand::setup::Pose {
             tilt_deg: p.tilt_deg,
             rotation_deg: p.rotation_deg,
         };
-        timegrapher_core::stand::turn::pictures(core(self), core(of))
+        timegrapher_core::stand::turn::followed(core(before), core(self))
     }
 
     /// Where the level-`lv` point `p` (built at 3 Down) lies at this pose.
@@ -1279,10 +1279,13 @@ fn image(model: &Model, reach: &[V3], ask: Ask) -> egui::ColorImage {
 /// The stand drawn on its own thread: the sheet asks for a pose, a view
 /// and a size, and paints the last image made until the next comes.
 pub(crate) struct StandDrawing {
-    asks: Sender<Ask>,
-    images: Receiver<(Ask, egui::ColorImage)>,
+    asks: Sender<(usize, Ask)>,
+    images: Receiver<((usize, Ask), egui::ColorImage)>,
     asked: Option<Ask>,
-    shown: Option<(Ask, egui::TextureHandle)>,
+    /// How often the stand was asked for somewhere it wasn't followed to.
+    /// It goes with each ask, so a picture from before is known.
+    lost: usize,
+    shown: Option<((usize, Ask), egui::TextureHandle)>,
     /// The view, turned by dragging.
     pub(crate) view: View,
     /// The view a double click turns it back to.
@@ -1299,7 +1302,7 @@ impl StandDrawing {
     /// [`StandDrawing::new`], seen from `home` first and after a double
     /// click.
     pub(crate) fn from_view(ctx: &egui::Context, home: View) -> StandDrawing {
-        let (asks, asked) = mpsc::channel::<Ask>();
+        let (asks, asked) = mpsc::channel::<(usize, Ask)>();
         let (made, images) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::Builder::new()
@@ -1312,7 +1315,7 @@ impl StandDrawing {
                     while let Ok(later) = asked.try_recv() {
                         ask = later;
                     }
-                    let image = image(&model, &reach, ask);
+                    let image = image(&model, &reach, ask.1);
                     if made.send((ask, image)).is_err() {
                         break;
                     }
@@ -1324,6 +1327,7 @@ impl StandDrawing {
             asks,
             images,
             asked: None,
+            lost: 0,
             shown: None,
             view: home,
             home,
@@ -1362,7 +1366,7 @@ impl StandDrawing {
     /// The pose the newest picture was made at.
     #[cfg(test)]
     pub(crate) fn made_at(&self) -> Option<Pose> {
-        self.shown.as_ref().map(|(made, _)| made.pose)
+        self.shown.as_ref().map(|((_, made), _)| made.pose)
     }
 
     /// The stand at `pose`, `size` points, in `ui`, framed on its whole
@@ -1399,6 +1403,9 @@ impl StandDrawing {
         let ppp = ui.ctx().pixels_per_point();
         let px = |v: f32| ((v * ppp).round() as usize).max(2);
         let pal = crate::theme::pal(ui);
+        if (self.asked).is_some_and(|last| !pose.followed_from(last.pose)) {
+            self.lost += 1;
+        }
         let ask = Ask {
             pose,
             still,
@@ -1411,7 +1418,7 @@ impl StandDrawing {
                 desk: pal.control,
             },
         };
-        if self.asked != Some(ask) && self.asks.send(ask).is_ok() {
+        if self.asked != Some(ask) && self.asks.send((self.lost, ask)).is_ok() {
             self.asked = Some(ask);
         }
         while let Ok((made, image)) = self.images.try_recv() {
@@ -1428,12 +1435,14 @@ impl StandDrawing {
             }
         }
         match &self.shown {
-            Some((made, tex)) if made.pose.near(pose) => {
+            // However far behind, while the stand is followed: blank until
+            // the next, it would flash at each step of a turn.
+            Some(((lost, _), tex)) if *lost == self.lost => {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
             }
-            // None yet, or the last is of somewhere else, as when the stand
-            // turned while nothing drew it: the next comes in a moment.
+            // None yet, or the last is of before the stand turned with
+            // nothing drawing it: the next comes in a moment.
             _ => {
                 ui.painter().rect_filled(rect, 6.0, pal.card);
             }

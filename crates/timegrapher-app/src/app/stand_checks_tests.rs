@@ -269,3 +269,39 @@ fn finishing_set_up_makes_the_stand_pane_read_its_pose_again() {
     assert!(app.stands.setup.is_none());
     assert!(app.stands.pane_pose.is_none(), "{:?}", app.stands.pane_pose);
 }
+
+/// Try It moves in steps of 15° and the drawing takes longer than a frame,
+/// so its last picture stays until the next is made: the drawing never
+/// goes blank as the stand moves.
+#[test]
+fn try_its_drawing_never_goes_blank_as_the_stand_moves() {
+    let ctx = themed();
+    let (mut s, _asked, answer) = at_match();
+    s.ask(Ask::Match, Busy::Matching);
+    done(&mut s, &answer);
+    assert_eq!(s.step, Step::TryIt(0));
+    let drawn = |s: &mut StandSetup, at: [f64; 2]| {
+        answer.send(Answer::At(Some(at))).unwrap();
+        s.poll();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                try_step(ui, s, 0, PositionNames::HourDown);
+            });
+        });
+        let picture = |s: &egui::Shape| matches!(s, egui::Shape::Mesh(m) if m.texture_id != Default::default());
+        out.shapes.iter().any(|c| picture(&c.shape))
+    };
+    crate::app::e_stop::tests::wait("nothing drawn at 6 Down", || drawn(&mut s, [0.0, 0.0]));
+    let out = (1..=3).map(|k| [15.0 * f64::from(k), 0.0]);
+    let tilted = (1..=3).map(|k| [45.0, 15.0 * f64::from(k)]);
+    for at in out.chain(tilted) {
+        assert!(drawn(&mut s, at), "blank at {at:?}");
+    }
+}
