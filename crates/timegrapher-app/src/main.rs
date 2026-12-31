@@ -28,6 +28,7 @@ mod icons;
 mod isochronism;
 mod marks;
 mod name_fonts;
+mod paper_region;
 mod photos;
 mod pick;
 mod position_lanes;

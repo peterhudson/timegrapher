@@ -426,7 +426,7 @@ fn measure_all(
                         .iter()
                         .filter_map(|e| e.reference.as_ref())
                         .all(|r| r.same_clock_as(false)),
-                    usb: Default::default(),
+                    opened: take::OpenedOnce::of(base, m),
                     temperature: Default::default(),
                 };
                 let r = if let Some(p) = provenance {

@@ -1994,6 +1994,15 @@ fn long_run_of(
     (r.run_s >= LONG_TAKE_S).then_some(r)
 }
 
+/// The one position of a run whose take lists `positions`, empty where it
+/// lists none; none, and no run, where they differ.
+pub fn one_position<'a>(positions: &[&'a str]) -> Option<&'a str> {
+    match positions.split_first() {
+        None => Some(""),
+        Some((p, rest)) => rest.iter().all(|q| q == p).then_some(p),
+    }
+}
+
 /// The run of [`from_long_take`] and [`from_parts`] on `clock`, without
 /// its hours, ended `unstopped` when the watch was still heard at the
 /// log's end. What is masked in `sound` is no silence ([`Heard::lost`]):
@@ -2005,11 +2014,7 @@ fn run_of(
     sound_kept: bool,
     unstopped: Ending,
 ) -> Option<Results> {
-    let position = match positions.split_first() {
-        None => "",
-        Some((p, rest)) if rest.iter().all(|q| q == p) => p,
-        Some(_) => return None,
-    };
+    let position = one_position(positions)?;
     let log = sound.log;
     let mut hearing = Hearing::default();
     hearing.without(sound.masked);

@@ -557,8 +557,8 @@ save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
 add the last seconds and close the take with no question. The window closed
-while a take is saved, on any tab, while one is copied into a watch or
-while the Watches folder is moved waits for it in a small window, with a
+while a take is saved, on any tab, while one is copied into a watch,
+while the Watches folder is moved or while a watch report is made waits for it in a small window, with a
 bar of the bytes copied, and then closes by itself; Stay Open there calls
 off the closing alone (#4660). Where the save fails, the app stays open and
 Quit's question gives the reason first. A save that
@@ -816,7 +816,10 @@ Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed 
 removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move To** (the other watches, then
+**Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
+#1866, on Letter or A4 by the computer's region; of the fields
+added to the watch only Customer is on it; greyed on any other take and on
+one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,
@@ -950,6 +953,8 @@ says; offered from when its file was last written, less its length).
 They are written into its session files, keeping the rest of a
 session.toml as it was, comments too; a recording with no session file
 gets one, as a take recorded here would have, named by when it started.
+A take never saved keeps its folder's name and the positions its
+`session.json` gives, and takes the watch's settings as **Unsaved Take Found…** does (#4469).
 A **New Watch…** made there starts with the recording's calibre, and
 with its beat rate and lift angle, from its files or as given in the
 question (a lift angle left at the default is not given), except where
@@ -2753,7 +2758,12 @@ taller."). A
 layout saved by an earlier version of the app is set aside once for this
 starting one. Drag a pane by its tab
 to put it beside, above or below another, or onto another's tab to stack
-them; drag the gaps between panes to resize them; sizes set by a drag stand
+them. Let go within 40 pt of the panes' left, right or bottom edge, at any place
+along it, it takes that whole side (#4803, `app/edge_dock.rs`): a third of the panes'
+width, or of their height at the bottom, or less where the others need the room,
+never under its least while the window has room for them all, outside any pane already there, and marked just where it
+will land; over a tab row there it joins the row instead. Drag
+the gaps between panes to resize them; sizes set by a drag stand
 (though no drag takes the Paper Strip under its least), and are kept
 with the layout, until a pane in that row or column is
 shown or hidden. The selected tab takes
@@ -2769,8 +2779,8 @@ them.
 **Tucked panes** (#4802, `app/tucked.rs`). The **–** beside a tab's ×
 tucks its pane away as a tab on the window's nearest edge, left, right
 or bottom (the bottom for a pane across the whole width); so does its tab
-let go past the panes at that edge, marked as it is dragged there (nearer
-in it docks beside the others), and an edge's tab can be dragged to
+let go past the panes at that edge, marked as it is dragged there (just
+inside, it takes that side among the others), and an edge's tab can be dragged to
 another edge. The edge's tabs, 28 pt deep, partly in the window's
 margin, show each pane's icon and name, at a side turned a quarter; where
 the edge is too short for the names they show icons, the name in the

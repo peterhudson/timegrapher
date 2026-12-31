@@ -111,12 +111,15 @@ Every other pane starts hidden.
 | 11 | **?** | The pane's help: hover for a hint, click for more. | To learn what a pane shows without leaving the app. |
 
 - **Arranging panes:** drag a tab onto another pane's edge to put it
-  beside or under it, or onto its tab row to stack it as a tab. Drag a
-  divider to resize.
+  beside or under it, or onto its tab row to stack it as a tab. To give a
+  pane the whole left, right or bottom side, let go just inside that edge of
+  the panes, anywhere along it. The marked area shows where the pane will land.
+  Drag a divider to resize.
 - **The arrangement is kept** between sessions.
 - **Tucking a pane away:** the **–** beside a tab's ✕ turns the pane into
   a small tab on the nearest edge of the window: left, right or bottom. You can
-  also drag a pane's tab right to one of those edges, past the other panes. Rest the pointer on the
+  also drag a pane's tab right to one of those edges, past the other panes: a
+  thin strip is marked there, not a wide area. Rest the pointer on the
   small tab and the pane comes out over the others; move away and it goes
   back. Click the small tab to hold the pane out while you work elsewhere, and
   click it again to put it away. Drag the pane's inner edge to make it
@@ -184,15 +187,17 @@ closes by itself once it is done:
 | **Saving…** | A take. One still recording into its own folder on the tab you see is stopped first; one on another tab is stopped and saved after the window has closed. |
 | **Copying a Take…** | A take, copied into a watch. |
 | **Moving Your Watches…** | The Watches folder, moved by **Move Watches…**. |
+| **Making a Watch Report…** | A watch report, asked for in a take's menu. |
 
 The bar shows how much is copied, "214.3 MB of 345.6 MB", then
-"Checking…" while the files are checked and put in place. **Stay Open**
-calls off the closing, and the save, copy or move carries on. If a save
+"Checking…" while the files are checked and put in place. It stays empty
+for a report, which can take half a minute for a long test. **Stay Open**
+calls off the closing, and the save, copy, move or report carries on. If a save
 fails, the app stays open. Where more than the last few seconds would be
 lost it asks "Quit without saving?", with the reason first, and **Save…**
 there tries again; a Quick Listen you chose to save is asked about too. If a
-copy or a move fails, the app stays open and says why in the status bar, and
-the original is as it was.
+copy, a move or a report fails, the app stays open and says why in the
+status bar, and the original is as it was.
 
 | The status bar says | What it means |
 | --- | --- |
