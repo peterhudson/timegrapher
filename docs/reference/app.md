@@ -2718,7 +2718,7 @@ to put it beside, above or below another, or onto another's tab to stack
 them. Let go within 40 pt of the panes' left, right or bottom edge, at any place
 along it, it takes that whole side (#4803, `app/edge_dock.rs`): a third of the panes'
 width, or of their height at the bottom, or less where the others need the room,
-never under its least, outside any pane already there, and marked just where it
+never under its least while the window has room for them all, outside any pane already there, and marked just where it
 will land; over a tab row there it joins the row instead. Drag
 the gaps between panes to resize them; sizes set by a drag stand
 (though no drag takes the Paper Strip under its least), and are kept
