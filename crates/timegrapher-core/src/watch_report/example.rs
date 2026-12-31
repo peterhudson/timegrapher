@@ -45,7 +45,7 @@ pub fn example(
     }
 }
 
-fn title(report: &Template) -> Title {
+pub(super) fn title(report: &Template) -> Title {
     let mut watch = Watch::new("Example Watch");
     for label in &report.fields {
         // A label is never empty, which is all it can be refused for.
@@ -63,7 +63,7 @@ fn title(report: &Template) -> Title {
     }
 }
 
-fn parts(report: &Template, names: PositionNames) -> Vec<Part> {
+pub(super) fn parts(report: &Template, names: PositionNames) -> Vec<Part> {
     let name = |p: Position| p.words_in(names);
     let text = |(v, pm): (f64, f64), digits, signed| {
         true_minus(&figure_with_pm(v, Some(pm), digits, signed))

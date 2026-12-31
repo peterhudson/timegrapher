@@ -1,0 +1,21 @@
+# Chapter 24: Settings at Reports, a shop's details and one report. Both
+# are kept in reports.json.
+output = "settings-reports.png"
+
+layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
+
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 1130, 73], ["sleep", 3]]
+
+[config."reports.json"]
+schema = "timegrapher.reports/1"
+shop = { name = "Example Watch Repair", address = "101 Example Street, Vancouver BC", phone = "604 555 0142", email = "bench@example.com", website = "", footer = "Measured on our bench on the date shown. Example terms: repairs are guaranteed for 12 months from collection.", paper = "letter" }
+reports = [
+    { name = "Summary", fields = ["Customer"], take_note = true, table = true, differences = true },
+]
+
+[wait]
+at_least = 5
+at_most = 60
+
+[window]
+size = [1800, 1000]

@@ -406,7 +406,8 @@ fn each_tick_adds_its_part_and_no_other_and_no_caveat_goes() {
     });
     let find = |all: &[String], t: &str| all.iter().position(|l| l.starts_with(t)).expect(t);
     let about = find(&table, "About the readings");
-    let mut parts = table.drain(find(&table, "Position")..about);
+    // Its head is Position, then Rate (s/d).
+    let mut parts = table.drain(find(&table, "Rate (s/d)") - 1..about);
     let reason = parts.next_back().unwrap();
     assert!(reason.starts_with("1:30 Up"), "{reason}");
     drop(parts);
@@ -628,5 +629,32 @@ fn the_example_follows_the_reports_ticks_and_the_shop() {
         "Example note",
     ] {
         assert!(!has(&all, t), "{t}: {all:?}");
+    }
+}
+
+/// The report the app starts with is one page with a shop's details on it
+/// and something said about the readings, on either paper: its rows close up
+/// for it, and stay apart where there is room.
+#[test]
+fn six_positions_and_a_shop_are_one_page() {
+    let mut report = Template::new("Summary");
+    report.tick("Job Number", true);
+    report.watch_notes = true;
+    let mut parts = example::parts(&report, PositionNames::Crown);
+    parts.push(Part::AboutReadings(vec!["A line of it.".into(); 2]));
+    let title = example::title(&report);
+    let none = Shop::default();
+    for paper in [Paper::Letter, Paper::A4] {
+        let shop = shop();
+        let sheet = draw(&title, &parts, &[], (&shop, Some(picture(60, 60))), paper);
+        assert_eq!(sheet.pages(), 1, "{paper:?}");
+        inside(&sheet, FOOTER + 6.0 + SHOP_FOOT_LINE);
+        let rows = |sheet: &Sheet| {
+            let page = &texts(sheet)[0];
+            let at = |t: &str| page.iter().rfind(|(_, l)| l == t).unwrap().0;
+            at("Dial Down") - at("Dial Up")
+        };
+        let short = draw(&title, &parts[..3], &[], (&none, None), paper);
+        assert!((rows(&short) - ROW).abs() < 0.1, "{paper:?}");
     }
 }

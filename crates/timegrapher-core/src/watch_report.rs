@@ -66,6 +66,10 @@ impl PictureKind {
     }
 }
 
+/// A photo's JPEG quality, of 100: no loss to be seen on paper, at about
+/// 300 kB each.
+pub const JPEG_QUALITY: u8 = 88;
+
 /// A report made.
 pub struct Report {
     pub pdf: Vec<u8>,
@@ -517,8 +521,8 @@ const FOOTER: f32 = 56.0;
 /// A line of body text and a row of the chart or a table.
 const LINE: f32 = 18.0;
 const ROW: f32 = 26.0;
-/// The row where a test has more positions than the six, so that ten still
-/// fit on one page.
+/// The row where the report wouldn't fit on one page otherwise: a test of
+/// ten positions does, and one of six with the shop's details.
 const CLOSE_ROW: f32 = 20.0;
 
 /// The shop's lines in the header and the footer.
@@ -689,11 +693,28 @@ fn draw(
     (shop, logo): (&Shop, Option<Arc<Picture>>),
     paper: Paper,
 ) -> Sheet {
-    let bars = parts.iter().find_map(|p| match p {
-        Part::Chart(bars) => Some(bars.len()),
-        _ => None,
-    });
-    let positions = bars.unwrap_or(0);
+    let laid = |row| draw_parts(title, parts, (shop, logo.clone()), paper, row);
+    let mut l = laid(ROW);
+    // A few lines too many for the page close its rows up.
+    if l.sheet.pages() > 1 {
+        let close = laid(CLOSE_ROW);
+        if close.sheet.pages() < l.sheet.pages() {
+            l = close;
+        }
+    }
+    draw_photos(&mut l, photos);
+    draw_footers(&mut l);
+    l.sheet
+}
+
+/// The report but its photos and its footers, each row `row` high.
+fn draw_parts(
+    title: &Title,
+    parts: &[Part],
+    (shop, logo): (&Shop, Option<Arc<Picture>>),
+    paper: Paper,
+    row: f32,
+) -> Layout {
     let mut sheet = Sheet::new(paper);
     let shop = Letterhead::new(&sheet, shop, logo);
     let y = shop.draw(&mut sheet, TOP);
@@ -701,11 +722,7 @@ fn draw(
         sheet,
         shop,
         y,
-        row: if positions > Position::ALL.len() {
-            CLOSE_ROW
-        } else {
-            ROW
-        },
+        row,
         again: format!("{} · {}", title.watch, title.test),
     };
     draw_title(&mut l, title);
@@ -729,9 +746,7 @@ fn draw(
     }
     let lines = |p: &Part| matches!(p, Part::Chart(bars) if bars.iter().any(|b| b.pm.is_some()));
     draw_key(&mut l, parts.iter().any(lines));
-    draw_photos(&mut l, photos);
-    draw_footers(&mut l);
-    l.sheet
+    l
 }
 
 /// Between photos, across and down, and how tall one is at most: three

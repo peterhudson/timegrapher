@@ -80,7 +80,7 @@ const WIDE: (f32, f32) = (2560.0, 1383.0);
 fn the_page_fits_at_every_width() {
     let ctx = themed();
     let (mut app, dir) = with_reports("fit");
-    for size in [WIDE, (1000.0, 700.0), (800.0, 600.0)] {
+    for size in [WIDE, (1000.0, 700.0), (800.0, 1400.0)] {
         let out = frames(&mut app, &ctx, size, 4, vec![]);
         let one = |words: &str| {
             let at = placed(&out, words);
@@ -213,6 +213,13 @@ fn each_change_is_kept_and_a_name_in_use_refused() {
         "its field and the page: {}",
         painted_text(&out)
     );
+    let whole = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == "Example Repair" => c
+            .clip_rect
+            .contains_rect(t.galley.rect.translate(t.pos.to_vec2())),
+        _ => true,
+    };
+    assert!(out.shapes.iter().all(whole), "cut by its field");
     app.report_asked("Summary", ReportAsk::Duplicate);
     for (typed, why) in [
         (" ", NEEDS_NAME),

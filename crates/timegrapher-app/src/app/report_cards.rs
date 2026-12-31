@@ -28,11 +28,15 @@ const NO_SETTINGS_FOLDER: &str = "There is no settings folder to keep reports in
 /// The row that says what is ticked, and Choose…'s sheet's title.
 const PRINTED: &str = "Fields, Notes and Photos";
 
+/// A card under the first is narrow, one over the second wide, points.
+const NARROW: f32 = 500.0;
+const ROOMY: f32 = 640.0;
+
 /// How wide the small page is on a card `w` wide.
 fn page_w(w: f32) -> f32 {
     match w {
-        w if w < 500.0 => 140.0,
-        w if w > 640.0 => 200.0,
+        w if w < NARROW => 140.0,
+        w if w > ROOMY => 200.0,
         _ => 170.0,
     }
 }
@@ -262,7 +266,7 @@ impl TimegrapherApp {
         let made = self.reports.change(card, |s| Ok(s.add()));
         if let Some(name) = made {
             let id = name_id(self.reports.names().len() - 1, &name);
-            ctx.memory_mut(|m| m.request_focus(settings_cards::name_field_id(id)));
+            settings_cards::edit_name(ctx, settings_cards::name_field_id(id));
         }
     }
 
@@ -307,7 +311,7 @@ impl TimegrapherApp {
             ui.label(RichText::new(PRINTED).font(theme::semibold(15.0)));
             settings_cards::head_caption(ui, &name);
             ui.add_space(8.0);
-            let most = (ctx.content_rect().height() - CHOOSE_ROUND).max(120.0);
+            let most = (ctx.content_rect().height() - CHOOSE_ROUND).max(0.0);
             theme::scroll(egui::ScrollArea::vertical())
                 .id_salt("choose printed")
                 .max_height(most)

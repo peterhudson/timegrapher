@@ -261,6 +261,18 @@ pub(super) fn delete_sheet(
     choice.map(|i| i == 0)
 }
 
+/// Put the keyboard in the [`name_field`] `id`, its whole name selected to
+/// type over.
+pub(super) fn edit_name(ctx: &egui::Context, id: egui::Id) {
+    ctx.memory_mut(|m| m.request_focus(id));
+    ctx.data_mut(|d| d.insert_temp(select_all(id), true));
+}
+
+/// That the whole name in the field `id` is to be selected.
+fn select_all(id: egui::Id) -> egui::Id {
+    id.with("select all")
+}
+
 /// A card's name as a field `w` wide, `id`'s, with a pencil 6 pt after
 /// its text as drawn (#3258): a click on the name or the pencil selects
 /// the whole name to type over. While it is edited the field takes all
@@ -278,7 +290,7 @@ pub(super) fn name_field(
     let editing = ui.memory(|m| m.has_focus(id));
     // Focused last frame, by a click on it or its pencil: the whole name
     // selected now.
-    let select = id.with("select all");
+    let select = select_all(id);
     if ui.data_mut(|d| d.remove_temp::<bool>(select)).is_some() {
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         state
@@ -339,8 +351,7 @@ pub(super) fn name_field(
                 theme::pal(ui).text_tertiary,
             );
             if p.on_hover_text(hover).clicked() {
-                ui.memory_mut(|m| m.request_focus(id));
-                ui.data_mut(|d| d.insert_temp(select, true));
+                edit_name(ui.ctx(), id);
             }
             ui.add_space((w - field_w - PENCIL_GAP - PENCIL).max(0.0));
         }

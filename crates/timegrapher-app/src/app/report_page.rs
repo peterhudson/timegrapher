@@ -25,8 +25,13 @@ impl Logo {
             return Err("it isn't kept as pixels".into());
         };
         let image = egui::ColorImage::from_rgb(picture.size.map(|n| n as usize), rgb);
+        // Drawn far smaller than it is.
+        let options = egui::TextureOptions {
+            mipmap_mode: Some(egui::TextureFilter::Linear),
+            ..egui::TextureOptions::LINEAR
+        };
         Ok(Logo {
-            texture: ctx.load_texture("shop logo", image, egui::TextureOptions::LINEAR),
+            texture: ctx.load_texture("shop logo", image, options),
             picture: Arc::new(picture),
         })
     }

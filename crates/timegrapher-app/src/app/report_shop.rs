@@ -18,7 +18,7 @@ const LOGO_ROOM: Vec2 = Vec2::new(96.0, 34.0);
 type Line = fn(&mut Shop) -> &mut String;
 
 /// The rows of one line each: name, hover and which it is.
-const LINES: [(&str, &str, Line); 5] = [
+const LINES: &[(&str, &str, Line)] = &[
     ("Name", "Your shop's name", |s| &mut s.name),
     ("Address", "Your shop's address, on one line", |s| {
         &mut s.address
@@ -122,13 +122,17 @@ fn shop_rows(
     region: Paper,
 ) -> Option<ShopAsk> {
     let mut asked = logo_row(g, logo);
-    let field_w = (g.ui.available_width() - NAMES_W).max(120.0);
+    // On the card's grey a field is lighter, to be seen as one.
+    let fill = theme::pal(g.ui).raised;
+    let field_w = (g.ui.available_width() - NAMES_W).max(0.0);
     let mut typed = shop.clone();
-    for (name, hint, line) in LINES {
+    for &(name, hint, line) in LINES {
         let text = line(&mut typed);
         let changed = g.row(name, theme::Caption::None, hint, |ui| {
+            ui.set_width(field_w);
             let field = egui::TextEdit::singleline(text)
                 .id_salt(("shop", name))
+                .background_color(fill)
                 .char_limit(LINE_MAX)
                 .desired_width(field_w);
             ui.add(field).on_hover_text(hint).changed()
@@ -141,9 +145,11 @@ fn shop_rows(
     let text = &mut typed.footer;
     let changed = g.row("Footer Text", theme::Caption::None, hint, |ui| {
         ui.vertical(|ui| {
+            ui.set_width(field_w);
             ui.add_space(8.0);
             let field = egui::TextEdit::multiline(text)
                 .id_salt(("shop", "footer"))
+                .background_color(fill)
                 .char_limit(FOOTER_MAX)
                 .desired_rows(2)
                 .desired_width(field_w);

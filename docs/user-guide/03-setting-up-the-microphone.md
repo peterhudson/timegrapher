@@ -82,15 +82,15 @@ there is one station, Station 1. Each station listens in its own tab
 ([chapter 4](04-the-window.md#stations-several-watches-at-once)).
 
 Settings fills the window, with its pages across the top: **General**,
-**Stations**, **Calibres** and **Test Plans**. It opens at the page you
-left. **Stations** has a card for each station, side by side where there
+**Stations**, **Calibres**, **Test Plans** and **Reports**. It opens at the
+page you left. **Stations** has a card for each station, side by side where there
 is room, so you can set up any station whichever tab is on show.
 
 ![Settings at Stations with two stations, a watch heard on each, marks 1 to 12](images/settings-stations.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | The pages | General, Stations, Calibres and Test Plans ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
+| 1 | The pages | General, Stations, Calibres, Test Plans and Reports ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
 | 2 | The name | The station's name, shown on its tab. Click it, or the pencil after it, to type another. Empty, the station is called by its number. A name another station has isn't kept: the old one comes back. | To tell your benches apart, such as by the stand on each. |
 | 3 | The colours | The station's colour, on its card and its tab. | Put tape of the same colour on the stand. |
 | 4 | The headphones button | Plays this station's microphone in the headphones ([Hearing the Watch](#hearing-the-watch)). | To hear which watch a microphone is on. |

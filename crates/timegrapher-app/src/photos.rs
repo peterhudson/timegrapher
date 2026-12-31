@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
-use timegrapher_core::watch_report::{Picture, PictureKind, Pixels};
+use timegrapher_core::watch_report::{Picture, PictureKind, Pixels, JPEG_QUALITY};
 
 /// The longest side of a thumbnail, in pixels: sharp at the photo strip's
 /// size on a high-density screen.
@@ -70,9 +70,6 @@ pub fn for_report(path: &Path, kind: PictureKind) -> Result<Picture, String> {
     };
     Ok(Picture { size, pixels })
 }
-
-/// Of a report's photos: no loss to be seen on paper, about 300 kB each.
-const JPEG_QUALITY: u8 = 88;
 
 /// The picture in `bytes`, turned the way the camera says.
 fn turned(bytes: &[u8]) -> Result<image::DynamicImage, String> {
