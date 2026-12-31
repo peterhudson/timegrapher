@@ -13,6 +13,8 @@ pub(super) struct TakeAdd {
     plan: library::AddPlan,
     /// The watch it goes into, by id.
     pub(super) watch: String,
+    /// What was picked on the Bench as the copy began.
+    picked: watches_view::Picked,
     rx: Receiver<Result<PathBuf, String>>,
     /// Bytes copied so far.
     done: Arc<AtomicU64>,
@@ -68,6 +70,7 @@ impl TimegrapherApp {
         if self.bench.keeping.take_add.is_some() {
             return self.info_msg(self.adding_already());
         }
+        let picked = self.watches_view.picked();
         let lib = match self.library_to_add_to() {
             Ok(l) => l,
             Err(e) => return self.error(e),
@@ -78,7 +81,7 @@ impl TimegrapherApp {
         };
         if let Some(to) = plan.moved().map(Path::to_path_buf) {
             let done = lib.finish_add(&plan, Ok(to));
-            return self.take_added(&plan.from, id, done, said);
+            return self.take_added(&plan.from, id, picked, done, said);
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let done = Arc::new(AtomicU64::new(0));
@@ -91,6 +94,7 @@ impl TimegrapherApp {
         self.bench.keeping.take_add = Some(TakeAdd {
             plan,
             watch: id,
+            picked,
             rx,
             done,
             cancel,
@@ -136,18 +140,23 @@ impl TimegrapherApp {
             ));
         }
         if in_use {
-            return self.added_in_use(a.watch, done);
+            return self.added_in_use(a.watch, a.picked, done);
         }
-        self.take_added(&a.plan.from, a.watch, done, a.said);
+        self.take_added(&a.plan.from, a.watch, a.picked, done, a.said);
     }
 
     /// A move copied in whose original was in use when the copy ended:
     /// the watch shown, and the original said to be left where it was.
     /// What is on show stays the original, in use.
-    fn added_in_use(&mut self, id: String, done: Result<(PathBuf, Option<String>), String>) {
+    fn added_in_use(
+        &mut self,
+        id: String,
+        picked: watches_view::Picked,
+        done: Result<(PathBuf, Option<String>), String>,
+    ) {
         match done {
             Ok((to, _)) => {
-                self.pick_added(id);
+                self.pick_added(id, &picked);
                 match self.file_added(&to) {
                     Some(why) => self.add_failed(why),
                     None => self.info_msg(in_use_words(&file_name(&to))),
@@ -162,6 +171,7 @@ impl TimegrapherApp {
         &mut self,
         from: &Path,
         id: String,
+        picked: watches_view::Picked,
         done: Result<(PathBuf, Option<String>), String>,
         said: Option<String>,
     ) {
@@ -170,7 +180,7 @@ impl TimegrapherApp {
                 // What is on show is now the watch's take, copied or
                 // moved.
                 self.take_moved(from, &to);
-                self.pick_added(id);
+                self.pick_added(id, &picked);
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {
                     Some(why) => self.add_failed(why),
@@ -183,12 +193,14 @@ impl TimegrapherApp {
         }
     }
 
-    /// Pick the watch `id` a take was added to. With a take on the Bench, only
-    /// its page is shown: [`Self::take_moved`] picked it for the take added,
-    /// and another heard since keeps its own watch (#4829).
-    fn pick_added(&mut self, id: String) {
+    /// Pick the watch `id` a take was added to, or only show its page where
+    /// the Bench has gone on since the copy began with `picked`: another
+    /// watch picked, or a take heard, keeps its own (#4829). The take added,
+    /// where it is on show, had its watch picked by [`Self::take_moved`].
+    fn pick_added(&mut self, id: String, picked: &watches_view::Picked) {
         let p = watches_view::Picked::watch(id);
-        match self.running() || self.bench.recording.live.is_some() {
+        let gone_on = !self.watches_view.is_picked(picked) || self.bench.recording.live.is_some();
+        match gone_on {
             true => self.watches_view.look_at(p),
             false => self.pick_answered(p),
         }
@@ -555,6 +567,7 @@ mod tests {
         app.bench.keeping.take_add = Some(TakeAdd {
             plan,
             watch: id.to_string(),
+            picked: app.watches_view.picked(),
             rx,
             done: Arc::new(AtomicU64::new(0)),
             cancel: Arc::new(AtomicBool::new(stop)),

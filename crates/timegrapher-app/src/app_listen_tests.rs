@@ -239,8 +239,10 @@ fn keep_in_a_watch_waits_for_a_played_recording_to_end() {
 }
 
 /// A take from outside the watches on show, being copied into the first of
-/// two watches: the app, its folder and the watches' ids.
-fn being_copied(tag: &str) -> (TimegrapherApp, PathBuf, [String; 2]) {
+/// two watches: the app, its folder and the watches' ids. Asked from the
+/// Save menu, which picks the watch, or from the Calibre card's menu, which
+/// leaves Unsorted Takes picked.
+fn being_copied(tag: &str, save_menu: bool) -> (TimegrapherApp, PathBuf, [String; 2]) {
     let base = std::env::temp_dir().join(format!("otg-app-keep-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("Timegrapher Data");
@@ -256,11 +258,17 @@ fn being_copied(tag: &str) -> (TimegrapherApp, PathBuf, [String; 2]) {
     std::fs::write(from.join("session.toml"), toml).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root));
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
+    app.reset_session(48000, "opened".into());
     app.bench.recording.input = Input::File;
     app.bench.keeping.opened_path = from.display().to_string();
-    app.keep_into(&ids[0]);
-    let ask = app.watches_view.take_ask.take().expect("asked");
-    app.answer_take_ask(ask);
+    if save_menu {
+        app.keep_into(&ids[0]);
+        let ask = app.watches_view.take_ask.take().expect("asked");
+        app.answer_take_ask(ask);
+    } else {
+        app.copy_own_take(ids[0].clone(), "Added \"it\"".into());
+    }
     assert!(app.bench.keeping.take_add.is_some(), "{:?}", app.message);
     (app, base, ids)
 }
@@ -299,7 +307,7 @@ fn save_menu_passes(
 /// take (#4829).
 #[test]
 fn a_take_being_copied_into_a_watch_goes_into_no_other() {
-    let (mut app, base, [planned, _]) = being_copied("two");
+    let (mut app, base, [planned, _]) = being_copied("two", true);
     let why = app.adding_already();
     let mut pass = save_menu_passes();
     pass(&mut app, Vec::new());
@@ -331,28 +339,34 @@ fn a_take_being_copied_into_a_watch_goes_into_no_other() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The station goes on to another watch while a take is copied: as the copy
-/// ends, what is heard stays that watch's, and only the page of the one
-/// copied into shows (#4829). A Quick Listen heard meanwhile can still be
-/// kept in a watch.
+/// The station goes on while a take is copied: as the copy ends, another
+/// watch picked, before anything is heard, or a Quick Listen, stays as it is,
+/// and only the page of the watch copied into shows (#4829). The Quick Listen
+/// can still be kept in a watch meanwhile.
 #[test]
-fn a_copy_that_ends_leaves_the_watch_heard_since() {
-    let (mut app, base, [planned, second]) = being_copied("heard");
-    app.line_pick(Some(second.clone()), false);
-    app.take_setup();
-    let _tx = queued_capture(&mut app, &base);
-    assert!(app.running() && !app.opened_recording());
-    app.bench.recording.quick_listen = true;
-    assert_eq!(app.keep_waits(), None, "a Quick Listen isn't greyed");
-    app.bench.recording.quick_listen = false;
-    copied(&mut app);
-    assert_eq!(app.watches_view.watch_open, Some(second));
-    assert_eq!(
-        app.watches_view.shown(),
-        watches_view::Picked::watch(planned)
-    );
-    app.bench.recording.capture = None;
-    let _ = std::fs::remove_dir_all(&base);
+fn a_copy_that_ends_leaves_what_the_station_went_on_to() {
+    for quick in [false, true] {
+        let tag = if quick { "quick" } else { "ready" };
+        let (mut app, base, [planned, second]) = being_copied(tag, !quick);
+        if quick {
+            assert!(app.quick_listen_ready(true));
+            app.reset_session(48000, "heard".into());
+            app.bench.recording.capture = Some(super::tests::quiet_input(&base).0);
+            assert_eq!(app.keep_waits(), None, "a Quick Listen isn't greyed");
+        } else {
+            app.line_pick(Some(second.clone()), false);
+            app.take_setup();
+        }
+        assert!(app.running() == quick && !app.opened_recording(), "{tag}");
+        let went_on = app.watches_view.picked();
+        assert_eq!(went_on.watch, (!quick).then_some(second), "{tag}");
+        copied(&mut app);
+        assert_eq!(app.watches_view.picked(), went_on, "{tag}");
+        let page = watches_view::Picked::watch(planned);
+        assert_eq!(app.watches_view.shown(), page, "{tag}");
+        app.bench.recording.capture = None;
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// A theme installed on a fresh context.
