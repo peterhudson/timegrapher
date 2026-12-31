@@ -2,7 +2,7 @@
 
 What the project is working on, what comes next, and ideas that are not yet
 scheduled. Where a line links to an issue, the issue is the live record:
-when they differ, the issue wins. Updated 28 December 2026.
+when they differ, the issue wins. Updated 31 December 2026.
 
 If you'd like to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first. Issues
 labelled [`agent-ready`](https://github.com/peterhudson/timegrapher/labels/agent-ready)
@@ -33,10 +33,13 @@ order:
 | Release | Headline |
 |---|---|
 | 1.4 | [#1866](https://github.com/peterhudson/timegrapher/issues/1866) A watch report as a PDF, with the workshop's own name and logo. |
-| 1.5 | [#2201](https://github.com/peterhudson/timegrapher/issues/2201) Compare two takes of the same watch, for example before and after a service or a mainspring change. |
-| 1.6 | [#1513](https://github.com/peterhudson/timegrapher/issues/1513) Translations, first wave of six languages. |
+| 1.5 | [#1513](https://github.com/peterhudson/timegrapher/issues/1513) Translations, first wave of six languages. |
+| 1.6 | [#3803](https://github.com/peterhudson/timegrapher/issues/3803) A version made for touch from the ground up. It starts with a design round. |
 
 1.4 also carries [#2225](https://github.com/peterhudson/timegrapher/issues/2225), reading the positions against a measured reference rate, to poise and time a free-sprung balance together.
+1.5 also carries [#2201](https://github.com/peterhudson/timegrapher/issues/2201), comparing two takes of the same watch, for example before and after a service or a mainspring change.
+
+[#739](https://github.com/peterhudson/timegrapher/issues/739) Temperature, noted by hand or logged from a sensor beside a take, is being designed now. It has no release yet.
 
 Still planned, with no release yet:
 [#2287](https://github.com/peterhudson/timegrapher/issues/2287) the app
@@ -45,7 +48,6 @@ fetching newer calibre data.
 Later, in this order, with no version yet:
 
 - [#2202](https://github.com/peterhudson/timegrapher/issues/2202) A multi-day series in the style of chronometer certification.
-- [#739](https://github.com/peterhudson/timegrapher/issues/739) Temperature logging alongside a take (waits for the probe hardware).
 - [#2203](https://github.com/peterhudson/timegrapher/issues/2203) Lift angle measured from slow-motion video.
 
 Every point release also carries smaller work:
@@ -70,5 +72,4 @@ scheduled: the design usually needs deciding first.
 
 ## Not planned
 
-- Touch and mobile versions ([#1585](https://github.com/peterhudson/timegrapher/issues/1585) records why).
 - Escapements other than the Swiss lever and the co-axial.

@@ -18,10 +18,12 @@ A phone or tablet version gets its own interface, designed for touch from the st
 
 - **2026-11-13:** the web version and the touch apps were both parked until after v1.1 ([decision](https://github.com/peterhudson/timegrapher/issues/1585#issuecomment-6860273162)).
 - **2026-11-18:** "mobile doesn't belong in 1.3" ([Peter](https://github.com/peterhudson/timegrapher/issues/1585#issuecomment-6973220145)).
+- **2026-12-31:** a version made for touch is the 1.6 headline, after translations in 1.5. It starts with a design round ([#3803](https://github.com/peterhudson/timegrapher/issues/3803)). The web version has no release.
 
 ## Still open
 
-- **Which platform comes first,** if any.
+- **Which platform the touch version comes to first** ([#3803](https://github.com/peterhudson/timegrapher/issues/3803)).
+- **Whether there will be a web version.**
 - **Where a web version keeps its takes:** the user's own folders, or a sign-in with analysis-only takes on a server. Peter: "Let's put off the decision about where a web version would store its takes until we decide to actually make a web version." ([#1585](https://github.com/peterhudson/timegrapher/issues/1585#issuecomment-6860281211))
 
 ## What was found (2026-11-13, [findings](https://github.com/peterhudson/timegrapher/issues/1585#issuecomment-6860273162))

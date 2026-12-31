@@ -127,6 +127,19 @@ pub(crate) fn catch_esc(raw: &mut egui::RawInput) -> bool {
     pressed
 }
 
+/// Where the pointer goes as Esc lets go of a button: far outside the
+/// window.
+const AWAY: f32 = -1e5;
+
+/// Whether Esc let go of the mouse this frame: a tab it dragged stays where
+/// it was.
+pub(super) fn drag_let_go(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.events
+            .contains(&egui::Event::PointerMoved(egui::pos2(AWAY, AWAY)))
+    })
+}
+
 /// Esc in `raw` lets go of what the mouse and the keys hold, so nothing
 /// pressed before it acts after it: a button held down isn't clicked as it
 /// comes up, and a held key's repeats, `let_go`, are dropped until the key
@@ -137,8 +150,6 @@ fn let_go_at_esc(
     raw: &mut egui::RawInput,
 ) {
     use egui::{Event, PointerButton as Button};
-    // Far outside the window.
-    let away = egui::pos2(-1e5, -1e5);
     let (mut down, mut keys, mut at) = ctx.input(|i| {
         let mut down = vec![Button::Primary, Button::Secondary, Button::Middle];
         down.retain(|b| i.pointer.button_down(*b));
@@ -150,9 +161,9 @@ fn let_go_at_esc(
                 let_go.extend(keys.drain());
                 for button in down.drain(..) {
                     // Moved far away first, its release is no click.
-                    raw.events.push(Event::PointerMoved(away));
+                    raw.events.push(Event::PointerMoved(egui::pos2(AWAY, AWAY)));
                     raw.events.push(Event::PointerButton {
-                        pos: at.unwrap_or(away),
+                        pos: at.unwrap_or(egui::pos2(AWAY, AWAY)),
                         button,
                         pressed: false,
                         modifiers: raw.modifiers,
