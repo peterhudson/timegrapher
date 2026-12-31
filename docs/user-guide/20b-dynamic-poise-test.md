@@ -24,10 +24,11 @@ upright at 45° steps.
 The picture is a saved test of a calibre 3235 (28,800 beats an hour, lift
 angle 53°), part let down, at 156° to 176° amplitude, with **Each
 Position** at 60 s, opened again from its folder and shown in Dial view.
-Its wave is 6.9 ± 0.4 s/d each way, fastest near 12H30 at the top. With
-the amplitude below 219.5°, the heavy spot hangs lowest at the same
-hour: "12H30 at the top, 12 ± 4°" (M13). Info adds "Amplitude also changes
-once round, 8 ± 2° each way, so part of the wave may be isochronism."
+Its wave is 6.9 ± 1.0 s/d each way, fastest near 12H30 at the top. That
+± is wider than the positions' own would give, as they scatter from a
+smooth wave by more than those allow (M13). With the amplitude below
+219.5°, the heavy spot hangs lowest at the same hour: "12H30 at the top,
+12 ± 8°" (M13).
 
 ## The Toolbar
 
@@ -81,6 +82,9 @@ five positions are in with no gap of more than 180°.
 
 On the Paper Strip (mark 8), each position's name sits over the stretch
 it was measured in, with **Settling** over the time after each turn.
+The test in the picture was saved before the order in step 5 came in, so
+its strip runs round the dial: 9H (CD), 7H30, 6H (CL) and so on. The
+table goes round the dial whichever order a test ran in.
 
 **Pause**, **Restart** and the bar work as in the Positions Test
 (chapter 20). On the Paper Strip, the time the test doesn't use is
@@ -113,7 +117,7 @@ With a test in **Compare With**, the pane shows both:
   one **Average** row. From Average and Beat Error are in Info and Copy.
 - **Over the picture**, one line per wave, the lower amplitude first,
   each with its key: a filled point and solid line for the lower amplitude,
-  a hollow point and dashed line for the higher. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
+  a hollow point and dashed line for the higher. "At 156–176°: 6.9 ± 1.0 s/d each way, fastest near 12H30
   at the top".
 - **The heavy spot's rows**, over the pictures, give the answer once,
   in two rows:
