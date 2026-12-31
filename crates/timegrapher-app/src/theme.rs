@@ -315,7 +315,8 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY.into()))
 }
 
-fn fonts() -> FontDefinitions {
+/// The app's fonts, with `system`, the computer's own, for what they lack.
+pub fn fonts(system: &[(String, Arc<FontData>)]) -> FontDefinitions {
     let mut f = FontDefinitions::default();
     for (name, bytes) in [
         (
@@ -338,15 +339,24 @@ fn fonts() -> FontDefinitions {
         f.font_data
             .insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
-    // The Chinese the calibre sources quote comes next, then egui's own
-    // fonts stay behind Inter for anything else it lacks.
-    let mut fallback = vec!["noto-cjk".to_string()];
-    fallback.extend(
-        f.families
-            .get(&FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default(),
-    );
+    // Behind Inter come egui's own fonts, the computer's, then the Chinese
+    // the calibre sources quote: last, so that a name is not drawn half in it
+    // and half in the computer's.
+    let mut fallback = f
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut names = Vec::new();
+    for (name, data) in system {
+        f.font_data.insert(name.clone(), data.clone());
+        names.push(name.clone());
+    }
+    names.push("noto-cjk".to_string());
+    if let Some(mono) = f.families.get_mut(&FontFamily::Monospace) {
+        mono.extend(names.iter().cloned());
+    }
+    fallback.extend(names);
     let with = |first: &[&str]| {
         let mut v: Vec<String> = first.iter().map(|s| s.to_string()).collect();
         v.extend(fallback.iter().cloned());
@@ -469,7 +479,8 @@ pub fn install(ctx: &egui::Context) {
     // ends as the click does: by then a later field has the keyboard, or the
     // field is gone, and what was typed is lost (#4477).
     ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses);
-    ctx.set_fonts(fonts());
+    ctx.set_fonts(fonts(&[]));
+    ctx.add_plugin(crate::name_fonts::NameFonts::new());
     ctx.style_mut_of(Theme::Dark, |s| style(s, true));
     ctx.style_mut_of(Theme::Light, |s| style(s, false));
 }
