@@ -4,8 +4,10 @@ use super::*;
 use egui_tiles::{Container, Tile};
 
 impl TimegrapherApp {
-    /// The panes' tiles, drawn, each tab row kept to panes (#2213).
-    pub(super) fn dock_ui(&mut self, ui: &mut egui::Ui) {
+    /// The panes' tiles, drawn, each tab row kept to panes (#2213). A tab
+    /// let go on an edge of `bench` tucks its pane there (#4802).
+    pub(super) fn tiles_ui(&mut self, ui: &mut egui::Ui, bench: egui::Rect) {
+        let room = ui.max_rect();
         let mut panes =
             std::mem::replace(&mut self.bench.panes_view.panes, Tree::empty("panes-swap"));
         repair_tabs(&mut panes);
@@ -20,13 +22,18 @@ impl TimegrapherApp {
         // The tile a drop in this frame lets go of: egui_tiles still names
         // it until the frame ends.
         let dragged = panes.dragged_id(ui.ctx());
-        panes.ui(
-            &mut PaneBehavior {
-                app: self,
-                row: None,
-            },
-            ui,
-        );
+        let pane = dragged.and_then(|id| match panes.tiles.get(id) {
+            Some(Tile::Pane(p)) => Some(*p),
+            _ => None,
+        });
+        let tuck = self.tuck_under(ui, pane, bench);
+        let dropped = ui.input(|i| i.pointer.any_released());
+        // The tiles as they were, for egui_tiles drops the tab in them too.
+        let kept = tuck.filter(|_| dropped).map(|_| panes.clone());
+        let mut behavior = PaneBehavior::new(self);
+        behavior.to_edge = tuck.is_some();
+        panes.ui(&mut behavior, ui);
+        panes = kept.unwrap_or(panes);
         // Shares changed while drawn were dragged by hand: they stand.
         for (id, s) in shares_of(&panes.tiles) {
             if before.get(&id).is_some_and(|b| *b != s) {
@@ -35,6 +42,10 @@ impl TimegrapherApp {
         }
         mend_tabs(&mut panes, dragged);
         self.bench.panes_view.panes = panes;
+        if let Some((pane, edge)) = tuck.filter(|_| dropped && !e_stop::drag_let_go(ui.ctx())) {
+            self.tuck(pane, edge);
+        }
+        self.tuck_asked(room);
         // It shows another tab, which would take these panes while they
         // were out of the bench (Walter 305 on #4704).
         if std::mem::take(&mut self.bench.test.run_down_asked) {
@@ -44,9 +55,9 @@ impl TimegrapherApp {
 
     /// A "Hid …" note goes once its pane shows again (#3367).
     pub(super) fn drop_hid_note(&mut self) {
-        let tiles = &self.bench.panes_view.panes.tiles;
+        let view = &self.bench.panes_view;
         let shown = |(m, error): &(String, bool)| {
-            !error && (Pane::ALL.iter()).any(|&p| *m == hid_note(p) && pane_visible(tiles, p))
+            !error && (Pane::ALL.iter()).any(|&p| *m == hid_note(p) && view.shows(p))
         };
         if self.message.as_ref().is_some_and(shown) {
             self.message = None;
@@ -227,6 +238,9 @@ pub(super) struct PaneBehavior<'a> {
     pub(super) app: &'a mut TimegrapherApp,
     /// The tab row being drawn, set before its tabs are.
     pub(super) row: Option<TabRow>,
+    /// The tab dragged is over an edge of the window, to be tucked there:
+    /// no place among the panes is marked for it.
+    pub(super) to_edge: bool,
 }
 
 /// A tab row too long for its width: its two arrows stay in their places,
@@ -252,7 +266,34 @@ pub(super) struct TabRow {
     drawn: bool,
 }
 
-impl PaneBehavior<'_> {
+impl<'a> PaneBehavior<'a> {
+    pub(super) fn new(app: &'a mut TimegrapherApp) -> Self {
+        let (row, to_edge) = (None, false);
+        PaneBehavior { app, row, to_edge }
+    }
+
+    /// The – beside a tab's ×, which is at `close`: it tucks the tab's
+    /// pane away.
+    fn tuck_button(&mut self, ui: &egui::Ui, id: egui::Id, close: egui::Rect, pane: Pane) {
+        use egui_tiles::Behavior as _;
+        let r = ui
+            .interact(
+                close.translate(Vec2::new(-TUCK_W, 0.0)),
+                id.with("tuck"),
+                egui::Sense::click_and_drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::Default)
+            .on_hover_text(TUCK_HINT);
+        let visuals = ui.style().interact(&r);
+        let line = r.rect.shrink(self.close_button_inner_margin());
+        let line = line.expand(visuals.expansion);
+        ui.painter()
+            .line_segment([line.left_center(), line.right_center()], visuals.fg_stroke);
+        if r.clicked() {
+            self.app.bench.panes_view.tucks.asked = Some(pane);
+        }
+    }
+
     /// egui_tiles' default tab (its `Behavior::tab_ui`, 0.14), which an
     /// override can't call.
     fn plain_tab(
@@ -272,7 +313,7 @@ impl PaneBehavior<'_> {
         let x_margin = self.tab_title_spacing(ui.visuals());
         let button_width = galley.size().x
             + 2.0 * x_margin
-            + f32::from(state.closable) * (close_btn_left_padding + close_btn_size.x);
+            + f32::from(state.closable) * (close_btn_left_padding + close_btn_size.x + TUCK_W);
         let (_, tab_rect) = ui.allocate_space(Vec2::new(button_width, ui.available_height()));
         let tab_response = ui
             .interact(tab_rect, id, egui::Sense::click_and_drag())
@@ -317,6 +358,9 @@ impl PaneBehavior<'_> {
                     .line_segment([rect.left_top(), rect.right_bottom()], stroke);
                 ui.painter()
                     .line_segment([rect.right_top(), rect.left_bottom()], stroke);
+                if let Some(&Tile::Pane(p)) = tiles.get(tile_id) {
+                    self.tuck_button(ui, id, close_btn_rect, p);
+                }
                 if close_btn_response.clicked() && self.on_tab_close(tiles, tile_id) {
                     tiles.remove(tile_id);
                 }
@@ -473,22 +517,17 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         button_response.on_hover_text(tab_hover(*p))
     }
 
-    /// Where a dragged pane will land. egui_tiles draws it in the selection
-    /// stroke's colour, white in both themes: clear on dark, lost on light.
-    /// Light mode draws it in the accent instead (#3262).
     fn drag_preview_stroke(&self, visuals: &egui::Visuals) -> egui::Stroke {
-        if visuals.dark_mode {
-            visuals.selection.stroke
-        } else {
-            egui::Stroke::new(2.0_f32, theme::LIGHT.accent)
+        match self.to_edge {
+            true => egui::Stroke::NONE,
+            false => drop_marks(visuals).0,
         }
     }
 
     fn drag_preview_color(&self, visuals: &egui::Visuals) -> Color32 {
-        if visuals.dark_mode {
-            visuals.selection.stroke.color.gamma_multiply(0.5)
-        } else {
-            theme::LIGHT.accent.gamma_multiply(0.25)
+        match self.to_edge {
+            true => Color32::TRANSPARENT,
+            false => drop_marks(visuals).1,
         }
     }
 
@@ -681,16 +720,40 @@ impl egui_tiles::Behavior<Pane> for PaneBehavior<'_> {
         style: &egui::Style,
         resize_state: egui_tiles::ResizeState,
     ) -> egui::Stroke {
-        let accent = theme::palette(style.visuals.dark_mode).accent;
-        match resize_state {
-            egui_tiles::ResizeState::Idle => egui::Stroke::NONE,
-            egui_tiles::ResizeState::Hovering => {
-                egui::Stroke::new(2.0_f32, accent.gamma_multiply(0.6))
-            }
-            egui_tiles::ResizeState::Dragging => egui::Stroke::new(2.0_f32, accent),
-        }
+        resize_line(style, resize_state)
     }
 }
+
+/// The line along an edge a drag would resize, or is resizing.
+pub(super) fn resize_line(style: &egui::Style, state: egui_tiles::ResizeState) -> egui::Stroke {
+    let accent = theme::palette(style.visuals.dark_mode).accent;
+    match state {
+        egui_tiles::ResizeState::Idle => egui::Stroke::NONE,
+        egui_tiles::ResizeState::Hovering => egui::Stroke::new(2.0_f32, accent.gamma_multiply(0.6)),
+        egui_tiles::ResizeState::Dragging => egui::Stroke::new(2.0_f32, accent),
+    }
+}
+
+/// Where a dragged pane will land: its outline and its fill. egui_tiles
+/// draws it in the selection stroke's colour, white in both themes: clear
+/// on dark, lost on light. Light mode draws it in the accent instead
+/// (#3262).
+pub(super) fn drop_marks(visuals: &egui::Visuals) -> (egui::Stroke, Color32) {
+    if visuals.dark_mode {
+        let stroke = visuals.selection.stroke;
+        (stroke, stroke.color.gamma_multiply(0.5))
+    } else {
+        let accent = theme::LIGHT.accent;
+        (
+            egui::Stroke::new(2.0_f32, accent),
+            accent.gamma_multiply(0.25),
+        )
+    }
+}
+
+/// The room a tab's – takes, beside its ×, and what it does.
+const TUCK_W: f32 = 18.0;
+const TUCK_HINT: &str = "Tuck this pane away as a tab on the window's edge";
 
 /// Frames a tab just picked is moved toward the tab row's view.
 const TAB_REVEAL_TRIES: u8 = 8;
@@ -776,10 +839,7 @@ mod drop_preview_tests {
         };
         let visuals = ctx.style_of(theme).visuals.clone();
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        let b = PaneBehavior {
-            app: &mut app,
-            row: None,
-        };
+        let b = PaneBehavior::new(&mut app);
         (
             b.drag_preview_stroke(&visuals),
             b.drag_preview_color(&visuals),
@@ -816,7 +876,7 @@ mod hid_note_tests {
         app.show_pane(pane, true);
         let mut tree = std::mem::replace(&mut app.bench.panes_view.panes, Tree::empty("t"));
         let id = tree.tiles.find_pane(&pane).unwrap();
-        let mut b = PaneBehavior { app, row: None };
+        let mut b = PaneBehavior::new(app);
         assert!(!b.on_tab_close(&mut tree.tiles, id));
         app.bench.panes_view.panes = tree;
         assert!(!pane_visible(&app.bench.panes_view.panes.tiles, pane));

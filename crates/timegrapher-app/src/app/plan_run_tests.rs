@@ -2936,6 +2936,28 @@ fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
     assert_eq!(b.app.plan_step(), Some(1));
 }
 
+/// The test a press on Start begins holds its tucked pane out; the next
+/// one, which the plan goes on to by itself, leaves its pane tucked and
+/// the one held out where it is (#4802).
+#[test]
+fn a_plans_next_step_brings_no_tucked_pane_out() {
+    use tucked::Edge::Right;
+    let mut b = bench("tucked", &[six_for(1.0)]);
+    b.app.tuck(Pane::PositionsTest, Right);
+    b.app.tuck(Pane::PowerReserve, Right);
+    let out = |b: &Bench, p| b.app.bench.panes_view.tucks.out_from(p).is_some();
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(out(&b, Pane::PowerReserve));
+    hear_run(&mut b, 70, 0, T0);
+    b.until_within(T0 + H, "the Positions Test began", 120, |a| {
+        a.guided_running()
+    });
+    assert!(out(&b, Pane::PowerReserve));
+    assert!(!out(&b, Pane::PositionsTest));
+    assert!(b.app.bench.panes_view.shows(Pane::PositionsTest));
+}
+
 /// Stop Plan during a Cycle keeps its run counted from the plan's wind,
 /// as its title counted it up to the stop (Walter 251 on #3291).
 #[test]

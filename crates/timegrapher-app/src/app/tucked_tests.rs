@@ -1,0 +1,553 @@
+//! Panes tucked away on the window's edges (#4802), driven through the
+//! window as a hand would.
+
+use super::*;
+use crate::app::tests::synthetic;
+use eframe::App as _;
+use egui::{Event, PointerButton, Pos2};
+
+/// The window, its clock moved on by hand.
+struct Window {
+    app: TimegrapherApp,
+    ctx: egui::Context,
+    size: Vec2,
+    now: f64,
+}
+
+const DT: f64 = 0.05;
+
+impl Window {
+    fn new(app: TimegrapherApp, size: (f32, f32)) -> Window {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let size = size.into();
+        let now = 1.0;
+        #[rustfmt::skip]
+        let mut w = Window { app, ctx, size, now };
+        w.rest(0.3);
+        w
+    }
+
+    fn at_start() -> Window {
+        let app = TimegrapherApp::with_devices(Vec::new(), None);
+        Window::new(app, (1280.0, 820.0))
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        self.now += DT;
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time: Some(self.now),
+            events,
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        app.raw_input_hook(&self.ctx, &mut input);
+        self.ctx.run(input, |ctx| app.panels(ctx))
+    }
+
+    /// Let `s` seconds go by.
+    fn rest(&mut self, s: f64) {
+        for _ in 0..(s / DT).ceil() as usize {
+            self.frame(Vec::new());
+        }
+    }
+
+    fn move_to(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p)]);
+    }
+
+    fn button(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+
+    fn click(&mut self, p: Pos2) {
+        self.move_to(p);
+        self.button(p, true);
+        self.button(p, false);
+        self.frame(Vec::new());
+    }
+
+    /// Press at `from` and take it to `to`, still held.
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.move_to(from);
+        self.button(from, true);
+        for i in 1..=6 {
+            self.move_to(from + (to - from) * (i as f32 / 6.0));
+        }
+    }
+
+    fn drag_drop(&mut self, from: Pos2, to: Pos2) {
+        self.drag(from, to);
+        self.button(to, false);
+        self.frame(Vec::new());
+    }
+
+    /// The tucked `pane`'s tab, by where it was last drawn.
+    fn tab(&self, pane: Pane) -> Pos2 {
+        let id = egui::Id::new(("tucked tab", pane));
+        self.ctx.read_response(id).expect("its tab").rect.center()
+    }
+
+    fn tile(&self, pane: Pane) -> Option<TileId> {
+        self.app.bench.panes_view.panes.tiles.find_pane(&pane)
+    }
+
+    /// The tab of `pane` among the panes, and its –.
+    fn pane_tab(&self, pane: Pane) -> (Rect, Rect) {
+        let id = self.tile(pane).unwrap();
+        let id = id.egui_id(egui::Id::new("panes"));
+        let rect = |id| self.ctx.read_response(id).expect("on show").rect;
+        (rect(id), rect(id.with("tuck")))
+    }
+
+    fn tuck_by_dash(&mut self, pane: Pane) {
+        let dash = self.pane_tab(pane).1;
+        self.click(dash.center());
+    }
+
+    fn tucked(&self) -> Vec<(Pane, Edge)> {
+        let kept = self.app.bench.panes_view.tucks.kept();
+        kept.iter().map(|t| (t.pane, t.edge)).collect()
+    }
+
+    fn out(&self) -> Option<Pane> {
+        self.app.bench.panes_view.tucks.out.map(|o| o.pane)
+    }
+
+    fn held(&self) -> bool {
+        self.app.bench.panes_view.tucks.out.is_some_and(|o| o.held)
+    }
+
+    /// Where the pane that is out was drawn.
+    fn out_rect(&self) -> Rect {
+        let under = egui::Id::new("tucked pane out");
+        self.ctx.memory(|m| m.area_rect(under)).expect("a pane out")
+    }
+
+    /// Each pane's place among the panes, those on show.
+    fn places(&self) -> Vec<(Pane, Rect)> {
+        let tiles = &self.app.bench.panes_view.panes.tiles;
+        let at = |p| Some((p, tiles.rect(tiles.find_pane(&p)?)?));
+        Pane::ALL.into_iter().filter_map(at).collect()
+    }
+
+    fn tuck(&mut self, pane: Pane, edge: Edge) {
+        self.app.tuck(pane, edge);
+        self.rest(0.2);
+    }
+
+    /// Clear of every tab and pane that comes out.
+    fn off(&mut self) {
+        self.move_to(Pos2::new(self.size.x / 2.0, 100.0));
+    }
+}
+
+/// The pointer resting on a tab brings its pane out, not before 0.3 s; it
+/// goes back 0.4 s after the pointer leaves both, and the panes under it
+/// never move.
+#[test]
+fn a_tab_rested_on_brings_its_pane_out_over_the_others() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    let under = w.places();
+    w.move_to(w.tab(Pane::Scope));
+    w.rest(0.2);
+    assert_eq!(w.out(), None, "passing over it");
+    w.rest(0.2);
+    assert_eq!((w.out(), w.held()), (Some(Pane::Scope), false));
+    w.rest(0.1);
+    let out = w.out_rect();
+    assert!(out.right() < w.tab(Pane::Scope).x);
+    assert_eq!(w.places(), under);
+    // Onto the pane: it stays.
+    w.move_to(out.center());
+    w.rest(1.0);
+    assert_eq!(w.out(), Some(Pane::Scope));
+    w.off();
+    w.rest(0.25);
+    assert_eq!(w.out(), Some(Pane::Scope), "a moment's grace");
+    w.rest(0.3);
+    assert_eq!(w.out(), None);
+    assert_eq!(w.places(), under);
+}
+
+/// A click holds the pane out while the pointer works elsewhere; a second
+/// puts it away, and it doesn't come out again under the same pointer.
+#[test]
+fn a_click_holds_a_pane_out_and_another_puts_it_away() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Left);
+    w.tuck(Pane::Sound, Edge::Left);
+    w.click(w.tab(Pane::Scope));
+    assert!(w.held());
+    w.off();
+    w.rest(2.0);
+    assert_eq!(w.out(), Some(Pane::Scope));
+    // Another tab rested on doesn't take its place; one clicked does.
+    w.move_to(w.tab(Pane::Sound));
+    w.rest(1.0);
+    assert_eq!(w.out(), Some(Pane::Scope));
+    w.click(w.tab(Pane::Sound));
+    assert_eq!(w.out(), Some(Pane::Sound));
+    w.click(w.tab(Pane::Sound));
+    assert_eq!(w.out(), None);
+    w.rest(1.0);
+    assert_eq!(w.out(), None, "still under the pointer");
+    w.off();
+    w.move_to(w.tab(Pane::Sound));
+    w.rest(0.5);
+    assert_eq!(w.out(), Some(Pane::Sound), "rested on afresh");
+}
+
+/// A tab hears the pointer up to the window's very edge.
+#[test]
+fn a_tab_is_reached_at_the_windows_very_edge() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    w.click(Pos2::new(w.size.x - 0.5, w.tab(Pane::Scope).y));
+    assert_eq!(w.out(), Some(Pane::Scope));
+}
+
+/// A drag over the panes that passes over a tab opens nothing.
+#[test]
+fn a_drag_over_a_tab_opens_nothing() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    let tab = w.tab(Pane::Scope);
+    w.drag(tab - Vec2::new(300.0, 0.0), tab);
+    w.rest(1.0);
+    assert_eq!(w.out(), None);
+}
+
+/// The – tucks a pane at the edge nearest it: one across the whole width,
+/// and one behind another tab, at the bottom, and one at a side there. The
+/// pin puts each back where it was.
+#[test]
+fn the_dash_tucks_to_the_nearest_edge_and_the_pin_puts_back() {
+    let mut w = Window::at_start();
+    for pane in [Pane::Strip, Pane::Scope] {
+        let (places, tab) = (w.places(), w.pane_tab(pane).0);
+        w.tuck_by_dash(pane);
+        assert_eq!(w.tucked(), [(pane, Edge::Bottom)]);
+        assert!(w.places().iter().all(|(p, _)| *p != pane));
+        w.click(w.tab(pane));
+        w.rest(0.2);
+        let out = w.out_rect();
+        // The pin, at the top right.
+        w.click(out.right_top() + Vec2::new(-19.0, 14.0));
+        assert_eq!((w.tucked(), w.out()), (vec![], None));
+        w.rest(0.2);
+        assert_eq!(w.pane_tab(pane).0, tab);
+        let back = w.places();
+        assert!(back.iter().any(|(p, _)| *p == pane), "in front: {back:?}");
+        // The Scope comes to the front of its tabs; the rows are as they
+        // were.
+        let rects = |p: &[(Pane, Rect)]| p.iter().map(|(_, r)| *r).collect::<Vec<_>>();
+        assert_eq!(rects(&back).len(), rects(&places).len());
+        for r in rects(&back) {
+            assert!(rects(&places).contains(&r), "{r:?} in {places:?}");
+        }
+    }
+    // Side by side.
+    w.app.relayout(false);
+    w.rest(0.2);
+    w.tuck_by_dash(Pane::Strip);
+    w.app.put_back(Pane::Strip);
+    w.rest(0.2);
+    w.tuck_by_dash(Pane::Sound);
+    assert_eq!(w.tucked(), [(Pane::Sound, Edge::Right)]);
+}
+
+#[test]
+fn the_nearest_edge() {
+    let room = Rect::from_min_max(pos2(12.0, 200.0), pos2(1012.0, 700.0));
+    let near = |x: [f32; 2], y: [f32; 2]| {
+        Edge::nearest(Rect::from_x_y_ranges(x[0]..=x[1], y[0]..=y[1]), room)
+    };
+    assert_eq!(near([12.0, 1012.0], [200.0, 400.0]), Edge::Bottom);
+    assert_eq!(near([12.0, 500.0], [200.0, 700.0]), Edge::Left);
+    assert_eq!(near([508.0, 1012.0], [408.0, 700.0]), Edge::Right);
+    assert_eq!(near([300.0, 700.0], [408.0, 700.0]), Edge::Bottom);
+    assert_eq!(near([200.0, 900.0], [200.0, 300.0]), Edge::Right);
+}
+
+/// A pane's tab let go on an edge is tucked there, its place among the
+/// panes kept; a tab let go on another edge moves there; one let go
+/// anywhere else stays.
+#[test]
+fn a_tab_dragged_to_an_edge_is_tucked_there() {
+    let mut w = Window::at_start();
+    let places = w.places();
+    let (left, right) = (Pos2::new(5.0, 500.0), Pos2::new(1275.0, 500.0));
+    let from = w.pane_tab(Pane::Strip).0.left_center() + Vec2::new(20.0, 0.0);
+    w.drag_drop(from, left);
+    assert_eq!(w.tucked(), [(Pane::Strip, Edge::Left)]);
+    let k = &mut w.app.bench.panes_view.tucks.kept[0];
+    k.size = Some(333.0);
+    w.drag_drop(w.tab(Pane::Strip), right);
+    assert_eq!(w.tucked(), [(Pane::Strip, Edge::Right)]);
+    let size = |w: &Window| w.app.bench.panes_view.tucks.kept[0].size;
+    assert_eq!(size(&w), Some(333.0), "a width at either side");
+    w.drag_drop(w.tab(Pane::Strip), Pos2::new(640.0, 500.0));
+    assert_eq!(w.tucked(), [(Pane::Strip, Edge::Right)]);
+    w.drag_drop(w.tab(Pane::Strip), Pos2::new(640.0, 815.0));
+    assert_eq!(w.tucked(), [(Pane::Strip, Edge::Bottom)]);
+    assert_eq!(size(&w), None, "no height from a width");
+    assert_eq!(w.out(), None, "a drag is no click");
+    w.app.put_back(Pane::Strip);
+    w.rest(0.2);
+    assert_eq!(w.places(), places);
+}
+
+/// Esc is the E-STOP's alone: a pane held out stays out, and one dragged to
+/// an edge is let go of where it was.
+#[test]
+fn esc_neither_closes_nor_tucks_a_pane() {
+    let esc = |pressed| Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    w.click(w.tab(Pane::Scope));
+    w.frame(vec![esc(true)]);
+    w.frame(vec![esc(false)]);
+    w.rest(0.5);
+    assert_eq!((w.out(), w.held()), (Some(Pane::Scope), true));
+    w.click(w.tab(Pane::Scope));
+    let from = w.pane_tab(Pane::Strip).0.left_center() + Vec2::new(20.0, 0.0);
+    for from in [from, w.tab(Pane::Scope)] {
+        w.drag(from, Pos2::new(5.0, 500.0));
+        w.frame(vec![esc(true)]);
+        w.frame(vec![esc(false)]);
+        assert_eq!(w.tucked(), [(Pane::Scope, Edge::Right)]);
+        w.button(Pos2::new(5.0, 500.0), false);
+        w.rest(0.1);
+    }
+}
+
+/// A tucked pane counts as shown: its icon and its View item hide its tab
+/// and bring it back, not the pane among the others.
+#[test]
+fn a_tucked_pane_is_hidden_and_shown_as_a_tab() {
+    use menus::MenuCommand;
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    let scope = MenuCommand::Pane(Pane::Scope);
+    assert!(w.app.menu_checked(scope));
+    w.click(w.tab(Pane::Scope));
+    let ctx = w.ctx.clone();
+    w.app.run_menu_command(&ctx, scope);
+    assert!(!w.app.menu_checked(scope));
+    assert_eq!(w.out(), None);
+    w.rest(0.1);
+    let full = w.app.bench.panes_view.tucks.room(Rect::EVERYTHING);
+    assert_eq!(full, Rect::EVERYTHING, "no strip for no tab");
+    w.app.run_menu_command(&ctx, scope);
+    w.rest(0.1);
+    assert!(w.app.menu_checked(scope));
+    assert_eq!(
+        (w.tucked(), w.out()),
+        (vec![(Pane::Scope, Edge::Right)], None)
+    );
+    assert!(w.places().iter().all(|(p, _)| *p != Pane::Scope));
+    w.app.run_menu_command(&ctx, MenuCommand::ResetPanes);
+    assert_eq!(w.tucked(), []);
+    assert!(pane_visible(
+        &w.app.bench.panes_view.panes.tiles,
+        Pane::Scope
+    ));
+}
+
+/// A drag of a pane's inner edge sizes it, no less than a pane's least and
+/// never over all the others; it comes out at that size after a restart,
+/// each station's own.
+#[test]
+fn a_pane_out_keeps_the_size_it_is_dragged_to() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    w.click(w.tab(Pane::Scope));
+    w.rest(0.2);
+    let first = w.out_rect();
+    let room = w.app.bench.panes_view.tucks.room(Rect::from_min_max(
+        pos2(BENCH_MARGIN, first.top()),
+        pos2(1280.0 - BENCH_MARGIN, 700.0),
+    ));
+    assert!(
+        (first.width() - 0.4 * room.width()).abs() < 1.0,
+        "{first:?}"
+    );
+    let mut to = |w: &mut Window, x: f32| {
+        let r = w.out_rect();
+        w.drag_drop(r.left_center(), pos2(x, r.center().y));
+        w.rest(0.1);
+        assert_eq!(w.out_rect().right(), first.right());
+        w.out_rect().width()
+    };
+    assert_eq!(to(&mut w, 1279.0), MIN_PANE_W);
+    assert!(to(&mut w, 0.0) < room.width() - 30.0);
+    let wide = to(&mut w, first.right() - 600.0);
+    assert!((wide - 600.0).abs() < 2.0, "{wide}");
+    let kept = w.app.settings();
+    let kept = serde_json::to_string(&kept).unwrap();
+    let kept: Settings = serde_json::from_str(&kept).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.bench.panes_view.restore(kept.view);
+    let mut w = Window::new(app, (1280.0, 820.0));
+    w.click(w.tab(Pane::Scope));
+    w.rest(0.2);
+    assert_eq!(w.out_rect().width(), wide);
+    let other = w.app.with_bench(1, |a| a.bench.panes_view.tucks.kept());
+    assert_eq!(other, Some(vec![]));
+}
+
+/// Up from the bottom, the height is dragged.
+#[test]
+fn a_pane_at_the_bottom_is_dragged_by_its_top_edge() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Bottom);
+    w.click(w.tab(Pane::Scope));
+    w.rest(0.2);
+    let was = w.out_rect();
+    w.drag_drop(was.center_top(), was.center_top() - Vec2::new(0.0, 60.0));
+    w.rest(0.1);
+    let now = w.out_rect();
+    assert!(
+        (now.height() - was.height() - 60.0).abs() < 2.0,
+        "{was:?} {now:?}"
+    );
+    assert_eq!(now.bottom(), was.bottom());
+}
+
+/// A menu opened from a pane out on a hover keeps it out, and so does a
+/// field in it with a half-typed value, until the field is left.
+#[test]
+fn a_menu_or_a_typed_field_keeps_a_pane_out() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::PositionsTest, Edge::Left);
+    let come_out = |w: &mut Window| {
+        w.off();
+        w.rest(0.6);
+        w.move_to(w.tab(Pane::PositionsTest));
+        w.rest(0.5);
+        assert_eq!((w.out(), w.held()), (Some(Pane::PositionsTest), false));
+    };
+    come_out(&mut w);
+    let menu = egui::Id::new("a menu");
+    egui::Popup::open_id(&w.ctx, menu);
+    w.off();
+    for _ in 0..20 {
+        egui::Popup::open_id(&w.ctx, menu);
+        w.frame(Vec::new());
+    }
+    assert_eq!(w.out(), Some(Pane::PositionsTest));
+    egui::Popup::close_id(&w.ctx, menu);
+    w.rest(0.6);
+    assert_eq!(w.out(), None);
+    // The first number field in the pane, by the I-beam or drag arrows it
+    // gives the pointer: a click starts typing in it.
+    come_out(&mut w);
+    let r = w.out_rect();
+    let spots = (0..12).flat_map(|y| (0..(r.width() / 12.0) as usize).map(move |x| (x, y)));
+    let typing = spots.into_iter().any(|(x, y)| {
+        let p = r.min + Vec2::new(8.0 + 12.0 * x as f32, 34.0 + 8.0 * y as f32);
+        w.move_to(p);
+        let cursor = w.frame(Vec::new()).platform_output.cursor_icon;
+        let field = [egui::CursorIcon::ResizeHorizontal, egui::CursorIcon::Text];
+        if !field.contains(&cursor) || x == 0 {
+            return false;
+        }
+        w.click(p);
+        w.ctx.wants_keyboard_input()
+    });
+    assert!(typing, "a field to type in");
+    w.off();
+    w.rest(2.0);
+    assert_eq!(w.out(), Some(Pane::PositionsTest));
+    let elsewhere = Pos2::new(w.size.x / 2.0, 100.0);
+    w.click(elsewhere);
+    w.rest(0.6);
+    assert_eq!(w.out(), None);
+}
+
+/// A tucked pane is not drawn until it is out, so it does no work: a long
+/// take's run isn't read for a tucked Power Reserve.
+#[test]
+fn a_tucked_pane_does_no_work_until_it_is_out() {
+    let mut w = Window::new(synthetic(122.0, 5.0), (1280.0, 820.0));
+    w.app.show_pane(Pane::PowerReserve, true);
+    w.tuck(Pane::PowerReserve, Edge::Right);
+    let shown = |w: &mut Window| {
+        w.app.bench.panes_view.results_rects[1] = None;
+        w.rest(0.2);
+        w.app.bench.panes_view.results_rects[1].is_some()
+    };
+    assert!(!shown(&mut w));
+    assert!(!w.app.bench.panes_view.draws(Pane::PowerReserve));
+    w.click(w.tab(Pane::PowerReserve));
+    assert!(shown(&mut w));
+    assert!(w.app.bench.panes_view.draws(Pane::PowerReserve));
+}
+
+/// A press that brings a pane forward holds a tucked one out.
+#[test]
+fn a_pane_brought_forward_is_held_out() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::PositionsTest, Edge::Right);
+    w.app.show_pane(Pane::PositionsTest, false);
+    w.app.new_take(NewTake::Positions, true);
+    assert_eq!((w.out(), w.held()), (Some(Pane::PositionsTest), true));
+}
+
+/// The names step down to icons where an edge is too short for them, and
+/// every tab stays on its edge however many there are.
+#[test]
+fn tabs_step_down_to_icons_and_stay_on_their_edge() {
+    let mut w = Window::new(
+        TimegrapherApp::with_devices(Vec::new(), None),
+        (800.0, 600.0),
+    );
+    let named = |w: &mut Window| {
+        let out = w.frame(Vec::new());
+        let texts = crate::app::tests::painted_text(&out);
+        texts.lines().any(|t| t == "Scope")
+    };
+    w.tuck(Pane::Scope, Edge::Right);
+    assert!(named(&mut w));
+    for pane in Pane::ALL.into_iter().filter(|p| *p != Pane::Watch) {
+        w.tuck(pane, Edge::Right);
+    }
+    let rects: Vec<Rect> = (w.tucked().iter())
+        .map(|(p, _)| egui::Id::new(("tucked tab", *p)))
+        .map(|id| w.ctx.read_response(id).unwrap().rect)
+        .collect();
+    assert!(rects.len() > 15);
+    for (a, b) in rects.iter().zip(&rects[1..]) {
+        assert!(b.top() > a.bottom());
+    }
+    let bottom = rects.last().unwrap().bottom();
+    assert!(bottom <= 600.0 - BENCH_MARGIN, "{bottom}");
+    let texts = crate::app::tests::painted_text(&w.frame(Vec::new()));
+    assert!(texts.contains(ALL_TUCKED), "{texts:?}");
+}
+
+/// With tabs only at a side, the Tick Tock Profile still has room to draw
+/// at the least window.
+#[test]
+fn side_tabs_leave_the_profile_room_at_800_by_600() {
+    let mut w = Window::new(synthetic(122.0, 5.0), (800.0, 600.0));
+    w.tuck(Pane::Scope, Edge::Right);
+    w.rest(0.3);
+    assert!(!w.app.bench.panes_view.panes_short.contains(&Pane::Sound));
+}

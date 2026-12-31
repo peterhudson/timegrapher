@@ -2006,10 +2006,7 @@ impl Frame<'_> {
         );
         // The short name in full on a hover.
         let ctx = painter.ctx();
-        if ctx
-            .pointer_hover_pos()
-            .is_some_and(|p| named.union(unit).contains(p))
-        {
+        if ctx.rect_contains_pointer(painter.layer_id(), named.union(unit)) {
             egui::Tooltip::always_open(
                 ctx.clone(),
                 painter.layer_id(),
@@ -2062,7 +2059,7 @@ impl Frame<'_> {
         // out; the row's hover gives both ends.
         let row = Rect::from_min_max(Pos2::new(r.left(), top), Pos2::new(r.right(), y + 1.0));
         let ctx = painter.ctx();
-        if ctx.pointer_hover_pos().is_some_and(|p| row.contains(p)) {
+        if ctx.rect_contains_pointer(painter.layer_id(), row) {
             let range = format!(
                 "{}: {} to {} {}",
                 o.name,
