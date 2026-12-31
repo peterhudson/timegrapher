@@ -13,7 +13,7 @@ use timegrapher_core::live::{
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::session;
 use timegrapher_core::stream::{analyze_samples, BeatLog, StreamConfig};
-use timegrapher_core::synth::{generate, SynthConfig};
+use timegrapher_core::synth::{generate, Rng, SynthConfig};
 
 /// Where the gap starts, s, and how long it is.
 const GAP_FROM_S: f64 = 15.0;
@@ -379,4 +379,44 @@ fn a_short_burst_in_the_noise_after_a_watch_is_no_watch_on_main() {
     })
     .concat();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Noise far louder than the watch, from 60 s to 100 s, is over well inside
+/// the 47 s the file is read in at a time. The watch is read again within
+/// 5 s, not only from the next 47 s on, and no beats are found in a silence
+/// in its place (#4787).
+#[test]
+fn a_watch_is_read_again_soon_after_loud_noise() {
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 160.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let at = |s: f64| (s * f64::from(audio.sample_rate)) as usize;
+    let peak = audio.samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let mut noisy = audio.clone();
+    let mut rng = Rng::new(4787);
+    for v in &mut noisy.samples[at(60.0)..at(100.0)] {
+        *v += 2.8 * peak * rng.normal() as f32;
+    }
+    // The watch stopped under the noise: only its hiss is left after it.
+    let mut stopped = noisy.clone();
+    for v in &mut stopped.samples[at(100.0)..] {
+        *v = 1e-3 * peak * rng.normal() as f32;
+    }
+    let good = |audio: &Audio, from: f64, to: f64| {
+        let log = saved_log(audio, Some(28_800));
+        let there = |t: f64| (from..to).contains(&t);
+        (log.beats.iter())
+            .filter(|b| b.is_good() && there(b.time))
+            .count()
+    };
+    // 8 beats a second.
+    let n = good(&noisy, 105.0, 140.0);
+    assert!(n >= 275, "{n} of 280 beats after the noise");
+    let n = good(&stopped, 105.0, 140.0);
+    assert!(n <= 5, "{n} beats in a silence");
 }
