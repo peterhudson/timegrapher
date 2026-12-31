@@ -276,7 +276,9 @@ pub struct PaneSettings {
     pub panes_dragged: Vec<egui_tiles::TileId>,
     /// The panes tucked away on the window's edges (#4802), hidden in
     /// `panes`: so an older build, which knows no edges, has them hidden.
-    #[serde(deserialize_with = "each_kept")]
+    /// None are where a file doesn't say: the default's Notes is for a
+    /// layout never kept ([`Tucked::NOTES`]).
+    #[serde(default, deserialize_with = "each_kept")]
     pub panes_tucked: Vec<Tucked>,
     /// The version of the layout in `panes`: an older one is replaced by
     /// the default.
@@ -642,7 +644,7 @@ impl Default for PaneSettings {
             scope: scope::View::default(),
             panes: None,
             panes_dragged: Vec::new(),
-            panes_tucked: Vec::new(),
+            panes_tucked: vec![Tucked::NOTES],
             layout: crate::app::LAYOUT,
             show_readings: true,
             readings_pinned: true,

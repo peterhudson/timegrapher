@@ -373,6 +373,7 @@ impl TimegrapherApp {
             return self.end_reserve();
         }
         self.pause();
+        self.note_typed();
         if self.nothing_heard() {
             return;
         }
@@ -643,6 +644,11 @@ impl TimegrapherApp {
     /// A saved take whose run is still to be read again asks too: letting it
     /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
+        self.take_unsaved() || self.note_unsaved()
+    }
+
+    /// The same, of all but the take's note.
+    pub(super) fn take_unsaved(&self) -> bool {
         self.bench.session.recording_fault().is_some()
             || !self.quick_unsaved()
                 && (self.more_than_seconds_unsaved() || self.metadata_unsaved())
@@ -682,7 +688,8 @@ impl TimegrapherApp {
             // Gone since anyone looked: none of its sound is saved.
             self.look_at_saved_copy();
         }
-        self.needs_save_confirmation()
+        self.note_try();
+        self.needs_save_confirmation() || self.note_alone()
     }
 
     /// Whether more is unsaved than the last seconds let go unasked.
@@ -692,13 +699,14 @@ impl TimegrapherApp {
 
     /// Unsaved sound from Quick Listen goes without a question: listening
     /// again, opening a recording or quitting lets it go. Save keeps it. A
-    /// take of a watch, or picking one, asks. One whose last save failed was
-    /// to be kept, so it isn't let go so (#4660, #4749).
+    /// take of a watch, or picking one, asks, and so
+    /// does one with a note. One whose last save failed was to be kept, so it isn't let go so (#4660, #4749).
     pub(super) fn quick_unsaved(&self) -> bool {
         self.bench.recording.quick_listen
             && self.bench.session.mic()
             && self.bench.session.saved_to().is_none()
             && self.bench.keeping.save_said.is_none()
+            && !self.note_unsaved()
     }
 
     /// A recording opened from disk whose masked stretches or positions
@@ -1124,6 +1132,7 @@ impl TimegrapherApp {
             })
             .collect();
         m.recorded = self.opened_recorded();
+        m.notes = timegrapher_core::take_note::kept_beside(&dir);
         let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
         write_replacing(
             &target,
@@ -1465,6 +1474,7 @@ impl TimegrapherApp {
                     self.message = None;
                 }
                 self.bench.keeping.save_dir = s.parent.display().to_string();
+                self.note_saved_in(&copy.dir);
                 // A take saved with listening stopped is whole: the command
                 // the user set runs on it. A take saving into its folder as
                 // it goes isn't yet.
@@ -2043,8 +2053,9 @@ impl TimegrapherApp {
             return;
         }
         if ask
-            && (self.bench.session.mic() || self.marks_unsaved())
-            && self.needs_save_confirmation()
+            && (self.note_alone()
+                || (self.bench.session.mic() || self.marks_unsaved())
+                    && self.needs_save_confirmation())
         {
             self.confirm = Some(Confirm::Open {
                 path: path.to_path_buf(),

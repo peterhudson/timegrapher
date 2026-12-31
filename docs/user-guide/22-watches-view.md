@@ -155,7 +155,8 @@ Right-click a take, or press **…** over the table.
 - **Note…**: a note of your own on the take, such as work done on the
   watch or the room it was in. Type it in **Take Note** (Return starts a
   new line) and press **Save**. It shows under the take's figures, and
-  goes with the take when it is moved. Save it empty to remove it.
+  goes with the take when it is moved. Save it empty to remove it. It is the
+  same note as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)).
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle

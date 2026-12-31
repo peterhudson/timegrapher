@@ -117,9 +117,9 @@ impl TimegrapherApp {
             // leave their room, so the gear stays where it is.
             // Icons fold before names are cut: the tab row leaves the room
             // the row takes with every group folded.
-            let (all_folded, stand_w) = self.pane_icons(ui, self.watches_view.view == View::Bench);
+            let (all_folded, room) = self.pane_icons(ui, self.watches_view.view == View::Bench);
             if all_folded {
-                Self::tab_row_rest(ui, from, stand_w);
+                Self::tab_row_rest(ui, from, room);
             }
         });
     }
@@ -223,7 +223,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.panes =
                     default_layout(self.bench.panes_view.strip.horizontal);
                 self.bench.panes_view.panes_dragged.clear();
-                self.bench.panes_view.tucks = Default::default();
+                self.bench.panes_view.tucks = tucked::Tucks::starting();
                 self.drop_hid_note();
             }
             MenuCommand::NewWatch => self.open_new_watch_form(),

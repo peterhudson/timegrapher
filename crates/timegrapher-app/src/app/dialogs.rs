@@ -51,6 +51,9 @@ impl TimegrapherApp {
             .session
             .recording_fault()
             .map(|f| f.description());
+        // With the files at fault, or a note and no take, there is nothing
+        // to save: carrying on is the default.
+        let can_save = fault.is_none() && !self.note_alone();
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
             let (title, text) = self.confirm_says(&what, fault.as_deref(), masks, metadata);
@@ -61,9 +64,7 @@ impl TimegrapherApp {
             {
                 let save = self.save_button(masks);
                 let go = self.let_go_button(&what, fault.is_some());
-                // With the files at fault there is nothing to save:
-                // carrying on is the default.
-                let buttons: Vec<DialogButton> = if fault.is_none() {
+                let buttons: Vec<DialogButton> = if can_save {
                     vec![
                         DialogButton::new(Role::Default, save, ""),
                         DialogButton::new(Role::Destructive, go, ""),
@@ -75,11 +76,16 @@ impl TimegrapherApp {
                         DialogButton::new(Role::Cancel, "Cancel", ""),
                     ]
                 };
-                let skip = usize::from(fault.is_some());
+                let skip = usize::from(!can_save);
                 choice = theme::dialog_buttons(ui, &buttons).map(|i| i + skip);
             }
         });
+        if choice == Some(0) && self.note_failed() {
+            self.note_write_now();
+        }
         match choice {
+            Some(0) if !self.confirm_asks(&what) => {}
+            Some(0) if !self.take_unsaved() && self.note_failed() => return,
             Some(0) if masks => {
                 self.save_marks();
                 if self.confirm_asks(&what) {
@@ -145,7 +151,7 @@ impl TimegrapherApp {
 
     /// The question's first button: "Save…" where it may ask for a folder.
     fn save_button(&self, masks: bool) -> &'static str {
-        match masks || self.kept_running() || self.kept_waits() {
+        match masks || self.kept_running() || self.kept_waits() || self.note_failed() {
             true => "Save",
             false => "Save…",
         }
@@ -161,6 +167,9 @@ impl TimegrapherApp {
             Confirm::NewTake(kind) => self.new_take_asks(*kind),
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
+            Confirm::Open { .. } | Confirm::Quit => {
+                self.needs_save_confirmation() || self.note_alone()
+            }
             _ => self.needs_save_confirmation(),
         }
     }
@@ -175,7 +184,16 @@ impl TimegrapherApp {
         masks: bool,
         metadata: bool,
     ) -> (String, String) {
-        let text = || self.confirm_text(fault, masks, metadata);
+        let text = || {
+            let note = self.note_lost_text().filter(|_| fault.is_none());
+            match (note, self.take_unsaved() || self.unsaved_s() > 0.0) {
+                (Some(note), false) => note,
+                (Some(note), true) => {
+                    format!("{} {note}", self.confirm_text(fault, masks, metadata))
+                }
+                (None, _) => self.confirm_text(fault, masks, metadata),
+            }
+        };
         // The recording failed with its take saved, but for the seconds let
         // go unasked: there is nothing left to save, and the title doesn't
         // say so (#3868).
@@ -341,6 +359,9 @@ impl TimegrapherApp {
             String::new()
         };
         let plan = self.remove_ends_plan();
+        // One kept with sound offered back, or in its take, isn't lost.
+        let alone = self.note_lost_text().filter(|_| self.note_alone());
+        let plan = alone.map_or(plan.into(), |note| format!("{plan} {note}"));
         match self.plan_running() && !self.running() {
             true => format!("{name} is running a test plan.{plan}"),
             false => {

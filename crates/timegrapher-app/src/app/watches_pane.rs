@@ -24,6 +24,17 @@ pub(super) struct Busy {
     pub(super) ends: bool,
 }
 
+/// The dialog titled `title` that picks photos to add.
+pub(super) fn photos_dialog(title: &str) -> rfd::FileDialog {
+    rfd::FileDialog::new().set_title(title).add_filter(
+        "Photos",
+        &[
+            "jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "JPG", "JPEG", "PNG", "HEIC",
+            "HEIF", "TIF", "TIFF",
+        ],
+    )
+}
+
 /// What the list says with no watch in it.
 fn no_watches_yet(ui: &mut egui::Ui) {
     let words =
@@ -368,22 +379,36 @@ impl TimegrapherApp {
     /// The picked watch's photos, as a strip.
     fn watch_photos(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
         let writable = matches!(&self.library, Ok(Some(l)) if l.read_only.is_none());
-        match watches::photo_strip(ui, e, &mut self.watches_view.thumbs, writable) {
-            Some(watches::PhotoAction::Open(p)) => {
+        let strip = watches::Strip {
+            photos: &e.photos,
+            of: "watch",
+            refused: (!writable).then_some(watches::ONLY_READS),
+            not_copied: &[],
+        };
+        match watches::photo_strip(ui, &strip, &mut self.watches_view.thumbs) {
+            Some(watches::PhotoAction::Delete(photo)) => {
+                self.watches_view.take_ask = Some(watches::Ask::DeletePhoto { photo });
+            }
+            Some(act) => self.show_photo(act),
+            None => {}
+        }
+    }
+
+    /// Open a photo, or its folder, in the computer's own viewer.
+    pub(super) fn show_photo(&mut self, act: watches::PhotoAction) {
+        match act {
+            watches::PhotoAction::Open(p) => {
                 if let Err(err) = reveal(&p) {
                     self.error(format!("Couldn't open {}: {err}", p.display()));
                 }
             }
-            Some(watches::PhotoAction::Show(p)) => {
+            watches::PhotoAction::Show(p) => {
                 let dir = p.parent().unwrap_or(&p).to_path_buf();
                 if let Err(err) = reveal(&dir) {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));
                 }
             }
-            Some(watches::PhotoAction::Delete(photo)) => {
-                self.watches_view.take_ask = Some(watches::Ask::DeletePhoto { photo });
-            }
-            None => {}
+            watches::PhotoAction::Delete(_) => {}
         }
     }
 
@@ -392,15 +417,7 @@ impl TimegrapherApp {
         let Some(id) = self.shown_watch().map(|e| e.watch.id.clone()) else {
             return;
         };
-        let d = rfd::FileDialog::new()
-            .set_title("Add Photos of the Watch")
-            .add_filter(
-                "Photos",
-                &[
-                    "jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "JPG", "JPEG", "PNG",
-                    "HEIC", "HEIF", "TIF", "TIFF",
-                ],
-            );
+        let d = photos_dialog("Add Photos of the Watch");
         self.pick(Picker::files(d, move |a, files| {
             a.add_photo_files(&id, &files)
         }));
@@ -565,6 +582,7 @@ impl TimegrapherApp {
         if let Some(why) = self.take_busy(&take, true) {
             return self.error(why);
         }
+        self.notes_try();
         let notes = timegrapher_core::take_note::read_take_notes(&take);
         self.watches_view.take_note = Some(crate::take_note::NoteForm::new(take, notes.as_deref()));
     }
@@ -1096,7 +1114,7 @@ impl TimegrapherApp {
     /// it, or a reading of it (its analysis as opened aside, with `keep`).
     /// These end by themselves, so a move or a filing waits for them:
     /// Windows refuses to move the folder until then.
-    fn held_open(&self, take: &Path, keep: bool) -> Option<Busy> {
+    pub(super) fn held_open(&self, take: &Path, keep: bool) -> Option<Busy> {
         let ends = |why: String| Some(Busy { why, ends: true });
         if self.saving_into(take) {
             return ends(SAVING_INTO.into());
@@ -1222,6 +1240,7 @@ impl TimegrapherApp {
             }
         }
         self.bench.session.saved_moved(from, to);
+        self.note_moved(from, to);
         if let Ok(rest) = Path::new(&self.bench.keeping.opened_path).strip_prefix(from) {
             self.bench.keeping.opened_path = to.join(rest).display().to_string();
         }
@@ -1292,7 +1311,7 @@ impl TimegrapherApp {
         self.bench.keeping.keep_back = None;
         let busy = match &ask {
             watches::Ask::Delete { take, .. } => self.take_busy(take, false),
-            watches::Ask::DeletePhoto { .. } => None,
+            watches::Ask::DeletePhoto { .. } | watches::Ask::DeleteTakePhoto { .. } => None,
             watches::Ask::Keep { take, .. } => self.take_busy(take, true),
             watches::Ask::Add {
                 from,
@@ -1331,6 +1350,9 @@ impl TimegrapherApp {
                 }
             });
         }
+        if let watches::Ask::DeleteTakePhoto { photo } = &ask {
+            return self.delete_note_photo(photo);
+        }
         let Ok(Some(lib)) = &mut self.library else {
             return self.error("There is no Watches folder.".into());
         };
@@ -1363,7 +1385,7 @@ impl TimegrapherApp {
                 watch: Some(id),
                 keep_original,
             } => self.start_take_add(from, id, keep_original),
-            watches::Ask::Add { watch: None, .. } => {}
+            watches::Ask::Add { watch: None, .. } | watches::Ask::DeleteTakePhoto { .. } => {}
         }
         // A take deleted, or some of it.
         self.look_at_their_takes();
@@ -1427,6 +1449,7 @@ impl TimegrapherApp {
         if self.bench.keeping.take_keep.is_some() || self.moving_refuses(&take) {
             return;
         }
+        self.notes_try();
         let plan = match timegrapher_core::analysis_take::plan_keep(&take, &self.cal.user) {
             Ok(p) => p,
             Err(e) => {

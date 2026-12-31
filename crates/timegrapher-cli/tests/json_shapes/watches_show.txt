@@ -37,6 +37,7 @@ takes[].name string
 takes[].named_start null
 takes[].notes null
 takes[].path string
+takes[].photos array
 takes[].positions array
 takes[].reading object
 takes[].reading.amplitude_deg number

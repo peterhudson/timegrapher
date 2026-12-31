@@ -325,6 +325,7 @@ impl TimegrapherApp {
     /// start to offer back ([`Self::exit_keeps`]).
     pub(super) fn let_go_of_sound(&mut self) {
         self.look_at_saved_copy();
+        self.note_write_now();
         let answered = self.said_may_go();
         self.bench.keeping.let_go = None;
         if self.exit_keeps(answered) {
@@ -333,6 +334,7 @@ impl TimegrapherApp {
             self.bench.session.keep_recording();
         }
         self.bench.session.discard_recording();
+        self.note_leaves();
     }
 
     /// The take's folder that held the hours gone from it, while the rest
@@ -666,13 +668,20 @@ pub(super) fn move_kept(dir: &Path, parent: &Path) -> Result<PathBuf, String> {
     let name = dir.file_name().ok_or("The kept sound has no folder name")?;
     let to = library::unused_dir(parent, &name.to_string_lossy());
     timegrapher_core::recorder::remove_stale_lock(dir);
+    // Where it has a session file, that holds a take's note.
+    let noted = |to: PathBuf| {
+        if let Err(e) = timegrapher_core::take_note::put_in_file(&to) {
+            applog::warn(&format!("the note stays beside the sound: {e}"));
+        }
+        Ok(to)
+    };
     if timegrapher_core::recorder::rename_settled(dir, &to).is_ok() {
-        return Ok(to);
+        return noted(to);
     }
     match copy_tree(dir, &to) {
         Ok(()) => {
             let _ = std::fs::remove_dir_all(dir);
-            Ok(to)
+            noted(to)
         }
         Err(e) => {
             let _ = std::fs::remove_dir_all(&to);
