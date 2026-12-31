@@ -139,10 +139,11 @@ fn sound_written_late_keeps_its_rows() {
     for s in 0..20 {
         t.sensor.take(host(s as f64 + 0.1), 20.0 + (s / 10) as f64);
     }
-    for _ in 0..40 {
-        t.now += 0.5;
-        t.block();
-    }
+    let late = Block {
+        samples: vec![0.0; 2000],
+        at: host(20.0),
+    };
+    t.rec.write(&late).unwrap();
     assert_eq!(t.rows(), [(5.0, 20.0), (15.0, 21.0)]);
     let _ = fs::remove_dir_all(t.end().parent().unwrap());
 }
@@ -306,7 +307,8 @@ fn a_turned_runs_positions_have_their_own() {
     });
     let run = serde_json::json!({
         "schema": "power-reserve/1", "started_utc": "2026-12-20T10:00:00Z",
-        "position": "DU DD", "sound_kept": true, "ending": "by_hand", "run_s": 110.0,
+        "position": "DU DD", "sound_kept": true, "ending": "by_hand",
+        "first_beat_s": 0.05, "last_beat_s": 105.9, "run_s": 105.85,
         "cycle": { "positions": ["DU", "DD"], "settle_s": 5.0, "each_s": 20.0,
             "visits": visits, "pause_positions": [], "stopped_in": null },
     });
