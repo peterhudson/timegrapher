@@ -372,3 +372,33 @@ fn opening_a_take_lets_go_of_the_one_typed() {
     assert_eq!(app.typed_temperature_c(), None);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Two positions' figures that differ leave the take's length and state
+/// their room, the field shown or its choices in the Wind menu.
+#[test]
+fn a_range_leaves_the_length_and_state_their_room() {
+    let base = std::env::temp_dir().join(format!("tg-app-temp-range-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (n, c) in [("a", 22.5), ("b", 23.0)] {
+        std::fs::create_dir_all(base.join(n)).unwrap();
+        let text = format!("{{\"typed_temperature_c\": {c:?}}}");
+        std::fs::write(base.join(n).join(timegrapher_core::take::RECORD), text).unwrap();
+    }
+    let toml = "[[recording]]\nfile = \"a\"\nposition = \"DU\"\n\
+                [[recording]]\nfile = \"b\"\nposition = \"DD\"\n";
+    std::fs::write(base.join(MANIFEST), toml).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.opened_path = base.display().to_string();
+    app.bench.session.analyse();
+    let ctx = themed();
+    let out = window(&mut app, &ctx, Vec2::new(2560.0, 1440.0), &[]);
+    let _ = std::fs::remove_dir_all(&base);
+    if let Some(field) = drawn(&out, "Typed 22.5 to 23.0 °C") {
+        let state = drawn(&out, "Opening").expect("the state");
+        let box_left = field.left() - ctx.style().spacing.button_padding.x;
+        assert!(
+            state.right() < box_left,
+            "{state:?} meets the box at {box_left}"
+        );
+    }
+}

@@ -126,7 +126,7 @@ impl TimegrapherApp {
             return;
         }
         if let Err(e) = temperature::set_typed(take, c) {
-            return self.error(format!("Couldn't set the take's temperature: {e}."));
+            self.error(format!("Couldn't set the take's temperature: {e}."));
         }
         self.any_bench(|a| {
             a.bench.take.temperature.shown = None;
@@ -148,10 +148,13 @@ impl TimegrapherApp {
 
     /// The width the Listen card's field takes at its widest, in `ui`'s
     /// style, so that it stays or goes for a card's width alone, whatever
-    /// is typed.
-    pub(super) fn temperature_w(ui: &egui::Ui) -> f32 {
+    /// is typed; wider for a take whose positions' figures differ.
+    pub(super) fn temperature_w(&self, ui: &egui::Ui) -> f32 {
         let widest = Temperature::typed(*temperature::TYPED_RANGE_C.start());
-        listen_card::combo_w(ui, &temperature::field_words(widest))
+        [widest, self.temperature()]
+            .map(|t| listen_card::combo_w(ui, &temperature::field_words(t)))
+            .into_iter()
+            .fold(0.0, f32::max)
     }
 
     /// The Listen card's field, at the right end of `top`.
@@ -214,7 +217,9 @@ impl TimegrapherApp {
     fn temperature_menu(&mut self, ui: &mut egui::Ui) {
         let given = self.temperature();
         let mut edit = (self.bench.take.temperature.edit.take())
-            .unwrap_or_else(|| given.map_or_else(String::new, |t| t.figures()));
+            // One figure to change; a range can't be typed.
+            .or_else(|| given.filter(|t| t.low_c == t.high_c).map(|t| t.figures()))
+            .unwrap_or_default();
         let mut picked = None;
         ui.horizontal(|ui| {
             let typed = fields::parse_number(&edit).map(temperature::typed_c);

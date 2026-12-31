@@ -172,3 +172,41 @@ fn a_value_that_cant_be_one_is_ignored() {
     assert_eq!(of("Bad"), None);
     let _ = fs::remove_dir_all(&d);
 }
+
+/// One position's figure typed for the whole take goes into the others
+/// too.
+#[test]
+fn one_given_to_some_goes_into_the_rest() {
+    let d = dir("rest");
+    for (of, text) in [("a", "{\"typed_temperature_c\": 22.5}"), ("b", "{}")] {
+        fs::create_dir_all(d.join(of)).unwrap();
+        fs::write(d.join(of).join(take::RECORD), text).unwrap();
+    }
+    let list = "[[recording]]\nfile = \"a\"\nposition = \"DU\"\n[[recording]]\nfile = \"b\"\nposition = \"DD\"\n";
+    fs::write(d.join(take::MANIFEST), list).unwrap();
+    set_typed(&d, Some(22.5)).unwrap();
+    assert_eq!(of_take(&d), Some(t(22.5)), "both");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Watches says how many of a take's readings a temperature is of.
+#[test]
+fn the_library_says_how_many() {
+    let lib = dir("many").join("Timegrapher Data");
+    drop(crate::library::Library::create(&lib).unwrap());
+    let d = lib
+        .join(crate::library::UNSORTED)
+        .join(crate::library::TAKES)
+        .join("Two");
+    for (of, text) in [("a", "{\"typed_temperature_c\": 22.5}"), ("b", "{}")] {
+        fs::create_dir_all(d.join(of)).unwrap();
+        fs::write(d.join(of).join("a.flac"), b"").unwrap();
+        fs::write(d.join(of).join(take::RECORD), text).unwrap();
+    }
+    let list = "[[recording]]\nfile = \"a\"\nposition = \"DU\"\n[[recording]]\nfile = \"b\"\nposition = \"DD\"\n";
+    fs::write(d.join(take::MANIFEST), list).unwrap();
+    let read = crate::library::Library::read(&lib).unwrap();
+    let given = read.unsorted.takes[0].temperature.unwrap();
+    assert_eq!(given.words(), "22.5 °C, typed in, for 1 of 2 readings");
+    let _ = fs::remove_dir_all(lib.parent().unwrap());
+}

@@ -187,7 +187,7 @@ impl TimegrapherApp {
         }
         // The temperature's field only where the length and it both show
         // whole: else its choices are in the Wind menu (#739).
-        let field_w = Self::temperature_w(ui_b);
+        let field_w = self.temperature_w(ui_b);
         let has_field = !compact && {
             let words = length_w(ui_b, &length, state);
             ui_b.cursor().min.x + words + LISTEN_GAP + field_w <= top.right()
