@@ -169,6 +169,7 @@ fn painted(e: &WatchEntry, w: f32) -> Vec<(String, egui::Rect)> {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let ctx = egui::Context::default();

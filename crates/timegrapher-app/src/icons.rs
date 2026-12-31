@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 82] = [
+const ALL: [Icon; 84] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -34,6 +34,8 @@ const ALL: [Icon; 82] = [
     Icon::Wavelet,
     Icon::Reserve,
     Icon::Plan,
+    Icon::Document,
+    Icon::Shop,
     Icon::Microphone,
     Icon::Settings,
     Icon::Record,
@@ -193,6 +195,14 @@ fn drawing(icon: Icon) -> &'static str {
         // A run of dominoes: each test of a plan sets off the next, with nobody there to push.
         Icon::Plan => {
             r#"<path d="M2.5 21.5h19"/><rect x="3" y="9" width="4" height="12" rx=".8"/><path d="M9.2 21.3l1.6-11.4 3.9.6-1.6 11.4"/><path d="M14.8 21.4l4.6-9.6 3.4 1.7"/><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r=".8"/><circle cx="5" cy="17.5" r=".8"/></g>"#
+        }
+        // A page with a corner folded, lines of writing on it: a report.
+        Icon::Document => {
+            r#"<path d="M5.5 2.5h8.5l4.5 4.5v14.5h-13z"/><path d="M14 2.5V7h4.5"/><path d="M8.5 11.5h7M8.5 14.5h7M8.5 17.5h4.5"/>"#
+        }
+        // A shop's front, its awning over a door and a window: Your Shop.
+        Icon::Shop => {
+            r#"<path d="M4.5 3.5h15l2 5.5h-19z"/><path d="M2.5 9a3.2 3 0 0 0 6.3 0a3.2 3 0 0 0 6.4 0a3.2 3 0 0 0 6.3 0"/><path d="M4 12v8.5h16V12"/><path d="M14 20.5V15h3.5v5.5"/><path d="M6.5 15h5v3h-5z"/>"#
         }
         // An old studio microphone on its stand: Where the watch is heard. Drawn in brass, like the watch.
         Icon::Microphone => {

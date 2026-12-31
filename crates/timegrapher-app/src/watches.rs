@@ -604,7 +604,7 @@ pub enum TakeAction {
     Open(PathBuf),
     Show(PathBuf),
     /// Save Watch Report… (#1866).
-    Report(PathBuf),
+    Report(PathBuf, String),
     KeepAnalysis(PathBuf),
     /// To the watch of this id.
     MoveTo(PathBuf, String),
@@ -669,6 +669,9 @@ pub struct TakesContext<'a> {
     /// the ones a bench runs now; and now, Unix seconds, for their words.
     pub plans_open: &'a std::collections::BTreeSet<String>,
     pub plans_running: &'a [String],
+    /// The names of the watch reports kept, in order; none where they
+    /// couldn't be read.
+    pub reports: &'a [String],
     pub now_unix: f64,
 }
 
@@ -1338,6 +1341,31 @@ fn being_removed(dir: &Path, cx: &TakesContext) -> Option<&'static str> {
 /// Why Save Watch Report… is greyed out on a take of anything else.
 const REPORT_NEEDS: &str = "A watch report is made from a Positions Test";
 
+/// Save Watch Report… where there is one of `reports`, else a list of them;
+/// greyed where `refused` says why. The report picked, by name.
+fn report_item(ui: &mut egui::Ui, reports: &[String], refused: Option<&str>) -> Option<String> {
+    let hint = "Save this Positions Test as a PDF for the watch's owner";
+    if reports.len() < 2 || refused.is_some() {
+        return ui
+            .add_enabled(refused.is_none(), egui::Button::new("Save Watch Report…"))
+            .on_hover_text(hint)
+            .on_disabled_hover_text(refused.unwrap_or_default())
+            .clicked()
+            .then(|| reports.first().cloned().unwrap_or_default());
+    }
+    let mut picked = None;
+    theme::long_submenu(ui, "Save Watch Report", |ui| {
+        for name in reports {
+            let item = |ui: &mut egui::Ui, name| ui.button(name);
+            if theme::menu_name(ui, name, item).clicked() {
+                picked = Some(name.clone());
+            }
+        }
+    })
+    .on_hover_text(hint);
+    picked
+}
+
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> Option<TakeAction> {
     let dir = e.take_dir(t);
@@ -1364,13 +1392,8 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
     let refused = removing
         .or(recording.then_some(crate::take_note::RECORDING))
         .or((!timegrapher_core::library::is_positions_test(&dir)).then_some(REPORT_NEEDS));
-    if ui
-        .add_enabled(refused.is_none(), egui::Button::new("Save Watch Report…"))
-        .on_hover_text("Save this Positions Test as a PDF for the watch's owner")
-        .on_disabled_hover_text(refused.unwrap_or_default())
-        .clicked()
-    {
-        act = Some(TakeAction::Report(dir.clone()));
+    if let Some(report) = report_item(ui, cx.reports, refused) {
+        act = Some(TakeAction::Report(dir.clone(), report));
     }
     ui.separator();
     // The take recorded on the bench on show refuses these up front, not
@@ -2932,6 +2955,7 @@ mod tests {
                 readings: &readings,
                 plans_open: &crate::watches::NO_PLANS_OPEN,
                 plans_running: &[],
+                reports: &[],
                 now_unix: 0.0,
             };
             let ctx = egui::Context::default();
@@ -3054,6 +3078,7 @@ mod tests {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         let ctx = egui::Context::default();

@@ -69,6 +69,7 @@ pub mod longrun;
 pub mod longterm;
 pub mod measure;
 pub mod mixer;
+mod named_store;
 pub mod other_rate;
 pub mod palette;
 pub mod period_ticks;

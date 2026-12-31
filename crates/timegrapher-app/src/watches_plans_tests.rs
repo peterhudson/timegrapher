@@ -168,6 +168,7 @@ fn cx<'a>(
         readings,
         plans_open: open,
         plans_running: &[],
+        reports: &[],
         now_unix: timegrapher_core::full_wind::unix_of_utc("2026-12-11T09:00:00Z").unwrap(),
     }
 }

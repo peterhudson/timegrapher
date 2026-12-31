@@ -1,10 +1,8 @@
 //! Where plans and their runs are kept.
 //!
 //! **Plans** are app-wide: one file, `plans.json` in the settings folder
-//! (beside `stands.json` and `clocks.json`), read whole and replaced
-//! whole. A change is read, made and written under the store's lock, and
-//! written to a new file that then moves over the old one, so a reader
-//! never sees half of it and two changes at once both keep.
+//! (beside `stands.json` and `clocks.json`), kept as [`named_store`]
+//! keeps a list.
 //!
 //! **Runs** belong to the watch they ran on: one file per run in the
 //! watch's folder, `plan-runs/<id>.json`, made new (never over another
@@ -18,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Plan, Run};
+use crate::named_store::{self, json_bytes, Named};
 use crate::session::Position;
 
 /// The plan store's schema name.
@@ -59,21 +58,25 @@ pub fn path() -> Option<PathBuf> {
 /// The same name, for two plan names: case and the spaces round it
 /// don't make another plan.
 pub fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    named_store::same_name(a, b)
+}
+
+impl Named for Plan {
+    const WHAT: &'static str = "plan";
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn set_name(&mut self, name: String) {
+        self.name = name;
+    }
 }
 
 impl PlanStore {
     /// The store file `p`; empty if it does not exist.
     pub fn load_from(p: &Path) -> Result<PlanStore, String> {
-        let text = match fs::read_to_string(p) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(PlanStore::default()),
-            Err(e) => return Err(format!("{}: {e}", p.display())),
-        };
-        let store: PlanStore =
-            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
-        store.check().map_err(|e| format!("{}: {e}", p.display()))?;
-        Ok(store)
+        named_store::load(p, PlanStore::check)
     }
 
     /// The store file `p` as the app opens it: a step kept before #3705
@@ -122,93 +125,44 @@ impl PlanStore {
         p: &Path,
         change: impl FnOnce(&mut PlanStore) -> Result<T, String>,
     ) -> Result<(T, PlanStore), String> {
-        let _lock = crate::temp_lock::file("plans", p)?;
-        let mut s = PlanStore::load_from(p)?;
-        let t = change(&mut s)?;
-        s.check()?;
-        crate::library::write_atomic(p, &json_bytes(&s)?)?;
-        Ok((t, s))
+        named_store::update("plans", p, PlanStore::check, change)
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.schema != SCHEMA {
             return Err(format!("schema \"{}\", expected \"{SCHEMA}\"", self.schema));
         }
-        for (i, plan) in self.plans.iter().enumerate() {
-            plan.check()?;
-            if self.plans[..i]
-                .iter()
-                .any(|o| same_name(&o.name, &plan.name))
-            {
-                return Err(format!("two plans are called \"{}\"", plan.name.trim()));
-            }
-        }
-        Ok(())
+        self.plans.iter().try_for_each(Plan::check)?;
+        named_store::check(&self.plans)
     }
 
     /// The plan called `name`, if any.
     pub fn get(&self, name: &str) -> Option<&Plan> {
-        self.plans.iter().find(|p| same_name(&p.name, name))
+        named_store::get(&self.plans, name)
     }
 
-    /// Keep `plan` in place of the plan called `was` (the name
-    /// it had when its card was last drawn; none for a new plan), or at the end.
-    /// Another plan of its name is refused, never replaced.
+    /// Keep `plan` in place of the plan called `was`, or at the end
+    /// ([`named_store::save`]).
     pub fn save(&mut self, plan: Plan, was: Option<&str>) -> Result<(), String> {
-        let at = was.and_then(|w| self.plans.iter().position(|p| same_name(&p.name, w)));
-        let clash = self
-            .plans
-            .iter()
-            .enumerate()
-            .any(|(i, p)| Some(i) != at && same_name(&p.name, &plan.name));
-        if clash {
-            return Err(format!(
-                "A plan called \"{}\" is already kept",
-                plan.name.trim()
-            ));
-        }
-        match at {
-            Some(i) => self.plans[i] = plan,
-            None => self.plans.push(plan),
-        }
-        Ok(())
+        named_store::save(&mut self.plans, plan, was)
     }
 
     /// A name no plan kept has: `base`, else "`base` 2", "`base` 3"…
     pub fn free_name(&self, base: &str) -> String {
-        let base = base.trim();
-        (1..)
-            .map(|n| match n {
-                1 => base.to_string(),
-                _ => format!("{base} {n}"),
-            })
-            .find(|c| self.get(c).is_none())
-            .unwrap_or_default()
+        named_store::free_name(&self.plans, base)
     }
 
-    /// Duplicate: a copy of the plan called `name`, named as
-    /// [`super::words::copy_name`] names it, kept just after it; the
-    /// copy's name, or none where there is no such plan.
+    /// Duplicate: a copy of the plan called `name`, kept just after it
+    /// ([`named_store::duplicate`]).
     pub fn duplicate(&mut self, name: &str) -> Option<String> {
-        let at = self.plans.iter().position(|p| same_name(&p.name, name))?;
-        let mut copy = self.plans[at].clone();
-        copy.name = self.free_name(&super::words::copy_name(&copy.name));
-        let named = copy.name.clone();
-        self.plans.insert(at + 1, copy);
-        Some(named)
+        named_store::duplicate(&mut self.plans, name)
     }
 
     /// Forget the plan called `name`; whether there was one. Its runs stay
     /// with their watches, each with its own copy of the plan.
     pub fn remove(&mut self, name: &str) -> bool {
-        let before = self.plans.len();
-        self.plans.retain(|p| !same_name(&p.name, name));
-        self.plans.len() != before
+        named_store::remove(&mut self.plans, name)
     }
-}
-
-fn json_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, String> {
-    Ok((serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n").into_bytes())
 }
 
 /// Whether `id` is a run's id as [`new_run_id`] makes them: 16 hex

@@ -460,6 +460,7 @@ impl TimegrapherApp {
         let picked = self.bench.keeping.take_picked.clone();
         let now_unix = plan_run::plan_clock();
         let plans_running = self.plans_running(now_unix);
+        let reports = self.reports.names();
         let cx = watches::TakesContext {
             others: &others,
             writable,
@@ -472,6 +473,7 @@ impl TimegrapherApp {
             readings: &self.watches_view.take_readings,
             plans_open: &self.watches_view.plans_open,
             plans_running: &plans_running,
+            reports: &reports,
             now_unix,
         };
         let mut act = None;
@@ -513,7 +515,9 @@ impl TimegrapherApp {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));
                 }
             }
-            Some(watches::TakeAction::Report(take)) => self.ask_watch_report(take),
+            Some(watches::TakeAction::Report(take, report)) => {
+                self.ask_watch_report(take, &report);
+            }
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
             Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
             Some(watches::TakeAction::Delete(take)) => {

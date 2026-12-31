@@ -5,11 +5,13 @@
 //! where to save it.
 //!
 //! The page is a list of parts ([`Part`]), each drawn on its own with its
-//! heading. A part the take has nothing for isn't in the list.
+//! heading. A part the take has nothing for isn't in the list, nor one the
+//! user's report ([`Template`]) leaves out. A caveat is never left out.
 
 mod sheet;
+pub mod store;
 
-pub use sheet::Paper;
+pub use sheet::{Mark, Paper, Picture, Pixels, Style};
 
 use crate::figure_text::{base_digits, figure, figure_with_pm, pm_text, true_minus};
 use crate::library::Watch;
@@ -19,21 +21,49 @@ use crate::session_doc::{positions_over, unread_lines, Options, Session};
 use crate::stop::table::{averages, OverStops, PositionsFigures};
 use crate::take::{ClockApplied, ClockFrom};
 use crate::{position_line, text_report};
-use sheet::{Sheet, Style};
-use std::path::Path;
-
-/// The fields a user can add to a watch that its report prints, by label.
-/// The rest can hold what its owner shouldn't see, such as what was paid
-/// for it.
-const PRINTED_FIELDS: [&str; 1] = ["Customer"];
+use sheet::Sheet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use store::{Shop, Template};
 
 /// What a report is made with, besides the take.
 pub struct About<'a> {
     /// The watch as the library has it now; the take's own name for it
     /// where it is in none.
     pub watch: Option<&'a Watch>,
+    /// The watch's photos.
+    pub photos: &'a [PathBuf],
+    /// Which of the user's reports it is.
+    pub report: &'a Template,
+    pub shop: &'a Shop,
+    /// Where the shop's logo is.
+    pub logo: Option<PathBuf>,
+    /// The paper where the shop has chosen none.
     pub paper: Paper,
     pub names: PositionNames,
+    /// Reads a picture file.
+    pub read: &'a dyn Fn(&Path, PictureKind) -> Result<Picture, String>,
+}
+
+/// What a picture is for: how it is kept in the PDF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureKind {
+    /// As [`Pixels::Rgb`], so its edges stay sharp.
+    Logo,
+    /// As [`Pixels::Jpeg`], so a page of them isn't a huge file.
+    Photo,
+}
+
+impl PictureKind {
+    /// The most pixels along its longer side: a logo's 160 design pixels
+    /// and a photo's 344 at about 350 to an inch, as fine as a printer
+    /// shows.
+    pub fn most_px(self) -> u32 {
+        match self {
+            PictureKind::Logo => 600,
+            PictureKind::Photo => 1280,
+        }
+    }
 }
 
 /// A report made.
@@ -42,6 +72,8 @@ pub struct Report {
     /// Characters the page's font has no letter for, printed as an empty
     /// box.
     pub missing: String,
+    /// Each picture left out, and why it couldn't be read.
+    pub unread: Vec<String>,
 }
 
 /// The file a report on the take in `dir`, of the watch `name`, is offered
@@ -55,11 +87,24 @@ pub fn file_name(name: &str, dir: &Path) -> String {
 /// The report on the Positions Test in the take folder `dir`.
 pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
     let (title, parts) = with_session(dir, about.names, |s| {
-        (title(s, dir, about), parts(s, about.names))
+        (title(s, dir, about), parts(s, about.names, about.report))
     })?;
-    let sheet = draw(&title, &parts, about.paper);
+    let mut unread = Vec::new();
+    let mut read = |path: &PathBuf, kind| {
+        let read = (about.read)(path, kind).map(Arc::new);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        read.map_err(|e| unread.push(format!("{name}: {e}"))).ok()
+    };
+    let logo = about.logo.as_ref().and_then(|l| read(l, PictureKind::Logo));
+    let photos: Vec<_> = (about.photos.iter())
+        .filter(|_| about.report.watch_photos)
+        .filter_map(|p| read(p, PictureKind::Photo))
+        .collect();
+    let paper = about.shop.paper.unwrap_or(about.paper);
+    let sheet = draw(&title, &parts, &photos, (about.shop, logo), paper);
     Ok(Report {
         missing: sheet.missing.iter().collect(),
+        unread,
         pdf: sheet.pdf(&format!("{} report", title.watch)),
     })
 }
@@ -97,7 +142,8 @@ fn started(dir: &Path) -> Option<chrono::NaiveDateTime> {
 /// The top of the page: the watch and the test.
 struct Title {
     watch: String,
-    /// Calibre, beat rate and lift angle, then the watch's printed fields.
+    /// Calibre, beat rate and lift angle, then what the report has ticked of
+    /// the watch's: its fields, and its notes.
     details: Vec<String>,
     /// "Positions Test at full wind · 15 December 2026, 9:19 pm".
     test: String,
@@ -155,12 +201,10 @@ fn title(s: &Session, dir: &Path, about: &About) -> Title {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")];
-    let fields = about.watch.map_or(&[][..], |w| &w.fields);
-    for label in PRINTED_FIELDS {
-        let filled = |f: &&crate::library::Field| f.label == label && !f.value.trim().is_empty();
-        let field = fields.iter().find(filled);
-        details.extend(field.map(|f| format!("{label}: {}", f.value.trim())));
-    }
+    details.extend(about.watch.and_then(|w| fields_line(w, about.report)));
+    let notes = about.watch.and_then(|w| w.notes.as_deref());
+    let notes = notes.map(str::trim).filter(|n| !n.is_empty());
+    details.extend(notes.filter(|_| about.report.watch_notes).map(watch_notes));
     let run = readings
         .iter()
         .find_map(|r| Some(r.run.as_ref()?.text.as_str()));
@@ -180,6 +224,20 @@ fn title(s: &Session, dir: &Path, about: &About) -> Title {
     }
 }
 
+/// The fields of `watch`'s that `report` has ticked and that have something
+/// in them: "Customer: A. Rossi · Job Number: 1234".
+fn fields_line(watch: &Watch, report: &Template) -> Option<String> {
+    let printed = (watch.fields.iter())
+        .filter(|f| report.ticks(&f.label) && !f.value.trim().is_empty())
+        .map(|f| format!("{}: {}", f.label.trim(), f.value.trim()));
+    let line = printed.collect::<Vec<_>>().join(" · ");
+    (!line.is_empty()).then_some(line)
+}
+
+fn watch_notes(notes: &str) -> String {
+    format!("Notes on this watch: {notes}")
+}
+
 /// The readings the report is of: the one state of wind the text report
 /// gives ([`crate::session::report_states`]), as it picks it.
 fn shown(s: &Session) -> (Vec<Reading>, Vec<Position>) {
@@ -189,7 +247,7 @@ fn shown(s: &Session) -> (Vec<Reading>, Vec<Position>) {
     (readings, rows)
 }
 
-fn parts(s: &Session, names: PositionNames) -> Vec<Part> {
+fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
     let (readings, rows) = shown(s);
     let (_, list) = positions_over(s, &readings);
     let figures = text_report::figures(&readings);
@@ -211,6 +269,10 @@ fn parts(s: &Session, names: PositionNames) -> Vec<Part> {
     ));
     let clocks = (s.report.findings.iter()).filter(|f| f.code == "clocks_differ");
     about.extend(clocks.map(|f| f.evidence.clone()));
+    let mut left_out = unread_lines(s, |_| true);
+    if !report.table {
+        about.append(&mut left_out);
+    }
     let mut parts = vec![
         Part::Averages(Box::new(averages_part(
             averages(&figures, &rows, list),
@@ -218,16 +280,19 @@ fn parts(s: &Session, names: PositionNames) -> Vec<Part> {
             &name,
         ))),
         Part::Chart(bars),
-        Part::Table(Table {
-            rows: table.ix.positions.iter().map(|v| row(v, &name)).collect(),
-            left_out: unread_lines(s, |_| true),
-        }),
     ];
+    if report.table {
+        parts.push(Part::Table(Table {
+            rows: table.ix.positions.iter().map(|v| row(v, &name)).collect(),
+            left_out,
+        }));
+    }
     let differences = differences(&table, &name);
-    if !differences.is_empty() {
+    if report.differences && !differences.is_empty() {
         parts.push(Part::Differences(differences));
     }
-    if let Some(n) = s.notes.map(str::trim).filter(|n| !n.is_empty()) {
+    let note = s.notes.map(str::trim).filter(|n| !n.is_empty());
+    if let Some(n) = note.filter(|_| report.take_note) {
         parts.push(Part::Notes(n.to_string()));
     }
     if !about.is_empty() {
@@ -444,7 +509,7 @@ const fn semibold(px: f32) -> Style {
 }
 
 /// The page's margins: its sides, its top and where its footer's rule is,
-/// up from the bottom.
+/// up from the bottom, before the shop's own footer.
 const SIDE: f32 = 56.0;
 const TOP: f32 = 44.0;
 const FOOTER: f32 = 56.0;
@@ -456,9 +521,100 @@ const ROW: f32 = 26.0;
 /// fit on one page.
 const CLOSE_ROW: f32 = 20.0;
 
+/// The shop's lines in the header and the footer.
+const SHOP_LINE: f32 = 17.0;
+const SHOP_FOOT_LINE: f32 = 16.0;
+/// The room its logo has, and its name's lines.
+const LOGO: (f32, f32) = (160.0, 52.0);
+const SHOP_NAME_LINE: f32 = 25.0;
+
+/// What is printed of the shop on each page.
+#[derive(Default)]
+struct Letterhead {
+    logo: Option<Arc<Picture>>,
+    name: Vec<String>,
+    /// At the right: its address, then how to reach it.
+    lines: Vec<String>,
+    /// Over the credit, at the foot of the page.
+    foot: Vec<String>,
+}
+
+const SHOP_NAME: Style = semibold(20.0);
+
+impl Letterhead {
+    fn new(sheet: &Sheet, shop: &Shop, logo: Option<Arc<Picture>>) -> Letterhead {
+        let width = sheet.size().0 - 2.0 * SIDE;
+        let wrapped = |text: &str, width, style| match text.trim() {
+            "" => Vec::new(),
+            text => sheet.wrapped(text, width, style),
+        };
+        let reach = [&shop.phone, &shop.email, &shop.website].map(|t| t.trim());
+        let reach: Vec<&str> = reach.into_iter().filter(|t| !t.is_empty()).collect();
+        let mut lines = wrapped(&shop.address, width * 0.45, SMALL);
+        lines.extend(wrapped(&reach.join(" · "), width * 0.45, SMALL));
+        let beside = logo.as_ref().map_or(0.0, |l| l.fitted(LOGO).0 + 16.0);
+        // The name has all the width the lines at the right leave it.
+        let taken = (lines.iter().map(|t| sheet.width(t, SMALL) + 24.0)).fold(0.0, f32::max);
+        Letterhead {
+            name: wrapped(&shop.name, width - taken - beside, SHOP_NAME),
+            lines,
+            foot: wrapped(&shop.footer, width, FOOT),
+            logo,
+        }
+    }
+
+    /// Where the footer's rule is, up from the page's bottom.
+    fn footer(&self) -> f32 {
+        FOOTER + self.foot_height()
+    }
+
+    /// How far the shop's own footer moves the credit down.
+    fn foot_height(&self) -> f32 {
+        match self.foot.len() {
+            0 => 0.0,
+            n => 6.0 + SHOP_FOOT_LINE * n as f32,
+        }
+    }
+
+    /// Draw the header from `y` down, all of it centred on one line; where
+    /// the page goes on. Nothing for a shop with nothing in it.
+    fn draw(&self, sheet: &mut Sheet, y: f32) -> f32 {
+        let (left, right) = (SIDE, sheet.size().0 - SIDE);
+        let logo = self.logo.as_ref().map(|l| (l, l.fitted(LOGO)));
+        let height = [
+            logo.map_or(0.0, |l| l.1 .1),
+            self.name.len() as f32 * SHOP_NAME_LINE,
+            self.lines.len() as f32 * SHOP_LINE,
+        ];
+        let height = height.into_iter().fold(0.0, f32::max);
+        if height == 0.0 {
+            return y;
+        }
+        let middle = y + height / 2.0;
+        let mut x = left;
+        if let Some((logo, (w, h))) = logo {
+            sheet.picture((x, middle - h / 2.0), (w, h), logo);
+            x += w + 16.0;
+        }
+        let line = |i: usize, n: usize, of: f32| middle + (i as f32 - (n as f32 - 1.0) / 2.0) * of;
+        for (i, t) in self.name.iter().enumerate() {
+            let y = line(i, self.name.len(), SHOP_NAME_LINE);
+            sheet.text((x, y), t, SHOP_NAME);
+        }
+        for (i, t) in self.lines.iter().enumerate() {
+            let y = line(i, self.lines.len(), SHOP_LINE);
+            sheet.text_right((right, y), t, SMALL);
+        }
+        let rule = y + height + 16.0;
+        sheet.line((left, rule), (right, rule), 1.0, colour::RULE);
+        rule + 18.0
+    }
+}
+
 /// The page being filled, from the top down.
 struct Layout {
     sheet: Sheet,
+    shop: Letterhead,
     /// Where the next thing goes, from the page's top.
     y: f32,
     /// How high a row of the chart or a table is.
@@ -476,19 +632,28 @@ impl Layout {
         self.right() - SIDE
     }
 
+    /// Where a page is full.
+    fn bottom(&self) -> f32 {
+        self.sheet.size().1 - self.shop.footer() - 8.0
+    }
+
+    /// A new page, the shop, the watch and the test at its top.
+    fn next_page(&mut self) {
+        self.sheet.add_page();
+        self.y = self.shop.draw(&mut self.sheet, TOP);
+        for line in self.sheet.wrapped(&self.again, self.width(), SMALL) {
+            self.sheet.text((SIDE, self.y + LINE / 2.0), &line, SMALL);
+            self.y += LINE;
+        }
+        self.y += LINE;
+    }
+
     /// A new page where `height` isn't left on this one; whether it began
     /// one.
     fn room(&mut self, height: f32) -> bool {
-        let bottom = self.sheet.size().1 - FOOTER - 8.0;
-        let full = self.y + height > bottom;
+        let full = self.y + height > self.bottom();
         if full {
-            self.sheet.add_page();
-            self.y = TOP;
-            for line in self.sheet.wrapped(&self.again, self.width(), SMALL) {
-                self.sheet.text((SIDE, self.y + LINE / 2.0), &line, SMALL);
-                self.y += LINE;
-            }
-            self.y += LINE;
+            self.next_page();
         }
         full
     }
@@ -517,15 +682,25 @@ impl Layout {
     }
 }
 
-fn draw(title: &Title, parts: &[Part], paper: Paper) -> Sheet {
-    let rows = parts.iter().find_map(|p| match p {
-        Part::Table(t) => Some(t.rows.len()),
+fn draw(
+    title: &Title,
+    parts: &[Part],
+    photos: &[Arc<Picture>],
+    (shop, logo): (&Shop, Option<Arc<Picture>>),
+    paper: Paper,
+) -> Sheet {
+    let bars = parts.iter().find_map(|p| match p {
+        Part::Chart(bars) => Some(bars.len()),
         _ => None,
     });
-    let positions = rows.unwrap_or(0);
+    let positions = bars.unwrap_or(0);
+    let mut sheet = Sheet::new(paper);
+    let shop = Letterhead::new(&sheet, shop, logo);
+    let y = shop.draw(&mut sheet, TOP);
     let mut l = Layout {
-        sheet: Sheet::new(paper),
-        y: TOP,
+        sheet,
+        shop,
+        y,
         row: if positions > Position::ALL.len() {
             CLOSE_ROW
         } else {
@@ -554,8 +729,38 @@ fn draw(title: &Title, parts: &[Part], paper: Paper) -> Sheet {
     }
     let lines = |p: &Part| matches!(p, Part::Chart(bars) if bars.iter().any(|b| b.pm.is_some()));
     draw_key(&mut l, parts.iter().any(lines));
-    draw_footers(&mut l.sheet);
+    draw_photos(&mut l, photos);
+    draw_footers(&mut l);
     l.sheet
+}
+
+/// Between photos, across and down, and how tall one is at most: three
+/// rows of upright ones to a page.
+const PHOTO_GAP: f32 = 16.0;
+const PHOTO_H: f32 = 270.0;
+
+/// The watch's photos, two across, from a page of their own.
+fn draw_photos(l: &mut Layout, photos: &[Arc<Picture>]) {
+    if photos.is_empty() {
+        return;
+    }
+    l.next_page();
+    l.y -= 16.0;
+    let width = (l.width() - PHOTO_GAP) / 2.0;
+    for (i, pair) in photos.chunks(2).enumerate() {
+        let sizes: Vec<_> = pair.iter().map(|p| p.fitted((width, PHOTO_H))).collect();
+        let height = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
+        if i == 0 {
+            l.heading("Photos of the watch", height);
+        } else {
+            l.room(height);
+        }
+        for (k, (photo, size)) in pair.iter().zip(sizes).enumerate() {
+            let x = SIDE + (width + PHOTO_GAP) * k as f32;
+            l.sheet.picture((x, l.y), size, photo);
+        }
+        l.y += height + PHOTO_GAP;
+    }
 }
 
 fn draw_title(l: &mut Layout, t: &Title) {
@@ -735,15 +940,20 @@ fn draw_key(l: &mut Layout, lines: bool) {
     l.paragraph(&format!("Read by {}.", text_report::software()), SMALL);
 }
 
-fn draw_footers(sheet: &mut Sheet) {
+fn draw_footers(l: &mut Layout) {
     const SITE: &str = "opentimegrapher.org";
+    let Layout { sheet, shop, .. } = l;
     let (w, h) = sheet.size();
     let pages = sheet.pages();
     for n in 0..pages {
         sheet.go_to(n);
-        let y = h - FOOTER;
+        let y = h - shop.footer();
         sheet.line((SIDE, y), (w - SIDE, y), 1.0, colour::RULE);
         let y = y + 18.0;
+        for (i, line) in shop.foot.iter().enumerate() {
+            sheet.text((SIDE, y + SHOP_FOOT_LINE * i as f32), line, FOOT);
+        }
+        let y = y + shop.foot_height();
         let made = "Made with Open Timegrapher · ";
         sheet.text((SIDE, y), made, FOOT);
         let x = SIDE + sheet.width(made, FOOT);
@@ -753,6 +963,10 @@ fn draw_footers(sheet: &mut Sheet) {
         sheet.text_right((w - SIDE, y), &page, FOOT);
     }
 }
+
+mod example;
+
+pub use example::{example, Example};
 
 #[cfg(test)]
 #[path = "watch_report_tests.rs"]

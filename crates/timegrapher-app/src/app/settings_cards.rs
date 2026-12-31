@@ -1,7 +1,7 @@
 //! Settings' cards, one way for every kind (#3340, Hugh 211's spec):
-//! Stations' and Test Plans' cards sit in one masonry grid, in one card
-//! frame, with one name field and its pencil. Reports' templates follow
-//! after v1.3. The rules are in the design guide, "Settings cards".
+//! Stations', Test Plans' and Reports' cards sit in one masonry grid, in
+//! one card frame, with one name field and its pencil. The rules are in the
+//! design guide, "Settings cards".
 
 use super::*;
 
@@ -12,6 +12,8 @@ pub(super) const CARD_GAP: f32 = 20.0;
 /// A card's inner margin across, in its header and its body.
 pub(super) const CARD_PAD: f32 = 16.0;
 const HEAD_PAD_Y: f32 = 12.0;
+/// The height of the tile that makes another ([`new_tile`]).
+const NEW_TILE_H: f32 = 140.0;
 /// The icon in a card's header.
 pub(super) const HEAD_ICON: f32 = 32.0;
 /// A name in a card's header.
@@ -156,6 +158,107 @@ pub(super) fn head_icon(ui: &mut egui::Ui, icon: theme::Icon) -> egui::Response 
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(HEAD_ICON), egui::Sense::hover());
     crate::icons::draw(ui.painter(), rect, icon, theme::pal(ui).text);
     r
+}
+
+/// A header, grey, for a card of something the user names (a plan, a
+/// report; neither has a colour shown elsewhere, Hugh 211): its icon, its
+/// `name` to edit with a pencil after it, its `caption`, and `error` under
+/// them. The name typed, once the field is left or Return pressed.
+pub(super) fn named_head(
+    ui: &mut egui::Ui,
+    w: f32,
+    icon: theme::Icon,
+    (id, name, hover): (egui::Id, &str, &str),
+    caption: &str,
+    error: Option<&str>,
+) -> Option<String> {
+    let pal = theme::pal(ui);
+    card_head(ui, w, pal.control, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            head_icon(ui, icon);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let mut typed: String = ui
+                    .data(|d| d.get_temp(id))
+                    .unwrap_or_else(|| name.to_string());
+                let w = ui.available_width();
+                let r = name_field(ui, name_field_id(id), &mut typed, "", hover, w);
+                let left = r.lost_focus();
+                let out = (left && typed.trim() != name).then(|| typed.clone());
+                match left {
+                    true => ui.data_mut(|d| d.remove::<String>(id)),
+                    false => ui.data_mut(|d| d.insert_temp(id, typed)),
+                }
+                head_caption(ui, caption);
+                if let Some(e) = error {
+                    ui.add(egui::Label::new(RichText::new(e).color(pal.bad)).wrap());
+                }
+                out
+            })
+            .inner
+        })
+        .inner
+    })
+}
+
+/// The field of the name that [`named_head`] keeps as `id`.
+pub(super) fn name_field_id(id: egui::Id) -> egui::Id {
+    id.with("field")
+}
+
+/// The words under a card's name.
+pub(super) fn head_caption(ui: &mut egui::Ui, words: &str) {
+    let c = theme::pal(ui).text_secondary;
+    let words = RichText::new(words).size(theme::CAPTION_PT).color(c);
+    ui.add(egui::Label::new(words).wrap());
+}
+
+/// The dashed tile after a grid's cards that makes another, `w` wide:
+/// whether its button `words` was pressed.
+pub(super) fn new_tile(ui: &mut egui::Ui, w: f32, words: &str, hint: &str) -> bool {
+    let pal = theme::pal(ui);
+    let top = ui.cursor().min;
+    let pressed = ui
+        .vertical_centered(|ui| {
+            ui.set_width(w);
+            ui.set_min_height(NEW_TILE_H);
+            ui.add_space(30.0);
+            ui.label(RichText::new("+").size(32.0).color(pal.accent));
+            ui.add_space(6.0);
+            let r = ui.add(theme::secondary(ui, words)).on_hover_text(hint);
+            ui.add_space(30.0);
+            r.clicked()
+        })
+        .inner;
+    let rect = egui::Rect::from_min_max(top, egui::pos2(top.x + w, ui.min_rect().bottom()));
+    super::station_card::dashed_outline(ui.painter(), rect, pal.text_tertiary);
+    pressed
+}
+
+/// The sheet that asks `question` before what a card is of is deleted: its
+/// button's words and hover `delete`, and Cancel's hover `keep`. Whether to
+/// delete it, once answered.
+pub(super) fn delete_sheet(
+    ctx: &egui::Context,
+    question: &str,
+    (delete, hint): (&str, &str),
+    keep: &str,
+) -> Option<bool> {
+    let mut choice = None;
+    theme::sheet(egui::Id::new(delete)).show(ctx, |ui| {
+        ui.set_max_width(theme::DELETE_W);
+        ui.add(egui::Label::new(question).wrap());
+        ui.add_space(12.0);
+        choice = theme::dialog_buttons(
+            ui,
+            &[
+                theme::DialogButton::new(theme::Role::Destructive, delete, hint),
+                theme::DialogButton::new(theme::Role::Cancel, "Cancel", keep),
+            ],
+        );
+    });
+    choice.map(|i| i == 0)
 }
 
 /// A card's name as a field `w` wide, `id`'s, with a pencil 6 pt after

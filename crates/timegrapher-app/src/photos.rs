@@ -10,6 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
+use timegrapher_core::watch_report::{Picture, PictureKind, Pixels};
 
 /// The longest side of a thumbnail, in pixels: sharp at the photo strip's
 /// size on a high-density screen.
@@ -43,6 +44,35 @@ pub fn decode(path: &Path, max: u32) -> Result<egui::ColorImage, String> {
 pub fn decode_bytes(bytes: &[u8], max: u32) -> Result<egui::ColorImage, String> {
     Ok(smaller(turned(bytes)?, max))
 }
+
+/// The picture at `path` for a watch report (#1866), as
+/// [`watch_report::PictureKind`] says it is kept in the PDF: on white,
+/// since a page has nothing behind a picture.
+///
+/// [`watch_report::PictureKind`]: timegrapher_core::watch_report::PictureKind
+pub fn for_report(path: &Path, kind: PictureKind) -> Result<Picture, String> {
+    let img = decode(path, kind.most_px())?;
+    let on_white = |c: &egui::Color32| {
+        let [r, g, b, a] = c.to_array();
+        [r, g, b].map(|x| x.saturating_add(255 - a))
+    };
+    let rgb: Vec<u8> = img.pixels.iter().flat_map(on_white).collect();
+    let size = img.size.map(|n| n as u32);
+    let pixels = match kind {
+        PictureKind::Logo => Pixels::Rgb(rgb),
+        PictureKind::Photo => {
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+                .encode(&rgb, size[0], size[1], image::ExtendedColorType::Rgb8)
+                .map_err(|e| e.to_string())?;
+            Pixels::Jpeg(jpeg)
+        }
+    };
+    Ok(Picture { size, pixels })
+}
+
+/// Of a report's photos: no loss to be seen on paper, about 300 kB each.
+const JPEG_QUALITY: u8 = 88;
 
 /// The picture in `bytes`, turned the way the camera says.
 fn turned(bytes: &[u8]) -> Result<image::DynamicImage, String> {

@@ -291,7 +291,7 @@ fn on(keys: &Keys) -> Option<(egui::Rect, egui::Rect)> {
 /// (#4484).
 #[test]
 fn settings_scrolls_to_whatever_tab_goes_to() {
-    let pages = [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans];
+    let pages = settings_window::TABS.map(|t| t.0);
     let sizes = [Vec2::new(1280.0, 820.0), Vec2::new(800.0, 600.0)];
     for (tab, size) in pages.iter().flat_map(|t| sizes.map(|s| (*t, s))) {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
