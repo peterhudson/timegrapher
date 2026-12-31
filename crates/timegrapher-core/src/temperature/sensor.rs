@@ -428,12 +428,18 @@ impl<P: Ports> Reader<P> {
         for info in infos {
             match self.ports.open(&info) {
                 Ok(mut port) => {
-                    let answer = (0..LOOK_ASKS).find_map(|_| ask(&mut port).ok().flatten());
+                    // One with no probe on it answers, with no reading.
+                    let mut answers = false;
+                    let answer = (0..LOOK_ASKS).find_map(|_| {
+                        let one = ask(&mut port).ok();
+                        answers |= one.is_some();
+                        one.flatten()
+                    });
                     if let Some(c) = answer {
                         found = Some((info, port, c));
                         break;
                     }
-                    silent |= self.kept.as_ref().is_some_and(|k| k.is(&info));
+                    silent |= !answers && self.kept.as_ref().is_some_and(|k| k.is(&info));
                 }
                 Err(e) => refused |= not_opened(&e) == Status::Refused,
             }

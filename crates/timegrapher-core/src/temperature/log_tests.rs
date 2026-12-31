@@ -148,6 +148,22 @@ fn sound_written_late_keeps_its_rows() {
     let _ = fs::remove_dir_all(t.end().parent().unwrap());
 }
 
+/// Sound that waited and is written in its own blocks, after readings made
+/// since, has each reading in the 10 s it was read in.
+#[test]
+fn sound_that_waited_has_no_reading_made_after_it() {
+    let mut t = Take::new("log-waited");
+    for s in 0..20 {
+        t.sensor.take(host(s as f64 + 0.1), 20.0 + (s / 10) as f64);
+    }
+    for _ in 0..40 {
+        t.now += 0.5;
+        t.block();
+    }
+    assert_eq!(t.rows(), [(5.0, 20.0), (15.0, 21.0)]);
+    let _ = fs::remove_dir_all(t.end().parent().unwrap());
+}
+
 /// With no reading there is no file; turned off, nothing more is logged,
 /// and on again only what is read from then on.
 #[test]
@@ -201,6 +217,9 @@ fn only_whole_rows_are_read() {
     assert_eq!(rows(&format!("{head}5.00,22.41\n15.00,2")), [(5.0, 22.41)]);
     let odd = "5.00,2\n15.00,22.41,1\nx,22\n25.00,NaN\n35.00,22.50\n";
     assert_eq!(rows(&format!("{head}{odd}")), [(5.0, 2.0), (35.0, 22.5)]);
+    // Saved again by a spreadsheet, it may start with a byte-order mark.
+    let marked = format!("\u{feff}{head}5.00,22.41\n");
+    assert_eq!(rows(&marked), [(5.0, 22.41)]);
     let two = "take_s,temperature_c,temperature_2_c\n5.00,22.41,30.00\n";
     assert_eq!(rows(two), [(5.0, 22.41)]);
     let swapped = "temperature_2_c,temperature_c,take_s\r\n30.00,22.41,5.00\r\n";
@@ -292,6 +311,20 @@ fn rows_are_placed_in_the_sound_left() {
     let _ = fs::remove_dir_all(d);
 }
 
+/// With an hour gone from between two, where a row is can't be known, and
+/// none is read.
+#[test]
+fn an_hour_gone_from_the_middle_leaves_no_rows() {
+    let hours = ["audio-001.wav", "audio-002.wav", "audio-003.wav"];
+    let about = serde_json::json!({ "sample_rate": 1, "segments": hours }).to_string();
+    let d = logged("log-middle", &about, "", &[22.0, 23.0]);
+    for f in [hours[0], hours[2]] {
+        fs::write(d.join(f), b"").unwrap();
+    }
+    assert!(Log::read(&d).is_empty());
+    let _ = fs::remove_dir_all(d);
+}
+
 /// In a run a stand turns, a position's is over the stretches it was
 /// measured in alone, never a turn's or a Settle's.
 #[test]
@@ -367,6 +400,11 @@ fn an_hour_listed_alone_has_its_own_rows() {
     assert_eq!(has(Position::CH), figures("22.0"));
     assert_eq!(has(Position::CB), figures("23.0"));
     assert_eq!(has(Position::H9), None, "not one of its hours");
+    // Listed whole, an hour has none of the ones before it.
+    let whole = [of(hours[0], "DU", ""), of(hours[1], "DD", "")].concat();
+    fs::write(d.join(crate::take::MANIFEST), whole).unwrap();
+    assert_eq!(has(Position::CB), figures("23.0 to 24.0"));
+    fs::write(d.join(crate::take::MANIFEST), toml.concat()).unwrap();
     // The first gone, the second still has its own.
     fs::remove_file(d.join(hours[0])).unwrap();
     assert_eq!(has(Position::CB), figures("23.0"));

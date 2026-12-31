@@ -65,8 +65,8 @@ fn hint(this: bool, logged: bool, settled: bool) -> String {
 
 /// Under Find a Sensor…: what it does.
 const FIND_HINT: &str =
-    "Look for a USB temperature sensor on this computer's USB serial ports, but \
-     those of its stands. The one found is used from then on, by every station.";
+    "Look for a USB temperature sensor on this computer's USB serial ports, except \
+     those its stands use. The one found is used from then on, by every station.";
 
 /// The heading over the choices in the Wind menu.
 const HEADING: &str = "Temperature";
@@ -414,13 +414,14 @@ impl TimegrapherApp {
             (false, true) => "No sensor found. Look Again",
             (false, false) => "Find a Sensor…",
         };
-        let find = ui
-            .add_enabled(
-                !now.looking && refused.is_none(),
-                egui::Button::new(words).frame_when_inactive(false),
-            )
-            .on_hover_text(FIND_HINT)
-            .on_disabled_hover_text(refused.unwrap_or_else(|| FIND_HINT.into()));
+        let words = egui::Button::new(words).frame_when_inactive(false);
+        let mut find = ui
+            .add_enabled(!now.looking && refused.is_none(), words)
+            .on_hover_text(FIND_HINT);
+        // Greyed whole, the menu has one hover of its own.
+        if ui.is_enabled() {
+            find = find.on_disabled_hover_text(refused.unwrap_or_else(|| FIND_HINT.into()));
+        }
         if find.clicked() {
             self.find_sensor(ui.ctx());
         }
@@ -456,14 +457,13 @@ impl TimegrapherApp {
                 _ => "Type a temperature first".to_string(),
             };
             let typed = typed.and_then(Result::ok);
-            if ui
-                .add_enabled(
-                    typed.is_some(),
-                    egui::Button::new("Typed").frame_when_inactive(false),
-                )
-                .on_disabled_hover_text(why)
-                .clicked()
-            {
+            let words = egui::Button::new("Typed").frame_when_inactive(false);
+            let mut row = ui.add_enabled(typed.is_some(), words);
+            // Greyed whole, the rows have one hover of their own.
+            if ui.is_enabled() {
+                row = row.on_disabled_hover_text(why);
+            }
+            if row.clicked() {
                 picked = typed.map(Some);
             }
             let field = ui.add(egui::TextEdit::singleline(&mut edit).desired_width(36.0));

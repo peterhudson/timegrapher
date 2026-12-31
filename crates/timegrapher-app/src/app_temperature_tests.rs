@@ -556,6 +556,10 @@ fn the_sensors_figure_is_live() {
 fn a_take_logged_shows_its_lowest_and_highest() {
     let (mut app, base) = heard_with("logged", &[22.44, 23.0, 22.9]);
     let (ctx, size) = (themed(), Vec2::new(2560.0, 1440.0));
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
     sensor_is(&app, Status::Connected, Some(24.0));
     let out = window(&mut app, &ctx, size, &[]);
     assert!(drawn(&out, "24.0 °C").is_some(), "{}", painted_text(&out));
@@ -582,6 +586,12 @@ fn a_take_logged_shows_its_lowest_and_highest() {
         let at = drawn(&out, "Not Given").unwrap().center();
         window(app, &ctx, size, &click(at));
         assert_eq!(app.temperature().unwrap().figures(), "22.4 to 23.0");
+        // The greyed Typed says why once (Walter on #4831).
+        let at = drawn(&out, "Typed").unwrap().center();
+        let out = window(app, &ctx, size, &[egui::Event::PointerMoved(at)]);
+        let why = format!("{}.", temperature::LOGGED);
+        assert!(drawn(&out, &why).is_some(), "{}", painted_text(&out));
+        assert!(drawn(&out, "Type a temperature first").is_none());
         window(app, &ctx, size, &click(egui::pos2(5.0, size.y - 60.0)));
     };
     shows(&mut app);
@@ -678,4 +688,66 @@ fn the_look_says_how_it_goes() {
     for row in ["USB Sensor · 22.4 °C", "Not Given", "Find a Sensor…"] {
         assert!(drawn(&out, row).is_some(), "{row}: {}", painted_text(&out));
     }
+}
+
+/// No figure typed is taken for a take that has a log, nor saved with it.
+#[test]
+fn none_is_typed_for_a_take_logged() {
+    let (mut app, base) = heard_with("logged-typed", &[22.4]);
+    let (ctx, size) = (themed(), Vec2::new(2560.0, 1440.0));
+    let _ = app.bench.session.pause(11.0);
+    type_in(&mut app, &ctx, size, "22.4 °C", "30.0");
+    assert_eq!(app.typed_temperature_c(), None);
+    assert!(app.temperature_sensor().is_some(), "still logged");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A take opened that has no temperature isn't offered the sensor's, which
+/// is of now.
+#[test]
+fn an_opened_take_is_not_offered_the_sensor() {
+    let (mut app, base) = heard_with("opened-bare", &[]);
+    append_save_test_second(&mut app, 2);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+    app.bench.session.discard_recording();
+    drop(app);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    sensor_is(&app, Status::Connected, Some(25.0));
+    assert!(app.temperature_first_row().is_some(), "before it");
+    app.bench.keeping.opened_path = saved.display().to_string();
+    app.bench.session.analyse();
+    assert_eq!(app.temperature(), None);
+    assert_eq!(app.temperature_first_row(), None);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Where the choices are in the Wind menu, its hover says why the sensor
+/// gives nothing.
+#[test]
+fn the_wind_hover_says_why_there_is_no_reading() {
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(app.temperature_hover(), "", "no sensor");
+    sensor_is(&app, Status::Connected, None);
+    let why = "\n\nNo reading from the temperature sensor in the last 10 s.";
+    assert_eq!(app.temperature_hover(), why);
+}
+
+/// While stands are looked for, the row for the sensor's look is greyed and
+/// its hover says why.
+#[test]
+fn a_look_for_stands_holds_the_sensors_off() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (ctx, size) = (themed(), Vec2::new(2560.0, 1440.0));
+    let (_looks, stands) = std::sync::mpsc::channel();
+    app.stands.finding = Some(stands);
+    let out = window(&mut app, &ctx, size, &[]);
+    let at = drawn(&out, "Temp \u{2014}").unwrap().center();
+    let out = window(&mut app, &ctx, size, &click(at));
+    let find = drawn(&out, "Find a Sensor…").unwrap().center();
+    window(&mut app, &ctx, size, &[egui::Event::PointerMoved(find)]);
+    let out = (0..20).fold(None, |_, _| Some(window(&mut app, &ctx, size, &[])));
+    let text = painted_text(&out.unwrap());
+    assert!(text.contains("Looking for stands now"), "{text}");
 }

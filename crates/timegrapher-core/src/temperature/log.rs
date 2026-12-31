@@ -64,6 +64,8 @@ impl Log {
     /// A line that isn't a whole row, such as the last of a program that
     /// was stopped as it wrote it, is passed over.
     fn parse(text: &str) -> Log {
+        // A spreadsheet may have put a byte-order mark first.
+        let text = text.trim_start_matches('\u{feff}');
         let mut lines = text.split_inclusive('\n').filter(|l| !l.starts_with('#'));
         let head: Vec<&str> = (lines.next().unwrap_or_default().trim_end().split(',')).collect();
         let column = |name| head.iter().position(|h| *h == name);

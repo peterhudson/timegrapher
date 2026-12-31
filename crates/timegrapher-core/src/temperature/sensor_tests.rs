@@ -288,6 +288,23 @@ fn a_look_that_finds_none() {
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
+/// The one remembered that answers with no probe on it is the sensor still:
+/// it stays remembered, and is read once the probe is back.
+#[test]
+fn a_look_keeps_the_one_with_no_probe() {
+    let file = dir("sensor-no-probe").join(KEPT_FILE);
+    let (ports, mut r) = reader(Some(0), Some(file.clone()));
+    r.remember(&Kept::of(&info(0))).unwrap();
+    ports.set(0, Does::Reads(0x7FFF));
+    r.look(&[]);
+    assert!(r.sensor.now().none_found);
+    assert!(file.exists());
+    ports.set(0, Does::Reads(224));
+    r.read();
+    assert_eq!(readings(&r), [22.4]);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
 /// Where Linux refused a port and no other answered, the person is told
 /// what to do about it.
 #[cfg(target_os = "linux")]
