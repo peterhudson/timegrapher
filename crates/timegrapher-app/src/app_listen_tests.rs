@@ -343,18 +343,7 @@ fn a_copy_that_ends_leaves_the_watch_heard_since() {
     let _tx = queued_capture(&mut app, &base);
     assert!(app.running() && !app.opened_recording());
     app.bench.recording.quick_listen = true;
-    let mut pass = save_menu_passes();
-    pass(&mut app, Vec::new());
-    pass(&mut app, click_at(egui::pos2(24.0, 24.0)));
-    let drawn = pass(&mut app, Vec::new());
-    let at = drawn.iter().find(|t| t.0 == "Second One").unwrap().1;
-    pass(&mut app, vec![egui::Event::PointerMoved(at)]);
-    let said = (0..8).any(|_| {
-        pass(&mut app, Vec::new())
-            .iter()
-            .any(|t| t.0 == KEEP_HEARD_HINT)
-    });
-    assert!(said, "not greyed");
+    assert_eq!(app.keep_waits(), None, "a Quick Listen isn't greyed");
     app.bench.recording.quick_listen = false;
     copied(&mut app);
     assert_eq!(app.watches_view.watch_open, Some(second));

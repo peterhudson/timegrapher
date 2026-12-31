@@ -577,7 +577,7 @@ impl TimegrapherApp {
     /// Why what is on show can't go into any watch yet: it is being copied
     /// into one (#4829), or is a recording still played. A Quick Listen heard
     /// is kept in one and goes on.
-    fn keep_waits(&self) -> Option<String> {
+    pub(super) fn keep_waits(&self) -> Option<String> {
         if self.addable_take().is_some() && self.bench.keeping.take_add.is_some() {
             return Some(self.adding_already());
         }
