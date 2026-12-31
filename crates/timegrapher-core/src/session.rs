@@ -121,8 +121,8 @@ impl Position {
     /// them, by hand and on a stand: half way round, then 45° clockwise as
     /// seen from the front, and so on (#4359). Going round in turn, a rate
     /// that wanders slowly over the test has the shape of a once-round
-    /// wave, and a balanced watch reads a heavy spot; with each stop
-    /// followed by its opposite, the two cancel.
+    /// wave, and a balanced watch reads a heavy spot; with opposite
+    /// stops one straight after the other, the two cancel.
     pub const POISE_RUN: [Position; 8] = [
         Position::H9,
         Position::H3,

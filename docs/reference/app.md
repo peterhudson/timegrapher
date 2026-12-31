@@ -1844,7 +1844,8 @@ eight upright stops, 45° apart, from 9H at the top: 9H, 3H, 1H30, 7H30,
 6H, 12H, 10H30 and 4H30, half way round, then 45° on, and so on (core
 `Position::POISE_RUN`, #4359), by hand and on a stand alike. Round the
 dial in turn, a rate that wanders slowly over the test read as a
-once-round wave; with each stop followed by its opposite, it cancels.
+once-round wave; with opposite stops one straight after the other, it
+cancels.
 **New Test** in its toolbar, or **Dynamic Poise Test** under New Take in
 the Watches view, sets it up at 9H and turns the Current Position card to
 10, where it stays until switched back (with a stand on the station the
