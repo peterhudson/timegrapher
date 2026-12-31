@@ -548,6 +548,12 @@ impl TimegrapherApp {
             let m: Manifest = toml::from_str(&text).ok()?;
             let entries = m.recordings.clone();
             Some((m, entries))
+        } else if let Some(mut m) = library::recorded_manifest(&inner, &self.cal.user) {
+            // Never saved: its session.json speaks for it (#4469). A lift
+            // angle only assumed isn't one it says.
+            m.lift = m.lift.filter(|_| m.lift_known != Some(false));
+            let entries = m.recordings.clone();
+            Some((m, entries))
         } else {
             read_manifest(&inner).ok()?
         };

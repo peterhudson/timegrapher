@@ -324,9 +324,11 @@ struct OpenAsk {
 }
 
 /// What a recording's files say about it: its session file, if it has
-/// one, and its session.json.
+/// one, and its session.json, which says it all for a take never saved.
 #[derive(Debug, Clone, Default)]
 struct OpenHas {
+    /// It is a take: it has a session file, or is given one as it is added
+    /// ([`library::recorded_manifest`]).
     manifest: bool,
     bph: Option<u32>,
     lift: Option<f64>,
@@ -3101,11 +3103,30 @@ fn fill_take(take: &Path, watch: &library::Watch, fill: &Fill) -> Result<(), Str
         }
     }
     write_replacing(&file, &doc.to_string())?;
+    // It stands though the take was recorded on Auto, as a watch's does.
+    if fill.bph.is_some() && timegrapher_core::set_rate::recorded_on_auto(take) {
+        timegrapher_core::set_rate::mark_watch_rate(take)?;
+    }
     if fill.started_utc.is_some() {
         let json = take.join("session.json");
         write_replacing(&json, &with_start(Some(&json), fill)?)?;
     }
     Ok(())
+}
+
+/// Read all of the take at `take`, whose session file was just made for it:
+/// what that masks is only where nobody knew its position, said since.
+fn unmask_take(take: &Path) -> Result<(), String> {
+    let file = take.join(MANIFEST);
+    let wrong = |e: String| format!("{}: {e}", file.display());
+    let text = timegrapher_core::recorder::read_settled(&file).map_err(|e| wrong(e.to_string()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| wrong(e.to_string()))?;
+    if let Some(t) = doc["recording"].as_array_of_tables_mut() {
+        t.iter_mut().for_each(|t| drop(t.remove("masked")));
+    }
+    write_replacing(&file, &doc.to_string())
 }
 
 /// `text` as a minute in this computer's time, written 2026-10-22 14:30.
