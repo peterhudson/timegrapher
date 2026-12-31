@@ -5,7 +5,7 @@ output = "watches-free-station.png"
 
 # 1 the tabs, Station 1 listening, 2 where New Take
 # starts, 3 New Take.
-marks = [[1, 507, 62], [2, 1480, 215], [3, 360, 257]]
+marks = [[1, 507, 62], [2, 1598, 167], [3, 852, 166]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
