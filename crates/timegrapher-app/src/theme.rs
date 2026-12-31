@@ -339,24 +339,25 @@ pub fn fonts(system: &[(String, Arc<FontData>)]) -> FontDefinitions {
         f.font_data
             .insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
-    // Behind Inter come egui's own fonts, the computer's, then the Chinese
-    // the calibre sources quote: last, so that a name is not drawn half in it
-    // and half in the computer's.
-    let mut fallback = f
-        .families
-        .get(&FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
     let mut names = Vec::new();
     for (name, data) in system {
         f.font_data.insert(name.clone(), data.clone());
         names.push(name.clone());
     }
+    // The Chinese the calibre sources quote comes behind the computer's
+    // fonts, so that a name is not drawn half in it and half in theirs.
     names.push("noto-cjk".to_string());
-    if let Some(mono) = f.families.get_mut(&FontFamily::Monospace) {
-        mono.extend(names.iter().cloned());
+    // egui's own fonts stay behind Inter for anything else it lacks. Its
+    // icon font is the last of all: its wide digits and brackets, which
+    // Japanese and Chinese are written with, are heavy.
+    let mut fallback = Vec::new();
+    for family in [FontFamily::Monospace, FontFamily::Proportional] {
+        fallback = f.families.remove(&family).unwrap_or_default();
+        fallback.retain(|n| n != "emoji-icon-font");
+        fallback.extend(names.iter().cloned());
+        fallback.push("emoji-icon-font".into());
+        f.families.insert(family, fallback.clone());
     }
-    fallback.extend(names);
     let with = |first: &[&str]| {
         let mut v: Vec<String> = first.iter().map(|s| s.to_string()).collect();
         v.extend(fallback.iter().cloned());

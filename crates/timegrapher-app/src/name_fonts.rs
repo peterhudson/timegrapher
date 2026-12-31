@@ -136,7 +136,7 @@ mod tests {
         assert!(!draw(&ctx, "Ćwikła ±0.5 ms 日 → Часы").is_zero());
         assert_eq!(lacking(&ctx), "");
         assert!(draw(&ctx, "時計 King Seiko 시계").is_zero());
-        assert_eq!(lacking(&ctx), "計時계시");
+        assert_eq!(lacking(&ctx), "時計계시");
         // The next pass starts the search, and the same letters start none.
         draw(&ctx, "時計 King Seiko 시계");
         assert_eq!(lacking(&ctx), "");
