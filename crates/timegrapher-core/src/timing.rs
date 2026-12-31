@@ -89,7 +89,8 @@ pub fn on_true_time(b: &Beat, breaks: &[crate::breaks::Break], clock: Option<&Cl
 pub struct TimingFit {
     /// Daily rate in seconds per day; positive means the watch gains.
     pub rate_s_per_day: f64,
-    /// Signed beat error in milliseconds (even beats late is positive).
+    /// Signed beat error in milliseconds (even beats late is positive);
+    /// over a long run, its slices' ([`fit_pieces`]).
     /// None where only one side is heard ([`both_sides_heard`]).
     pub beat_error_ms: Option<f64>,
     /// Fitted beat period, seconds.
@@ -498,18 +499,25 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// across a break, and the fits are combined weighted by the beats each
 /// used: a beat-weighted mean of the stretches' fits, not the time gained
 /// over the time heard (that is [`rate_over_run`]).
-/// The beat error is combined as [`signed_across`] says, over the stretches
-/// that have one. Stretches shorter than [`MIN_PIECE_S`], or with too few
+/// The beat error is each stretch's own, from [`GAINED_FROM_S`] heard read
+/// slice by slice ([`beat_error_by_slice`]), combined as [`signed_across`]
+/// says over the stretches that have one. Stretches shorter than [`MIN_PIECE_S`], or with too few
 /// of their beats found ([`MIN_PIECE_FOUND`]), are left out. With no cuts
-/// this is [`fit`].
+/// this is [`fit`], but for that beat error.
 pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
+    let slice = beat_error_slice_s(beats, cuts);
     if cuts.is_empty() {
-        return fit(beats, bph);
+        let mut f = fit(beats, bph)?;
+        if let Some((be, _)) = slice.and_then(|s| beat_error_by_slice(beats, s)) {
+            f.beat_error_ms = Some(be);
+        }
+        return Some(f);
     }
-    let fits: Vec<TimingFit> = read_pieces(beats, cuts)
+    let read = read_pieces(beats, cuts);
+    let (read, fits): (Vec<&[Beat]>, Vec<TimingFit>) = read
         .into_iter()
-        .filter_map(|p| fit(p, bph))
-        .collect();
+        .filter_map(|p| Some((p, fit(p, bph)?)))
+        .unzip();
     let n: usize = fits.iter().map(|f| f.beats_used).sum();
     if n == 0 {
         return None;
@@ -521,15 +529,56 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     Some(TimingFit {
         rate_s_per_day: rate,
         beat_error_ms: signed_across(
-            &fits
+            &read
                 .iter()
-                .filter_map(|f| Some((f.beat_error_ms?, f.beats_used as f64)))
+                .zip(&fits)
+                .filter_map(|(p, f)| {
+                    let own = || Some((f.beat_error_ms?, f.beats_used as f64));
+                    slice.and_then(|s| beat_error_by_slice(p, s)).or_else(own)
+                })
                 .collect::<Vec<_>>(),
         ),
         period_s: period_s(3600.0 / bph as f64, rate),
         jitter_us: mean(&|f| f.jitter_us),
         beats_used: n,
     })
+}
+
+/// The length of the slices the drop's beat error is read in over `beats`
+/// cut at `cuts`; none under [`GAINED_FROM_S`] heard, where each stretch's
+/// one line gives it (Norm 268 on #4650).
+fn beat_error_slice_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
+    if span(beats) < GAINED_FROM_S {
+        return None;
+    }
+    let heard = read_pieces(beats, cuts).into_iter().map(span).sum::<f64>();
+    (heard >= GAINED_FROM_S).then(|| slice_s(span(beats)))
+}
+
+/// The drop's beat error over one unbroken stretch, signed, ms, and the
+/// beats it used: the mean of its slices' own lines, weighted by the beats
+/// each used. About one line through hours of a changing rate the beats lie
+/// up to seconds off, and where the sides miss different beats part of that
+/// reads as beat error (#4650). The slices are of one length, at least
+/// `slice_s`, or the whole of a shorter stretch. Their signs are kept: the
+/// beat numbers run through a stretch, so its sides can't change places
+/// within it. None where no slice hears both sides.
+fn beat_error_by_slice(stretch: &[Beat], slice_s: f64) -> Option<(f64, f64)> {
+    let from = stretch.first()?.time;
+    let slices = (span(stretch) / slice_s).floor().max(1.0);
+    let length = span(stretch) / slices;
+    let ends: Vec<f64> = (1..slices as usize)
+        .map(|i| from + i as f64 * length)
+        .collect();
+    let (mut sum, mut used) = (0.0, 0.0);
+    for p in pieces(stretch, &ends) {
+        let Some((c, sel)) = fit_coef(p).filter(|_| both_sides_heard(p)) else {
+            continue;
+        };
+        sum += c[2] * 1000.0 * sel.len() as f64;
+        used += sel.len() as f64;
+    }
+    (used > 0.0).then(|| (sum / used, used))
 }
 
 /// The seconds of beats that [`fit_pieces`] over `beats` rests on: from the
@@ -654,13 +703,17 @@ pub fn signed_across(parts: &[(f64, f64)]) -> Option<f64> {
 }
 
 /// Whether the beat error turns over across `cuts`: the whole stretches
-/// that [`fit_pieces`] fits differ in the sign of their beat error, so it
-/// combines them as sizes. Other beat-error figures over the same beats
+/// that [`fit_pieces`] fits differ in the sign of the beat error it reads
+/// in each, so it combines them as sizes. Other beat-error figures over the same beats
 /// follow this one decision ([`median_signed`]), so they keep one sign.
 pub fn sign_turns(beats: &[Beat], bph: u32, cuts: &[f64]) -> bool {
+    let slice = beat_error_slice_s(beats, cuts);
     let be: Vec<f64> = read_pieces(beats, cuts)
         .into_iter()
-        .filter_map(|p| fit(p, bph)?.beat_error_ms)
+        .filter_map(|p| match slice.and_then(|s| beat_error_by_slice(p, s)) {
+            Some((be, _)) => Some(be),
+            None => fit(p, bph)?.beat_error_ms,
+        })
         .collect();
     be.iter().any(|&v| v > 0.0) && be.iter().any(|&v| v < 0.0)
 }
