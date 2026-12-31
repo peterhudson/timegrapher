@@ -1741,9 +1741,9 @@ fn entry_clock(
 /// `session.json`), each ppm fast: they only fetch, and the rule that
 /// picks between them and the clock log is this function's ([`clock`]).
 /// `correction` is asked only when the entry has no clock log, or one that
-/// can't correct ([`read_clock`]). An error either gives is passed
-/// through as its text, which is the caller's. An entry with nothing to
-/// read in its recording is [`EntryError::NoReading`].
+/// can't correct or only bounds the clock ([`read_clock`]). An error either
+/// gives is passed through as its text, which is the caller's. An entry with
+/// nothing to read in its recording is [`EntryError::NoReading`].
 pub fn measure_entry(
     base: &Path,
     m: &Manifest,
