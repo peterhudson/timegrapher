@@ -331,3 +331,128 @@ fn a_short_stretch_gives_its_fit() {
     let rate = timing::rate_over_run(&beats, BPH, &[], 10.0).expect("a rate");
     assert!((rate - fit.rate_s_per_day).abs() < 1e-9, "{rate} {fit:?}");
 }
+
+/// A two hour run whose rate falls in each hour ([`falling`]) and whose
+/// sides miss different beats: Tick a third of its own in the first 40 min,
+/// Tock a third of its in the last, so one line through it takes part of
+/// the changing rate for beat error.
+/// Its beat error is `be_ms`, its scatter 200 µs.
+fn uneven_run(be_ms: f64) -> Vec<Beat> {
+    let mut run = falling_run(None);
+    run.rate = |t| falling(t % 3600.0);
+    run.jitter_s = 200e-6;
+    let mut lost = Scatter(4650, 1.0);
+    let (mut beats, _) = run.beats();
+    beats.retain(|b| {
+        let losing = if b.time < 2400.0 {
+            Some(0)
+        } else {
+            (b.time >= 4800.0).then_some(1)
+        };
+        // A third of a uniform spread of standard deviation 1.
+        lost.next() > -12f64.sqrt() / 6.0 || losing != Some(b.index % 2)
+    });
+    // The run's own is 0.1 ms.
+    for b in &mut beats {
+        let half = (be_ms - 0.1) / 2000.0;
+        b.time += if b.index % 2 == 0 { half } else { -half };
+    }
+    beats
+}
+
+/// The drop's beat error of the whole of `log`, signed, as a reading gives
+/// it and as `long` does, and whether each says it is a size.
+fn drop_beat_errors(log: &BeatLog, breaks: &[Break]) -> [(f64, bool); 2] {
+    let size = timegrapher_core::measure::Caveat::BeatErrorAsSize;
+    let m = session::measure_masked(log, None, breaks, &[], 0.0, log.duration_s);
+    let r = longrun::analyse_with_breaks(log, None, breaks, &LongConfig::default());
+    let long = r.overall.expect("a fit").beat_error_ms;
+    [
+        (
+            m.beat_error_ms.expect("a reading's"),
+            m.caveats.contains(&size),
+        ),
+        (long.expect("long's"), r.caveats.contains(&size)),
+    ]
+}
+
+/// The drop's beat error of a long run is read slice by slice, not about
+/// one line (Norm 268 on #4650). With none it reads none: its slices' signs
+/// are kept, as their sizes would add up their scatter.
+#[test]
+fn a_changing_rate_is_not_read_as_beat_error() {
+    for be_ms in [0.4, -0.4, 0.0] {
+        let log = log_of(uneven_run(be_ms), RUN_S);
+        let line = timing::beat_error_ms(&log.beats).expect("one line's");
+        assert!((line - be_ms).abs() > 0.3, "one line reads {line}");
+        for (be, size) in drop_beat_errors(&log, &[]) {
+            assert!((be - be_ms).abs() < 0.01, "{be}, not {be_ms}");
+            assert!(!size);
+        }
+    }
+}
+
+/// Two stretches of a long run whose sides change places at a break are
+/// combined as sizes, their signs read slice by slice too: one line gives
+/// both stretches one sign.
+#[test]
+fn sides_that_change_places_in_a_long_run_give_a_size() {
+    let at = 3600.0;
+    let breaks = [Break {
+        audio_s: at,
+        gap_s: 0.0,
+    }];
+    for swap in [false, true] {
+        let mut beats = uneven_run(0.4);
+        if swap {
+            beats
+                .iter_mut()
+                .filter(|b| b.time >= at)
+                .for_each(|b| b.index += 1);
+        }
+        let k = beats.partition_point(|b| b.time < at);
+        let signs =
+            [&beats[..k], &beats[k..]].map(|p| timing::beat_error_ms(p).expect("one line's") > 0.0);
+        assert_eq!(signs[0] != signs[1], !swap, "one line's signs are wrong");
+        for (be, size) in drop_beat_errors(&log_of(beats, RUN_S), &breaks) {
+            assert!((be - 0.4).abs() < 0.01, "{be}");
+            assert_eq!(size, swap);
+        }
+    }
+}
+
+/// A slice that hardly hears one side gives no beat error: for 20 min two
+/// Tocks in three are missed and noise 2 ms late stands for the third.
+#[test]
+fn a_part_of_a_long_run_with_one_side_unheard_is_left_out() {
+    let mut beats = uneven_run(0.4);
+    beats.retain(|b| b.time >= 1200.0 || b.index % 2 == 0 || b.index % 6 == 1);
+    for b in beats.iter_mut().filter(|b| b.time < 1200.0) {
+        b.time += if b.index % 2 == 0 { 0.0 } else { 0.002 };
+    }
+    for (be, _) in drop_beat_errors(&log_of(beats, RUN_S), &[]) {
+        assert!((be - 0.4).abs() < 0.01, "{be}");
+    }
+}
+
+/// Where no slice hears both sides, but the stretch does, the stretch's one
+/// line gives the beat error: the sides fade in turn, a slice each.
+#[test]
+fn a_long_run_with_no_slice_to_read_keeps_its_lines_beat_error() {
+    let mut run = falling_run(None);
+    run.rate = |_| 6.0;
+    let (mut beats, _) = run.beats();
+    // The slices are of one length: as many of 18 s as the beats hold.
+    let span = beats[beats.len() - 1].time - beats[0].time;
+    let beats_from = beats[0].time;
+    let slice_s = span / (span / timing::slice_s(RUN_S)).floor();
+    beats.retain(|b| {
+        let faint = ((b.time - beats_from) / slice_s) as i64 % 2;
+        b.index % 2 != faint || b.index % 4 < 2
+    });
+    let line = timing::beat_error_ms(&beats).expect("one line's");
+    for (be, _) in drop_beat_errors(&log_of(beats, RUN_S), &[]) {
+        assert_eq!(be, line);
+        assert!((be - 0.1).abs() < 0.01, "{be}");
+    }
+}

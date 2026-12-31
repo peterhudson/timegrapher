@@ -723,7 +723,8 @@ Each reading is:
   does;
 - beat error measured from the unlock, as tg and bench timegraphers do
   (median of the 2 s windows); this is the value the report shows first.
-  The beat error from the drop (the same fit as the rate) is
+  The beat error from the drop (from the lines the beats are fitted
+  with: one a stretch, or from 35 min heard one a slice of it, averaged) is
   shown beside it, and used when no unlock is found. Both are shown as a
   size. Which beat is longer is not shown: Tick is the side that comes
   late over the first few seconds, or the first beat heard where the beat
