@@ -1864,7 +1864,13 @@ fn a_poise_tests_rows_go_round_the_dial_whatever_order_it_ran() {
             .map(|(i, p)| (i.and_then(|i| rows.rows[i].1), p))
             .collect();
         let text = report_text(&t, &about, true, None).unwrap();
-        (slots, text, export_text(&t, &about, ','))
+        let csv = export_text(&t, &about, ',');
+        // Each test begins as it is made here, a moment apart.
+        let csv: String = csv
+            .split_inclusive('\n')
+            .filter(|l| !l.starts_with("Test Began"))
+            .collect();
+        (slots, text, csv)
     };
     let run = shown(read(&POISE_ORDER));
     assert_ne!(&POISE_ORDER[..], Kind::Poise.rows());
@@ -1880,8 +1886,19 @@ fn a_poise_tests_rows_go_round_the_dial_whatever_order_it_ran() {
         let at: Vec<usize> = Kind::Poise.rows().iter().map(at).collect();
         assert!(at.is_sorted(), "{at:?} {text}");
     }
+    // The notes below the table each name their stop, and stay in the order
+    // it ran; nothing else tells the two apart.
     let round = shown(read(Kind::Poise.rows()));
-    assert_eq!(run, round);
+    assert_eq!(run.0, round.0);
+    let is_note = |l: &&str| l.ends_with("9.6 s of beats");
+    for (run, round) in [(&run.1, &round.1), (&run.2, &round.2)] {
+        let (mut notes, rest): (Vec<_>, Vec<_>) = run.lines().partition(is_note);
+        let (mut of_round, rest_of_round): (Vec<_>, Vec<_>) = round.lines().partition(is_note);
+        assert_eq!(rest, rest_of_round);
+        notes.sort_unstable();
+        of_round.sort_unstable();
+        assert_eq!((notes.len(), notes), (8, of_round));
+    }
 }
 
 /// A saved Dynamic Poise test opened again has no test on the Bench:
@@ -2628,7 +2645,7 @@ fn a_step_title_carries_the_code_on_its_buttons() {
     );
     assert_eq!(
         turn_title(&poise, 1),
-        "Done: 7:30 Up (7H30, 2 of 8, 24.1 h After Full Wind)"
+        "Done: Crown Up (3H, 2 of 8, 24.1 h After Full Wind)"
     );
     let six = Test::new();
     let cu = six.order().iter().position(|p| *p == Position::CrownUp);
@@ -2747,7 +2764,7 @@ fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
     let t = Test::poise().timed(60.0, 60.0);
     assert_eq!(
         t.start_hint(1),
-        "Press once the watch is 7:30 up: it settles for 1 min, then 7:30 Up is measured \
+        "Press once the watch is crown up: it settles for 1 min, then Crown Up is measured \
          for 1 min"
     );
     assert!(
@@ -2760,12 +2777,12 @@ fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
     // hover too.
     assert_eq!(
         t.start_button(),
-        ("Start 7H30 Measurement".to_string(), t.start_hint(1))
+        ("Start 3H Measurement".to_string(), t.start_hint(1))
     );
     let t = Test::poise().timed(20.0, 45.0);
     assert_eq!(
         t.start_hint(1),
-        "Press once the watch is 7:30 up: it settles for 20 s, then 7:30 Up is measured \
+        "Press once the watch is crown up: it settles for 20 s, then Crown Up is measured \
          for 45 s"
     );
     assert!(t

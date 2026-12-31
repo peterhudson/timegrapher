@@ -1502,7 +1502,10 @@ fn a_poise_test_reads_the_same_live_as_reopened_on_main() {
     let table = again.free_table(&ctx).expect("a table");
     let reopened = &table.upright.0;
     assert_eq!(reopened.len(), 8);
-    for (l, r) in live.iter().zip(reopened) {
+    for l in &live {
+        // Live in the order run, reopened round the dial (#4359).
+        let r = reopened.iter().find(|r| r.position == l.position);
+        let r = r.unwrap_or_else(|| panic!("{} reopened", l.label));
         let (a, b) = (&l.measurement, &r.measurement);
         // Read whole both ways: no settling or turn culls part of a stop.
         assert!(
@@ -2704,7 +2707,18 @@ fn heard_stop_by_stop(
         duration_s: each * n as f64,
         ..Default::default()
     };
-    let rate = |t: f64| 10.0 * ((t / each).floor() * 45.0).to_radians().cos() + (t / 7.0).sin();
+    // Once round the dial, fastest at 9H, for a Dynamic Poise Test; for a
+    // Positions Test, once round in time.
+    let order = test.order().to_vec();
+    let poise = test.kind == guided::Kind::Poise;
+    let rate = move |t: f64| {
+        let i = (t / each) as usize;
+        let deg = match order.get(i) {
+            Some(p) if poise => p.core().top_deg().expect("upright") - 270.0,
+            _ => i as f64 * 45.0,
+        };
+        10.0 * deg.to_radians().cos() + (t / 7.0).sin()
+    };
     let audio = generate(&cfg, |_| 280.0, rate);
     app.bench.test.guided = Some(test);
     let ctx = egui::Context::default();

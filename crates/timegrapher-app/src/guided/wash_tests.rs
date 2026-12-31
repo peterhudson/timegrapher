@@ -261,6 +261,41 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
     }
 }
 
+/// Held by the E-STOP while the watch is turned by hand, "Held" is in the
+/// next position's row, as the one before has its figures; held while a
+/// position settles or is measured, or before it is read, in its own.
+#[test]
+fn held_is_in_the_row_of_the_position_not_yet_read() {
+    let mut one = crate::guided::tests::six_readings()[0].clone();
+    for new in [Test::poise as fn() -> Test, Test::new] {
+        for (measured, read) in [(false, false), (true, false), (true, true)] {
+            let mut test = new().timed(20.0, 60.0);
+            let here = test.position();
+            test.tick(0.0);
+            if measured {
+                assert_eq!(test.tick(90.0), Phase::Turn);
+            }
+            if read {
+                (one.position, one.label) = (here.core(), here.code().into());
+                test.done.push(one.clone());
+            }
+            test.hold(95.0);
+            let phase = test.tick(96.0);
+            assert_eq!(phase, Phase::Held);
+            let (texts, _) = washed(None, |ui| test_table(ui, &test, Some(phase), None));
+            let y = |t: &str| {
+                let all: Vec<_> = texts.iter().filter(|x| x.0 == t).collect();
+                assert_eq!(all.len(), 1, "one {t:?}, {:?}: {texts:?}", test.kind);
+                all[0].1.center().y
+            };
+            let next = test.next_position().expect("a second position");
+            let at = if read { next } else { here };
+            let row = y(&shown(test.kind, at.core()));
+            assert!((y("Held") - row).abs() < 2.0, "at {at:?}: {texts:?}");
+        }
+    }
+}
+
 /// What is worked on: nothing unless sound comes in; a test's step only
 /// while it settles or measures; a free take's Current Position.
 #[test]

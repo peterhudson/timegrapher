@@ -3267,12 +3267,14 @@ pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str>
 
 /// The position [`row_status`]'s word is of: the one measured while it is
 /// read, else the one the step panel's drawing shows, the next while the
-/// watch is turned to it.
+/// watch is turned to it. Held between two, the next too: the one before
+/// has its figures in its row.
 fn row_under_way(t: &Test, phase: Phase) -> Option<Position> {
-    if t.needs_reading() && matches!(phase, Phase::Turn | Phase::Moving) {
-        return Some(t.position());
+    match phase {
+        Phase::Turn | Phase::Moving if t.needs_reading() => Some(t.position()),
+        Phase::Held if t.done.len() > t.step => t.next_position(),
+        _ => step_drawing::shown(t, phase).map(|s| s.0),
     }
-    step_drawing::shown(t, phase).map(|s| s.0)
 }
 
 /// A test's table, filling in as each position is measured, with
