@@ -284,7 +284,9 @@ fn refusal(d: &DeviceClock, w: &clock::Withheld) -> String {
 /// stored: `bound` is how far, in ppm, it can be from what was measured.
 fn too_rough(d: &DeviceClock, bound: f64) -> String {
     let min = |s: f64| fixed_text(s / 60.0, 0);
-    let then = if d.span_s < clock::PACED_MEASURE_S {
+    // The entries of a run that long span a little less, up to the time
+    // between two of them.
+    let then = if d.span_s < clock::PACED_MEASURE_S - 60.0 {
         format!(
             "{} min was too short to show how fast the microphone's clock runs; measure it for \
              {} min or more, without a break",

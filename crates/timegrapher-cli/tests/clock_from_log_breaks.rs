@@ -131,16 +131,19 @@ fn a_clock_only_bounded_is_not_stored() {
     // Told to measure for 70 minutes, nobody who did is told so again.
     let long = "120 min shows only that the microphone's clock runs between -1.5 and 1.5 ppm \
                 fast; only a longer time without a break can show more";
+    let just = "70 min shows only that the microphone's clock runs between -2.6 and 2.6 ppm fast";
     for (minutes, steps, refused) in [
         (10, &[][..], Some(short)),
         (10, &[300.0], Some(short)),
         (10, &[100.0, 500.0], None),
+        (70, &[], Some(just)),
         (120, &[], Some(long)),
     ] {
         let stored = refused.is_none();
         let t = Take::new(&format!("paced-{minutes}-{}", steps.len()), &["a.wav"]);
         let mut log = String::from("unix_s,frames\n# waited,80,0\n");
-        for i in 0..=minutes * 6 {
+        // The last entry comes 10 s before the end, as a run's own can.
+        for i in 0..minutes * 6 {
             let audio = i as f64 * 10.0;
             for s in steps.iter().filter(|&&s| s == audio) {
                 log += &format!("# waited,80,{}\n", s * 8000.0);
