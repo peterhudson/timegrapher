@@ -306,7 +306,7 @@ fn a_guided_tests_poise_table_is_unchanged() {
             ui,
             ("poise", Kind::Poise),
             &t,
-            Some("Settling…".into()),
+            Some((Position::CrownUp, "Settling…")),
             None,
         )
     });

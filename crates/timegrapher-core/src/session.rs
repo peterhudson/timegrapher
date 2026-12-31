@@ -102,8 +102,10 @@ impl Position {
         Position::H12,
     ];
 
-    /// The eight upright stops, 45° apart, in the order the stand turns
-    /// them for a Dynamic Poise test: 9H, 7H30, 6H … 10H30.
+    /// The eight upright stops, 45° apart, round the dial from 9H at the
+    /// top: 9H, 7H30, 6H … 10H30. The order a table, a report and a CSV
+    /// list them in; a Dynamic Poise test runs them in
+    /// [`Position::POISE_RUN`].
     pub const UPRIGHT: [Position; 8] = [
         Position::H9,
         Position::H7h30,
@@ -113,6 +115,23 @@ impl Position {
         Position::H1h30,
         Position::H12,
         Position::H10h30,
+    ];
+
+    /// The eight upright stops in the order a Dynamic Poise test runs
+    /// them, by hand and on a stand: half way round, then 45° clockwise as
+    /// seen from the front, and so on (#4359). Going round in turn, a rate
+    /// that wanders slowly over the test has the shape of a once-round
+    /// wave, and a balanced watch reads a heavy spot; with opposite
+    /// stops one straight after the other, the two cancel.
+    pub const POISE_RUN: [Position; 8] = [
+        Position::H9,
+        Position::H3,
+        Position::H1h30,
+        Position::H7h30,
+        Position::H6,
+        Position::H12,
+        Position::H10h30,
+        Position::H4h30,
     ];
 
     /// The four 45° stops, in hour order.
