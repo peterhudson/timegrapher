@@ -78,15 +78,15 @@ pub(super) struct Tucks {
 }
 
 impl Edge {
-    const ALL: [Edge; 3] = [Edge::Left, Edge::Right, Edge::Bottom];
+    pub(super) const ALL: [Edge; 3] = [Edge::Left, Edge::Right, Edge::Bottom];
 
-    fn at_side(self) -> bool {
+    pub(super) fn at_side(self) -> bool {
         self != Edge::Bottom
     }
 
     /// The edge a tab let go at `p` is tucked at: `p` past the panes in
     /// `room`, in the window's margin or among the edge's own tabs. Nearer
-    /// in, the tab docks beside the others.
+    /// in, the tab docks among the others ([`super::edge_dock`]).
     fn at(p: egui::Pos2, room: Rect) -> Option<Edge> {
         let deep = Edge::ALL.map(|e| e.depth(p, room));
         let (edge, d) = (Edge::ALL.into_iter().zip(deep)).min_by(|a, b| a.1.total_cmp(&b.1))?;
@@ -128,7 +128,7 @@ impl Edge {
 
     /// Where a pane `size` wide (at the bottom, high) comes out over the
     /// panes in `room`.
-    fn out(self, room: Rect, size: f32) -> Rect {
+    pub(super) fn out(self, room: Rect, size: f32) -> Rect {
         let mut r = room;
         match self {
             Edge::Left => r.max.x = r.min.x + size,
@@ -139,7 +139,7 @@ impl Edge {
     }
 
     /// How far `p` is in from this edge of `room`.
-    fn depth(self, p: egui::Pos2, room: Rect) -> f32 {
+    pub(super) fn depth(self, p: egui::Pos2, room: Rect) -> f32 {
         match self {
             Edge::Left => p.x - room.left(),
             Edge::Right => room.right() - p.x,
@@ -345,20 +345,6 @@ fn edge_under(ctx: &egui::Context, room: Rect) -> Option<Edge> {
     Edge::at(ctx.input(|i| i.pointer.interact_pos())?, room)
 }
 
-/// Where a tab let go now is tucked: the edge's strip, marked as the
-/// panes' own drop is.
-fn mark_edge(ui: &egui::Ui, edge: Edge, bench: Rect) {
-    let (stroke, fill) = dock::drop_marks(ui.visuals());
-    let over = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("tuck here"));
-    ui.ctx().layer_painter(over).rect(
-        edge.strip(bench),
-        egui::CornerRadius::same(theme::CONTROL_RADIUS),
-        fill,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-}
-
 impl TimegrapherApp {
     fn tucks(&mut self) -> &mut Tucks {
         &mut self.bench.panes_view.tucks
@@ -396,7 +382,7 @@ impl TimegrapherApp {
         let room = self.bench.panes_view.tucks.room(bench);
         let at = dragged.zip(edge_under(ui.ctx(), room));
         if let Some((_, edge)) = at {
-            mark_edge(ui, edge, bench);
+            dock::mark_drop(ui, edge.strip(bench));
         }
         at
     }
@@ -461,7 +447,7 @@ impl TimegrapherApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     let to = edge_under(ui.ctx(), room).filter(|&to| to != edge);
                     if let Some(to) = to {
-                        mark_edge(ui, to, bench);
+                        dock::mark_drop(ui, to.strip(bench));
                     }
                     if r.drag_stopped() && !e_stop::drag_let_go(ui.ctx()) {
                         moved = to.map(|to| (pane, to));

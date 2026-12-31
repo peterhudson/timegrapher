@@ -2731,7 +2731,12 @@ taller."). A
 layout saved by an earlier version of the app is set aside once for this
 starting one. Drag a pane by its tab
 to put it beside, above or below another, or onto another's tab to stack
-them; drag the gaps between panes to resize them; sizes set by a drag stand
+them. Let go within 40 pt of the panes' left, right or bottom edge, at any place
+along it, it takes that whole side (#4803, `app/edge_dock.rs`): a third of the panes'
+width, or of their height at the bottom, or less where the others need the room,
+never under its least while the window has room for them all, outside any pane already there, and marked just where it
+will land; over a tab row there it joins the row instead. Drag
+the gaps between panes to resize them; sizes set by a drag stand
 (though no drag takes the Paper Strip under its least), and are kept
 with the layout, until a pane in that row or column is
 shown or hidden. The selected tab takes
@@ -2747,8 +2752,8 @@ them.
 **Tucked panes** (#4802, `app/tucked.rs`). The **–** beside a tab's ×
 tucks its pane away as a tab on the window's nearest edge, left, right
 or bottom (the bottom for a pane across the whole width); so does its tab
-let go past the panes at that edge, marked as it is dragged there (nearer
-in it docks beside the others), and an edge's tab can be dragged to
+let go past the panes at that edge, marked as it is dragged there (just
+inside, it takes that side among the others), and an edge's tab can be dragged to
 another edge. The edge's tabs, 28 pt deep, partly in the window's
 margin, show each pane's icon and name, at a side turned a quarter; where
 the edge is too short for the names they show icons, the name in the
