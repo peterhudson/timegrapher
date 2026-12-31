@@ -3,8 +3,9 @@
 //! opens with every visit where it was heard, by a file kept before #3735
 //! too.
 
-use super::reserve_rounds_tests::{heard_in, Watch};
+use super::reserve_rounds_tests::{heard_in, hours_now, Watch};
 use super::*;
+use timegrapher_core::measure::Caveat;
 use timegrapher_core::power_reserve::Visit;
 
 /// A visit of 5 s of Settle and 20 s measured that loses 40 s of sound
@@ -179,6 +180,19 @@ fn read(app: &TimegrapherApp) -> [(f64, f64); 2] {
     })
 }
 
+/// The hour of a run whose two whole rounds hold four visits of 19 to 23 s
+/// heard: Read is those alone, no beat is missing from them, and nothing in
+/// them was masked by hand (#4796).
+fn read_as_heard(hours: &[core_reserve::Hour], when: &str) {
+    let [h] = hours else {
+        panic!("{when}: {hours:?}");
+    };
+    assert_eq!(h.mean_of.unwrap().rounds, 2, "{when}");
+    assert!((76.0..=92.0).contains(&h.read_s), "{when}: {h:?}");
+    let wrong = |c: &Caveat| matches!(c, Caveat::BeatsMissing { .. } | Caveat::Masked { .. });
+    assert!(!h.caveats.iter().any(wrong), "{when}: {h:?}");
+}
+
 /// The watch, 290 degrees in Dial Up, 250 in Crown Left and 200 between, is
 /// heard in its place in each while sound is lost in a visit, in a Settle
 /// and in a turn: running, in its take opened, in one kept before #3735,
@@ -246,6 +260,7 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
         }
     };
     right(read(&b.app), "running");
+    read_as_heard(&hours_now(&mut b), "running");
     let heard = visits(&b);
     let ran_on = b.app.bench.test.reserve.as_ref().unwrap().heard.clone();
 
@@ -260,10 +275,7 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
     right(read(&crashed), "crashed");
 
     b.app.stop_plan_at(T0 + 900.0);
-    b.until_within(T0 + 900.0, "the cycle kept its take", 120, |a| {
-        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
-        r.steps[0].take.is_some()
-    });
+    b.until_within(T0 + 900.0, "the cycle kept its take", 120, step_kept);
     let results = run_down_results(&b, 0);
     let spans = |v: &[Visit]| -> Vec<f64> {
         let closed = v.iter().filter_map(|v| Some(v.to_s? - v.measure_from_s));
@@ -273,6 +285,7 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
     assert!(kept.iter().all(|s| (19.0..=23.0).contains(s)), "{kept:?}");
     assert!(spans(&heard)[0] > 90.0, "heard on a clock that ran on");
     assert_eq!(results.hours[0].span_s, results.run_s);
+    read_as_heard(&results.hours, "ended");
 
     let take = b.run().steps[0].take.clone().unwrap();
     let dir = b.watch_dir.join(library::TAKES).join(take);
