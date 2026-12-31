@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// A take being copied into a watch.
 pub(super) struct TakeAdd {
-    plan: library::AddPlan,
+    pub(super) plan: library::AddPlan,
     /// The watch it goes into, by id.
     pub(super) watch: String,
     rx: Receiver<Result<PathBuf, String>>,
@@ -136,7 +136,7 @@ impl TimegrapherApp {
             ));
         }
         if in_use {
-            return self.added_in_use(a.watch, done);
+            return self.added_in_use(&a.plan.from, a.watch, done);
         }
         self.take_added(&a.plan, a.watch, done, a.said);
     }
@@ -144,10 +144,15 @@ impl TimegrapherApp {
     /// A move copied in whose original was in use when the copy ended:
     /// the watch shown, and the original said to be left where it was.
     /// What is on show stays the original, in use.
-    fn added_in_use(&mut self, id: String, done: Result<(PathBuf, Option<String>), String>) {
+    fn added_in_use(
+        &mut self,
+        from: &Path,
+        id: String,
+        done: Result<(PathBuf, Option<String>), String>,
+    ) {
         match done {
             Ok((to, _)) => {
-                self.pick_answered(watches_view::Picked::watch(id));
+                self.show_added(id, self.kept_elsewhere(from));
                 match self.file_added(&to) {
                     Some(why) => self.add_failed(why),
                     None => self.info_msg(in_use_words(&file_name(&to))),
@@ -169,15 +174,10 @@ impl TimegrapherApp {
         match done {
             Ok((to, left)) => {
                 // What is on show is now the watch's take, copied or
-                // moved. A session kept elsewhere since stays with the watch
-                // it was kept in, so only the page shows (#4677).
+                // moved.
                 let stays = plan.keep_original && self.kept_elsewhere(&plan.from);
                 self.take_went(&plan.from, &to, plan.keep_original);
-                let watch = watches_view::Picked::watch(id);
-                match stays {
-                    true => self.watches_view.look_at(watch),
-                    false => self.pick_answered(watch),
-                }
+                self.show_added(id, stays);
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {
                     Some(why) => self.add_failed(why),
@@ -187,6 +187,16 @@ impl TimegrapherApp {
                 }
             }
             Err(e) => self.add_failed(format!("The take couldn't be added: {e}")),
+        }
+    }
+
+    /// Show the watch `id` a take was added to. Where the session on show
+    /// `stays` with the watch it was kept in since, only its page (#4677).
+    fn show_added(&mut self, id: String, stays: bool) {
+        let watch = watches_view::Picked::watch(id);
+        match stays {
+            true => self.watches_view.look_at(watch),
+            false => self.pick_answered(watch),
         }
     }
 

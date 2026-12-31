@@ -951,11 +951,12 @@ fn a_take_added_to_a_watch_while_heard_has_the_watchs_settings() {
 /// A take saved in a folder that is being copied into Bravo is kept in Alpha
 /// meanwhile, and the copy ends while the save into Alpha is written, or
 /// once it failed: the take on show, and the one in Alpha, are Alpha's; the
-/// copy is Bravo's (#4677).
+/// copy is Bravo's (#4677). So too where it was to be moved to Bravo and is
+/// left, in use, as the copy ends.
 #[test]
 fn a_take_kept_in_a_watch_while_copied_into_another_is_the_one_it_is_kept_in() {
-    for fails in [false, true] {
-        let (mut app, base, _capture) = listening(&format!("two-watches-{fails}"));
+    for (moves, fails) in [(false, false), (false, true), (true, false)] {
+        let (mut app, base, _capture) = listening(&format!("two-watches-{moves}-{fails}"));
         let alpha = add_set_watch(&mut app, "Alpha", 44.0);
         let bravo = add_set_watch(&mut app, "Bravo", 46.0);
         let [in_alpha, in_bravo] = ["Alpha", "Bravo"].map(|w| takes_of(&app, w));
@@ -965,6 +966,14 @@ fn a_take_kept_in_a_watch_while_copied_into_another_is_the_one_it_is_kept_in() {
         app.wait_for_save();
         let from = takes_in(&folder).remove(0);
         app.start_take_add(from.clone(), bravo.id.clone(), true);
+        // As a move to another disk, which copies first.
+        app.bench
+            .keeping
+            .take_add
+            .as_mut()
+            .unwrap()
+            .plan
+            .keep_original = !moves;
         if fails {
             let _ = std::fs::remove_dir_all(&in_alpha);
             std::fs::write(&in_alpha, "in the way").unwrap();
@@ -982,6 +991,7 @@ fn a_take_kept_in_a_watch_while_copied_into_another_is_the_one_it_is_kept_in() {
             go.send(()).unwrap();
             app.wait_for_save();
         }
+        assert!(from.is_dir(), "the original is left");
         assert_eq!(app.named_watch(), Some(("Alpha".into(), true)), "{fails}");
         app.save_again();
         app.wait_for_save();

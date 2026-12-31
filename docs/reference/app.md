@@ -908,9 +908,9 @@ no other beat rate (#4647). A take keeps a calibre, lift angle or beat rate
 its session file gives. Where that names no calibre and has no lift angle, or
 only an assumed one, what was picked on the cards before the take was added
 goes into the file (#4679). One still being heard as it is added has the
-watch's settings on the cards too, so its next save keeps them (#4678). Where
-its take was kept in another watch meanwhile, the take on show stays that
-watch's and only the copy is the new one's (#4677).
+watch's settings on the cards too, so its next save keeps them (#4678). A take
+kept in one watch while its folder is still being copied into another stays
+the first watch's on the cards; only the copy is the second's (#4677).
 
 **Open Recording…** or **Open Folder…** in the File menu first asks where
 the recording goes (when there are watches and it isn't in them already):
@@ -926,8 +926,8 @@ says; offered from when its file was last written, less its length).
 They are written into its session files, keeping the rest of a
 session.toml as it was, comments too; a recording with no session file
 gets one, as a take recorded here would have, named by when it started.
-A take never saved keeps the positions its `session.json` gives, and takes the
-watch's settings as **Unsaved Take Found…** does (#4469).
+A take never saved keeps its folder's name and the positions its
+`session.json` gives, and takes the watch's settings as **Unsaved Take Found…** does (#4469).
 A **New Watch…** made there starts with the recording's calibre, and
 with its beat rate and lift angle, from its files or as given in the
 question (a lift angle left at the default is not given), except where
