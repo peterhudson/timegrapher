@@ -318,8 +318,8 @@ every rate by 1 to 4 s/d.
 
 1. While a station listens, with or without a watch, the app times its
    sound card's clock against the computer's. Its card shows how much of
-   the 20 minutes has been heard. A break in listening starts the 20
-   minutes again. Listening for Settings alone times nothing.
+   the 20 minutes has been heard. A break in listening starts the time
+   again. Listening for Settings alone times nothing.
    On Windows it takes 70 minutes, not 20: Windows passes sound on at the
    computer's own pace, so the microphone's clock takes longer to show.
    With no correction kept, and no USB lines that give one, a chip on the
@@ -422,9 +422,9 @@ timegrapher doctor --device "USB"
 | "Pick Station 2's microphone in Settings › Stations." | With several stations, one with no microphone picked can't listen: the system default may be another station's. | Pick one on its card. |
 | "Choose this station's microphone first" | Reduce USB Whine is kept for a microphone, and this station has none. | Pick its microphone. |
 | "Clipping: lower the Input Level." | A sample reached full scale in the last 3 s. | Lower **Input Level**, or the level in the system's sound settings. |
-| "No clock kept yet. It is timed while this station listens." | Rates on this microphone include its clock's error, unless its USB lines give a correction ([M3](m3-the-sound-cards-clock.md)). Normal for a new one. | **Listen** for 20 minutes, then **Keep**. |
-| "24 min heard. A steadier measurement needs a little longer." | The 20 minutes are heard, but the clock's error isn't yet known to half a ppm. | Keep listening. |
-| "The clocks kept for "USB PnP Sound Device" aren't used: …" | Clocks were measured on more than one input of that name, and the app can't tell which one this is, so it corrects with none. | **Listen** for 20 minutes and press **Keep** for this microphone. |
+| "No clock kept yet. It is timed while this station listens." | Rates on this microphone include its clock's error, unless its USB lines give a correction ([M3](m3-the-sound-cards-clock.md)). Normal for a new one. | **Listen** for 20 minutes (70 on Windows), then **Keep**. |
+| "24 min heard. A steadier measurement needs a little longer." | The 20 minutes (70 on Windows) are heard, but the clock's error isn't yet known to half a ppm. | Keep listening. |
+| "The clocks kept for "USB PnP Sound Device" aren't used: …" | Clocks were measured on more than one input of that name, and the app can't tell which one this is, so it corrects with none. | **Listen** for 20 minutes (70 on Windows) and press **Keep** for this microphone. |
 | "Can't hear the microphone: …" | The headphones' output didn't open, and the headphones icon went off. Listening goes on. | Pick another **Output** in **Settings > General**, then click the icon again. |
 | "Put a ticking watch on this microphone to see its beat." | The card hears no beat. | Put a running watch on the microphone, and check the level. |
 

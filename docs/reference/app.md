@@ -2601,7 +2601,7 @@ that the test never stays that long in one position. Steadiness scrolls
 with a bar always showing when the pane is too short for every row.
 
 **True Clock.** While it listens, the app times the microphone's clock
-against the computer's. After 20 minutes of listening, once the timing is
+against the computer's. After 20 minutes of listening (70 on Windows, #4769), once the timing is
 known to half a ppm, the station's card in Settings › Stations
 (#3240) shows the error it timed (with how much has been heard
 until then) with a **Keep** button if no error is kept for that input yet, or if the one kept
@@ -2673,7 +2673,7 @@ shows each station's microphone's kept clock on its card, and the others under t
 and in s/d, the day it was measured, how, and over how long), with
 **Forget** beside it. A station with none says "No clock kept yet. It is timed while this station listens."; when the only clock kept for its name can't be told to be its own, its card says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed (on Linux by its USB port where two share the id), and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
-listening; then it removes it from the same `clocks.json` that
+listening (70 on Windows); then it removes it from the same `clocks.json` that
 `timegrapher clock list` and `clock forget` read, so the command line and
 the MCP server forget it too; rates from that input are then read on its
 own clock again, and True Clock goes from the hover, until it is timed and kept
