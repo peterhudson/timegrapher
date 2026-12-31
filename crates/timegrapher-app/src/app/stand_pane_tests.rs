@@ -2148,3 +2148,40 @@ fn what_a_turn_read_last_stays_once_the_sound_catches_up() {
         app.bench.test.stand = None;
     }
 }
+
+/// While the app asks whether the stand matches its drawing, the pane
+/// behind draws it where the question does, not where the pick will turn
+/// it (#4799).
+#[test]
+fn the_pane_draws_the_stand_where_the_question_has_it() {
+    use crate::app::position::Position;
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    stand_turn::tests::open_fakes_unconfirmed(&Default::default());
+    app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    // Where the pick will turn it, by its Set Up.
+    let pick = Position::CrownDown;
+    let (id, _, there) = app.stands.pane_pose.take().unwrap();
+    app.stands.pane_pose = Some((id, pick, there));
+    app.pick_position(pick);
+    for _ in 0..1000 {
+        app.follow_card_turn();
+        if app.asking_stand().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let asked = app.asking_stand().expect("never asked").asked_pose();
+    let texts = pane_texts(&mut app, &ctx, 1240.0, 1100.0);
+    assert_ne!(asked, there);
+    assert_eq!(app.stands.pane_drawn.as_ref().map(|d| d.1), asked);
+    let there = asked.map(|p| format!("rotation {}", angle_words(p.rotation_deg)));
+    let said = |t: &String| t.contains(there.as_ref().unwrap());
+    assert!(texts.iter().any(said), "{there:?}: {texts:?}");
+    stand_turn::tests::OPENER.with(|o| *o.borrow_mut() = None);
+}
