@@ -46,26 +46,18 @@ There are two figures, timed from two sounds.
 
 **Which is shown:** the unlock's, where the unlock was found; else the
 drop's, with the chip **Beat Error From the Drop**. The drop's is also
-shown instead of the unlock's:
-
-- **When the two sides disagree:** fewer than a tenth of the windows
-  give an unlock beat error, and most that found both sides were left out because the
-  sides disagree. The hover says so: "Tick's and Tock's unlock-to-drop
-  times disagree, so one side's unlock was read on the wrong sound".
-- **When the unlock's windows disagree in sign more than their spread
-  allows:** fewer of them fall on the median's side than the median and
-  their spread predict. A faint unlock found on noise in part of the
-  windows reads so, a cluster on each side of zero. A beat error near
-  zero predicts only about half its windows on its side, so a scatter
-  around zero is not taken for this. With fewer than 3 windows it is
-  not judged.
+shown instead of the unlock's **when the two sides disagree:** fewer
+than a tenth of the windows give an unlock beat error, and most that
+found both sides were left out because the sides disagree. The hover
+says so: "Tick's and Tock's unlock-to-drop times disagree, so one side's
+unlock was read on the wrong sound".
 
 **On a co-axial escapement** (beta, chapter 24): the unlock's figure
 only. There is no beat error from the drop, in the hover or as a stand-in,
 since one side's impulse goes straight to the balance and the other's
 through the lever, so the two sides' last sounds are different events.
 The Beat Error card says **Co-axial (beta)**. Where the unlock isn't
-found, or its windows disagree in sign as above, no beat error is given,
+found, or its two sides disagree as above, no beat error is given,
 and the chip says which.
 
 **Which side is Tick:** the sound can't tell which pallet stone is which.

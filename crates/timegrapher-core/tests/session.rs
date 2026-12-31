@@ -2178,6 +2178,19 @@ fn rows_of_take(
     off: f64,
     held: &'static [Position],
 ) -> Vec<timegrapher_core::session::PositionRow> {
+    let faster = |_: f64, top_deg: f64| 30.0 * top_deg.to_radians().cos();
+    rows_of_watch((stop_s, off), held, 280.0, faster)
+}
+
+/// One recording of a watch at `amplitude` degrees, held at `held` in turn
+/// for `stop_s` each, its rate 10 s/d and what `faster` gives at a time and
+/// an angle of the hour at the top.
+fn rows_of_watch(
+    (stop_s, off): (f64, f64),
+    held: &'static [Position],
+    amplitude: f64,
+    faster: impl Fn(f64, f64) -> f64 + Copy,
+) -> Vec<timegrapher_core::session::PositionRow> {
     let gap = 10.0;
     // Each stop the same way off the grid: they are 5 s steps apart.
     let first = gap + off;
@@ -2190,9 +2203,9 @@ fn rows_of_take(
     let last = held.len() as f64 - 1.0;
     let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, last) as usize;
     let angle = |i: usize| held[i].top_deg().unwrap();
-    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
+    let faster = move |t: f64| faster(t, angle(at(t)));
     let path = temp_wav("poise-stops");
-    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
+    write_wav(&path, &generate(&cfg, |_| amplitude, faster)).unwrap();
     let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
     std::fs::remove_file(&path).ok();
     let stops: Vec<(Position, f64, f64)> = (0..held.len())
@@ -2214,6 +2227,38 @@ fn rows_of_take(
         &stops,
         session::POSITION_MIN_S,
     )
+}
+
+/// A balanced watch, 175° in eight 60 s stops in a Dynamic Poise test's
+/// order, names no fastest hour and no heavy spot (#4359) where its rate
+/// runs up 12 s/d an hour, nor where it goes twice round the dial by
+/// 3 s/d, two opposite stops alike: core's poise test
+/// `a_drift_or_a_twice_round_wave_is_not_named` from the sound on.
+#[test]
+fn a_drift_or_a_twice_round_wave_is_no_heavy_spot() {
+    type Faster = fn(f64, f64) -> f64;
+    let cases: [(&str, Faster); 2] = [
+        ("drift", |t, _| 12.0 * t / 3600.0),
+        ("twice", |_, deg| 3.0 * (2.0 * deg).to_radians().cos()),
+    ];
+    let fits = timegrapher_core::cores::on_every_core(&cases, |&(_, faster)| {
+        let rows = rows_of_watch((60.0, 0.0), &Position::POISE_RUN, 175.0, faster);
+        let read = rows
+            .iter()
+            .filter_map(|r| Some((r.position, r.measurement.as_ref()?)));
+        timegrapher_core::poise::shown_fit(read).expect("eight stops fit")
+    });
+    for ((what, _), f) in cases.iter().zip(&fits) {
+        let size = f.wave.size;
+        println!("{what}: {:.2} of its ±", size.value / size.se.unwrap());
+        assert!(
+            !f.wave_clear && f.heavy_spot.is_none(),
+            "{what}: {}",
+            f.text
+        );
+        assert!(size.value < size.se.unwrap(), "{what}: {}", f.text);
+        assert!(!f.text.contains("fastest at"), "{what}: {}", f.text);
+    }
 }
 
 /// The words after a wave's size, which core gives.

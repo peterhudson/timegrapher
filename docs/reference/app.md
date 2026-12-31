@@ -1456,8 +1456,7 @@ test's positions (#3705): a button for each usual set (**Dial Up/Down**,
 **4 Verticals**, **6 Positions**, **10 Positions**), then a tick box for
 each of the ten, in the Position Names chosen, and under them "In this
 order: …". The order is fixed (core's `plan::picks::ORDER`: the
-horizontals, then the uprights 45° apart in the Dynamic Poise's turn
-order), a tick takes effect at once, a click outside closes it, and the
+horizontals, then the uprights 45° apart round the dial), a tick takes effect at once, a click outside closes it, and the
 last one ticked is greyed ("At least one position stays picked"). It is
 kept in the settings (`test_positions`), greyed while a test runs and for
 a 24-hour half, which runs its full-wind test's positions. Every figure of
@@ -1845,8 +1844,12 @@ the track names none there and no reading takes it in (#2975).
 
 **Dynamic Poise.** The Dynamic Poise pane (#1474), a hidden tab beside
 the Positions Test to begin with, runs the same guided test through the
-eight upright stops, 45° apart, from 9H at the top: 9H, 7H30, 6H, 4H30,
-3H, 1H30, 12H and 10H30, turned the same way round as the Positions Test.
+eight upright stops, 45° apart, from 9H at the top: 9H, 3H, 1H30, 7H30,
+6H, 12H, 10H30 and 4H30, half way round, then 45° on, and so on (core
+`Position::POISE_RUN`, #4359), by hand and on a stand alike. Round the
+dial in turn, a rate that wanders slowly over the test read as a
+once-round wave; with opposite stops one straight after the other, it
+cancels.
 **New Test** in its toolbar, or **Dynamic Poise Test** under New Take in
 the Watches view, sets it up at 9H and turns the Current Position card to
 10, where it stays until switched back (with a stand on the station the
@@ -1858,12 +1861,13 @@ lit or not, those lit side by side where there is room, kept between runs), then
 (an opened test's take shows its own times, as words, #3905),
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
-Crown Down (9H, 1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
-**Start 7H30 Measurement**); while the first stop settles and measures it
+Crown Down (9H, 1 of 8)", "Turn the watch half way round, to Crown Up (3H) at the top",
+**Start 3H Measurement**, then "Turn the watch 45°, to 1:30 Up (1H30) at the top"); while the first stop settles and measures it
 adds the amplitude so far, with a word when it is near 219.5°. The status bar
-reads, for instance, "Dynamic Poise Test · … · 7H30, 2 of 8", and the
+reads, for instance, "Dynamic Poise Test · … · 3H, 2 of 8", and the
 strip marks the time **Not Used for Dynamic Poise Test**. The table lists
-the eight in the stand's order, each named by the hour ("Crown Down
+the eight round the dial from 9H (core `Position::UPRIGHT`), not in the
+order they run, each named by the hour ("Crown Down
 (9H)", core `Position::label`), with Rate, From Average, Amplitude and
 Beat Error, each but From Average with its ± as the Positions Test's
 table writes it, then an Average row; there is no Largest Difference, which is the six
