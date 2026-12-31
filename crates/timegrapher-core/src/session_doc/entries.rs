@@ -24,8 +24,8 @@ pub struct Ctx<'a> {
     /// beside references read from the same recordings on that clock
     /// ([`session::Reference::same_clock_as`]), as `regress` does.
     pub card_clock: bool,
-    /// The USB lines read for this take's entries.
-    pub usb: take::UsbOnce,
+    /// This take's entries as they are opened.
+    pub opened: take::OpenedOnce<'a>,
 }
 
 impl<'a> Ctx<'a> {
@@ -47,7 +47,7 @@ impl<'a> Ctx<'a> {
             say,
             quiet,
             card_clock: false,
-            usb: Default::default(),
+            opened: take::OpenedOnce::of(base, m),
         }
     }
 }
@@ -302,6 +302,16 @@ pub(super) fn shape_read(
     ))
 }
 
+/// The entry `e` opened for this read of its take ([`take::OpenedOnce`]).
+fn open(
+    e: &RecordingEntry,
+    c: &Ctx,
+    settings: &take::EntrySettings,
+) -> Result<take::OpenedEntry, String> {
+    let correction = |first: &Path| take::correction_for(c.m, first, None, None);
+    (c.opened).open(e, settings, take::usb, correction, |_, _| {})
+}
+
 fn read_one_inner(
     e: &RecordingEntry,
     c: &Ctx,
@@ -321,14 +331,7 @@ fn read_one_inner(
         card_clock: c.card_clock,
         settle_s: c.o.settle,
     };
-    let read = take::measure_entry(
-        c.base,
-        c.m,
-        e,
-        &settings,
-        |f| c.usb.read(f),
-        |first| take::correction_for(c.m, first, None, None),
-    )?;
+    let read = take::measure_opened(open(e, c, &settings)?, c.m, e, &settings)?;
     if capture && read.kept.is_some() {
         return Err(format!(
             "{}: kept as its analysis alone, with no sound to record provenance for",
@@ -453,9 +456,12 @@ fn long_run_of(
 pub(super) fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
     let (readings, left_out, mut long_run, heard_s) =
         read_entries(m, ctx, |l| (ctx.say)(Said::LeftOut(l)))?;
-    // No run is that long in less sound: the take is read again only when
-    // it could hold one.
-    if m.recordings.len() > 1 && heard_s >= power_reserve::LONG_TAKE_S {
+    // No run is that long in less sound, nor in several positions: the
+    // take is read whole only when it could hold one.
+    if m.recordings.len() > 1
+        && heard_s >= power_reserve::LONG_TAKE_S
+        && power_reserve::one_position(&positions_listed(ctx)).is_some()
+    {
         long_run = whole_take_run(ctx)?;
     }
     Ok((readings, left_out, long_run))
@@ -512,12 +518,20 @@ pub type Entries = (
 /// at its recording's offset), when it is a long take in one position
 /// ([`power_reserve::of_take`]): a take of several entries is one
 /// run however its files are listed, as the app opens a take's folder
-/// (#1150), cut where the take's readings are cut. None for a take whose entries name more than one clock log,
-/// which core can't read whole.
+/// (#1150), cut where the take's readings are cut. None for a take whose
+/// entries name more than one clock log, or whose sound lies in more than
+/// one folder, which core can't read whole (#4751).
 ///
 /// [`TakeContext`]: crate::take_context::TakeContext
 fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
     use crate::take_context::{Masks, TakeContext};
+    let sound: Vec<PathBuf> = (c.m.recordings.iter())
+        .map(|e| c.base.join(&e.file))
+        .collect();
+    let folder = |p: &PathBuf| crate::take_path::folder(p).map(Path::to_path_buf);
+    if sound.windows(2).any(|p| folder(&p[0]) != folder(&p[1])) {
+        return Ok(None);
+    }
     let mut clocks: Vec<&str> =
         c.m.recordings
             .iter()
@@ -537,15 +551,7 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
     if !c.quiet {
         (c.say)(Said::ReadingWhole);
     }
-    let (ctx, log) = TakeContext::open(
-        c.base,
-        c.m,
-        settings,
-        Masks::Cut,
-        |f: &[PathBuf]| c.usb.read(f),
-        |first| take::correction_for(c.m, first, None, None),
-        |_, _| {},
-    )?;
+    let (ctx, log) = TakeContext::open_by(c.base, c.m, settings, Masks::Cut, |e, s| open(e, c, s))?;
     // Cut where the take's readings are cut, as the app cuts the take it
     // opens.
     let breaks = ctx.reading_breaks(c.m);

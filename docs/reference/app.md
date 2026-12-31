@@ -933,6 +933,8 @@ says; offered from when its file was last written, less its length).
 They are written into its session files, keeping the rest of a
 session.toml as it was, comments too; a recording with no session file
 gets one, as a take recorded here would have, named by when it started.
+A take never saved keeps its folder's name and the positions its
+`session.json` gives, and takes the watch's settings as **Unsaved Take Found…** does (#4469).
 A **New Watch…** made there starts with the recording's calibre, and
 with its beat rate and lift angle, from its files or as given in the
 question (a lift angle left at the default is not given), except where
