@@ -224,8 +224,8 @@ Work through them in this order. The reasons are in
      `beat_error_unlock_ms` over it. The drop can read differently from
      the unlock where Tick and Tock take different times from unlock to
      drop. Example: "Beat error 0.7 ms, read from the drop because the
-     unlock wasn't found (or: wasn't steady enough to use); a drop figure
-     can differ from an unlock one."
+     unlock wasn't found (or: because one side's unlock was read on the
+     wrong sound); a drop figure can differ from an unlock one."
    - On a co-axial (`escapement` `co-axial`, beta): the source is
      `"unlock"` or `null`, never `"drop"`; the caveat
      `coaxial_beat_error` says so, and its `why` says why there is none.
