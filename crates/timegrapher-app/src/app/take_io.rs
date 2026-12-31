@@ -2670,7 +2670,8 @@ impl TimegrapherApp {
 
     /// The message as the tab on show reads it: one that another tab's
     /// bench said is led by that tab's name, "Bravo: Saved…" (#3992), and
-    /// comes after why this tab's bench stopped by itself (#4372).
+    /// comes after why this tab's bench stopped by itself (#4372). Two
+    /// waiting for their microphones each give their own (#4791).
     pub(super) fn message_here(&self) -> Option<(String, bool)> {
         let own = self.tab_of(&self.bench);
         let own_said = self.message_from.as_ref() == Some(&own);
@@ -2681,6 +2682,7 @@ impl TimegrapherApp {
                 .filter(|f| !m.starts_with(f.as_str()));
             (from.map_or(m.clone(), |f| format!("{f}: {m}")), error)
         });
+        let said = self.own_stall().map(|m| (m, false)).or(said);
         let Some(why) = self.bench.stopped_why.clone() else {
             return said;
         };

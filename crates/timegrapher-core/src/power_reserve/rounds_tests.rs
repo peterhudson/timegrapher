@@ -126,6 +126,7 @@ impl Run {
             clock: None,
             breaks: &[],
             masked: &[],
+            lost: &[],
         }
     }
 

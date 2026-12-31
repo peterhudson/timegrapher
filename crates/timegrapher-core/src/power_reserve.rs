@@ -593,6 +593,7 @@ pub fn of_test(
         clock,
         breaks,
         masked: &[],
+        lost: &[],
     });
     r.of_a_watch()
 }
@@ -1723,6 +1724,7 @@ impl Results {
             clock: ctx.clock.as_ref(),
             breaks: &crate::breaks::with_jumps(ctx.breaks.clone(), &log.jumps),
             masked: &ctx.masked,
+            lost: &[],
         });
     }
 }
@@ -1763,6 +1765,20 @@ pub fn hours_from(
     last_s: f64,
     from: u32,
 ) -> Vec<Hour> {
+    let sound = Sound {
+        log,
+        clock,
+        breaks,
+        masked,
+        lost: &[],
+    };
+    hours_on(&sound, (first_s, last_s), from)
+}
+
+/// [`hours_from`] of the take's `sound`.
+fn hours_on(sound: &Sound, (first_s, last_s): (f64, f64), from: u32) -> Vec<Hour> {
+    let (log, clock, breaks) = (sound.log, sound.clock, sound.breaks);
+    let (masked, lost) = (sound.masked, sound.lost);
     let cuts = crate::clean::Cuts::new(clock, breaks, masked);
     let on_true = cuts.beats(&log.beats);
     let t_end = cuts.true_time(last_s);
@@ -1785,8 +1801,9 @@ pub fn hours_from(
             .filter(|x| x.whole)
             .count() as f64
             * 10.0;
-        let m = (b > a)
-            .then(|| crate::session::measure_hour((log, clock, breaks), masked, (a, b), &[]));
+        let m = (b > a).then(|| {
+            crate::session::measure_hour((log, clock, breaks), (masked, lost), (a, b), &[])
+        });
         Hour {
             hour,
             start_s: None,
@@ -1820,14 +1837,16 @@ fn grid(cuts: &crate::clean::Cuts, first_s: f64, last_s: f64, from: u32) -> Vec<
         .collect()
 }
 
-/// What a run's hours are read from: its beats, its clock, its breaks and
-/// the stretches masked by hand.
+/// What a run's hours are read from: its beats, its clock, its breaks, the
+/// stretches masked by hand, and those of its clock with no sound in them
+/// ([`Heard::lost`]).
 #[derive(Clone, Copy)]
 pub struct Sound<'a> {
     pub log: &'a crate::stream::BeatLog,
     pub clock: Option<&'a crate::clock::ClockFit>,
     pub breaks: &'a [crate::breaks::Break],
     pub masked: &'a [(f64, f64)],
+    pub lost: &'a [(f64, f64)],
 }
 
 /// A test's hours from hour `from` on, its first and last beats at `run`:
@@ -1845,10 +1864,9 @@ pub fn hours_of_run(
     if let Some(r) = rounds {
         return rounds::hours(sound, run, from, r);
     }
-    let (log, clock, breaks) = (sound.log, sound.clock, sound.breaks);
-    let unread = cycle::unread_visits(visits, log.duration_s);
-    let masked = crate::session::with_holes(sound.masked, &unread);
-    hours_from(log, clock, breaks, &masked, run.0, run.1, from)
+    let unread = cycle::unread_visits(visits, sound.log.duration_s);
+    let masked = &crate::session::with_holes(sound.masked, &unread);
+    hours_on(&Sound { masked, ..*sound }, run, from)
 }
 
 /// One figure's ± from an hour's measurement, None where it has none.
@@ -1882,8 +1900,7 @@ pub fn from_long_take(
     r.of_a_watch()
 }
 
-/// [`from_long_take`] of a take heard here, so with its sound, on a clock
-/// with no sound in the stretches `lost` ([`Heard::lost`]), `before` its
+/// [`from_long_take`] of a take heard here, so with its sound, `before` its
 /// reading a little earlier on the same breaks and masks and the same clock, one fit and not one made again for the longer take: its
 /// settled hours are kept, and only the rest measured, the last of them
 /// with a beat error among the rest. None is kept where that one's beat
@@ -1895,12 +1912,11 @@ pub fn from_long_take(
 pub fn from_long_take_so_far(
     sound: &Sound,
     settlings: &[(f64, f64)],
-    lost: &[(f64, f64)],
     positions: &[&str],
     before: Option<&Results>,
 ) -> Option<Results> {
     // Joined, as a mask can lie over lost sound.
-    let unheard = crate::session::with_holes(sound.masked, lost);
+    let unheard = crate::session::with_holes(sound.masked, sound.lost);
     let listened = Sound {
         masked: &unheard,
         ..*sound
@@ -1943,10 +1959,9 @@ pub fn from_parts(
 /// The hours of the run `r` from hour `from` on ([`hours_from`]), its
 /// `settlings` left out as a mask is (#1233).
 fn run_hours(sound: &Sound, settlings: &[(f64, f64)], r: &Results, from: u32) -> Vec<Hour> {
-    let masked = crate::session::with_holes(sound.masked, settlings);
-    let (log, clock, breaks) = (sound.log, sound.clock, sound.breaks);
-    let (first_s, last_s) = (r.first_beat_s, r.last_beat_s);
-    hours_from(log, clock, breaks, &masked, first_s, last_s, from)
+    let masked = &crate::session::with_holes(sound.masked, settlings);
+    let run = (r.first_beat_s, r.last_beat_s);
+    hours_on(&Sound { masked, ..*sound }, run, from)
 }
 
 /// The run of the take in the folder `take` read whole, as every surface
@@ -2654,8 +2669,11 @@ mod tests {
         positions: &[&str],
         before: Option<&Results>,
     ) -> Option<Results> {
-        let sound = unmasked(log, clock, breaks);
-        super::from_long_take_so_far(&sound, settlings, lost, positions, before)
+        let sound = Sound {
+            lost,
+            ..unmasked(log, clock, breaks)
+        };
+        super::from_long_take_so_far(&sound, settlings, positions, before)
     }
 
     /// [`super::from_parts`], as [`from_long_take`] here.
@@ -2681,6 +2699,7 @@ mod tests {
             clock,
             breaks,
             masked: &[],
+            lost: &[],
         }
     }
 
@@ -3721,7 +3740,7 @@ mod tests {
             };
             let read = [
                 super::from_long_take(&sound, &[], &["DU"], "", true),
-                super::from_long_take_so_far(&sound, &[], lost, &["DU"], None),
+                super::from_long_take_so_far(&Sound { lost, ..sound }, &[], &["DU"], None),
                 super::from_parts(&sound, &[], &["DU"], ""),
             ];
             read.map(|r| {
@@ -4470,6 +4489,28 @@ mod tests {
                 "{ppm}"
             );
         }
+    }
+
+    /// An hour of a run in one position that lost ten minutes of sound misses
+    /// no beat there, and nothing in it is said to be masked (#4796).
+    #[test]
+    fn sound_lost_in_an_hour_is_no_missing_beats() {
+        let mut log = steady_log(3000.0);
+        let lost = &[(1000.0, 1600.0)];
+        log.beats.retain(|b| !(1000.0..1600.0).contains(&b.time));
+        let read = |lost| {
+            let sound = Sound {
+                lost,
+                ..unmasked(&log, None, &[])
+            };
+            let hours = hours_of_run(&sound, (0.0, 3000.0), 0, &[], None);
+            hours[0].caveats.clone()
+        };
+        use crate::measure::Caveat::{BeatsMissing, Masked};
+        let missing = |c: &_| matches!(c, BeatsMissing { .. });
+        assert!(read(&[]).iter().any(missing), "beats not found");
+        let wrong = |c: &_| matches!(c, BeatsMissing { .. } | Masked { .. });
+        assert!(!read(lost).iter().any(wrong), "{:?}", read(lost));
     }
 
     /// Hours from a later hour on are those same hours of the whole run,
