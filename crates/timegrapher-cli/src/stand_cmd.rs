@@ -86,7 +86,13 @@ pub fn run(a: Action, controller: Option<&str>, json: bool) -> Result<(), String
     if let Action::List = a {
         return show(action, None, &bench::list()?, json);
     }
-    let mut b = Bench::open(controller)?;
+    let mut b = match a {
+        // By a bare bus ID, which another, new stand may have too.
+        Action::Jog { .. } | Action::SetBusId { .. } | Action::Wiggle { id: Some(_), .. } => {
+            Bench::open(controller)?
+        }
+        _ => Bench::open_kept(controller)?,
+    };
     match a {
         Action::List => unreachable!("listed above"),
         Action::Read {
