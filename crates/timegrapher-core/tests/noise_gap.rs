@@ -420,3 +420,35 @@ fn a_watch_is_read_again_soon_after_loud_noise() {
     let n = good(&stopped, 105.0, 140.0);
     assert!(n <= 5, "{n} beats in a silence");
 }
+
+/// A watch that stops at 60 s, then a loud noise that starts in the quiet
+/// at 100 s, 110 s or 120 s: the noise is not read as beats while its
+/// level is being learnt (#4787).
+#[test]
+fn loud_noise_after_a_watch_stops_is_no_beats() {
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 160.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let at = |s: f64| (s * f64::from(audio.sample_rate)) as usize;
+    let peak = audio.samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let mut rng = Rng::new(4787);
+    let mut n = Vec::new();
+    for from in [100.0, 110.0, 120.0] {
+        let mut stopped = audio.clone();
+        for v in &mut stopped.samples[at(60.0)..] {
+            *v = 1e-3 * peak * rng.normal() as f32;
+        }
+        for v in &mut stopped.samples[at(from)..] {
+            *v += peak * rng.normal() as f32;
+        }
+        let log = saved_log(&stopped, Some(28_800));
+        let good = log.beats.iter().filter(|b| b.is_good() && b.time > 61.0);
+        n.push(good.count());
+    }
+    assert!(n.iter().all(|&n| n <= 5), "{n:?} beats in the noise");
+}
