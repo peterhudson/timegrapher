@@ -56,6 +56,7 @@ use timegrapher_core::recorder::{self, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
 use timegrapher_core::station::{Input, Station};
 use timegrapher_core::take::{self, MANIFEST};
+use timegrapher_core::temperature::{self, Temperature};
 use timegrapher_core::timing::Anchor;
 
 #[cfg(feature = "live")]
@@ -79,6 +80,8 @@ pub struct Options {
     pub lift: Option<f64>,
     /// Hours since full wind; left out of the session file when not given.
     pub wind_h: Option<f64>,
+    /// The temperature typed in, °C; left out of the take when not given.
+    pub temperature_c: Option<f64>,
     pub json: bool,
     /// Keep the latest readings here while recording (`timegrapher.live/1`).
     pub live: Option<PathBuf>,
@@ -147,6 +150,9 @@ struct Report {
     session_file: String,
     position: &'static str,
     wind_h: Option<f64>,
+    /// The temperature the take keeps; left out where none was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<Temperature>,
     /// Seconds of sound recorded.
     seconds: f64,
     /// The recording was ended early by `--stop-file`.
@@ -503,6 +509,7 @@ fn keep(
     };
     // The sound recorded, not the time asked for (#3475).
     let seconds = station.recorded_s();
+    station.set_typed_temperature_c(o.temperature_c);
     // The take ends here: its last hour is kept as FLAC too.
     let dir = station.stop()?;
     // Filed into a library, a Power Reserve Test's recording is its take.
@@ -558,6 +565,7 @@ fn keep(
         session_file: session_file.display().to_string(),
         position: pos.common(),
         wind_h: o.wind_h,
+        temperature: temperature::of_take(&dir),
         seconds,
         stopped_early,
         source,
@@ -1760,6 +1768,9 @@ fn print_report(r: &Report) {
         r.position,
         fixed_text(r.seconds, 0)
     );
+    if let Some(t) = r.temperature {
+        println!("             {}", t.line());
+    }
     if r.stopped_early {
         println!("             Stopped early: the --stop-file appeared");
     }
@@ -2892,6 +2903,7 @@ mod tests {
             bph: None,
             lift: None,
             wind_h: None,
+            temperature_c: None,
             json: false,
             live: None,
             power_reserve: false,

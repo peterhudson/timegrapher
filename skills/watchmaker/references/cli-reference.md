@@ -200,7 +200,8 @@ library in it exits 1. Through the MCP server: `list_watches` and
 ```
 timegrapher record FOLDER --position P [--seconds 120] [--device NAME]
                    [--watch TEXT] [--calibre NAME] [--bph N] [--lift DEG]
-                   [--wind-h H] [--file AUDIO] [--power-reserve] [--json]
+                   [--wind-h H] [--temperature-c C] [--file AUDIO]
+                   [--power-reserve] [--json]
 timegrapher record --watch NAME [--library DIR] --position P [...]
 ```
 
@@ -210,7 +211,8 @@ one (`audio-001.flac`, `clock.csv`, `session.json`, `session.toml`),
 checks it, and adds every take to `FOLDER/session.toml` (written on the
 first take with the watch, calibre, bph and lift) with
 its position and `--wind-h`, and a comment line for no regular beat or
-clipping. `timegrapher session FOLDER` then reads them all. If the session
+clipping. `--temperature-c` keeps the temperature the person gives, °C, with
+the take as typed in: never guess one. `timegrapher session FOLDER` then reads them all. If the session
 file changed while a take recorded (another `record` into the same folder, or
 an edit) and now gives another calibre, escapement, beat rate or lift, that take is not added: it
 is kept on its own, and `record` exits 1, naming the take's folder.
@@ -280,7 +282,7 @@ the take is a Complication Test's (`report.complication`) and it gives On less O
 there is none. Nothing is averaged for such a take: don't average its readings yourself.
 
 JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
-given), `session_file`, `position`, `wind_h`,
+given), `session_file`, `position`, `wind_h`, `temperature` (left out when not given),
 `seconds` (the sound recorded), `source`, `sample_rate`, `check` (`watch_heard`,
 `timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
 regular beat is heard and no rate was set), `beats_found` (0 where no
@@ -621,7 +623,10 @@ way the message names. A move that starts but doesn't arrive is not a
 refusal: it exits 1 with both servos' torque off where they stopped, so
 `read` before the next move (#3187). A servo not yet set up moves only by small jogs
 and wiggles. If the stands' settings file can't be read (`store_error`),
-only `list`, `read` and `release` work. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
+only `list`, `read` and `release` work. `list` names every USB serial
+device, a stand or not. With several, `jog`, `set-bus-id` and
+`wiggle --id` need `--controller PORT`; the others open the one a stand is
+kept for, and need it only when that isn't clear. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
 trying commands without hardware.
 
 ## synth

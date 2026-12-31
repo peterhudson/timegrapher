@@ -616,8 +616,9 @@ clock well enough to correct by (under 10 entries, or a standard error
 over 20 ppm, as a log of a minute or two gives) still places its breaks
 but corrects nothing: the stored correction is used, with `from` naming
 both, or, with none, `ppm` and `rate_error_s_per_day` are 0; `withheld` gives what it measured, `ppm`, `ppm_sd`, `points`, `span_s`
-and `reason` (`few_entries` or `unsure`). The same rules hold in `long`,
-`session` and the power reserve reader.
+and `reason` (`few_entries` or `unsure`, or `known_correction` for a log
+made on Windows too short to rule the correction out, #4769). The same rules
+hold in `long`, `session` and the power reserve reader.
 Positive ppm means the card runs fast and uncorrected rates read slow;
 `rate_error_s_per_day` is −ppm × 0.0864. For a log that follows drift, these
 numbers summarize the fit; its time mapping need not be one uniform

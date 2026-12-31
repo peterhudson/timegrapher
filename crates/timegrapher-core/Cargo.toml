@@ -81,14 +81,18 @@ toml_edit = "0.22"
 # Stored and deflated entries only: what a report bundle is written as, or
 # becomes when someone unpacks it and zips it again.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
-# A watch report's PDF (`watch_report`): the file's objects, and the
-# letters and widths of the fonts put in it, the version the app's text uses.
+# A watch report's PDF (`watch_report`): the file's objects. ttf-parser,
+# below, gives the letters and widths of the fonts put in it.
 pdf-writer = "0.16"
-ttf-parser = "0.25"
 # A stand controller's USB serial port (`stand::port`). Without its
 # default libudev feature: on Linux it lists ports and their USB serial
 # numbers from sysfs, so no system library is needed to build.
 serialport = { version = "4.10", default-features = false }
+# The computer's own fonts, for names in scripts the program's fonts lack
+# (`system_fonts`): fontdb lists them, and ttf-parser, which egui already
+# uses, says which characters each has.
+fontdb = "0.24"
+ttf-parser = "0.25"
 cpal = { version = "0.18.2", optional = true }
 ureq = { version = "3", optional = true, features = ["platform-verifier"] }
 

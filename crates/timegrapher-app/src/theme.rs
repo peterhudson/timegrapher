@@ -315,7 +315,8 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY.into()))
 }
 
-fn fonts() -> FontDefinitions {
+/// The app's fonts, with `system`, the computer's own, for what they lack.
+pub fn fonts(system: &[(String, Arc<FontData>)]) -> FontDefinitions {
     let mut f = FontDefinitions::default();
     for (name, bytes) in [
         (
@@ -338,15 +339,25 @@ fn fonts() -> FontDefinitions {
         f.font_data
             .insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
-    // The Chinese the calibre sources quote comes next, then egui's own
-    // fonts stay behind Inter for anything else it lacks.
-    let mut fallback = vec!["noto-cjk".to_string()];
-    fallback.extend(
-        f.families
-            .get(&FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default(),
-    );
+    let mut names = Vec::new();
+    for (name, data) in system {
+        f.font_data.insert(name.clone(), data.clone());
+        names.push(name.clone());
+    }
+    // The Chinese the calibre sources quote comes behind the computer's
+    // fonts, so that a name is not drawn half in it and half in theirs.
+    names.push("noto-cjk".to_string());
+    // egui's own fonts stay behind Inter for anything else it lacks. Its
+    // icon font is the last of all: its wide digits and brackets, which
+    // Japanese and Chinese are written with, are heavy.
+    let mut fallback = Vec::new();
+    for family in [FontFamily::Monospace, FontFamily::Proportional] {
+        fallback = f.families.remove(&family).unwrap_or_default();
+        fallback.retain(|n| n != "emoji-icon-font");
+        fallback.extend(names.iter().cloned());
+        fallback.push("emoji-icon-font".into());
+        f.families.insert(family, fallback.clone());
+    }
     let with = |first: &[&str]| {
         let mut v: Vec<String> = first.iter().map(|s| s.to_string()).collect();
         v.extend(fallback.iter().cloned());
@@ -469,7 +480,8 @@ pub fn install(ctx: &egui::Context) {
     // ends as the click does: by then a later field has the keyboard, or the
     // field is gone, and what was typed is lost (#4477).
     ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses);
-    ctx.set_fonts(fonts());
+    ctx.set_fonts(fonts(&[]));
+    ctx.add_plugin(crate::name_fonts::NameFonts::new());
     ctx.style_mut_of(Theme::Dark, |s| style(s, true));
     ctx.style_mut_of(Theme::Light, |s| style(s, false));
 }
@@ -2642,6 +2654,22 @@ pub fn tool_field<R>(
         } else {
             row(ui, label, Some(hint), control)
         }
+    })
+}
+
+/// Whether the pointer is on `rect` of `layer` with nothing over it there,
+/// as a tucked pane that is out is over the others. A tooltip doesn't
+/// count: the one `rect` shows may reach the pointer.
+pub fn pointer_on(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) -> bool {
+    let Some(p) = ctx.pointer_hover_pos().filter(|p| rect.contains(*p)) else {
+        return false;
+    };
+    ctx.memory(|m| {
+        m.layer_ids()
+            .filter(|l| l.order != egui::Order::Tooltip && m.areas().is_visible(l))
+            .filter(|l| m.area_rect(l.id).is_some_and(|r| r.contains(p)))
+            .last()
+            .is_none_or(|top| top == layer)
     })
 }
 

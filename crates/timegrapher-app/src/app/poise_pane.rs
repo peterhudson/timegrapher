@@ -1032,7 +1032,7 @@ fn about_text_in(
     };
     format!(
         "{lead} leads you through the eight upright positions, 45° apart, from {from}, \
-         turning the watch the same way round each time:\n\
+         turning the watch half way round, then 45° on, and so on:\n\
          1. It says {turn}.\n\
          2. It lets the watch settle {settle}.\n\
          3. It measures it for {measure} and fills in its row.\n\
@@ -1239,7 +1239,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     plot_key(&painter, area, pic, pal);
     plot_points(&painter, (&x, &y), pic, pal);
     let pointer = ui.ctx().pointer_hover_pos()?;
-    if !rect.contains(pointer) || !ui.clip_rect().contains(pointer) {
+    if !rect.contains(pointer) || !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect()) {
         return None;
     }
     pic.all_points()
@@ -1594,8 +1594,8 @@ fn poise_new_test_hint(names: super::position::Names) -> String {
     let first = help::poise_first_stop(names);
     format!(
         "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the Listen \
-         card. It begins at {first} and turns the watch 45° at a time through the 8 upright \
-         positions."
+         card. It begins at {first} and goes through the 8 upright positions, each followed by \
+         the one opposite or 45° on."
     )
 }
 
@@ -2524,6 +2524,7 @@ mod tests {
         let about = about_text_in(20.0, 60.0, false, Names::Crown);
         for w in [
             "the eight upright positions, 45° apart",
+            "from 9H at the top, turning the watch half way round, then 45° on, and so on:",
             "fitted once 5 positions",
             "After the last the test ends",
         ] {
@@ -2531,14 +2532,17 @@ mod tests {
         }
     }
 
-    /// New Test's hover gives the eight stops' step and count (Vernon
+    /// New Test's hover gives the eight stops' order and count (Vernon
     /// 291's mutant on #3148).
     #[test]
     fn new_tests_hover_gives_the_eight_stops() {
         use super::super::position::Names;
         let hint = poise_new_test_hint(Names::Crown);
         assert!(
-            hint.contains("45° at a time through the 8 upright positions"),
+            hint.contains(
+                "goes through the 8 upright positions, each followed by the one opposite or \
+                 45° on."
+            ),
             "{hint}"
         );
     }
@@ -2559,18 +2563,18 @@ mod tests {
         set_names(&ctx, Names::HourDown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
-             12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down."
+            "2. Turn the watch half way round, then 45° on, and so on, from 3 Down: 3 Down, \
+             9 Down, 7:30 Down, 1:30 Down, 12 Down, 6 Down, 4:30 Down and 10:30 Down."
         );
         assert!(step(poise_help(&ctx)).starts_with(&format!(
-            "2. Turn the watch the same way round each time, from {}:",
+            "2. Turn the watch half way round, then 45° on, and so on, from {}:",
             super::super::position::Position::CrownDown.label_in(Names::HourDown)
         )));
         set_names(&ctx, Names::Crown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
-             6H, 4H30, 3H, 1H30, 12H and 10H30."
+            "2. Turn the watch half way round, then 45° on, and so on, from 9H at the top: \
+             9H, 3H, 1H30, 7H30, 6H, 12H, 10H30 and 4H30."
         );
     }
 
@@ -2607,6 +2611,7 @@ mod tests {
                 cycles: Vec::new(),
                 shape: None,
                 reference: None,
+                temperature: None,
             })
             .collect()
     }

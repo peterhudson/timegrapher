@@ -291,14 +291,27 @@ fn a_reading_rests_on_the_minute() {
 /// the minute's, whose windows were asked last.
 #[test]
 fn why_there_is_no_unlock_figure_is_the_minutes() {
-    let live = minute(|k| match k {
-        25.. => (k == 27).then_some(TRUE),
-        _ if k % 5 < 3 => Some((270.0, -0.9 - k as f64 * 1e-4)),
-        _ => Some((270.0, 0.6 + k as f64 * 1e-4)),
-    });
+    let mut log = viewer_phase_log(10.0, 10.0);
+    log.amplitude_windows = (0..30)
+        .map(|k| {
+            let mut w = window(k as f64 * 2.0, (k == 27).then_some(TRUE));
+            if k < 25 {
+                let edges = [Some(-8.0), Some(-6.0), Some(0.0), Some(0.0)];
+                [
+                    w.even_unlock_ms,
+                    w.odd_unlock_ms,
+                    w.even_drop_ms,
+                    w.odd_drop_ms,
+                ] = edges;
+                w.edit_extra(|x| x.sides_disagree = true);
+            }
+            w
+        })
+        .collect();
+    let live = LiveAnalyzer::from_log(log, LiveConfig::default());
     let r = live.reading_at(END_S, 10.0);
     assert_eq!(r.beat_error_unlock_ms, None);
-    let why = measure::DropWhy::UnlockInconsistent;
+    let why = measure::DropWhy::SidesDisagree;
     assert!(
         r.caveats.contains(&Caveat::BeatErrorFromDrop { why }),
         "{:?}",

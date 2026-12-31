@@ -161,9 +161,11 @@ fn a_poise_turn_is_drawn_clockwise_away_from_the_crown() {
         let centre = watch_rect(got.tile).center();
         let crown = pose::pose(drawn.0.core()).crown_deg;
         let tip = bearing(centre, tips[0]);
-        // 45° of arc centred opposite the crown: the head ends 22.5° on
-        // clockwise of the far side.
-        let want = (crown + 180.0 + 22.5).rem_euclid(360.0);
+        // Half way round and 45° by turns, the arc centred opposite the
+        // crown: the head ends half the turn on, clockwise of the far side.
+        let turned = if step % 2 == 0 { 180.0 } else { 45.0 };
+        assert_eq!(drawn.1, Some(Turn::Rotate { deg: turned }), "step {step}");
+        let want = (crown + 180.0 + turned / 2.0).rem_euclid(360.0);
         let off = (tip - want + 180.0).rem_euclid(360.0) - 180.0;
         assert!(
             off.abs() < 4.0,

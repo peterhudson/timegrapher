@@ -172,7 +172,10 @@ pub(super) fn dial_under(
     let pointer = ui.ctx().pointer_hover_pos()?;
     let off = pointer - dial.centre;
     let inside = off.length() <= dial.outer + RING_R;
-    if !inside || !whole.contains(pointer) || !ui.clip_rect().contains(pointer) {
+    if !inside
+        || !whole.contains(pointer)
+        || !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect())
+    {
         return None;
     }
     // The pointer's bearing round from 12H, as [`Dial::at`] places them,

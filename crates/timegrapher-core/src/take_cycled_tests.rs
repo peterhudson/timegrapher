@@ -714,6 +714,7 @@ fn readings_of(r: CycledRead) -> Vec<session::Reading> {
             cycles: Vec::new(),
             shape: None,
             reference: None,
+            temperature: None,
         })
         .collect()
 }

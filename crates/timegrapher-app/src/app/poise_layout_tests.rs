@@ -495,3 +495,23 @@ fn the_compare_table_averages_no_single_stop() {
     };
     assert_eq!([row(1), row(2)], [0, 4]);
 }
+
+/// Two tests compared list their stops round the dial, as one test's
+/// table does, not in the order run (#4359).
+#[test]
+fn the_compare_tables_rows_go_round_the_dial() {
+    let kept = eight();
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            poise_compare::compare_table(ui, [&kept, &kept]);
+        });
+    });
+    let shapes: Vec<_> = out.shapes.into_iter().map(|c| c.shape).collect();
+    let t = texts(&shapes);
+    let rows = guided::Kind::Poise.rows().iter();
+    let labels = rows.map(|p| guided::Kind::Poise.row_label(p.core()));
+    let y: Vec<f32> = labels.map(|l| at(&t, &l).center().y).collect();
+    assert!(y.is_sorted_by(|a, b| a < b), "{y:?}");
+}
