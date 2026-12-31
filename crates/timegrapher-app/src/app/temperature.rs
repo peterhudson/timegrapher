@@ -25,8 +25,12 @@ pub(super) struct Temp {
 const HELD: &str = "This take is on the Bench, and its next save there would overwrite the \
      change. Set its temperature there, on the Listen card.";
 
-/// What the field is for, on its hover.
-const HINT: &str = "Click to type one in, saved with the take. No reading is changed by it.";
+/// What the field is for, on its hover, for the take begun or on show
+/// (`this`), else for the next one.
+fn hint(this: bool) -> String {
+    let of = if this { "this" } else { "the next" };
+    format!("Click to type one in, saved with {of} take. No reading is changed by it.")
+}
 
 /// The heading over the choices in the Wind menu.
 const HEADING: &str = "Temperature";
@@ -142,6 +146,7 @@ impl TimegrapherApp {
         let given = self.temperature();
         let words = temperature::field_words(given);
         let hover = temperature::hover_words(given);
+        let hint = hint(self.bench.take.temperature.of_take || self.take_on_show().is_some());
         let not_kept = self.temperature_not_kept();
         let mut row = ui.new_child(
             egui::UiBuilder::new()
@@ -167,7 +172,7 @@ impl TimegrapherApp {
             menu.response
         })
         .inner
-        .on_hover_text(format!("{hover}. {HINT}"))
+        .on_hover_text(format!("{hover}. {hint}"))
         .on_disabled_hover_text(format!("{hover}. {}.", not_kept.unwrap_or_default()));
     }
 

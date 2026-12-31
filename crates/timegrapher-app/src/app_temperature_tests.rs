@@ -153,6 +153,32 @@ fn three_icons_leave_the_field_its_room() {
     }
 }
 
+/// The field's hover says whose it is: the next take's before one, this
+/// one's from its start and after Stop, when what is typed still goes into
+/// it (Walter on #4818), and the next one's again after New Session.
+#[test]
+fn the_hover_says_which_take_it_is_saved_with() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let says = |app: &mut TimegrapherApp, take: &str| {
+        let ctx = themed();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let size = Vec2::new(2560.0, 1440.0);
+        let out = window(app, &ctx, size, &[]);
+        let at = drawn(&out, "Temp \u{2014}").expect("the field").center();
+        let out = window(app, &ctx, size, &[egui::Event::PointerMoved(at)]);
+        let all = painted_text(&out);
+        assert!(all.contains(&format!("saved with {take} take.")), "{all}");
+    };
+    says(&mut app, "the next");
+    app.reset_session(48_000, "first".into());
+    says(&mut app, "this");
+    app.new_session();
+    says(&mut app, "the next");
+}
+
 /// Typed before Listen it is the take's, in its file from the start, and
 /// the next take starts with none, whether or not one was typed since.
 #[test]

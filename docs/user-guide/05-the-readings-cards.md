@@ -173,9 +173,12 @@ the watch, note what it says: click **Temp —**, type the figure in **Typed
 changed by it. The app says "typed in" wherever it shows the figure, since
 it did not measure it.
 
-- **One take's.** The next take goes back to **Not Given**. Type it before
-  Listen, while the take runs, after Stop, or for a take opened from
-  Watches; pick **Not Given** to take it out.
+- **One take's.** Type it while the take runs, after Stop, or for a take
+  opened from Watches; pick **Not Given** to take it out.
+- **The next take** goes back to **Not Given**. After Stop the field is still
+  the take just made's, so type the next one's once it is listening. You can
+  type it before Listen only while no take is on the card, as after **New
+  Test**. The field's hover says which take it is saved with.
 - **On a narrow window,** such as 1000 or 800 wide, the same choices are at
   the end of the **Wind** menu, under **Temperature**.
 - **Greyed on a take opened:** the take has no `session.json`, the file the
