@@ -103,8 +103,13 @@ CHECKS = ("engine", "app", "mcp")
 QUICK_PARTS = ("1", "2")
 # Files of a narrow crate that another crate's code or tests read: a change
 # to one tests the whole workspace. Core's chart_scale.rs reads the app's
-# marks cases (the MCP renderer, which always runs, reads them too).
-CROSS_READ = {"crates/timegrapher-app/src/marks_cases.json"}
+# marks cases (the MCP renderer, which always runs, reads them too), and its
+# system_fonts.rs two of the app's fonts.
+CROSS_READ = {
+    "crates/timegrapher-app/src/marks_cases.json",
+    "crates/timegrapher-app/assets/fonts/Inter-Regular.ttf",
+    "crates/timegrapher-app/assets/fonts/NotoSansCJK-Subset.ttf",
+}
 # In a narrow crate, these change how every package builds or what it links.
 CRATE_BUILD = ("Cargo.toml", "build.rs")
 
