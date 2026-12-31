@@ -84,8 +84,8 @@ pub const STATIONS: &[&str] = &[
     "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is \
      off by the same amount.",
     "- While a station listens, its microphone's clock is timed against the computer's. \
-     After 20 minutes, Keep stores that error, and rates read on it are corrected as True \
-     Clock.",
+     After 20 minutes (70 on Windows), Keep stores that error, and rates read on it are \
+     corrected as True Clock.",
     "- It is only right if the computer's clock is kept by internet time.",
     "- Forget asks first, then removes it, here, on the command line and in the MCP server.",
     "- Clocks kept for microphones no station has are listed under the cards.",
@@ -139,8 +139,8 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- That moves every rate read on it by 1 to 4 seconds a day. The app times the \
      card's clock against the computer's while it listens."
             .into(),
-        "- After 20 minutes, once the timing is known to half a part per million, a chip on \
-     this card and the station's card in Settings > Stations offer the result with a Keep \
+        "- After 20 minutes (70 on Windows), once the timing is known to half a part per \
+     million, a chip on this card and the station's card in Settings > Stations offer the result with a Keep \
      button."
             .into(),
         "- A busy computer delivers sound less evenly, so the offer can come later. The \
@@ -697,12 +697,12 @@ pub fn poise_turn(names: Names) -> &'static str {
 
 /// The eight stops of a Dynamic Poise test as `names` names them, from
 /// where it begins: "from 9H at the top: 9H, 7H30 … and 10H30", or in Hour
-/// Down "from 3 Down: 3 Down, 1:30 Down … and 4:30 Down".
+/// Down "from 3 Down: 3 Down, 9 Down … and 10:30 Down".
 fn poise_stops(names: Names) -> String {
     use timegrapher_core::position_names::hour_short_in;
     use timegrapher_core::session::Position;
     let deg = |p: Position| p.top_deg().expect("an upright stop");
-    let codes: Vec<String> = Position::UPRIGHT
+    let codes: Vec<String> = Position::POISE_RUN
         .iter()
         .map(|p| hour_short_in(deg(*p), names))
         .collect();
@@ -720,7 +720,7 @@ fn poise_stops(names: Names) -> String {
 /// `hour_at_top_in`, #2940).
 pub fn poise_first_stop(names: Names) -> String {
     use timegrapher_core::session::Position;
-    let first = Position::UPRIGHT[0].top_deg().expect("an upright stop");
+    let first = Position::POISE_RUN[0].top_deg().expect("an upright stop");
     timegrapher_core::position_names::hour_at_top_in(first, names)
 }
 
@@ -735,7 +735,7 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
      it."
         .into(),
         format!(
-            "2. Turn the watch the same way round each time, {}.",
+            "2. Turn the watch half way round, then 45° on, and so on, {}.",
             poise_stops(names)
         ),
         "3. Each settles and is measured for the times under Settle and Each Position, which \
@@ -1210,8 +1210,8 @@ mod tests {
         for names in [Names::Crown, Names::HourUp, Names::Pendant] {
             let t = dynamic_poise(names);
             for line in [
-                "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
-                 6H, 4H30, 3H, 1H30, 12H and 10H30.",
+                "2. Turn the watch half way round, then 45° on, and so on, from 9H at the top: \
+                 9H, 3H, 1H30, 7H30, 6H, 12H, 10H30 and 4H30.",
                 "- The banner says which hour to turn to the top, and before the first is in \
                  it gives the amplitude so far.",
                 "- The picture has each rate at the hour that was at the top, with its ±.",
@@ -1227,8 +1227,8 @@ mod tests {
     fn the_dynamic_poise_help_names_hour_down_stops_as_the_pane_does() {
         let down = dynamic_poise(Names::HourDown);
         for line in [
-            "2. Turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
-             12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down.",
+            "2. Turn the watch half way round, then 45° on, and so on, from 3 Down: 3 Down, \
+             9 Down, 7:30 Down, 1:30 Down, 12 Down, 6 Down, 4:30 Down and 10:30 Down.",
             "- The banner says which position to turn the watch to, and before the first is \
              in it gives the amplitude so far.",
             "- The picture has each rate at the hour that was at the bottom, with its ±.",
@@ -1257,8 +1257,8 @@ mod tests {
     #[test]
     fn quartz_correction_help_answers_in_true_clock() {
         assert!(STATIONS.iter().any(|l| l.contains(
-            "After 20 minutes, Keep stores that error, and rates read on it are corrected as \
-             True Clock."
+            "After 20 minutes (70 on Windows), Keep stores that error, and rates read on it are \
+             corrected as True Clock."
         )));
     }
 

@@ -102,8 +102,10 @@ impl Position {
         Position::H12,
     ];
 
-    /// The eight upright stops, 45° apart, in the order the stand turns
-    /// them for a Dynamic Poise test: 9H, 7H30, 6H … 10H30.
+    /// The eight upright stops, 45° apart, round the dial from 9H at the
+    /// top: 9H, 7H30, 6H … 10H30. The order a table, a report and a CSV
+    /// list them in; a Dynamic Poise test runs them in
+    /// [`Position::POISE_RUN`].
     pub const UPRIGHT: [Position; 8] = [
         Position::H9,
         Position::H7h30,
@@ -113,6 +115,23 @@ impl Position {
         Position::H1h30,
         Position::H12,
         Position::H10h30,
+    ];
+
+    /// The eight upright stops in the order a Dynamic Poise test runs
+    /// them, by hand and on a stand: half way round, then 45° clockwise as
+    /// seen from the front, and so on (#4359). Going round in turn, a rate
+    /// that wanders slowly over the test has the shape of a once-round
+    /// wave, and a balanced watch reads a heavy spot; with opposite
+    /// stops one straight after the other, the two cancel.
+    pub const POISE_RUN: [Position; 8] = [
+        Position::H9,
+        Position::H3,
+        Position::H1h30,
+        Position::H7h30,
+        Position::H6,
+        Position::H12,
+        Position::H10h30,
+        Position::H4h30,
     ];
 
     /// The four 45° stops, in hour order.
@@ -771,6 +790,17 @@ impl Measurement {
         beat_error_signed(self.beat_error_unlock_ms, self.beat_error_ms)
     }
 
+    /// Its masked caveat says `by_hand_s` seconds, or is left out for none,
+    /// whatever else was left out as a mask is.
+    fn say_masked(&mut self, by_hand_s: f64) {
+        self.caveats
+            .retain(|c| !matches!(c, crate::measure::Caveat::Masked { .. }));
+        if by_hand_s > 0.0 {
+            let c = crate::measure::Caveat::Masked { seconds: by_hand_s };
+            crate::measure::add(&mut self.caveats, c);
+        }
+    }
+
     /// The seconds measured: the stretch read, less what was masked out.
     pub fn measured_s(&self) -> f64 {
         self.end_s - self.start_s - self.masked_s
@@ -1301,15 +1331,20 @@ pub fn measure_reading(
 
 /// [`measure_reading`] of an hour of a Power Reserve run, or of one visit in
 /// it, with its two levels not looked for, as in a table's rows: nothing
-/// shows an hour's, and they took half its time (#4747).
+/// shows an hour's, and they took half its time (#4747). The stretches
+/// `lost`, with no sound in them, are left out as a mask is, but not said to
+/// be masked: no beat is missing there, and they aren't measured (#4796).
 pub(crate) fn measure_hour(
     take: (&BeatLog, Option<&ClockFit>, &[Break]),
-    masked: &[(f64, f64)],
+    (masked, lost): (Spans<'_>, Spans<'_>),
     span: (f64, f64),
     read: &[(f64, f64)],
 ) -> Measurement {
     let none_kept = KeptFits::default();
-    measure_reading_joined(take, (masked, masked), span, read, Some(&none_kept))
+    let out = &with_holes(masked, lost);
+    let mut m = measure_reading_joined(take, (out, out), span, read, Some(&none_kept));
+    m.say_masked(masked_within(masked, m.start_s, m.end_s));
+    m
 }
 
 /// [`measure_reading`] of a reading whose `masked` stretches hold, besides
@@ -2156,12 +2191,7 @@ fn measure_together_kept(
     let mut m = measure_from_lead_joined(take, (&cut, masked), (from, to), read, from, kept);
     let hand = masked_spans(&pairs(masked));
     let by_hand: f64 = spans.iter().map(|&(a, b)| masked_within(&hand, a, b)).sum();
-    m.caveats
-        .retain(|c| !matches!(c, crate::measure::Caveat::Masked { .. }));
-    if by_hand > 0.0 {
-        let c = crate::measure::Caveat::Masked { seconds: by_hand };
-        crate::measure::add(&mut m.caveats, c);
-    }
+    m.say_masked(by_hand);
     Some(m)
 }
 
@@ -3749,7 +3779,7 @@ mod reading_coverage_tests {
         let mut whole = measure_masked(&log, None, &[], &masked, span.0, span.1);
         assert!(whole.rate_states.fitted && whole.amplitude_states.fitted);
         (whole.rate_states, whole.amplitude_states) = (no_states(), no_states());
-        let hour = measure_hour((&log, None, &[]), &masked, span, &[]);
+        let hour = measure_hour((&log, None, &[]), (&masked, &[]), span, &[]);
         assert_eq!(format!("{hour:?}"), format!("{whole:?}"));
     }
 

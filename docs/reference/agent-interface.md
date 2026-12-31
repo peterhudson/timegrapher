@@ -316,7 +316,8 @@ when it was measured on one; left out for an entry kept by name alone),
 rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
 the microphone) and fits the audio that arrives against the system clock,
-which must be kept by NTP; 20 minutes gives about ±0.3 ppm. `from-log`
+which must be kept by NTP; 20 minutes gives about ±0.3 ppm. On Windows give
+it `--minutes 70` or more (#4769). `from-log`
 takes the error from a recording's clock log, fitted with the breaks the
 `session.json` beside the recording lists for the whole take, as `long`
 fits it, so sound the take lost is not read as a clock error (#3405). It
@@ -414,10 +415,15 @@ card's clock when there is none. `session` gives that correction in
 `input.settings.clock_correction`. Whichever was used, the fit's `withheld` gives `ppm`, `ppm_sd`, `points`, `span_s`
 and `reason` (`few_entries` or `unsure`). When the recording has USB
 lines they set the rate even with a clock log, which then only places its
-breaks; `withheld.reason` is then `usb_lines`. `measure --save` and
+breaks; `withheld.reason` is then `usb_lines`. On Windows the sound comes at
+the computer's pace, and a microphone's clock shows only as a 10 ms block
+more now and then. Until two have come with no break between them the log can
+only bound the clock, and a correction given or stored that it can't rule out
+sets the rate; `withheld.reason` is then `known_correction` (#4769).
+`measure --save` and
 `from-log --save` refuse a measurement under 10 entries or with a standard
-error over 20 ppm, saying what was measured; without `--save` it is still
-reported.
+error over 20 ppm, saying what was measured, and one that only bounds the
+clock; without `--save` it is still reported.
 
 ## `record`
 

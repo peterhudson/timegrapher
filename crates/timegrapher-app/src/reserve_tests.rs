@@ -2042,6 +2042,7 @@ fn a_visit_left_out_keeps_the_running_rows_whole() {
                 clock: None,
                 breaks: &[],
                 masked: &[],
+                lost: &[],
             };
             let at = power_reserve::ReadAt {
                 lift_deg: 52.0,
