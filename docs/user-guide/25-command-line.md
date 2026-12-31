@@ -59,8 +59,9 @@ gives one command's options. `timegrapher --version` gives the version.
 | `stand set-bus-id 1 2` | Gives the servo on ID 1 the ID 2, kept through power off. | Once, when building a stand ([chapter 3d](03d-diy-reference-stand.md)): new servos all come as ID 1, so connect them one at a time. |
 
 With another USB serial device plugged in, such as a temperature sensor,
-these commands use the controller your stand is kept on. `jog`,
-`set-bus-id` and `wiggle --id` ask you to name it with `--controller`.
+these commands use the controller your stand is kept on, and ask you to
+name one with `--controller` only when that isn't clear. `jog`,
+`set-bus-id` and `wiggle --id` always ask.
 
 Only `move`, `jog` and `wiggle` move anything, and each ends with the
 torque off. On a stand set up, `move` refuses a target past a limit before

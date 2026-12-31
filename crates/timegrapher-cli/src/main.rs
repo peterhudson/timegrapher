@@ -977,7 +977,8 @@ struct StandController {
 
 #[derive(Subcommand)]
 enum StandAction {
-    /// The stand controllers on this computer: each one's port, its USB
+    /// The USB serial devices on this computer, any of which may be a stand
+    /// controller: each one's port, its USB
     /// serial number or that it reports none, and the stands kept for it.
     /// Opens no port.
     List,
