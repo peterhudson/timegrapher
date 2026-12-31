@@ -719,3 +719,48 @@ fn no_pose_in_reach_runs_off_the_picture_from_any_view() {
         }
     }
 }
+
+/// The last picture stays while the stand is followed, though a look at it
+/// misses one of Set Up's steps. One asked for before a turn that nothing
+/// drew is never shown after it, though it only comes then (#3707).
+#[test]
+fn a_picture_from_before_a_turn_nothing_drew_is_never_shown() {
+    let ctx = egui::Context::default();
+    let (asks, asked) = mpsc::channel();
+    let (made, images) = mpsc::channel();
+    let mut d = StandDrawing {
+        asks,
+        images,
+        asked: None,
+        lost: 0,
+        shown: None,
+        view: FRONT_RIGHT,
+        home: FRONT_RIGHT,
+    };
+    let mut drawn = |rotation_deg: f64| {
+        let pose = Pose {
+            rotation_deg,
+            tilt_deg: 0.0,
+        };
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                d.show(ui, pose, Vec2::splat(100.0));
+            });
+        });
+        let picture = |s: &egui::Shape| matches!(s, egui::Shape::Mesh(m) if m.texture_id != Default::default());
+        out.shapes.iter().any(|c| picture(&c.shape))
+    };
+    let send = || {
+        let ask = asked.try_iter().last().unwrap();
+        let image = egui::ColorImage::new([2, 2], vec![Color32::WHITE; 4]);
+        made.send((ask, image)).unwrap();
+    };
+    assert!(!drawn(0.0), "none made yet");
+    send();
+    assert!(drawn(30.0), "followed over two steps");
+    // The one at 30° comes after a turn to 90° that nothing drew.
+    send();
+    assert!(!drawn(90.0), "shown from before the turn");
+    send();
+    assert!(drawn(90.0));
+}
