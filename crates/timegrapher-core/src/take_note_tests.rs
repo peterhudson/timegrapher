@@ -126,3 +126,85 @@ fn a_save_over_a_session_file_it_cant_read_is_refused() {
     assert!(out.contains("notes = \"Serviced\""), "{out}");
     let _ = std::fs::remove_dir_all(&dest);
 }
+
+/// The private note and its photos are files of their own beside the
+/// session file, which stays byte for byte as it was: 1.3.0 refuses a key
+/// it doesn't know, and reports are made from it (#4832).
+#[test]
+fn a_private_note_leaves_the_session_file_alone() {
+    let dir = scratch("private");
+    let file = dir.join(take::MANIFEST);
+    std::fs::write(&file, FILE).unwrap();
+    let photo = dir.with_extension("jpg");
+    std::fs::write(&photo, b"photo").unwrap();
+    set_words(&dir, Part::Private, "Owes me for the last one", false).unwrap();
+    let added = add_photos(&dir, Part::Private, std::slice::from_ref(&photo)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), FILE);
+    let read = |part| read_words(&dir, part).unwrap();
+    assert_eq!(read(Part::Private), "Owes me for the last one");
+    assert_eq!(read(Part::Public), "", "never read as public");
+    assert_eq!(photos(&dir, Part::Private), added);
+    assert!(photos(&dir, Part::Public).is_empty());
+    assert_eq!(read_take_notes(&dir), None);
+    // Each part's words change alone.
+    set_words(&dir, Part::Public, "Serviced", false).unwrap();
+    set_words(&dir, Part::Private, " ", false).unwrap();
+    assert_eq!(read(Part::Public), "Serviced");
+    assert_eq!(read(Part::Private), "");
+    assert_eq!(photos(&dir, Part::Private), added, "its photos stay");
+    // Only a photo of the take is deleted, and nothing empty is left.
+    assert!(delete_photo(&dir, &photo).is_err() && photo.exists());
+    delete_photo(&dir, &added[0]).unwrap();
+    assert!(photos(&dir, Part::Private).is_empty());
+    let _ = std::fs::remove_file(&photo);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A note there that can't be read is an error, never taken for none.
+#[test]
+fn a_note_that_cant_be_read_is_an_error() {
+    let dir = scratch("unread");
+    std::fs::create_dir_all(dir.join("private/note.txt")).unwrap();
+    assert!(read_words(&dir, Part::Private).is_err());
+    std::fs::write(dir.join(take::MANIFEST), "bph = [").unwrap();
+    assert!(read_words(&dir, Part::Public).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Words on sound not saved yet are kept beside it, a test's session file
+/// so far left alone, and go into its session file once that is a take's.
+#[test]
+fn words_beside_unsaved_sound_go_into_its_session_file() {
+    let dir = scratch("beside");
+    let file = dir.join(take::MANIFEST);
+    set_words(&dir, Part::Public, "Before the service", false).unwrap();
+    assert_eq!(
+        read_words(&dir, Part::Public).unwrap(),
+        "Before the service"
+    );
+    assert!(!file.exists());
+    std::fs::write(&file, FILE).unwrap();
+    set_words(&dir, Part::Public, "After the service", true).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), FILE);
+    assert_eq!(read_words(&dir, Part::Public).unwrap(), "After the service");
+    put_in_file(&dir).unwrap();
+    assert_eq!(read_take_notes(&dir).as_deref(), Some("After the service"));
+    assert_eq!(kept_beside(&dir), None);
+    // The note in the file is the note: words left beside it don't win.
+    set_words(&dir, Part::Public, "old", true).unwrap();
+    put_in_file(&dir).unwrap();
+    assert_eq!(read_words(&dir, Part::Public).unwrap(), "After the service");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Words are never written into a folder that isn't there: no take is made
+/// by a note.
+#[test]
+fn a_note_makes_no_take_folder() {
+    let dir = scratch("gone").join("gone");
+    for part in Part::BOTH {
+        assert!(set_words(&dir, part, "x", false).is_err());
+        assert!(add_photos(&dir, part, &[]).is_err());
+    }
+    assert!(!dir.exists());
+}

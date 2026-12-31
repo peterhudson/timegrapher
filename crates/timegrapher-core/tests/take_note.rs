@@ -8,7 +8,12 @@ use std::fs;
 use std::path::Path;
 use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{self, Library, Watch};
+use timegrapher_core::take_note::Part;
 use timegrapher_core::{analysis_take, audio, synth, take, take_note};
+
+/// What a take recorded with no watch says of itself.
+const RECORDED: &str = r#"{"watch": "", "started_utc": "2026-12-24T12:00:00.000Z",
+    "lift_deg": 52.0, "bph": 28800, "position": "DU"}"#;
 
 fn wav(p: &Path) {
     let cfg = synth::SynthConfig {
@@ -77,6 +82,22 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
     assert_eq!(library::kept_reading(&t), None);
     take_note::set_take_notes(&t, "New balance complete.\nRoom 21 °C").unwrap();
 
+    // Its private note and photos leave its reading kept too, and are never
+    // its note in the library (#4832).
+    let reading = library::reading(&t).unwrap();
+    let photo = root.join("Movement.JPG");
+    fs::write(&photo, "photo").unwrap();
+    let private = "For me only";
+    take_note::set_words(&t, Part::Private, private, false).unwrap();
+    for part in Part::BOTH {
+        take_note::add_photos(&t, part, std::slice::from_ref(&photo)).unwrap();
+    }
+    assert_eq!(library::kept_reading(&t), Some(reading));
+    assert_eq!(
+        notes(&mut lib, "Pepsi"),
+        [Some("New balance complete.\nRoom 21 °C".to_string())]
+    );
+
     // Moved to another watch, and filed under it with its settings: the
     // note goes with the take.
     let moved = lib.move_take(&t, &b.id).unwrap();
@@ -101,6 +122,37 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
         take_note::take_notes(&m).as_deref(),
         Some("New balance complete.\nRoom 21 °C")
     );
+
+    // And keeps the private note and every photo (#4832).
+    let names: Vec<&str> = plan.companions.iter().map(|(n, _)| n.as_str()).collect();
+    for kept in [
+        "photos/Movement.JPG",
+        "private/note.txt",
+        "private/photos/Movement.JPG",
+    ] {
+        assert!(names.contains(&kept), "{kept}: {names:?}");
+    }
+    assert_eq!(
+        take_note::read_words(&moved, Part::Private).unwrap(),
+        private
+    );
+
+    // Sound found with a note beside it and no session file, as after a
+    // crash: its note is read, and filed under a watch it is the take's.
+    let found = root.join("found");
+    fs::create_dir_all(&found).unwrap();
+    fs::write(found.join(take::RECORD), RECORDED).unwrap();
+    wav(&found.join("audio.wav"));
+    take_note::set_words(&found, Part::Public, "Before the crash", true).unwrap();
+    let (found, _) = lib.add_take(&found, &a.id, true).unwrap();
+    let crashed = [Some("Before the crash".to_string())];
+    assert_eq!(notes(&mut lib, "Pepsi"), crashed);
+    library::file_take_under(&found, None, &a, &UserCalibres::default()).unwrap();
+    assert_eq!(
+        take_note::read_take_notes(&found).as_deref(),
+        Some("Before the crash")
+    );
+    assert_eq!(notes(&mut lib, "Pepsi"), crashed);
 
     // An empty note removes it.
     take_note::set_take_notes(&moved, " ").unwrap();

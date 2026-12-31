@@ -1801,40 +1801,9 @@ impl Library {
             .find(|w| w.watch.id == watch_id)
             .map(|w| w.dir.join(PHOTOS))
             .ok_or("That watch is no longer in your watches")?;
-        if let Some(f) = files.iter().find(|f| !is_image(f)) {
-            return Err(format!(
-                "{} is not a photo the app can show (JPEG, PNG, HEIC or TIFF)",
-                f.display()
-            ));
-        }
-        make_dir_in_place(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut added = Vec::new();
-        let mut failed = None;
-        for f in files {
-            let to = unused_file(&dir, &file_name(f));
-            let part = dir.join(format!(".{}.part", file_name(&to)));
-            let copied = fs::copy(f, &part)
-                // Opened to write: Windows refuses to flush a file opened
-                // only to read.
-                .and_then(|_| fs::OpenOptions::new().write(true).open(&part)?.sync_all())
-                .and_then(|_| crate::recorder::rename_settled(&part, &to));
-            match copied {
-                Ok(()) => added.push(to),
-                Err(e) => {
-                    let _ = fs::remove_file(&part);
-                    let mut why = format!("Copying {}: {e}", f.display());
-                    for p in &added {
-                        if let Err(e) = fs::remove_file(p) {
-                            why += &format!("; {} is still in: {e}", p.display());
-                        }
-                    }
-                    failed = Some(why);
-                    break;
-                }
-            }
-        }
+        let added = copy_photos(&dir, files);
         self.scan();
-        failed.map_or(Ok(added), Err)
+        added
     }
 
     /// Delete one of a watch's photos.
@@ -2123,8 +2092,47 @@ fn missing(p: &Path) -> String {
     format!("{}: the file is missing", p.display())
 }
 
-/// The photos of the watch in the folder `dir`, by name.
-fn photos_in(dir: &Path) -> Vec<PathBuf> {
+/// Copy the image files `files` into the photos folder `dir`, made where it
+/// isn't there, each keeping its name, with a number added where one of
+/// that name is in. All or none, as [`Library::add_photos`] says.
+pub(crate) fn copy_photos(dir: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    if let Some(f) = files.iter().find(|f| !is_image(f)) {
+        return Err(format!(
+            "{} is not a photo the app can show (JPEG, PNG, HEIC or TIFF)",
+            f.display()
+        ));
+    }
+    make_dir_in_place(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut added = Vec::new();
+    let mut failed = None;
+    for f in files {
+        let to = unused_file(dir, &file_name(f));
+        let part = dir.join(format!(".{}.part", file_name(&to)));
+        let copied = fs::copy(f, &part)
+            // Opened to write: Windows refuses to flush a file opened
+            // only to read.
+            .and_then(|_| fs::OpenOptions::new().write(true).open(&part)?.sync_all())
+            .and_then(|_| crate::recorder::rename_settled(&part, &to));
+        match copied {
+            Ok(()) => added.push(to),
+            Err(e) => {
+                let _ = fs::remove_file(&part);
+                let mut why = format!("Copying {}: {e}", f.display());
+                for p in &added {
+                    if let Err(e) = fs::remove_file(p) {
+                        why += &format!("; {} is still in: {e}", p.display());
+                    }
+                }
+                failed = Some(why);
+                break;
+            }
+        }
+    }
+    failed.map_or(Ok(added), Err)
+}
+
+/// The photos kept in the folder `dir`, a watch's or a take's, by name.
+pub(crate) fn photos_in(dir: &Path) -> Vec<PathBuf> {
     let files = fs::read_dir(dir.join(PHOTOS)).into_iter().flatten();
     let mut photos: Vec<PathBuf> = files.flatten().map(|e| e.path()).collect();
     photos.retain(|p| is_image(p));
@@ -2728,7 +2736,8 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
             Some(m) => crate::temperature::Given::listed(dir, m).over,
             None => crate::temperature::of_take(dir),
         },
-        notes: manifest.as_ref().and_then(crate::take_note::take_notes),
+        notes: (manifest.as_ref().and_then(crate::take_note::take_notes))
+            .or_else(|| crate::take_note::kept_beside(dir)),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,
         complication_test: manifest.as_ref().and_then(crate::complication::saved),
@@ -3025,6 +3034,7 @@ fn recorded_doc(
         lift: r.lift_deg,
         lift_known: (r.lift_deg).map(|l| recorded_lift_known(r.calibre.as_deref(), l, user)),
         recordings,
+        notes: crate::take_note::kept_beside(take),
         ..Default::default()
     };
     let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
