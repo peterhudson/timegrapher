@@ -625,6 +625,57 @@ fn entries_of_one_recording_are_read_from_its_sound_once() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Every entry of one recording reads as it does alone, on Auto, whatever
+/// masks and clock logs the entries before it have.
+#[test]
+fn entries_of_one_recording_keep_their_own_clocks_and_masks() {
+    let dir = std::env::temp_dir().join(format!("tg-session-clocks-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    write_watch(&[dir.join("take.wav")], 120.0);
+    let log = |ppm: f64| {
+        let mut t = String::from("audio_s,unix_s\n");
+        for i in 0..=12 {
+            let s = f64::from(i) * 10.0;
+            t += &format!("{s},{:.6}\n", 1.7e9 + s * (1.0 + ppm * 1e-6));
+        }
+        t
+    };
+    fs::write(dir.join("c1.csv"), log(0.0)).unwrap();
+    fs::write(dir.join("c2.csv"), log(500.0)).unwrap();
+    let m: Manifest = toml::from_str(
+        "lift = 52\nsettle_s = 0.0\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nend_s = 50.0\n\
+         masked = [[0.0, 20.0], [70.0, 100.0]]\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"CD\"\nstart_s = 60.0\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"CU\"\nclock = \"c1.csv\"\n\
+         masked = [[30.0, 40.0]]\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"CL\"\nclock = \"c2.csv\"\n",
+    )
+    .unwrap();
+    let o = Options {
+        no_shape: true,
+        no_cycles: true,
+        ..Default::default()
+    };
+    let selection = o.calibre(&m, &silent).unwrap();
+    let ctx = || Ctx::of(&m, &selection, &dir, &o, &silent, true);
+    let json = |r: Reading| serde_json::to_value(r).unwrap();
+    let c = ctx();
+    let entries = m.recordings.iter();
+    let together: Vec<_> = entries.map(|e| json(read_one(e, &c).unwrap())).collect();
+    for (e, read) in m.recordings.iter().zip(&together) {
+        assert_eq!(
+            *read,
+            json(read_one(e, &ctx()).unwrap()),
+            "{:?}",
+            e.position
+        );
+    }
+    let rate = |i: usize| &together[i]["measurement"]["rate_s_per_day"];
+    assert_ne!(rate(2), rate(3), "each on its own log");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// The files of a long take, named from another folder, are read whole for
 /// its run from the folder they are in; of files in two folders, or in two
 /// positions, no run is asked for. Each gives its report (#4751).
