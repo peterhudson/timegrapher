@@ -68,7 +68,7 @@ cargo build --release --locked -p timegrapher-cli # Linux: libasound2-dev
 Duration     600.0 s at 48000 Hz
 Beat rate    28800 bph, 4799 beats found (100.0% of those expected)
 Rate         +8.9 ± 0.2 s/d, corrected for the sound card's clock (19.3 ppm slow, from 8 USB lines in the recording, 0.1 ppm apart); +10.5 s/d on the card's clock
-Beat error   0.16 ± 0.01 ms (from the unlock; 0.26 ms from the drop)
+Beat error   0.16 ± 0.01 ms (from the unlock; 0.27 ms from the drop)
 Jitter       209 us per beat (within 10 s windows)
 Rate spread  6.8 to 12.3 s/d (5th-95th percentile of 10 s windows)
 Amplitude    298 ± 0.6 deg (Tick 298, Tock 297; lift angle 52 deg)

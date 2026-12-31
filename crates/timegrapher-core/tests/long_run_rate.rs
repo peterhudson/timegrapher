@@ -457,27 +457,56 @@ fn a_long_run_with_no_slice_to_read_keeps_its_lines_beat_error() {
     }
 }
 
-/// Under 35 min heard the drop's beat error is each stretch's one line's,
-/// as it was, however long the run takes with its breaks (Norm 268 on
-/// #4650).
+/// A reading of any length reads the drop's beat error slice by slice (Norm
+/// 268 on #4828): half an hour whole, and 1000 s heard at each end of the two
+/// hours, where one line through each stretch misses it.
 #[test]
-fn a_run_that_hears_under_35_min_keeps_its_lines_beat_error() {
-    let lines = |b: &[Beat], k: usize| {
-        let fits = [&b[..k], &b[k..]].map(|p| timing::fit(p, BPH));
-        let read = |f: &timing::TimingFit| Some((f.beat_error_ms?, f.beats_used as f64));
-        let parts: Vec<_> = fits.iter().flatten().filter_map(read).collect();
-        timing::signed_across(&parts)
+fn a_changing_rate_is_not_read_as_beat_error_in_a_short_reading() {
+    let beats = uneven_run(0.4);
+    let mut half_hour = beats.clone();
+    half_hour.retain(|b| b.time < 1800.0);
+    let mut ends = beats;
+    ends.retain(|b| b.time < 1000.0 || b.time >= RUN_S - 1000.0);
+    let gap = Break {
+        audio_s: 1000.0,
+        gap_s: RUN_S - 2000.0,
     };
-    let mut beats = uneven_run(0.4);
-    let short = &beats[..beats.partition_point(|b| b.time < 1800.0)];
-    let one = lines(short, 0).expect("one line's");
-    assert!((one - 0.4).abs() > 0.1, "{one}");
-    let read = |b: &[Beat], cuts: &[f64]| timing::fit_pieces(b, BPH, cuts).unwrap().beat_error_ms;
-    assert_eq!(read(short, &[]), Some(one));
-    // 1000 s heard at each end of the two hours.
-    beats.retain(|b| b.time < 1000.0 || b.time >= RUN_S - 1000.0);
-    let k = beats.partition_point(|b| b.time < 3600.0);
-    assert_eq!(read(&beats, &[3600.0]), lines(&beats, k));
+    for (beats, duration_s, breaks, missed_ms) in [
+        (half_hour, 1800.0, &[] as &[Break], 0.1),
+        (ends, RUN_S, &[gap], 0.04),
+    ] {
+        let k = beats.partition_point(|b| breaks.is_empty() || b.time < 1000.0);
+        let lines: Vec<_> = [&beats[..k], &beats[k..]]
+            .into_iter()
+            .filter_map(|p| Some((timing::beat_error_ms(p)?, p.len() as f64)))
+            .collect();
+        let line = timing::signed_across(&lines).expect("one line's");
+        assert!((line - 0.4).abs() > missed_ms, "one line reads {line}");
+        for (be, size) in drop_beat_errors(&log_of(beats, duration_s), breaks) {
+            assert!((be - 0.4).abs() < 0.01, "{be}");
+            assert!(!size);
+        }
+    }
+}
+
+/// A reading that hears one side alone gives no beat error from the drop,
+/// however many slices it has: noise stands for half of Tock's beats, 2 ms
+/// late, and by chance some slices hold enough of it to pass for both sides
+/// heard (#4828).
+#[test]
+fn a_side_unheard_through_a_reading_gives_no_beat_error() {
+    let (mut beats, _) = falling_run(None).beats();
+    let mut found = Scatter(4828, 1.0);
+    beats.retain(|b| found.next() > 0.0 || b.index % 2 == 0);
+    beats
+        .iter_mut()
+        .filter(|b| b.index % 2 != 0)
+        .for_each(|b| b.time += 0.002);
+    for heard_s in [300.0, 1800.0, 2400.0, RUN_S] {
+        let heard = &beats[..beats.partition_point(|b| b.time < heard_s)];
+        let fit = timing::fit_pieces(heard, BPH, &[]).expect("its rate");
+        assert_eq!(fit.beat_error_ms, None, "{heard_s} s");
+    }
 }
 
 /// A slice counts by the beats it used: with half of both sides' beats
