@@ -49,6 +49,7 @@ takes[].reading.position string
 takes[].reading.rate_s_per_day number
 takes[].reading.watch_heard bool
 takes[].started_utc string
+takes[].temperature null
 takes[].wind_h null
 unreadable array
 unsorted bool

@@ -38,7 +38,8 @@ pub const HELP: &[&str] = &[
      for one take without changing the watch.",
     "- Pick a watch, then Listen, Positions Test, Dynamic Poise Test, Power Reserve Test or \
      Complication Test: each is a new take on the microphone, saved into the watch when it stops.",
-    "- Test Plan runs a saved plan's steps one after another on a stand, each step its own take.",
+    "- Test Plan runs a saved plan's steps one after another, on a stand or by hand, each step its \
+     own take.",
     "## Photos",
     "- Add Photos… copies photos of the picked watch into its folder, each kept as it is \
      (JPEG, PNG, TIFF, or HEIC as an iPhone takes them).",
@@ -2558,6 +2559,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2770,6 +2772,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2885,6 +2888,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[2], "1:53");
         assert!(take_line(&t, None, None, Names::Crown).starts_with("Power Reserve 1 min 53 s"));
@@ -2995,6 +2999,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -3147,6 +3152,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[1], "DU");
         assert_eq!(
@@ -3191,6 +3197,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -3302,6 +3309,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let at = |name: &str| {
             lib.watches

@@ -139,7 +139,7 @@ impl Bench {
     /// The run's steps held in one position read in stretches of `each_s`
     /// after `settle_s`, written into its file as in a run made before
     /// #3706, which a new run's 5 min ones would make minutes of sound.
-    fn run_held_for(&mut self, settle_s: f64, each_s: f64) {
+    pub(in crate::app) fn run_held_for(&mut self, settle_s: f64, each_s: f64) {
         let held = |s: &Step| s.one_position();
         let r = self.app.bench.test.plan_run.as_mut().unwrap();
         r.run = store::update_run(&r.path, |run| {
@@ -171,7 +171,7 @@ impl Bench {
     /// [`Self::until`] waiting up to `cap_s` seconds of wall clock: a
     /// run-down's take is minutes of sound, and its save can take longer
     /// than that on a busy machine (Felix 48 on #3114).
-    fn until_within(
+    pub(in crate::app) fn until_within(
         &mut self,
         now: f64,
         what: &str,
@@ -549,7 +549,7 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
 }
 
 /// The words the Test Plan pane draws.
-fn pane_lines(app: &mut TimegrapherApp) -> Vec<String> {
+pub(in crate::app) fn pane_lines(app: &mut TimegrapherApp) -> Vec<String> {
     let ctx = crate::app::tests::themed();
     let out = ctx.run(crate::app::tests::screen(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.plan_pane(ui));
@@ -1293,7 +1293,7 @@ fn five_steps() -> Plan {
 /// ticks at `now`, a second later each second. Stops once the run has
 /// ended in the silence. Gives the stand's turns as they stood when the
 /// silence began.
-fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+pub(in crate::app) fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     hear_run_on(b, 0, ticks_s, silent_s, now)
 }
 
@@ -1389,7 +1389,7 @@ fn hear_sound(b: &mut Bench, ticks: &[f32], from_s: usize, silent_s: usize, now:
 }
 
 /// The kept results of the run-down step `i` kept.
-fn run_down_results(b: &Bench, i: usize) -> core_reserve::Results {
+pub(in crate::app) fn run_down_results(b: &Bench, i: usize) -> core_reserve::Results {
     let take = b.run().steps[i].take.clone().expect("the run-down's take");
     let dir = b.watch_dir.join(library::TAKES).join(take);
     let text = std::fs::read_to_string(dir.join(core_reserve::FILE)).unwrap();
@@ -2936,6 +2936,28 @@ fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
     assert_eq!(b.app.plan_step(), Some(1));
 }
 
+/// The test a press on Start begins holds its tucked pane out; the next
+/// one, which the plan goes on to by itself, leaves its pane tucked and
+/// the one held out where it is (#4802).
+#[test]
+fn a_plans_next_step_brings_no_tucked_pane_out() {
+    use tucked::Edge::Right;
+    let mut b = bench("tucked", &[six_for(1.0)]);
+    b.app.tuck(Pane::PositionsTest, Right);
+    b.app.tuck(Pane::PowerReserve, Right);
+    let out = |b: &Bench, p| b.app.bench.panes_view.tucks.out_from(p).is_some();
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(out(&b, Pane::PowerReserve));
+    hear_run(&mut b, 70, 0, T0);
+    b.until_within(T0 + H, "the Positions Test began", 120, |a| {
+        a.guided_running()
+    });
+    assert!(out(&b, Pane::PowerReserve));
+    assert!(!out(&b, Pane::PositionsTest));
+    assert!(b.app.bench.panes_view.shows(Pane::PositionsTest));
+}
+
 /// Stop Plan during a Cycle keeps its run counted from the plan's wind,
 /// as its title counted it up to the stop (Walter 251 on #3291).
 #[test]
@@ -3083,7 +3105,7 @@ fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
 /// The watch heard (21,600 bph, 280°) a second at a time for up to
 /// `secs` seconds from `now`, the plan ticking a second later each
 /// second, until `done` holds; whether it did.
-fn hear_until(
+pub(in crate::app) fn hear_until(
     b: &mut Bench,
     secs: usize,
     now: f64,

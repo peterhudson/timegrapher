@@ -43,20 +43,25 @@ gives one command's options. `timegrapher --version` gives the version.
 | --- | --- | --- |
 | `devices` | Lists the sound inputs and the rates and formats each takes. `--agc` reads a USB microphone's automatic gain; `--agc-off` turns it off (Mac and Windows). | To find a microphone's name for `--device`. |
 | `doctor` | Records a few seconds and reports the level, clipping, the background between ticks, the signal above noise and whether a regular beat is found, with the mixer changes it would make. Nothing changes without `--apply` (Linux). | When the app hears nothing, or clips (chapter 3). |
-| `clock measure` | Times a sound input against the computer's clock, kept by NTP. Twenty minutes gives its error to a fraction of a ppm. `clock list`, `set` and `forget` manage what is stored. | Once per sound input, so every rate is corrected for the card's clock (M3). |
+| `clock measure` | Times a sound input against the computer's clock, kept by NTP. Twenty minutes gives its error to a fraction of a ppm; on Windows it takes 70 or more. `clock list`, `set` and `forget` manage what is stored. | Once per sound input, so every rate is corrected for the card's clock (M3). |
 | `record FOLDER --position DU` | Records one position into a session folder, as the app saves a take, checks it and adds it to `session.toml`. `--power-reserve` records until the watch stops. `--stop-file PATH` ends it early once that file appears, as Stop does in the app. | A positions test from a script, or with no screen. |
 
 **A motorised stand** (chapter 3c)
 
 | Command | What it does | When you'd use it |
 | --- | --- | --- |
-| `stand list` | Lists the stand controllers plugged in. Opens none. | To find the name for `--controller`. |
+| `stand list` | Lists the USB serial devices plugged in, any of which may be a stand controller, and the stands kept on each. Opens none. | To find the name for `--controller`. |
 | `stand read` | Each servo's count, voltage, temperature and faults, and its angle once the stand is set up. `--every 500 --for 60` reads every 500 ms for 60 s. | When a stand misbehaves, or to log it. |
 | `stand move "6 down"` | Turns a stand already set up to a position, or to `--tilt` and `--rotation` angles. | To turn the watch from a script. |
 | `stand jog --id 1 5` | Turns one servo by degrees; a minus sign goes the other way. At most 15° at a time on a stand not yet set up. | To move a stand not yet set up, or bring one back between its limits. |
 | `stand wiggle --id 2` | Turns one servo 5° and back. | To see which stand or servo it is. |
 | `stand release` | Switches the servos' torque off. | After a command was interrupted. |
 | `stand set-bus-id 1 2` | Gives the servo on ID 1 the ID 2, kept through power off. | Once, when building a stand ([chapter 3d](03d-diy-reference-stand.md)): new servos all come as ID 1, so connect them one at a time. |
+
+With another USB serial device plugged in, such as a temperature sensor,
+these commands use the controller your stand is kept on, and ask you to
+name one with `--controller` only when that isn't clear. `jog`,
+`set-bus-id` and `wiggle --id` always ask.
 
 Only `move`, `jog` and `wiggle` move anything, and each ends with the
 torque off. On a stand set up, `move` refuses a target past a limit before

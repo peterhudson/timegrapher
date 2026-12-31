@@ -793,6 +793,7 @@ function sessionView(doc, limits, reserve, pm) {
     </div>`;
     if (rep.six_note) html += `<p>${esc(rep.six_note)}</p>`;
   }
+  if (rep.temperature) html += `<p>${esc(rep.temperature)}</p>`;
   if (limits && limits.length) html += limitsCard(limits);
   if (complication) html += takeTiles(readings, (pm || {}).readings);
   const lines = rep.position_lines || [];

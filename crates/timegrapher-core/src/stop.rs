@@ -55,11 +55,10 @@ impl PartialEq<Position> for Stop {
 }
 
 impl Stop {
-    /// The stops of a Dynamic Poise test: the eight upright positions,
-    /// 45° apart, in the order the stand turns them, 9H first
-    /// ([`Position::UPRIGHT`]).
+    /// The stops of a Dynamic Poise test in the order it runs them, 9H
+    /// first ([`Position::POISE_RUN`]).
     pub fn poise() -> Vec<Stop> {
-        Position::UPRIGHT.map(Stop::Position).to_vec()
+        Position::POISE_RUN.map(Stop::Position).to_vec()
     }
 
     /// Typed angles as a file keeps them: refused without a name or with

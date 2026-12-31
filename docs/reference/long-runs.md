@@ -58,7 +58,7 @@ folder next to the recording (`--out` to choose):
 | `summary.json` | The figures in the printed summary. |
 | `beats.csv` | Every beat read (none from a stretch left out): number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
 | `amplitude.csv` | Amplitude of the Tick and the Tock (columns `even_deg` and `odd_deg`), and beat error from the drop and from the unlock, in 2 s windows. |
-| `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. The unlock's beat error is left out (`-`) where the slice's windows disagree in sign, or too few give one. |
+| `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. The unlock's beat error is left out (`-`) where too few of the slice's windows give one. |
 | `folds.csv` | The average cycle of each component found. |
 
 A capture split into segments with no gaps is read as one recording by
@@ -209,7 +209,8 @@ ppm, and applying that would move the rate by 5.5 s/d on noise. Such a log
 still places its breaks, but the rates are corrected by the card's error
 given or stored, as without a log (below), or stay on the sound card's
 clock when there is none; the fit's `withheld` says what was measured and why (`few_entries`
-or `unsure`).
+or `unsure`, or `known_correction` for a log made on Windows too short to
+rule the correction out, #4769).
 
 When the recording has USB lines (see
 [agent-interface.md](agent-interface.md#clock)), they set the rate

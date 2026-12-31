@@ -546,7 +546,7 @@ pub(super) fn compared(
 pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
     let pal = theme::pal(ui);
     let tables = [low, high].map(|r| guided::table(r, guided::Kind::Poise));
-    let order = guided::POISE_ORDER;
+    let order = guided::Kind::Poise.rows();
     let heads = [low, high].map(poise_picture::amplitude_heading);
     // Tight where the pane gives the table less than its widths, as the
     // one-test table goes.
@@ -577,7 +577,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
                 guided::column_head(ui, w, "Amplitude", "°", "Amplitude in the position");
             }
             ui.end_row();
-            for p in &order {
+            for p in order {
                 tops.push(ui.cursor().top());
                 let label = guided::Kind::Poise.row_label(p.core());
                 let names = super::position::names(ui.ctx());

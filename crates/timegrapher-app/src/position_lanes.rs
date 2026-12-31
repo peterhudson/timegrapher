@@ -201,7 +201,7 @@ pub fn rows_hovered<K>(
     let Some(pointer) = ui.ctx().pointer_hover_pos() else {
         return;
     };
-    if !ui.clip_rect().contains(pointer) {
+    if !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect()) {
         return;
     }
     if let Some((c, _)) = rows.iter().find(|(_, r)| r.contains(pointer)) {
@@ -578,7 +578,7 @@ fn one(
     // or its names.
     let pointer = ui.ctx().pointer_hover_pos()?;
     let lanes = egui::Rect::from_x_y_ranges(area.left()..=frame.right(), frame.y_range());
-    if !lanes.contains(pointer) || !ui.clip_rect().contains(pointer) {
+    if !lanes.contains(pointer) || !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect()) {
         return None;
     }
     let y = -t.value_from_position(pointer).y;

@@ -231,6 +231,14 @@ impl TimegrapherApp {
             m if m == stations::CHOOSE_MIC => {
                 format!("{} Not listening.", stations::pick_mic_words(&station))
             }
+            m if b
+                .test
+                .plan_run
+                .as_ref()
+                .is_some_and(|r| r.run.paused().is_some()) =>
+            {
+                format!("{station} on {m}. Its test plan is paused.")
+            }
             m => format!("{station} on {m}. Not listening."),
         }
     }

@@ -113,6 +113,14 @@ impl Station {
         Ok(self.take.insert(rec).dir())
     }
 
+    /// The temperature typed in for the take being recorded, kept with it as
+    /// it stops ([`Recorder::set_typed_temperature_c`]).
+    pub fn set_typed_temperature_c(&mut self, c: Option<f64>) {
+        if let Some(rec) = &mut self.take {
+            rec.set_typed_temperature_c(c);
+        }
+    }
+
     /// Seconds of sound in the take so far.
     pub fn recorded_s(&self) -> f64 {
         self.got as f64 / f64::from(self.input.sample_rate.max(1))

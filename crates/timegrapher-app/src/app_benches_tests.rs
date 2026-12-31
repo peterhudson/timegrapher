@@ -136,7 +136,8 @@ fn a_bench_not_on_show_records_without_frames() {
 
 /// One station silent, the other heard: the status bar goes on saying so
 /// on both tabs, neither turn taking it off, till that station is heard or
-/// stops. Two silent at once don't take turns at it either (#4530).
+/// stops. Two silent at once don't take turns at it either (#4530): each
+/// one's own tab gives its own (#4791).
 #[test]
 fn a_silent_stations_message_stays_while_another_is_heard() {
     let b = base("one-silent");
@@ -166,7 +167,18 @@ fn a_silent_stations_message_stays_while_another_is_heard() {
         String::new(),
         0.0,
     ));
-    assert_eq!(turn(&mut app, 0, 5).as_deref(), Some(said), "0 silent too");
+    let own = "No sound is arriving from this input. The test carries on, and ends if none \
+               comes for 10 min.";
+    assert_eq!(turn(&mut app, 0, 5).as_deref(), Some(own), "0 silent too");
+    let other = app.with_bench(1, |a| a.message_here().unwrap().0).unwrap();
+    assert!(said.ends_with(&other), "its own on 1's tab: {other}");
+    // Anything else said, an error above all, still shows on a silent tab.
+    let stall = (app.message.clone(), app.message_from.clone());
+    app.with_bench(1, |a| a.error("Couldn't save".into()))
+        .unwrap();
+    let here = app.message_here().unwrap();
+    assert_eq!(here, ("Station 2: Couldn't save".to_string(), true));
+    (app.message, app.message_from) = stall;
     app.bench.test.reserve = None;
     assert_eq!(turn(&mut app, 0, 0).as_deref(), Some(said), "0 heard again");
     // The other station's stop leaves it; its own takes it off.
@@ -304,6 +316,7 @@ fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = library::WatchEntry {
         dir: b.join("Pepsi"),

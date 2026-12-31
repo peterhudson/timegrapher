@@ -182,6 +182,9 @@ struct SessionFile<'a> {
     /// See [`Recorder::set_wind_h_from_watch`].
     #[serde(skip_serializing_if = "Option::is_none")]
     wind_h_from_watch: Option<f64>,
+    /// See [`Recorder::set_typed_temperature_c`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    typed_temperature_c: Option<f64>,
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -352,6 +355,8 @@ pub struct Recorder {
     settle_s: Option<f64>,
     /// See [`Recorder::set_wind_h_from_watch`].
     wind_h_from_watch: Option<f64>,
+    /// See [`Recorder::set_typed_temperature_c`].
+    typed_temperature_c: Option<f64>,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -527,6 +532,7 @@ impl Recorder {
             stand_notes: Vec::new(),
             settle_s: None,
             wind_h_from_watch: None,
+            typed_temperature_c: None,
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -758,6 +764,10 @@ impl Recorder {
             w.write_sample(stored_sample(s)).map_err(io_err)?;
             self.seg_frames += 1;
         }
+        if self.frames == 0 && waited::paced(self.device_id.as_deref()) {
+            let line = waited::pace_line(b.samples.len() as u64);
+            writeln!(self.clock, "{line}")?;
+        }
         self.frames += b.samples.len() as u64;
         let ahead_s = -crate::breaks::offset_s(b.at, self.duration_s());
         if self.arrivals.push(b.samples.len() as u64, ahead_s) {
@@ -908,6 +918,13 @@ impl Recorder {
         self.wind_h_from_watch = wind_h;
     }
 
+    /// The temperature typed in for the take, °C, none for none, as every
+    /// `session.json` written from now on says, a copy's too
+    /// ([`crate::temperature`]).
+    pub fn set_typed_temperature_c(&mut self, c: Option<f64>) {
+        self.typed_temperature_c = c;
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre). What the take had before it was given a watch
     /// stays what its copies say it was recorded with
@@ -1007,6 +1024,7 @@ impl Recorder {
             stand_notes: &self.stand_notes,
             settle_s: self.settle_s,
             wind_h_from_watch: self.wind_h_from_watch,
+            typed_temperature_c: self.typed_temperature_c,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)

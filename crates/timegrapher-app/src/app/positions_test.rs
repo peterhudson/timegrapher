@@ -142,7 +142,7 @@ impl TimegrapherApp {
         self.bench.test.guided_unused.clear();
         self.bench.test.guided_measured.clear();
         self.mask_engine();
-        self.reveal_pane(match kind {
+        self.reveal_begun(match kind {
             guided::Kind::Positions => Pane::PositionsTest,
             guided::Kind::Poise => Pane::DynamicPoise,
             guided::Kind::Complication => Pane::Complication,
@@ -353,6 +353,7 @@ impl TimegrapherApp {
             lift_angle_deg: self.bench.take.lift_deg,
             names: self.position_names,
             unread: Vec::new(),
+            temperature: self.temperature_given(),
         }
     }
 
@@ -1161,6 +1162,7 @@ impl TimegrapherApp {
             .as_ref()
             .map(|f| self.free_marks(f))
             .unwrap_or_default();
+        let line = self.temperature().map(|t| t.line());
         let action = guided::pane(
             ui,
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
@@ -1178,6 +1180,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.positions_series,
                 self.ready_test() == Some(NewTake::Positions),
                 (self.next_list().0, self.next_first_stop()),
+                line.as_deref(),
             ),
         );
         if let Some(action) = action {

@@ -70,7 +70,7 @@ impl TimegrapherApp {
         let mic = format!("{}'s microphone", self.station_title(self.bench.station));
         Some(timegrapher_core::plan::words::not_connected(
             &mic,
-            self.plan_step()?,
+            self.plan_next_step()?,
         ))
     }
 

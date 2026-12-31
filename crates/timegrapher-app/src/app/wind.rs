@@ -380,9 +380,15 @@ impl TimegrapherApp {
     /// session file is about to be replaced. On any bench (#1862). Nor in a
     /// Watches folder this copy of the app may only read (#3944).
     pub(super) fn take_wind_refused(&mut self, take: &Path) -> Option<String> {
+        self.take_fact_refused(take, crate::take_wind::HELD)
+    }
+
+    /// [`Self::take_wind_refused`] for a fact of the take whose words for a
+    /// take a session holds are `held_words`.
+    pub(super) fn take_fact_refused(&mut self, take: &Path, held_words: &str) -> Option<String> {
         let held = |a: &mut Self| (a.take_held().as_deref() == Some(take)).then_some(());
         if self.any_bench(held).is_some() {
-            return Some(crate::take_wind::HELD.into());
+            return Some(held_words.into());
         }
         // A move holds the folder read-only too, but ends (#2718).
         if self.moving_holds(take) {
