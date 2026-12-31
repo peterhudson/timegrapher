@@ -55,6 +55,14 @@ pub(super) fn heard_in(app: &TimegrapherApp) -> usize {
     }
 }
 
+/// The running test's hours, read again now, as the next minute would.
+pub(super) fn hours_now(b: &mut Bench) -> Vec<core_reserve::Hour> {
+    b.app.bench.test.reserve_read_s = f64::NEG_INFINITY;
+    b.app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+    b.app.reserve_follow();
+    b.app.bench.test.reserve.as_ref().unwrap().so_far.clone()
+}
+
 /// The run's figures so far or ended: 270°, 0 s/d, in its one hour.
 fn the_mean(hours: &[core_reserve::Hour], when: &str) {
     let [h] = hours else {
@@ -63,6 +71,26 @@ fn the_mean(hours: &[core_reserve::Hour], when: &str) {
     let (a, r) = (h.amplitude_deg.unwrap(), h.rate_s_per_day.unwrap());
     assert!((a - 270.0).abs() < 2.0, "{when}: {a}°");
     assert!(r.abs() < 1.0, "{when}: {r} s/d");
+}
+
+/// A silence noise covers in the running test's first visit drops its round
+/// from the hours, `live` without it (#4793).
+fn noise_in_the_first_visit(b: &mut Bench, live: &[core_reserve::Hour]) {
+    let from_s = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    let heard = |app: &mut TimegrapherApp, hidden| {
+        let heard = &mut app.bench.test.reserve.as_mut().unwrap().heard;
+        heard.hidden = hidden;
+        (heard.first_s.unwrap(), heard.last_s.unwrap())
+    };
+    let noise = core_reserve::Pause {
+        from_s: from_s + 1.0,
+        to_s: from_s + 11.0,
+    };
+    let run = heard(&mut b.app, vec![noise]);
+    let (hidden, _) = b.app.reserve_hours_reader(run, 0).expect("its beats")();
+    heard(&mut b.app, Vec::new());
+    let rounds = |hours: &[core_reserve::Hour]| hours[0].mean_of.unwrap().rounds;
+    assert_eq!(rounds(&hidden) + 1, rounds(live));
 }
 
 /// Heard at 200° and +60 s/d in every turn and Settle, a run through two
@@ -106,17 +134,14 @@ fn a_cycled_run_reads_its_positions_mean_running_ended_and_opened() {
         b.app.plan_tick_at(T0 + k as f64);
         std::thread::sleep(std::time::Duration::from_millis(3));
     }
-    // Read once more now, as the next minute would.
-    b.app.bench.test.reserve_read_s = f64::NEG_INFINITY;
-    b.app.bench.test.reserve_hours_s = f64::NEG_INFINITY;
-    b.app.reserve_follow();
+    let live = hours_now(&mut b);
     let t = b.app.bench.test.reserve.as_ref().unwrap();
     assert!(t.running());
-    let live = t.so_far.clone();
     the_mean(&live, "running");
     assert_eq!(t.settled_hours(), 0, "its hour can gain rounds yet");
     let said = crate::reserve::run_title(t);
     assert!(said.ends_with("Mean of 2 positions"), "{said}");
+    noise_in_the_first_visit(&mut b, &live);
 
     b.app.stop_plan_at(T0 + 200.0);
     b.until_within(T0 + 200.0, "the cycle kept its take", 120, |a| {

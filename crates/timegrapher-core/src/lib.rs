@@ -108,6 +108,7 @@ pub mod steady_views;
 pub mod stop;
 pub mod stream;
 pub mod synth;
+pub mod system_fonts;
 pub mod take;
 pub mod take_context;
 pub mod take_length;
