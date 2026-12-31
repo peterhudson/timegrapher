@@ -992,15 +992,17 @@ mod tests {
         let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
         let (mut fed, mut firsts) = (0, Vec::new());
         for at_s in [49.0, 55.0, 60.0] {
+            // Before the sound: a read begun in the background as the last
+            // of it comes in would otherwise have the lift before (#4804).
+            if at_s == 55.0 {
+                live.set_lift(50.0);
+                assert!(live.as_file.resume_from().is_none(), "dropped");
+            }
             let to = (at_s as usize * 48_000).min(sound.len());
             for c in sound[fed..to].chunks(960) {
                 live.push(c);
             }
             fed = to;
-            if at_s == 55.0 {
-                live.set_lift(50.0);
-                assert!(live.as_file.resume_from().is_none(), "dropped");
-            }
             live.read_as_file_now();
             let got = live.reading(10.0);
             assert!(

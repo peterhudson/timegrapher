@@ -1111,17 +1111,18 @@ mod tests {
         };
         let mut app = TimegrapherApp::with_devices(ids.iter().map(|i| twin(i)).collect(), None);
         let (tx, rx) = channel();
+        let (mut c, _audio) = quiet_input(dir);
+        c.label = "USB Audio".into();
+        c.device_id = Some(id.into());
+        tx.send(Ok(c)).unwrap();
+        // Taken at once, with no frame run: one after a start slower than
+        // the 3 s an input is given would end it as silent (#4798).
         app.put_opening(Opening {
             device: Some(id.into()),
             away: Away::on(rx),
             open_for: OpenFor::Start(store),
             then: Vec::new(),
         });
-        let (mut c, _audio) = quiet_input(dir);
-        c.label = "USB Audio".into();
-        c.device_id = Some(id.into());
-        tx.send(Ok(c)).unwrap();
-        app.poll();
         assert!(app.running(), "{:?}", app.message);
         app
     }
