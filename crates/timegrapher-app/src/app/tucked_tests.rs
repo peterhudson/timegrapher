@@ -291,11 +291,16 @@ fn a_tab_landing_under_the_pointer_stays_in() {
     let lands = w.tab(Pane::Scope);
     w.app.put_back(Pane::Scope);
     w.rest(0.2);
-    let from = w.pane_tab(Pane::Scope).0.left_center() + Vec2::new(20.0, 0.0);
-    w.drag_drop(from, pos2(w.size.x - 5.0, lands.y));
-    assert_eq!(w.tucked(), [(Pane::Scope, Edge::Right)]);
-    w.rest(1.0);
-    assert_eq!(w.out(), None);
+    // In a maximized window the pointer stops at the very edge.
+    for in_from_edge in [5.0, 3.0, 1.0, 0.5] {
+        let from = w.pane_tab(Pane::Scope).0.left_center() + Vec2::new(20.0, 0.0);
+        w.drag_drop(from, pos2(w.size.x - in_from_edge, lands.y));
+        assert_eq!(w.tucked(), [(Pane::Scope, Edge::Right)]);
+        w.rest(1.0);
+        assert_eq!(w.out(), None, "{in_from_edge} pt in");
+        w.app.put_back(Pane::Scope);
+        w.rest(0.2);
+    }
 }
 
 /// A tucked pane's icon, and its item in the folded Analysis menu, are lit

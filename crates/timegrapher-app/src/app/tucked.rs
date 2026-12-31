@@ -449,7 +449,8 @@ impl TimegrapherApp {
                 // A tab just put here isn't hovered in its first frame, and
                 // must not count as rested on afresh in its second.
                 let put = self.tucks().over == Some((pane, f64::INFINITY));
-                let on_it = |p| r.rect.contains(p);
+                let reach = ui.style().interaction.interact_radius;
+                let on_it = |p| r.rect.expand(reach).contains(p);
                 if r.hovered() || put && ui.ctx().pointer_hover_pos().is_some_and(on_it) {
                     over = Some(pane);
                 }
