@@ -285,7 +285,7 @@ fn test_plan_asks_which_station_and_sets_the_plan_up_there() {
             "Test Plan",
             "A saved plan's steps one after another, on a stand or by hand, each step's \
              take saved into the watch",
-            "Several tests, one after another"
+            "Several tests in a row"
         )
     );
     let asking: Vec<NewTake> = (NEW_TAKES.iter().map(|t| t.0))

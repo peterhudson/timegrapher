@@ -87,7 +87,7 @@ pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 6] = [
         "Test Plan",
         "A saved plan's steps one after another, on a stand or by hand, each step's take \
          saved into the watch",
-        "Several tests, one after another",
+        "Several tests in a row",
     ),
 ];
 

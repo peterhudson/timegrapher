@@ -1038,10 +1038,7 @@ fn new_take_offers_every_take_with_its_own_caption() {
         caption(NewTake::PowerReserve),
         Some("From full wind to a stop")
     );
-    assert_eq!(
-        caption(NewTake::TestPlan),
-        Some("Several tests, one after another")
-    );
+    assert_eq!(caption(NewTake::TestPlan), Some("Several tests in a row"));
     let names: Vec<(&str, &str, &str)> = NEW_TAKES.iter().map(|t| (t.1, t.2, t.3)).collect();
     let ctx = egui::Context::default();
     theme::install(&ctx);

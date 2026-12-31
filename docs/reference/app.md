@@ -640,7 +640,7 @@ under it its calibre, beat rate, lift angle and added fields, with
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
   Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
-  Test** and **Test Plan** ("Several tests, one after another", #3062), six
+  Test** and **Test Plan** ("Several tests in a row", #3062), six
   equal buttons, each with a line under it saying what it does: in one
   row where the window is wide enough for every name and line to show
   whole, else as few to a row as that takes, the rows as even as can be
