@@ -150,24 +150,18 @@ fn a_test_of_three_has_no_vertical_minus_horizontal() {
     assert!(page.contains("Unnamed Watch"), "{page}");
 }
 
-fn clock(from: ClockFrom, sd: Option<f64>, lines_apart: Option<f64>) -> Option<ClockApplied> {
-    Some(ClockApplied {
-        from,
-        // Gains 1 s/d, so a watch read on it reads 1 s/d slow.
-        ppm: 1e6 / 86_400.0,
-        sd,
-        lines_apart,
-    })
-}
-
 /// The clock's correction is said with how well it is known, which the
-/// average's own ± leaves out; positions corrected in different ways are
-/// each named; and with none corrected nothing claims to be.
+/// average's own ± leaves out: only a clock log's has a ±. Positions
+/// corrected in different ways are each named; and with none corrected
+/// nothing claims to be.
 #[test]
 fn the_clock_line_says_what_was_corrected_and_how_well() {
-    let ppm = |s_per_day: f64| Some(s_per_day * 1e6 / 86_400.0);
-    let usb = clock(ClockFrom::Usb, None, ppm(0.04));
-    let log = clock(ClockFrom::Log, ppm(0.3), None);
+    // Gains 1 s/d, so a watch read on it reads 1 s/d slow.
+    let ppm = 1e6 / 86_400.0;
+    let clock = |from, sd| Some(ClockApplied { from, ppm, sd });
+    let usb = clock(ClockFrom::Usb, None);
+    let log = clock(ClockFrom::Log, Some(0.3 * ppm));
+    let kept = clock(ClockFrom::Correction, None);
     let named = |of: &[Option<ClockApplied>]| {
         let names = ["Dial Up", "Dial Down", "Crown Up"].map(String::from);
         clock_lines(
@@ -177,11 +171,15 @@ fn the_clock_line_says_what_was_corrected_and_how_well() {
                 .collect::<Vec<_>>(),
         )
     };
-    let same = named(&[usb, usb]);
-    assert_eq!(same.len(), 1, "{same:?}");
-    assert!(same[0].contains("by +1.0 s/d"), "{same:?}");
-    assert!(same[0].contains("(within 0.1 s/d)"), "{same:?}");
+    assert_eq!(
+        named(&[usb, usb]),
+        [
+            "The rate is corrected by +1.0 s/d for the sound card's clock, from the USB timing in \
+          the recording. The computer's own clock sets that timing, and its error isn't known."
+        ]
+    );
     assert!(named(&[log])[0].contains("+1.0 ± 0.3 s/d"));
+    assert!(named(&[kept])[0].ends_with("How well it is known isn't given here."));
     assert!(named(&[None, None]).is_empty());
     let mixed = named(&[usb, None, usb]);
     assert_eq!(mixed.len(), 2, "{mixed:?}");
@@ -192,10 +190,10 @@ fn the_clock_line_says_what_was_corrected_and_how_well() {
     );
 }
 
-/// A page of `positions` rows with `notes`.
-fn made(positions: usize, notes: &str, paper: Paper) -> Sheet {
+/// A page on `watch` of `positions` rows with `notes`.
+fn made(watch: &str, positions: usize, notes: &str, paper: Paper) -> Sheet {
     let title = Title {
-        watch: "Explorer".into(),
+        watch: watch.into(),
         details: vec!["Calibre 3285".into(), "Customer: A. Rossi".into()],
         test: "Positions Test".into(),
     };
@@ -234,17 +232,30 @@ fn made(positions: usize, notes: &str, paper: Paper) -> Sheet {
 #[test]
 fn a_test_of_ten_is_one_page() {
     for paper in [Paper::Letter, Paper::A4] {
-        assert_eq!(made(10, "Serviced.", paper).pages(), 1, "{paper:?}");
+        assert_eq!(
+            made("Explorer", 10, "Serviced.", paper).pages(),
+            1,
+            "{paper:?}"
+        );
     }
 }
 
 /// Notes and a list of positions too long for the page run on to the
-/// next, none of it lost, drawn twice or under the footer.
+/// next, none of it lost, drawn twice, under the footer or past the side,
+/// the watch's long name at the top of each page too.
 #[test]
 fn what_is_too_long_runs_on_to_the_next_page() {
     let notes: Vec<String> = (0..90).map(|i| format!("Note {i}.")).collect();
+    let watch = "Explorer II of a rather long name with a reference 226570 and more words, \
+                 on an Oyster bracelet, serviced 2025";
     for paper in [Paper::Letter, Paper::A4] {
-        let sheet = made(45, &notes.join("\n"), paper);
+        let sheet = made(watch, 45, &notes.join("\n"), paper);
+        for m in sheet.marks().into_iter().flatten() {
+            if let Mark::Text { at, text, style } = m {
+                let right = at.0 + sheet.width(text, *style);
+                assert!(right <= paper.size().0 - SIDE + 0.1, "{text}: {right}");
+            }
+        }
         let pages = texts(&sheet);
         assert!(pages.len() > 2, "{paper:?}");
         let foot = paper.size().1 - FOOTER;
@@ -274,14 +285,15 @@ fn what_is_too_long_runs_on_to_the_next_page() {
 /// customer's page; the accents of Latin names are there.
 #[test]
 fn a_letter_the_font_lacks_is_reported() {
-    let missing = |notes| made(6, notes, Paper::A4).missing;
+    let missing = |notes| made("Explorer", 6, notes, Paper::A4).missing;
     assert!(missing("Müller, Łódź, Škoda, Ångström").is_empty());
     let japanese = missing("腕時計");
     assert_eq!(japanese.into_iter().collect::<String>().chars().count(), 3);
 }
 
 /// The file is named for the watch and the day of the test, and a name
-/// with a character a file can't have is still one file's name.
+/// with a character a file can't have, or a long one, is still one file's
+/// name, a PDF's.
 #[test]
 fn the_file_is_named_for_the_watch_and_the_day() {
     let dir = Path::new("2026-12-15 21.19 Positions Test");
@@ -289,6 +301,8 @@ fn the_file_is_named_for_the_watch_and_the_day() {
         file_name("Explorer 2", dir),
         "Explorer 2 report 2026-12-15.pdf"
     );
+    let long = file_name(&"Explorer ".repeat(20), dir);
+    assert!(long.ends_with(" report 2026-12-15.pdf"), "{long}");
     let odd = file_name("5/8: \"Pepsi\"", dir);
     assert!(!odd.contains(['/', ':', '"']), "{odd}");
     assert!(odd.ends_with(" report 2026-12-15.pdf"), "{odd}");

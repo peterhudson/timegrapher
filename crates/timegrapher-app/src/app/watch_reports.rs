@@ -96,7 +96,9 @@ impl TimegrapherApp {
         }
     }
 
+    /// A close that waited for the report leaves why to be read.
     fn report_failed(&mut self, why: &str) {
+        self.stay_open();
         self.error(format!("The watch report couldn't be saved: {why}"));
     }
 
@@ -156,8 +158,9 @@ mod tests {
     }
 
     /// The report of a watch's Positions Test is saved where it was asked
-    /// for; until then its take can't be deleted, nor the library moved. One
-    /// that can't be written says so, and what was there stays (#1866).
+    /// for; until then its take can't be deleted, nor the library moved, and
+    /// the window doesn't close. One that can't be written says so in a
+    /// window that stays open, and what was there stays (#1866).
     #[test]
     fn a_takes_report_is_saved_and_holds_the_take_until_then() {
         let base = std::env::temp_dir().join(format!("tg-app-report-{}", std::process::id()));
@@ -190,7 +193,13 @@ mod tests {
             app.move_wait(&root),
             Some(library_folder::WATCH_REPORT_INSIDE)
         );
+        let ctx = egui::Context::default();
+        app.close_once_written(&ctx);
+        assert_eq!(app.written(), Some((closing::Written::Report, None)));
+        assert!(!app.closes_after_save());
         let said = made(&mut app);
+        assert!(app.closes_after_save());
+        app.no_close_waits();
         assert_eq!(said, format!("Saved the watch report to {}.", to.display()));
         assert!(std::fs::read(&to).unwrap().starts_with(b"%PDF-"));
         assert!(app.take_refusal(&take, false).is_none());
@@ -199,7 +208,9 @@ mod tests {
         let taken = base.join("taken.pdf");
         std::fs::create_dir_all(taken.join("inside")).unwrap();
         app.start_watch_report(take, taken.clone());
+        app.close_once_written(&ctx);
         let said = made(&mut app);
+        assert!(!app.closes_after_save(), "says why");
         assert!(
             said.starts_with("The watch report couldn't be saved: "),
             "{said}"

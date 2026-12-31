@@ -53,8 +53,6 @@ pub struct ClockApplied {
     pub ppm: f64,
     /// Its standard error, for a clock log; none is known for the others.
     pub sd: Option<f64>,
-    /// How far apart the USB lines read it, ppm.
-    pub lines_apart: Option<f64>,
 }
 
 /// Where a take's clock comes from.
@@ -1658,7 +1656,6 @@ pub fn read_clock(
         from,
         ppm: fit.ppm,
         sd: (from == ClockFrom::Log).then_some(fit.ppm_sd),
-        lines_apart: usb_applied.map(|c| c.spread_ppm),
     });
     Ok(ReadClock {
         fit,

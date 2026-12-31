@@ -48,7 +48,8 @@ pub struct Report {
 /// to be saved as: "Explorer 2 report 2026-12-15.pdf".
 pub fn file_name(name: &str, dir: &Path) -> String {
     let day = started(dir).map(|t| t.format(" %Y-%m-%d").to_string());
-    crate::library::folder_name(&format!("{name} report{}.pdf", day.unwrap_or_default()))
+    let name = crate::library::folder_name(name);
+    format!("{name} report{}.pdf", day.unwrap_or_default())
 }
 
 /// The report on the Positions Test in the take folder `dir`.
@@ -327,28 +328,24 @@ fn clock_lines(clocks: &[(String, Option<ClockApplied>)]) -> Vec<String> {
 }
 
 /// A correction in a customer's words, in s/d: what it added to the rate,
-/// where it came from and how well it is known.
+/// where it came from and how well it is known. The USB lines all ride on
+/// the computer's crystal, so how closely they agree says nothing of how
+/// good the correction is (Norm 268 on #4808).
 fn clock_text(c: ClockApplied) -> String {
-    let per_day = |ppm: f64| crate::clock::rate_error_s_per_day(ppm).abs();
     let added = -crate::clock::rate_error_s_per_day(c.ppm);
-    let sd = c.sd.map(per_day);
+    let sd = (c.sd).map(|ppm| crate::clock::rate_error_s_per_day(ppm).abs());
     let added = true_minus(&figure_with_pm(added, sd, base_digits::RATE, true));
     let from = match c.from {
         ClockFrom::Usb | ClockFrom::LogRatedByUsb => {
-            let apart = c.lines_apart.map(per_day).unwrap_or_default();
-            // At the rate's place, rounded up, as a ± is.
-            let within = pm_text(apart.max(f64::MIN_POSITIVE), base_digits::RATE);
-            format!(
-                "as the USB timing in the recording gives it (within {} s/d)",
-                within.unwrap_or_default()
-            )
+            "from the USB timing in the recording. The computer's own clock sets that timing, \
+             and its error isn't known."
         }
-        ClockFrom::Log => "measured against the computer's clock during the test".into(),
+        ClockFrom::Log => "measured against the computer's clock during the test.",
         ClockFrom::Correction | ClockFrom::LogRatedByCorrection => {
-            "measured or entered before the test".into()
+            "measured or entered outside this test. How well it is known isn't given here."
         }
     };
-    format!("The rate is corrected by {added} s/d for the sound card's clock, {from}.")
+    format!("The rate is corrected by {added} s/d for the sound card's clock, {from}")
 }
 
 fn row(v: &PositionValue, name: &dyn Fn(Position) -> String) -> [String; 4] {
@@ -486,9 +483,12 @@ impl Layout {
         let full = self.y + height > bottom;
         if full {
             self.sheet.add_page();
-            let again = self.again.clone();
-            self.sheet.text((SIDE, TOP + LINE / 2.0), &again, SMALL);
-            self.y = TOP + 2.0 * LINE;
+            self.y = TOP;
+            for line in self.sheet.wrapped(&self.again, self.width(), SMALL) {
+                self.sheet.text((SIDE, self.y + LINE / 2.0), &line, SMALL);
+                self.y += LINE;
+            }
+            self.y += LINE;
         }
         full
     }
@@ -552,7 +552,8 @@ fn draw(title: &Title, parts: &[Part], paper: Paper) -> Sheet {
             }
         }
     }
-    draw_key(&mut l);
+    let lines = |p: &Part| matches!(p, Part::Chart(bars) if bars.iter().any(|b| b.pm.is_some()));
+    draw_key(&mut l, parts.iter().any(lines));
     draw_footers(&mut l.sheet);
     l.sheet
 }
@@ -717,15 +718,20 @@ fn draw_differences(l: &mut Layout, rows: &[[String; 2]]) {
     }
 }
 
-/// What the signs mean, and what read the figures.
-fn draw_key(l: &mut Layout) {
+/// What the signs mean, and what read the figures; the lines on the chart's
+/// bars too where it has any (`lines`).
+fn draw_key(l: &mut Layout, lines: bool) {
     l.room(10.0 + 2.0 * LINE);
     l.y += 10.0;
-    l.paragraph(
-        "s/d is seconds a day: + gains, − loses. ± is the uncertainty of the figure before it, \
-         drawn as the black line on each bar.",
-        SMALL,
+    let drawn = match lines {
+        true => ", drawn as the black line on each bar",
+        false => "",
+    };
+    let signs = format!(
+        "s/d is seconds a day: + gains, − loses. ± is the uncertainty of the figure before \
+         it{drawn}."
     );
+    l.paragraph(&signs, SMALL);
     l.paragraph(&format!("Read by {}.", text_report::software()), SMALL);
 }
 

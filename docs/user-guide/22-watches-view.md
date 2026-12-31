@@ -142,11 +142,12 @@ Right-click a take, or press **…** over the table.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Save Watch Report…**: a Positions Test as a PDF for the watch's
-  owner, one page unless the notes are long. It has the watch's name,
-  calibre and **Customer** field, the average rate, amplitude and beat
-  error, each position in a chart and a table, and the take's note. No
-  other field and no note of the watch's is on it. The page is Letter or
-  A4, as your computer's region uses. Greyed out on any other take.
+  owner, on one page unless there is a lot to say. It has the watch's
+  name, calibre, beat rate and lift angle, its **Customer** field, the
+  average rate, amplitude and beat error, each position in a chart and a
+  table, and the take's note. No other field you added is on it, and not
+  the watch's own notes. The page is Letter or A4, as your computer's
+  region uses. Greyed out on any other take.
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).
 - **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted

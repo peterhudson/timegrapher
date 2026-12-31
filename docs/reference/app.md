@@ -530,8 +530,8 @@ save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
 add the last seconds and close the take with no question. The window closed
-while a take is saved, on any tab, while one is copied into a watch or
-while the Watches folder is moved waits for it in a small window, with a
+while a take is saved, on any tab, while one is copied into a watch,
+while the Watches folder is moved or while a watch report is made waits for it in a small window, with a
 bar of the bytes copied, and then closes by itself; Stay Open there calls
 off the closing alone (#4660). Where the save fails, the app stays open and
 Quit's question gives the reason first. A save that
@@ -790,9 +790,9 @@ removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
-#1866, on Letter or A4 by the computer's region; of the watch's own fields
-only Customer is on it; greyed on any other take and on one being
-recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
+#1866, on Letter or A4 by the computer's region; of the fields
+added to the watch only Customer is on it; greyed on any other take and on
+one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,
