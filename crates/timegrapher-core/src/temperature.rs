@@ -8,7 +8,8 @@
 use crate::figure_text::fixed_text;
 use crate::take;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// The `session.json` key of a temperature typed in, °C to a tenth: under
 /// a name of its own, so it is never taken for one a sensor measured.
@@ -145,22 +146,29 @@ pub fn of_take(take: &Path) -> Option<Temperature> {
 /// [`of_take`] for the recording `file` a session file in `base` lists: a
 /// take's folder, or a sound file in one.
 pub(crate) fn of_entry(base: &Path, file: &str) -> Option<Temperature> {
+    of_take(&folder(base, file)?)
+}
+
+/// The folder of the recording `file` a session file in `base` lists.
+fn folder(base: &Path, file: &str) -> Option<PathBuf> {
     let at = base.join(file);
     if at.is_dir() {
-        of_take(&at)
+        Some(at)
     } else {
-        of_take(at.parent()?)
+        at.parent().map(Path::to_path_buf)
     }
 }
 
 /// The temperature over the recordings `files` a session file in `base`
 /// lists, for a take whose own folder gives none: `timegrapher record`
-/// keeps each position in a folder of its own.
+/// keeps each position in a folder of its own. Each folder's file is read
+/// once, however many of its stretches are listed (Felix on #4818).
 pub(crate) fn of_entries<'a>(
     base: &Path,
     files: impl Iterator<Item = &'a str>,
 ) -> Option<Temperature> {
-    over(files.filter_map(|f| of_entry(base, f)))
+    let folders: BTreeSet<PathBuf> = files.filter_map(|f| folder(base, f)).collect();
+    over(folders.iter().filter_map(|f| of_take(f)))
 }
 
 /// Whether the take in `take` has the `session.json` a temperature is
