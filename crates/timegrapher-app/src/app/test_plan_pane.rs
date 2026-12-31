@@ -477,8 +477,9 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> Option<
     }
     if let Some(todo) = &rows.paused {
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(todo).color(pal.text));
+        ui.label(RichText::new(todo).color(pal.text));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
             if (ui.add(theme::primary(ui, words::RESUME)))
                 .on_hover_text(STEP_RESUME_HINT)
                 .clicked()

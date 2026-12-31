@@ -128,7 +128,6 @@ impl TimegrapherApp {
                     return;
                 }
                 asks |= r.stop_ask;
-                r.pause.sheet &= !esc;
                 if std::mem::take(&mut r.pause.attention) && !ctx.input(|i| i.focused) {
                     let once = egui::UserAttentionType::Informational;
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(once));
@@ -139,12 +138,12 @@ impl TimegrapherApp {
             });
         }
         if let Some(i) = open.filter(|_| !asks) {
-            self.with_bench(i, |a| a.plan_pause_sheet(ctx));
+            self.with_bench(i, |a| a.plan_pause_sheet(ctx, esc));
         }
     }
 
     /// The sheet of the plan paused on this bench.
-    fn plan_pause_sheet(&mut self, ctx: &egui::Context) {
+    fn plan_pause_sheet(&mut self, ctx: &egui::Context, esc: bool) {
         let (Some(says), Some(r)) = (self.plan_paused(), self.bench.test.plan_run.as_ref()) else {
             return;
         };
@@ -175,6 +174,9 @@ impl TimegrapherApp {
                     DialogButton::new(Role::Cancel, LATER, LATER_HINT),
                 ],
             );
+            if esc && theme::takes_keys(ctx, ui.layer_id()) {
+                choice = Some(1);
+            }
         });
         match choice {
             Some(0) => self.plan_resume(),

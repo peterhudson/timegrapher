@@ -271,6 +271,13 @@ fn return_never_resumes_and_esc_is_later() {
     assert_eq!(asks(&commands), 0, "asked once");
     assert!(texts.iter().any(|t| t == title), "Return left it open");
     assert!(b.app.plan_paused().is_some());
+    // Under another sheet, Esc is not for it.
+    b.app.settings_unread = Some("Kept as X".to_string());
+    frame(&mut b, &ctx, Vec::new(), true);
+    frame(&mut b, &ctx, key(egui::Key::Escape), true);
+    b.app.settings_unread = None;
+    let (texts, ..) = frame(&mut b, &ctx, Vec::new(), true);
+    assert!(texts.iter().any(|t| t == title), "Esc closed the one below");
     let (texts, ..) = frame(&mut b, &ctx, key(egui::Key::Escape), true);
     assert!(!texts.iter().any(|t| t == title), "Esc closed it");
     assert!(b.app.plan_paused().is_some(), "still paused");
@@ -413,7 +420,7 @@ fn a_long_message_fits_at_every_window_width() {
         };
         let pane = drawn_by(&mut b.app, w, |a, ui| a.plan_pane(ui));
         whole(&pane, &[&note, words::RESUME, "Paused for", "Full Wind"]);
-        let sheet = drawn_by(&mut b.app, w, |a, ui| a.plan_pause_sheet(ui.ctx()));
+        let sheet = drawn_by(&mut b.app, w, |a, ui| a.plan_pause_sheet(ui.ctx(), false));
         whole(&sheet, &[&note, words::RESUME, LATER]);
         let bar = drawn_by(&mut b.app, w, |a, ui| a.status_bar(ui));
         assert!(bar.iter().any(|(t, _)| t == words::RESUME), "{bar:?}");
