@@ -362,14 +362,14 @@ fn a_pane_gone_back_comes_out_to_be_saved() {
     assert_eq!(w.out(), None);
     let dir = std::env::temp_dir().join(format!("otg-tucked-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("scope.svg");
+    let file = dir.join("tucked.svg");
     w.app.export_to(Pane::Scope, file.clone());
     w.rest(0.3);
     assert!(file.exists());
     w.rest(0.5);
     assert_eq!(w.out(), None, "back again once saved");
     // A picture waits for the screen: the pane stays for it.
-    w.app.export_to(Pane::Scope, dir.join("scope.png"));
+    w.app.export_to(Pane::Scope, dir.join("tucked.png"));
     w.rest(1.0);
     assert_eq!(w.out(), Some(Pane::Scope));
     let _ = std::fs::remove_dir_all(dir);
