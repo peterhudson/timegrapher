@@ -1163,7 +1163,7 @@ impl TimegrapherApp {
                 Err(false) => self.bench.results.bg.reserve_live = None,
             }
         }
-        if !pane_visible(&self.bench.panes_view.panes.tiles, Pane::PowerReserve) {
+        if !self.bench.panes_view.draws(Pane::PowerReserve) {
             return;
         }
         let now = self

@@ -1143,3 +1143,51 @@ fn an_angle_whole_turns_outside_the_limits_is_refused_not_wrapped() {
         assert_eq!(bus.bus().position(TILT), Some(count(deg)), "{deg}");
     }
 }
+
+/// Beside another USB device, the controller a stand is kept for is the one
+/// meant (#4810), never where that is a guess: a stand on neither or on
+/// both, or one kept by a port name the other board may have now.
+#[test]
+fn the_one_controller_with_a_stand_kept_is_told_from_the_rest() {
+    let board = |port: &str, key: ControllerKey| ControllerInfo {
+        port: port.into(),
+        key,
+        product: None,
+        usb_ids: Some((0x1a86, 0x7523)),
+    };
+    let on = |keys: &[&ControllerKey]| {
+        let mut store = StandStore::default();
+        for k in keys {
+            store.set(StandSettings::new((*k).clone(), ROTATION, TILT));
+        }
+        store
+    };
+    let (stand, sensor) = (
+        ControllerKey::Serial("5A7B".into()),
+        ControllerKey::UsbPort("1-9".into()),
+    );
+    let infos = [
+        board("/dev/ttyUSB0", sensor.clone()),
+        board("/dev/ttyACM0", stand.clone()),
+    ];
+    let port = |infos: &[ControllerInfo], store: &StandStore| {
+        only_kept(infos, store).map(|i| i.port.clone())
+    };
+    assert_eq!(
+        port(&infos, &on(&[&stand])).as_deref(),
+        Some("/dev/ttyACM0")
+    );
+    assert_eq!(port(&infos, &on(&[])), None);
+    assert_eq!(port(&infos, &on(&[&stand, &sensor])), None);
+    // Kept, but not plugged in.
+    assert_eq!(port(&infos[..1], &on(&[&stand])), None);
+    // Kept before #3220 as ttyUSB0, which the sensor may have now: a
+    // guess on Linux alone.
+    let old = ControllerKey::Port("/dev/ttyUSB0".into());
+    let both = [
+        board("/dev/ttyUSB0", sensor),
+        board("/dev/ttyUSB1", ControllerKey::UsbPort("1-2".into())),
+    ];
+    let want = (!cfg!(target_os = "linux")).then_some("/dev/ttyUSB0");
+    assert_eq!(port(&both, &on(&[&old])).as_deref(), want);
+}
