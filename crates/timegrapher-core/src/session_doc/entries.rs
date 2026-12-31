@@ -408,6 +408,7 @@ fn read_one_inner(
             reference: e.reference.clone(),
             run: None,
             complication: Stretch::from_saved(e.complication.as_deref()),
+            temperature: crate::temperature::of_entry(c.base, &e.file),
         },
         context,
         (run, heard_s),

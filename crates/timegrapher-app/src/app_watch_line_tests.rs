@@ -707,6 +707,7 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         for e in &mut l.watches {
             match e.watch.name.as_str() {
@@ -1747,6 +1748,7 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = library::WatchEntry {
         dir: base.join("Pepsi"),
@@ -1795,6 +1797,7 @@ fn the_takes_of_the_watch_picked_now_are_read_first() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     // The first's folder name starts with the picked one's.
     let [first, picked] = ["Pepsi 2", "Pepsi"].map(|name| {

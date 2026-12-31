@@ -2559,6 +2559,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2771,6 +2772,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2886,6 +2888,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[2], "1:53");
         assert!(take_line(&t, None, None, Names::Crown).starts_with("Power Reserve 1 min 53 s"));
@@ -2996,6 +2999,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -3148,6 +3152,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[1], "DU");
         assert_eq!(
@@ -3192,6 +3197,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -3303,6 +3309,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let at = |name: &str| {
             lib.watches

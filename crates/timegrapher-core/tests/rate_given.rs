@@ -64,6 +64,7 @@ fn reading(log: &BeatLog, bph_set: Option<u32>) -> Reading {
         cycles: vec![],
         shape: None,
         reference: None,
+        temperature: None,
     }
 }
 

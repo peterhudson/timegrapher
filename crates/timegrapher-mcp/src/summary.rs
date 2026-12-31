@@ -156,6 +156,8 @@ pub fn lead(doc: &Value) -> Option<String> {
         lines.extend(doc["report"]["test_note"].as_str().map(String::from));
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
+        // Core's line, where a temperature was given (#739).
+        lines.extend(doc["report"]["temperature"].as_str().map(String::from));
         lines.extend(left_out_lines(&doc["left_out"]));
         let states = doc["report"]["states"].as_array();
         for s in states.into_iter().flatten() {
@@ -950,6 +952,21 @@ mod tests {
         let mut none = doc.clone();
         none.as_object_mut().unwrap().remove("poise_trial");
         assert!(!lead(&none).unwrap().contains("poise_trial"));
+    }
+
+    /// Core's line on the temperature typed in, whole, and nothing where
+    /// none was given (#739).
+    #[test]
+    fn a_typed_temperature_is_given_in_cores_words() {
+        let line = "Temperature: 22.5 °C, typed in.";
+        let mut doc = json!({
+            "schema": "timegrapher.session/5",
+            "readings": [{ "position": "DU", "measurement": { "rate_s_per_day": 4.0 } }],
+            "report": { "states": [], "temperature": line },
+        });
+        assert!(lead(&doc).unwrap().contains(line));
+        doc["report"].as_object_mut().unwrap().remove("temperature");
+        assert!(!lead(&doc).unwrap().contains("Temperature"));
     }
 
     /// A state whose wind was not given is said so, never as full wind

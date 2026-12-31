@@ -142,6 +142,7 @@ mod take_add;
 mod take_io;
 mod take_reads;
 mod take_settings;
+mod temperature;
 mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
@@ -224,7 +225,8 @@ struct ClockTrack {
 impl ClockTrack {
     /// Start timing afresh, after a gap the clock can't be timed across.
     fn restart(&mut self, sample_rate: u32) {
-        self.tracker = timegrapher_core::clock::ClockTracker::new(sample_rate);
+        self.tracker =
+            timegrapher_core::clock::ClockTracker::new(sample_rate).of_input(self.id.as_deref());
         self.next_s = timegrapher_core::usbclock::TIMED_FROM_S;
         self.fit = None;
     }
@@ -3252,6 +3254,7 @@ impl TimegrapherApp {
         }
         crate::pump::timed("charts' readings", || self.take_reads_shown(ctx));
         self.compare_with_each_frame(ctx);
+        self.read_temperature();
         let pal = theme::palette(ctx.style().visuals.dark_mode);
         let bar = egui::Frame::new().fill(pal.window);
         egui::TopBottomPanel::top("menus")

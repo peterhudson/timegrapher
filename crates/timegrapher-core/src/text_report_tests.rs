@@ -184,6 +184,7 @@ fn a_reports_notes_name_a_stop_as_its_table_does() {
             cycles: Vec::new(),
             shape: None,
             reference: None,
+            temperature: None,
         }
     };
     let h = Header::default();
@@ -319,6 +320,7 @@ fn the_poise_reports_words_name_hours_as_chosen() {
                 cycles: Vec::new(),
                 shape: None,
                 reference: None,
+                temperature: None,
             }
         })
         .collect();
@@ -426,6 +428,7 @@ fn at_rate(position: Position, rate: f64) -> Reading {
         cycles: Vec::new(),
         shape: None,
         reference: None,
+        temperature: None,
     }
 }
 

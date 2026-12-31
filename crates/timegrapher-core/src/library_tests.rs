@@ -280,6 +280,7 @@ fn a_tests_facts_leave_out_its_last_window() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     assert_eq!(
         t.facts(None),
@@ -1440,6 +1441,7 @@ fn a_takes_facts_read_show_its_own_reading() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let reading = Reading {
         position: Some("DU".into()),

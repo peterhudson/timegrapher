@@ -120,3 +120,46 @@ fn a_take_whose_breaks_are_unknown_stores_nothing() {
     t.session(json!({ "segments": ["a.wav"], "breaks": [] }));
     refused("other.wav", "not the whole of the take");
 }
+
+/// A log whose sound came at the computer's pace, with one block that waited
+/// or none, only bounds the microphone's clock: it is told, and not stored,
+/// though it is sure to 17 ppm (#4769). Two in one stretch measure it.
+#[test]
+fn a_clock_only_bounded_is_not_stored() {
+    let short = "10 min was too short to show how fast the microphone's clock runs; measure it \
+                 for 70 min or more, without a break";
+    // Told to measure for 70 minutes, nobody who did is told so again.
+    let long = "120 min shows only that the microphone's clock runs between -1.5 and 1.5 ppm \
+                fast; only a longer time without a break can show more";
+    let just = "70 min shows only that the microphone's clock runs between -2.6 and 2.6 ppm fast";
+    for (minutes, steps, refused) in [
+        (10, &[][..], Some(short)),
+        (10, &[300.0], Some(short)),
+        (10, &[100.0, 500.0], None),
+        (70, &[], Some(just)),
+        (120, &[], Some(long)),
+    ] {
+        let stored = refused.is_none();
+        let t = Take::new(&format!("paced-{minutes}-{}", steps.len()), &["a.wav"]);
+        let mut log = String::from("unix_s,frames\n# waited,80,0\n");
+        // The last entry comes 10 s before the end, as a run's own can.
+        for i in 0..minutes * 6 {
+            let audio = i as f64 * 10.0;
+            for s in steps.iter().filter(|&&s| s == audio) {
+                log += &format!("# waited,80,{}\n", s * 8000.0);
+            }
+            let ahead = 0.01 * steps.iter().filter(|&&s| s <= audio).count() as f64;
+            log += &format!("{:.6},{}\n", 1.79e9 + audio - ahead, audio * 8000.0);
+        }
+        std::fs::write(t.0.join("clock.csv"), log).unwrap();
+        t.session(json!({ "segments": ["a.wav"], "breaks": [] }));
+        let out = t.measured_from("a.wav");
+        assert_eq!(out.status.success(), stored, "{steps:?}: {}", stderr(&out));
+        assert_eq!(t.0.join("config/clocks.json").exists(), stored, "{steps:?}");
+        assert!(
+            refused.is_none_or(|why| stderr(&out).contains(why)),
+            "{}",
+            stderr(&out)
+        );
+    }
+}

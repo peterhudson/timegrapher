@@ -49,6 +49,7 @@ pub(super) fn read(
             bph_set_from: cfg.analysis.bph_from,
             run: Some(p.run),
             complication: None,
+            temperature: crate::temperature::of_entry(c.base, &e.file),
             label: e.file.clone(),
             position: p.position,
             wind_h: None,

@@ -46,7 +46,6 @@ moved by one of these.
 | **A drop not distinct** | A side whose drop runs into a louder sound before it: no amplitude from it. | The chip **2 Sides Left Out, Drop Not Distinct**. [M4](m4-amplitude-and-lift-angle.md) |
 | **Tick and Tock disagree** | A window whose two sides' unlock-to-drop times differ by more than 1.4 times on a Swiss lever, or 1.4 times off the watch's own ratio on a co-axial (the median over the take, from 30 windows): both sides' amplitudes and its unlock beat error. | Where fewer than a tenth of the windows give an unlock beat error and most were left out so, a Swiss lever's beat error is the drop's and its hover says why; a co-axial's is none. [M4](m4-amplitude-and-lift-angle.md), [M5](m5-beat-error.md) |
 | **A stray unlock** | A window's unlock beat error where one side's unlock-to-drop time lies past Tukey's far fences: 3 interquartile ranges outside that side's middle half over the whole take (so far, while listening). Its amplitude stays. | Not said on its own. [M5](m5-beat-error.md) |
-| **An unlock whose signs disagree** | The unlock's beat error, where its windows split either side of zero more than their spread allows. | The chip **Beat Error From the Drop**. [M5](m5-beat-error.md) |
 
 ## What Nothing Corrects
 

@@ -59,7 +59,7 @@ fn drawn_in(
                     20.0,
                     true,
                     None,
-                    ("Current Position", false, [false; 3], false, list),
+                    ("Current Position", false, [false; 3], false, list, None),
                 );
             });
         });

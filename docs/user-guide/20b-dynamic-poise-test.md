@@ -24,10 +24,11 @@ upright at 45° steps.
 The picture is a saved test of a calibre 3235 (28,800 beats an hour, lift
 angle 53°), part let down, at 156° to 176° amplitude, with **Each
 Position** at 60 s, opened again from its folder and shown in Dial view.
-Its wave is 6.9 ± 0.4 s/d each way, fastest near 12H30 at the top. With
-the amplitude below 219.5°, the heavy spot hangs lowest at the same
-hour: "12H30 at the top, 12 ± 4°" (M13). Info adds "Amplitude also changes
-once round, 8 ± 2° each way, so part of the wave may be isochronism."
+Its wave is 6.9 ± 1.0 s/d each way, fastest near 12H30 at the top. That
+± is wider than the positions' own would give, as they scatter from a
+smooth wave by more than those allow (M13). With the amplitude below
+219.5°, the heavy spot hangs lowest at the same hour: "12H30 at the top,
+12 ± 8°" (M13).
 
 ## The Toolbar
 
@@ -54,17 +55,21 @@ same test up for the watch picked there, and saves the take into it
    (crown down), where the test begins. The Current Position card turns
    to **10** (chapter 5), and stays there until you switch it back.
 2. **Start Test** on the Listen card. The status bar reads "Dynamic Poise
-   Test · … · 7H30, 2 of 8" as it goes.
+   Test · … · 3H, 2 of 8" as it goes.
 3. While the first position settles and measures, the banner gives the
    amplitude so far ("Amplitude now …"). If it says the amplitude is near
    219.5°, the heavy spot won't be stated (below): press **Stop Test…**,
    let the watch down or wind it fully, set **Wind** to match, and start
    again.
 4. When a position is done, the banner names the next one by the hour at
-   the top: "Turn the watch 45°, to 7:30 Up (7H30) at the top". Turn it,
-   then press **Start 7H30 Measurement**.
-5. The order is 9H, 7H30, 6H, 4H30, 3H, 1H30, 12H, 10H30: the same way
-   round each time, as the Positions Test turns the watch.
+   the top: "Turn the watch half way round, to Crown Up (3H) at the top",
+   and after that one "Turn the watch 45°, to 1:30 Up (1H30) at the top".
+   Turn it, then press **Start 3H Measurement**.
+5. The order is 9H, 3H, 1H30, 7H30, 6H, 12H, 10H30, 4H30: half way round,
+   then 45° on, and so on. A watch's rate wanders a little over the ten
+   minutes; with each position followed by the one opposite, a slow
+   wander doesn't look like a heavy spot
+   ([Why This Way](#why-this-way)).
 6. After the eighth, the test reads the eight together and stops
    listening, as Stop does. As after a Positions Test, the figures can then
    change a little as the saved sound is read again, and the last position
@@ -77,6 +82,9 @@ five positions are in with no gap of more than 180°.
 
 On the Paper Strip (mark 8), each position's name sits over the stretch
 it was measured in, with **Settling** over the time after each turn.
+The test in the picture was saved before the order in step 5 came in, so
+its strip runs round the dial: 9H (CD), 7H30, 6H (CL) and so on. The
+table goes round the dial whichever order a test ran in.
 
 **Pause**, **Restart** and the bar work as in the Positions Test
 (chapter 20). On the Paper Strip, the time the test doesn't use is
@@ -92,8 +100,8 @@ minutes for the two.
 
 With a motorised stand picked and set up for the station
 ([chapter 3c](03c-motorised-stand.md)), the stand turns the watch to
-each of the eight stops in the same order, 45° at a time, and you
-press nothing between them. It works as in the Positions Test
+each of the eight stops in the same order, half way round, then 45°,
+and so on, and you press nothing between them. It works as in the Positions Test
 ([chapter 20](20-positions-test.md#on-a-motorised-stand)): torque off
 while each stop is measured, the stand read back, and a note in **Info**
 for a stop it moved more than 1° during, kept with the saved take. In a
@@ -109,7 +117,7 @@ With a test in **Compare With**, the pane shows both:
   one **Average** row. From Average and Beat Error are in Info and Copy.
 - **Over the picture**, one line per wave, the lower amplitude first,
   each with its key: a filled point and solid line for the lower amplitude,
-  a hollow point and dashed line for the higher. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
+  a hollow point and dashed line for the higher. "At 156–176°: 6.9 ± 1.0 s/d each way, fastest near 12H30
   at the top".
 - **The heavy spot's rows**, over the pictures, give the answer once,
   in two rows:
@@ -139,7 +147,7 @@ from its saved positions.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 2 | The table | The eight positions in the stand's order, each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Average** (its rate less the average), **Amplitude** (°) and **Beat Error** (ms), each but From Average with its ± where it has one, then an **Average** row. Each stop is named by the hour, as on its buttons: "Crown Down (9H)", "7:30 Up (7H30)". There is no Largest Difference: that is the six positions' figure (M8). |
+| 2 | The table | The eight positions round the dial from 9H, not in the order they are measured, each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Average** (its rate less the average), **Amplitude** (°) and **Beat Error** (ms), each but From Average with its ± where it has one, then an **Average** row. Each stop is named by the hour, as on its buttons: "Crown Down (9H)", "7:30 Up (7H30)". There is no Largest Difference: that is the six positions' figure (M8). |
 | | The picture | Each rate at the hour that was at the top, with its ± (one standard error), in magenta. In Plot, along a line from 12H to 12H with a mark every 45° ("Hour at the top"). In Dial, round a watch face, further out when faster, turned so the stop being read is at the top, as the watch sits in the stand facing you; it stays at the last stop read, and a right-click offers Turn to 12H at the Top. With Position Names set to Hour Down, each rate is drawn at the hour that was at the bottom, so the stop being read is marked at the bottom (3 Down beside the 3 o'clock), and the right-click offers Turn to 6 Down; the Plot's line is "Hour at the bottom", each hour named alone ("6", "7:30"). |
 | 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. Drawn only where the stops go evenly round the dial, as all eight do; elsewhere it isn't the middle of the wave. |
 | 5 | The fitted wave | Once five positions are in, with no gap of more than 180° round the dial between them, the wave the rate makes once round, in grey, with a line to its fastest hour. Until then, the space reads "Fitted once 5 positions are measured". A take opened again with fewer upright positions, such as a Positions Test's four, reads "Needs 5 upright positions to fit; this take has 4". |
@@ -256,8 +264,14 @@ screw later doesn't change it.
   There the watch runs fastest with its heavy spot at the top, so the
   fastest hour is opposite the hour at which it hangs lowest. The heavy
   spot is stated only where the amplitude makes the direction clear.
+- **Each position, then its opposite.** Any watch's rate wanders a little
+  from minute to minute. Turned round the dial in order, a slow wander
+  has the same shape as a heavy spot, and a balanced watch could be given
+  one. Measured one after the other, two opposite positions share the
+  wander, and it cancels.
 - **Weighted by each position's ±,** so a noisy position counts for
-  less, and the wave's ± comes from the fit.
+  less. The wave's ± comes from the fit, and is wider where the positions
+  scatter from a smooth wave by more than their own ± allow (M13).
 
 ## What the App Says
 

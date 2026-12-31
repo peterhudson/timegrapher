@@ -22,6 +22,8 @@ pub(super) struct TakeSettings {
     pub(super) locked_bph: Option<u32>,
     /// When the watch was last fully wound, for a Quick Listen (#1665).
     pub(super) wind: wind::Wind,
+    /// The temperature typed in for it (#739).
+    pub(super) temperature: temperature::Temp,
     pub(super) average_s: f64,
     pub(super) watch: String,
     /// The calibre picked on the Calibre card: a name in the table or one of the
@@ -140,6 +142,7 @@ impl Default for TakeSettings {
             next_position: None,
             locked_bph: None,
             wind: Default::default(),
+            temperature: Default::default(),
             average_s: timegrapher_core::live::DEFAULT_AVERAGE_S,
             watch: String::new(),
             calibre: String::new(),

@@ -316,6 +316,7 @@ fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = library::WatchEntry {
         dir: b.join("Pepsi"),
