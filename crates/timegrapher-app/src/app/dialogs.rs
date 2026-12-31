@@ -954,6 +954,7 @@ impl TimegrapherApp {
             duration_s: files.iter().filter_map(|f| audio_length(f)).sum(),
         };
         let new = a.new_watch.then(|| watch_of_take(a, &fill, &self.cal));
+        let user = self.cal.user.clone();
         let lib = self.library_to_add_to()?;
         let id = if let Some(w) = new {
             lib.add(&w)?;
@@ -961,7 +962,7 @@ impl TimegrapherApp {
         } else {
             a.watch.clone().ok_or("Choose a watch first.")?
         };
-        let added = add_into(lib, a, &id, &inner, &files, &fill);
+        let added = add_into(lib, a, &id, &inner, &files, &fill, &user);
         // A new watch made for a recording that couldn't be added is taken
         // back, so a second try can use its name (#1275).
         if added.is_err() && a.new_watch {
@@ -1689,6 +1690,7 @@ fn add_into(
     inner: &Path,
     files: &[PathBuf],
     fill: &Fill,
+    user: &timegrapher_core::calibre_store::UserCalibres,
 ) -> Result<(PathBuf, String, Option<String>), String> {
     let watch = lib
         .watches
@@ -1706,7 +1708,14 @@ fn add_into(
                 .to_path_buf()
         };
         let (take, _) = lib.add_take(&dir, id, true)?;
-        let filled = fill_take(&take, &watch, fill).err().map(|e| {
+        // The watch's settings by core's one rule for a take added, which
+        // gives one never saved its session file too (#4469).
+        let filed = match library::added_takes_settings(&take, &watch, user) {
+            true => library::file_take_under(&take, None, &watch, user).map(|_| ()),
+            false => Ok(()),
+        };
+        let filled = filed.and_then(|()| fill_take(&take, &watch, fill));
+        let filled = filled.err().map(|e| {
             format!(
                 "The take is in the watch, but what it was missing couldn't be saved with it: {e}"
             )

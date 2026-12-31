@@ -2962,6 +2962,20 @@ pub fn added_takes_settings(
         || (added_folders(take).iter()).all(|d| manifest_of(d).is_ok_and(|m| bare(&m)))
 }
 
+/// What the take in `take`, never saved, with no session.toml, was recorded
+/// with and where the watch was, as a session file: what it is given once it
+/// is added to a watch ([`file_take_under`], #4469). None where its
+/// `session.json` doesn't say, and for one that has a session.toml.
+pub fn recorded_manifest(
+    take: &Path,
+    user: &crate::calibre_store::UserCalibres,
+) -> Option<Manifest> {
+    if take.join(take::MANIFEST).exists() {
+        return None;
+    }
+    toml::from_str(&recorded_doc(take, user).ok()??.to_string()).ok()
+}
+
 /// The session file of the take in `take`, which has none, from what its
 /// `session.json` says it was recorded with and where the watch was
 /// ([`crate::recorder::recorded_setup`]). None where that says nothing, or

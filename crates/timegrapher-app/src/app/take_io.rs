@@ -1175,7 +1175,7 @@ impl TimegrapherApp {
     /// its next save goes into the watch, and the folder's copy stays as it
     /// was (#4667). One in Unsorted Takes is filed instead
     /// ([`Self::file_take`]).
-    fn saved_before_its_watch(&self) -> bool {
+    pub(super) fn saved_before_its_watch(&self) -> bool {
         let session = &self.bench.session;
         let (Ok(Some(l)), Some(w), Some(at)) =
             (&self.library, self.open_watch(), session.saved_to())

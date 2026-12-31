@@ -4368,6 +4368,98 @@ fn an_unsaved_take_added_to_a_watch_has_its_settings_and_a_row() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Quick Listen left by a crash that moved, opened with Open Folder… and
+/// put in a watch by its question: the take has the positions it was moved
+/// through, and is asked only what neither its session.json nor the watch
+/// says (#4469). One saved with only an assumed lift angle takes the watch's.
+#[test]
+fn a_take_put_in_a_watch_by_opens_question_keeps_its_positions() {
+    let base = std::env::temp_dir().join(format!("otg-app-ask-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    tank.calibre = Some("Own Movement".into());
+    (tank.lift, tank.bph) = (Some(48.0), Some(21_600));
+    let plain = library::Watch::new("Plain");
+    lib.add(&tank).unwrap();
+    lib.add(&plain).unwrap();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    let mut r = Recorder::start(&base.join("unsaved"), app.info("", 48_000, 16)).unwrap();
+    let start = std::time::SystemTime::now();
+    for s in 1..=90 {
+        if s == 46 {
+            r.note("position CU").unwrap();
+        }
+        let at = start + Duration::from_secs(s);
+        let samples = vec![0.0; 48_000];
+        r.write(&timegrapher_core::capture::Block { samples, at })
+            .unwrap();
+    }
+    r.flush().unwrap();
+    let unsaved = r.dir().to_path_buf();
+    drop(r);
+    let saved = base.join("saved");
+    std::fs::create_dir_all(&saved).unwrap();
+    let sound = timegrapher_core::audio::Audio {
+        samples: vec![0.0; 48_000],
+        sample_rate: 48_000,
+    };
+    timegrapher_core::audio::write_wav(&saved.join("audio-001.wav"), &sound).unwrap();
+    let says =
+        "lift = 52.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    std::fs::write(saved.join(MANIFEST), says).unwrap();
+    let moved: &[&str] = &["DU", "CU"];
+    for (from, to, asks, lift, positions) in [
+        (&unsaved, &tank, false, (48.0, true), moved),
+        (&unsaved, &plain, true, (52.0, false), moved),
+        (&saved, &tank, false, (48.0, true), &["DU"]),
+    ] {
+        let tag = format!("{} into {}", file_name(from), to.name);
+        let mut a = app.open_ask_for(from).expect("asked");
+        (a.add, a.new_watch, a.watch) = (true, false, Some(to.id.clone()));
+        a.started = "2026-10-22 14:30".into();
+        let need = app.open_need(&a);
+        let want = OpenNeed {
+            bph: asks,
+            lift: asks,
+            position: false,
+            started: from == &saved,
+        };
+        assert_eq!(need, want, "{tag}");
+        a.bph = Some(21_600);
+        app.answer_open_ask(a, need);
+        assert!(app.bench.keeping.open_ask.is_none(), "{tag}");
+        let take = PathBuf::from(&app.bench.keeping.opened_path);
+        let Ok(Some(lib)) = &app.library else {
+            panic!("a library");
+        };
+        let e = lib.watch_of(&take).expect("in the watch");
+        assert_eq!(e.watch.id, to.id, "{tag}");
+        let row = e.takes.iter().find(|t| e.take_dir(t) == take).unwrap();
+        assert_eq!(row.positions, positions, "{tag}");
+        let (m, _) = read_manifest(&take).unwrap().expect("a session file");
+        let set = (m.lift.unwrap(), m.lift_known.unwrap());
+        assert_eq!((set, m.bph), (lift, Some(21_600)), "{tag}");
+        assert_eq!(m.watch.as_deref(), Some(to.name.as_str()), "{tag}");
+        // The beat rate stands though the take was recorded on Auto.
+        assert!(!timegrapher_core::set_rate::recorded_on_auto(&take));
+        if positions == moved {
+            let spans: Vec<_> = (m.recordings.iter().map(|e| (e.start_s, e.end_s))).collect();
+            let moves = [
+                (Some(0.0), Some(45.0)),
+                (Some(45.0 + timegrapher_core::take::SETTLE_S), None),
+            ];
+            assert_eq!(spans, moves, "{tag}");
+        }
+        app.stop_listening();
+        super::take_tab_tests::read_whole(&mut app);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take saved with no calibre, its settings left out or as the app saves a
 /// Quick Listen's, added to a watch that has one: the card, its file and its
 /// row in Watches are read with that watch's settings at once, as it opens

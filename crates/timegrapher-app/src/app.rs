@@ -320,9 +320,11 @@ struct OpenAsk {
 }
 
 /// What a recording's files say about it: its session file, if it has
-/// one, and its session.json.
+/// one, and its session.json, which says it all for a take never saved.
 #[derive(Debug, Clone, Default)]
 struct OpenHas {
+    /// It is a take: it has a session file, or is given one as it is added
+    /// ([`library::recorded_manifest`]).
     manifest: bool,
     bph: Option<u32>,
     lift: Option<f64>,
@@ -3097,6 +3099,10 @@ fn fill_take(take: &Path, watch: &library::Watch, fill: &Fill) -> Result<(), Str
         }
     }
     write_replacing(&file, &doc.to_string())?;
+    // It stands though the take was recorded on Auto, as a watch's does.
+    if fill.bph.is_some() && timegrapher_core::set_rate::recorded_on_auto(take) {
+        timegrapher_core::set_rate::mark_watch_rate(take)?;
+    }
     if fill.started_utc.is_some() {
         let json = take.join("session.json");
         write_replacing(&json, &with_start(Some(&json), fill)?)?;

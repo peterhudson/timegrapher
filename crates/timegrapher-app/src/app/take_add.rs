@@ -78,7 +78,7 @@ impl TimegrapherApp {
         };
         if let Some(to) = plan.moved().map(Path::to_path_buf) {
             let done = lib.finish_add(&plan, Ok(to));
-            return self.take_added(&plan.from, id, done, said);
+            return self.take_added(&plan, id, done, said);
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let done = Arc::new(AtomicU64::new(0));
@@ -138,7 +138,7 @@ impl TimegrapherApp {
         if in_use {
             return self.added_in_use(a.watch, done);
         }
-        self.take_added(&a.plan.from, a.watch, done, a.said);
+        self.take_added(&a.plan, a.watch, done, a.said);
     }
 
     /// A move copied in whose original was in use when the copy ended:
@@ -157,10 +157,11 @@ impl TimegrapherApp {
         }
     }
 
-    /// Say how adding `from` to the watch `id` went, and show the watch.
+    /// Say how the add planned in `plan` to the watch `id` went, and show
+    /// the watch.
     fn take_added(
         &mut self,
-        from: &Path,
+        plan: &library::AddPlan,
         id: String,
         done: Result<(PathBuf, Option<String>), String>,
         said: Option<String>,
@@ -168,9 +169,15 @@ impl TimegrapherApp {
         match done {
             Ok((to, left)) => {
                 // What is on show is now the watch's take, copied or
-                // moved.
-                self.take_moved(from, &to);
-                self.pick_answered(watches_view::Picked::watch(id));
+                // moved. A session kept elsewhere since stays with the watch
+                // it was kept in, so only the page shows (#4677).
+                let stays = plan.keep_original && self.kept_elsewhere(&plan.from);
+                self.take_went(&plan.from, &to, plan.keep_original);
+                let watch = watches_view::Picked::watch(id);
+                match stays {
+                    true => self.watches_view.look_at(watch),
+                    false => self.pick_answered(watch),
+                }
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {
                     Some(why) => self.add_failed(why),
