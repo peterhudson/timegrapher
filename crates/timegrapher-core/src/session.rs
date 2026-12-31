@@ -925,10 +925,6 @@ pub struct WindowFigures {
     pub amplitude_odd_deg: Option<f64>,
     /// Signed, as [`timing::median_signed`] gives it.
     pub beat_error_unlock_ms: Option<f64>,
-    /// The unlock beat errors disagree in sign more than their spread
-    /// allows, so no unlock beat error is given ([`unlock_inconsistent`],
-    /// #1439).
-    pub unlock_inconsistent: bool,
     /// Too few windows give an unlock beat error, and more than half of those
     /// that found both sides' edges, kept or culled, were withheld because
     /// their two sides disagree ([`AmplitudeWindow::sides_disagree`],
@@ -938,21 +934,16 @@ pub struct WindowFigures {
 
 /// [`WindowFigures`] of `wins`: the medians of their amplitude, Tick's and
 /// Tock's, and of their unlock beat error, taken as sizes where `turned`
-/// ([`timing::sign_turns`] over the stretch's beats). No unlock beat error
-/// where its windows disagree in sign more than their spread allows
-/// ([`unlock_inconsistent`], #1439): the drop's is used.
+/// ([`timing::sign_turns`] over the stretch's beats).
 pub fn window_figures(wins: &[&AmplitudeWindow], turned: bool) -> WindowFigures {
-    let inconsistent = unlock_inconsistent(wins, turned);
     WindowFigures {
         amplitude_deg: median_of(wins.iter().filter_map(|w| w.mean())),
         amplitude_even_deg: median_of(wins.iter().filter_map(|w| w.even_deg)),
         amplitude_odd_deg: median_of(wins.iter().filter_map(|w| w.odd_deg)),
-        beat_error_unlock_ms: (!inconsistent)
-            .then(|| {
-                timing::median_signed(wins.iter().filter_map(|w| w.beat_error_unlock_ms), turned)
-            })
-            .flatten(),
-        unlock_inconsistent: inconsistent,
+        beat_error_unlock_ms: timing::median_signed(
+            wins.iter().filter_map(|w| w.beat_error_unlock_ms),
+            turned,
+        ),
         sides_disagree: sides_disagree_most(wins)
             && wins.iter().all(|w| w.beat_error_unlock_ms.is_none()),
     }
@@ -967,18 +958,6 @@ fn sides_disagree_most(wins: &[&AmplitudeWindow]) -> bool {
     let found = count(AmplitudeWindow::found_both) + misread;
     let withheld = count(AmplitudeWindow::sides_disagree) + misread;
     2 * withheld > found
-}
-
-/// Whether the unlock beat errors of `wins`, as the figure takes them
-/// (sizes where `turned`), disagree in sign more than their spread allows
-/// ([`crate::confidence::unlock_inconsistent`], #1439).
-pub fn unlock_inconsistent(wins: &[&AmplitudeWindow], turned: bool) -> bool {
-    let v: Vec<f64> = wins
-        .iter()
-        .filter_map(|w| w.beat_error_unlock_ms)
-        .map(|x| if turned { x.abs() } else { x })
-        .collect();
-    crate::confidence::unlock_inconsistent(&v)
 }
 
 /// The 2 s cells, laid from the sound's start to `duration_s` as the
@@ -1018,7 +997,6 @@ pub fn floor_figures(
         amplitude_even_deg: keep(figures.amplitude_even_deg, |w| w.even_deg.is_some()),
         amplitude_odd_deg: keep(figures.amplitude_odd_deg, |w| w.odd_deg.is_some()),
         beat_error_unlock_ms,
-        unlock_inconsistent: figures.unlock_inconsistent,
         // Withheld here, the few windows that gave it don't speak for the
         // rest (#3818).
         sides_disagree: figures.sides_disagree
@@ -1030,13 +1008,10 @@ pub fn floor_figures(
 
 impl WindowFigures {
     /// Why these give no unlock beat error, where they give none: its
-    /// signs disagreeing (#1439), its sides disagreeing in most windows
-    /// (#1788), else not found.
+    /// sides disagreeing in most windows (#1788), else not found.
     pub fn drop_why(&self) -> crate::measure::DropWhy {
         use crate::measure::DropWhy;
-        if self.unlock_inconsistent {
-            DropWhy::UnlockInconsistent
-        } else if self.sides_disagree {
+        if self.sides_disagree {
             DropWhy::SidesDisagree
         } else {
             DropWhy::UnlockNotFound
@@ -3415,34 +3390,6 @@ mod reading_coverage_tests {
             } => Some((*windows_used, *windows_in_span)),
             _ => None,
         })
-    }
-
-    /// The YM42 run-down's hour 56 in small (#1439): over 10 minutes, four
-    /// in five unlock windows read about −5 ms and the rest the watch's
-    /// +0.6 ms. The unlock beat error is withheld, the drop's is shown, and
-    /// the caveat says the unlock was inconsistent, with no ± for it.
-    #[test]
-    fn an_inconsistent_unlock_falls_back_to_the_drop() {
-        use crate::measure::{Caveat, DropWhy};
-        let mut log = long_log(10);
-        for (i, w) in log.amplitude_windows.iter_mut().enumerate() {
-            let k = i as f64 * 0.001;
-            w.beat_error_unlock_ms = Some(if i % 5 == 4 { 0.6 + k } else { -5.0 - k });
-        }
-        let m = measure(&log, None, 0.0, 600.0);
-        assert_eq!(m.beat_error_unlock_ms, None);
-        assert_eq!(m.beat_error_source, Some(BeatErrorSource::Drop));
-        assert!(m.beat_error_ms.is_some());
-        assert!(m.caveats.contains(&Caveat::BeatErrorFromDrop {
-            why: DropWhy::UnlockInconsistent
-        }));
-        assert_eq!(m.confidence.unwrap().beat_error.se, None);
-        // Its windows' own values, consistent, keep the unlock.
-        for (i, w) in log.amplitude_windows.iter_mut().enumerate() {
-            w.beat_error_unlock_ms = Some(0.6 + i as f64 * 0.001);
-        }
-        let m = measure(&log, None, 0.0, 600.0);
-        assert_eq!(m.beat_error_source, Some(BeatErrorSource::Unlock));
     }
 
     /// Power Reserve's last hour of the YM42 65 h take (#1429): 2 stray

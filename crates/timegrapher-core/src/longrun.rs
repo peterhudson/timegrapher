@@ -102,8 +102,8 @@ pub struct LongReport {
     /// reading's, the median within 10 s windows (#3643).
     pub overall: Option<TimingFit>,
     /// Signed beat error from the unlock, median of the amplitude windows, ms;
-    /// none where they are too few or disagree in sign
-    /// ([`crate::session::window_figures`]), and `caveats` say why.
+    /// none where they are too few ([`crate::session::floor_figures`]), and
+    /// `caveats` say why.
     pub beat_error_unlock_ms: Option<f64>,
     /// The escapement the run was read for (#2313), given only for a
     /// co-axial: its slices give no drop beat error, nor does

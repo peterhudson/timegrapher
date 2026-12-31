@@ -120,8 +120,7 @@ impl Escapement {
     /// on a Swiss lever, why it is the drop's where it is
     /// ([`crate::session::BeatErrorSource::caveat_why`]); on a co-axial
     /// whose readings are given (`read`), that it is the unlock's alone,
-    /// or why there is none (`why`: the unlock's signs disagreeing,
-    /// #1439; its sides disagreeing, #1788; else not found,
+    /// or why there is none (`why`: its sides disagreeing, #1788; else not found,
     /// [`crate::session::WindowFigures::drop_why`]). The one rule for every
     /// reading (Hugh's option (a) on #2317).
     pub fn beat_error_caveat(
