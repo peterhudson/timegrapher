@@ -372,8 +372,7 @@ fn the_strip_keeps_its_least_inside_a_row() {
         w.rest(0.3);
         let mark = w.dock(Pane::Charts, along(w.room(), Edge::Bottom, 0.4, 5.0));
         assert!(near(mark.unwrap(), w.row(Pane::Charts).1));
-        let need = &w.app.bench.panes_view.pane_need;
-        let least = |p: Pane| need.get(&p).map_or(0.0, |h| h + TAB_BAR_H).max(MIN_PANE_H);
+        let least = |p: Pane| least(&w, p);
         let tall = |p: Pane| w.row(p).1.height();
         let case = format!("{size:?}, {hide}");
         assert!(tall(Pane::Strip) > least(Pane::Strip) - 1.0, "{case}");
@@ -413,9 +412,54 @@ fn leasts_add_up_both_ways() {
         let wide = w.row(p).1.width();
         assert!(wide > MIN_PANE_W - 1.0, "{p:?}: {wide}");
     }
-    let least = w.app.bench.panes_view.pane_need[&Pane::Strip] + TAB_BAR_H;
-    let tall = w.row(Pane::Strip).1.height();
-    assert!(tall > least.max(MIN_PANE_H) - 1.0, "{tall} of {least}");
+    let (tall, need) = (w.row(Pane::Strip).1.height(), least(&w, Pane::Strip));
+    assert!(tall > need - 1.0, "{tall} of {need}");
+}
+
+/// The Paper Strip over the Tick Tock Profile, beside Scope, all over
+/// `below`, in a window of `size`; with a take on show.
+fn strip_in_a_nested_column(size: (f32, f32), below: &[Pane]) -> Window {
+    let mut w = Window::new(synthetic(122.0, 5.0), size);
+    let mut tiles = egui_tiles::Tiles::default();
+    let mut row = |p: Pane| {
+        let pane = tiles.insert_pane(p);
+        tiles.insert_tab_tile(vec![pane])
+    };
+    let [strip, sound, scope] = [Pane::Strip, Pane::Sound, Pane::Scope].map(&mut row);
+    let below: Vec<_> = below.iter().map(|&p| row(p)).collect();
+    let column = tiles.insert_vertical_tile(vec![strip, sound]);
+    let beside = tiles.insert_horizontal_tile(vec![column, scope]);
+    let root = tiles.insert_vertical_tile([vec![beside], below].concat());
+    w.app.bench.panes_view.panes = egui_tiles::Tree::new("panes", root, tiles);
+    w.rest(0.5);
+    w
+}
+
+/// What `p` needs, its tab bar with it.
+fn least(w: &Window, p: Pane) -> f32 {
+    let need = &w.app.bench.panes_view.pane_need;
+    need.get(&p).map_or(0.0, |h| h + TAB_BAR_H).max(MIN_PANE_H)
+}
+
+/// The Paper Strip's part is kept first from outside its column too, where
+/// a share in proportion would leave the column too little for it.
+#[test]
+fn the_strip_is_kept_first_through_the_lines_round_it() {
+    let w = strip_in_a_nested_column((800.0, 600.0), &[Pane::Charts, Pane::Distributions]);
+    let (tall, need) = (w.row(Pane::Strip).1.height(), least(&w, Pane::Strip));
+    assert!(tall > need - 1.0, "{tall} of {need}");
+}
+
+/// A hidden pane of a column inside a row asks for no room there.
+#[test]
+fn a_hidden_pane_in_a_nested_column_takes_no_room() {
+    let mut w = strip_in_a_nested_column((800.0, 640.0), &[Pane::Charts]);
+    w.app.show_pane(Pane::Sound, false);
+    w.rest(0.5);
+    for p in [Pane::Strip, Pane::Charts] {
+        let (tall, need) = (w.row(p).1.height(), least(&w, p));
+        assert!(tall > need - 1.0, "{p:?}: {tall} of {need}");
+    }
 }
 
 /// A row that takes the place of the one a pane left is a line of its own:
