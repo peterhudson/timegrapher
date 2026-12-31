@@ -329,6 +329,52 @@ fn a_tab_dragged_to_an_edge_is_tucked_there() {
     assert_eq!(w.places(), places);
 }
 
+/// A tab dragged on past the window tucks at the edge it went past.
+#[test]
+fn a_tab_let_go_past_the_window_is_tucked() {
+    let past = [
+        (Edge::Left, pos2(-60.0, 500.0)),
+        (Edge::Right, pos2(1340.0, 500.0)),
+        (Edge::Bottom, pos2(640.0, 900.0)),
+    ];
+    for (edge, to) in past {
+        let mut w = Window::at_start();
+        let from = w.pane_tab(Pane::Strip).0.left_center() + Vec2::new(20.0, 0.0);
+        w.drag(from, to);
+        // Systems say the pointer left the window as it is dragged out.
+        w.frame(vec![Event::PointerGone]);
+        w.button(to, false);
+        w.frame(Vec::new());
+        assert_eq!(w.tucked(), [(Pane::Strip, edge)]);
+    }
+}
+
+/// Export… in a pane out on a hover saves it, though the pane went back
+/// while its file was named.
+#[test]
+fn a_pane_gone_back_comes_out_to_be_saved() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    w.move_to(w.tab(Pane::Scope));
+    w.rest(0.5);
+    w.frame(vec![Event::PointerGone]);
+    w.rest(1.0);
+    assert_eq!(w.out(), None);
+    let dir = std::env::temp_dir().join(format!("otg-tucked-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("scope.svg");
+    w.app.export_to(Pane::Scope, file.clone());
+    w.rest(0.3);
+    assert!(file.exists());
+    w.rest(0.5);
+    assert_eq!(w.out(), None, "back again once saved");
+    // A picture waits for the screen: the pane stays for it.
+    w.app.export_to(Pane::Scope, dir.join("scope.png"));
+    w.rest(1.0);
+    assert_eq!(w.out(), Some(Pane::Scope));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A tab let go just inside the panes' edge docks there, as before.
 #[test]
 fn a_tab_let_go_inside_the_edge_docks() {

@@ -230,6 +230,17 @@ impl Tucks {
         tucked
     }
 
+    /// Bring a tucked `pane` out, unless it is, to go back by itself.
+    pub(super) fn come_out(&mut self, pane: Pane) {
+        if self.has_tab(pane) && self.out_from(pane).is_none() {
+            self.out = Some(Out {
+                pane,
+                held: false,
+                left: None,
+            });
+        }
+    }
+
     /// `pane` tucked at `edge`, from the panes or from another edge. Its
     /// size stays from one side to the other.
     fn tuck(&mut self, pane: Pane, edge: Edge) {
@@ -289,11 +300,7 @@ impl Tucks {
         if now - since < OUT_AFTER_S {
             repaint_in(ctx, since + OUT_AFTER_S - now);
         } else {
-            self.out = Some(Out {
-                pane,
-                held: false,
-                left: None,
-            });
+            self.come_out(pane);
         }
     }
 
@@ -333,11 +340,9 @@ fn repaint_in(ctx: &egui::Context, s: f64) {
     }
 }
 
-/// The edge the pointer is at, past the panes in `room`.
+/// The edge the pointer is at, past the panes in `room` or past the window.
 fn edge_under(ctx: &egui::Context, room: Rect) -> Option<Edge> {
-    let p = ctx.input(|i| i.pointer.interact_pos())?;
-    let inside = ctx.content_rect().contains(p);
-    Edge::at(p, room).filter(|_| inside)
+    Edge::at(ctx.input(|i| i.pointer.interact_pos())?, room)
 }
 
 /// Where a tab let go now is tucked: the edge's strip, marked as the
@@ -368,7 +373,10 @@ impl TimegrapherApp {
         let mut inner = ui.new_child(egui::UiBuilder::new().id_salt("panes").max_rect(room));
         let tiles = &self.bench.panes_view.panes.tiles;
         if !Pane::ALL.iter().any(|&p| pane_visible(tiles, p)) {
-            inner.centered_and_justified(|ui| {
+            // In the middle, its lines not stretched to one width.
+            let middle = egui::Layout::centered_and_justified(egui::Direction::TopDown)
+                .with_cross_justify(false);
+            inner.with_layout(middle, |ui| {
                 ui.label(RichText::new(ALL_TUCKED).size(15.0).weak());
             });
         }
@@ -495,17 +503,19 @@ impl TimegrapherApp {
                     self.tucked_resize(ui, &t, rect, room);
                 }
             });
-        // Not while a menu opened from it is open, or a field in it is
-        // being typed in.
+        // Not while a menu opened from it is open, a field in it is being
+        // typed in, or its picture is being saved.
         let typing = (ctx.memory(|m| m.focused()))
             .and_then(|f| ctx.read_response(f))
             .is_some_and(|r| r.layer_id == layer && ctx.wants_keyboard_input());
+        let saving = (self.bench.panes_view.export.as_ref()).is_some_and(|e| e.pane == t.pane);
         let on_it = |p| rect.expand(4.0).contains(p);
         let away = over != Some(t.pane)
             && !ctx.pointer_hover_pos().is_some_and(on_it)
             && !ctx.input(|i| i.pointer.any_down())
             && !egui::Popup::is_any_open(ctx)
-            && !typing;
+            && !typing
+            && !saving;
         self.tucks().leave(ctx, away);
     }
 
