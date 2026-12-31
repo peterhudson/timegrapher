@@ -119,6 +119,7 @@ or noisy take. A wrong beat rate gives readings far out, or none.
 | 8 | Length and state | The take's length, and its state: Not Started, Ready (a test set up, waiting for Start Test), Listening, Stopped, Opening or Opened. | To see how much has been heard. |
 | 9 | **Average Over** | How many seconds of beats each reading covers: 2, 4, 8, 10, 12, 20, 30 or 60 s. 10 s unless changed. | See [Choosing Average Over](#choosing-average-over). |
 | 16 | **Wind** | Beside Average Over: when the watch was last fully wound, as "Full 2.0 h ago", counting up. Its menu sets it: **Full Wind Now**, **Full Wind [ ] h ago**, or **Not Given**. | So each take is saved with its hours since full wind. See [Wind](#wind). |
+| | **Temp** | At the right end of the upper row, above Wind: the temperature typed in for the take, as "Typed 22.5 °C", or "Temp —". | See [Temperature](#temperature). |
 | 17 | **Headphones** | Plays what the microphone hears. | See [Hearing the Watch](03-setting-up-the-microphone.md#hearing-the-watch). |
 
 ### Choosing Average Over
@@ -163,6 +164,27 @@ wind with **Set Wind** on its row (chapter 22).
 The box's hover always gives the whole of it: "Full wind 2.0 h ago"
 before a take, "Full wind 54.1 h before it began" once one has begun or
 for a take opened, or "Wind not given" until it is set.
+
+### Temperature
+
+A watch's rate can move with its temperature. If you have a thermometer by
+the watch, note what it says: click **Temp —**, type the figure in **Typed
+[ ] °C** and press Return. It is saved with the take, and no reading is
+changed by it. The app says "typed in" wherever it shows the figure, since
+it did not measure it.
+
+- **One take's.** Type it while the take runs, after Stop, or for a take
+  opened from Watches; pick **Not Given** to take it out.
+- **The next take** goes back to **Not Given**. After Stop the field is still
+  the take just made's, so type the next one's once it is listening. You can
+  type it before Listen only while no take is on the card, as after **New
+  Test**. The field's hover says which take it is saved with.
+- **On a narrow window,** such as 1000 or 800 wide, the same choices are at
+  the end of the **Wind** menu, under **Temperature**.
+- **Greyed on a take opened:** the take has no `session.json`, the file the
+  temperature is kept in, as with a sound file recorded elsewhere.
+- **Where it shows:** under the Positions Test's table and in its CSV file
+  (chapter 20).
 
 ## Rate, Amplitude and Beat Error
 
@@ -283,9 +305,9 @@ fit, it reads only **1 limit** or **2 limits**: click it for what they are.
 | **1 Break** | The reading's stretch holds a break in listening, such as the computer sleeping. | Nothing; the reading is fitted either side. |
 | **6.8 s Masked** | Masked time in the stretch. | Nothing; you masked it, or the app did while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. |
 | **Sides Named by Count** (Beat Error) | On an opened take, Tick and Tock were named across a break by counting beats, not by their sound. | Treat the beat error's sign across that break with care. |
-| **Beat Error From the Drop** | The unlock wasn't found, so the beat error is timed from the drop. | Raise the level, or improve the contact, so the quiet unlock is heard. |
+| **Beat Error From the Drop** | The unlock wasn't found, or one side's was read on the wrong sound, so the beat error is timed from the drop. | Raise the level, or improve the contact, so the quiet unlock is heard. |
 | **Co-axial Escapement Estimate (beta)** (Amplitude) | The calibre is a co-axial, read in beta: the amplitude uses the Swiss lever's formula and hasn't been checked against a reference. At narrower widths, **Co-axial Estimate (beta)**, then **Beta**. | Treat it as an estimate (chapter 24). |
-| **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: the Unlock's Signs Disagree Beyond Their Spread**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
+| **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: Tick's and Tock's Unlocks Disagree**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **1 Faint Side Left Out**, **2 Sides Left Out, Drop Not Distinct** | Beats whose unlock was too faint, or whose drop ran into another sound, are left out ([M4](m4-amplitude-and-lift-angle.md)). | Nothing for a few. For many, improve the contact. |
 | **USB Lines Not Used…** (Rate) | The recording's USB lines read the sound card much further off than a card's clock should be, so they correct nothing ([M0](m0-what-the-app-does-on-its-own.md#what-nothing-corrects)). | Plug the microphone straight into the computer, not into a hub, dock or Thunderbolt device. |

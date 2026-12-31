@@ -890,8 +890,10 @@ pub enum DropWhy {
     /// The unlock was not found (or in too few windows).
     #[default]
     UnlockNotFound,
-    /// The unlock's beat errors disagree in sign more than their spread
-    /// allows ([`crate::confidence::unlock_inconsistent`], #1439).
+    /// The unlock's beat errors disagreed in sign more than their spread
+    /// allowed (#1439). Read from files saved while that was asked, never
+    /// given now: it took a beat error that really changed for a misread
+    /// unlock (#4785).
     UnlockInconsistent,
     /// Too few windows give an unlock beat error, and most that found
     /// both sides' unlocks were withheld because the two sides'
@@ -1354,7 +1356,7 @@ pub enum Caveat {
     /// rather than signed.
     BeatErrorAsSize,
     /// The selected beat error comes from the drop, for the reason `why`:
-    /// the unlock not found, or found inconsistent (#1439).
+    /// the unlock not found, or its two sides disagreeing (#1788).
     BeatErrorFromDrop {
         #[serde(default, skip_serializing_if = "DropWhy::is_not_found")]
         why: DropWhy,
@@ -1362,7 +1364,7 @@ pub enum Caveat {
     /// The take is read for a co-axial escapement (#2313,
     /// [`crate::escapement`]), so its beat error is the unlock's alone,
     /// never the drop's; `why` says why there is none, where there is
-    /// none: the unlock not found, or its signs disagreeing (#1439).
+    /// none: the unlock not found, or its two sides disagreeing (#1788).
     /// Given with every co-axial reading that gives readings.
     CoaxialBeatError {
         #[serde(default, skip_serializing_if = "Option::is_none")]

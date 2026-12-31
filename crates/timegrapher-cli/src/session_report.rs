@@ -1144,6 +1144,7 @@ mod tests {
                 source: Some("tg on the same file".into()),
                 clock: None,
             }),
+            temperature: None,
         }
     }
 

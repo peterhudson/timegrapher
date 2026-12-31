@@ -762,3 +762,34 @@ fn a_move_between_any_two_stops_never_crosses_the_seam() {
         }
     }
 }
+
+/// A Dynamic Poise test in the order it runs its stops, on a stand with
+/// the reference limits: every stop is reached, no move crosses the gap or
+/// turns more than half way round, and the moves come to 855° in all
+/// (#4359).
+#[test]
+fn a_poise_test_turns_the_stand_855_deg_in_all() {
+    let limits = Limits::new(ROTATION_LIMITS_DEG[0], ROTATION_LIMITS_DEG[1]).unwrap();
+    // Raw count 0, the seam, at +191.25°, in the gap.
+    let seam = (ROTATION_SEAM_DEG / DEG_PER_TURN * f64::from(COUNTS_PER_TURN)).round() as i32;
+    let zero = (-seam).rem_euclid(i32::from(COUNTS_PER_TURN)) as u16;
+    let axis = Axis::new(Role::Rotation, Direction::Forward, zero, limits).unwrap();
+    let stops = poise_stops();
+    let place = |a: &Angles| limits.place(a.rotation_deg).expect("reached");
+    let to: Vec<f64> = stops.iter().map(|(_, a)| place(a)).collect();
+    assert_eq!(to, [90.0, -90.0, -45.0, 135.0, 180.0, 0.0, 45.0, -135.0]);
+    let mut turned = 0.0;
+    for w in to.windows(2) {
+        let raw = axis.raw_at(w[0]);
+        let mv = axis.plan(raw, w[1]).unwrap();
+        assert!(!mv.crosses_seam, "{w:?}");
+        let deg = deg_of(f64::from(mv.travel_counts)).abs();
+        assert!(
+            (deg - (w[1] - w[0]).abs()).abs() < deg_of(2.0),
+            "{w:?} {deg}"
+        );
+        assert!(deg <= DEG_PER_TURN / 2.0 + deg_of(2.0), "{w:?} {deg}");
+        turned += (mv.to_deg - w[0]).abs();
+    }
+    assert_eq!(turned, 855.0);
+}

@@ -112,8 +112,7 @@ pub fn window_beat_error(
 /// `escapement`, each offering its chosen beat error
 /// ([`window_beat_error`]); the caveats count windows, not readings, and
 /// give the reason a reading of the same windows gives for the drop
-/// ([`WindowFigures::drop_why`]; its signs can't disagree, as the drop is
-/// chosen only where no window has the unlock's, #4576).
+/// ([`WindowFigures::drop_why`]).
 pub fn select_window_beat_errors<'a>(
     windows: impl IntoIterator<Item = &'a crate::amplitude::AmplitudeWindow>,
     escapement: crate::escapement::Escapement,

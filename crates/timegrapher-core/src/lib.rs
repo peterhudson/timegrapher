@@ -115,6 +115,7 @@ pub mod take_length;
 pub mod take_note;
 pub mod take_path;
 pub mod temp_lock;
+pub mod temperature;
 pub mod templates;
 pub mod test_marks;
 pub mod text_report;

@@ -23,10 +23,18 @@ fn angle_off(a: f64, b: f64) -> f64 {
 /// Four positions 90° apart with equal ±: the closed form, a = (r0 −
 /// r180)/2, b = (r90 − r270)/2, m the mean, SE(a) = ½√(se0² + se180²),
 /// and the one check left, the cos 2α term (r0 + r180 − r90 − r270)/4 with
-/// SE ¼√Σse².
+/// SE ¼√Σse². With that term 0 the ±s are those; where the four rates
+/// scatter past their ±, the wave's are wider by |cos 2α| ÷ its SE, the
+/// root of the χ² of the one position to spare (#4359, Norm 268).
 #[test]
 fn four_positions_give_the_closed_form_and_its_se() {
-    let (r0, r90, r180, r270) = (-282.1, 46.2, 486.0, 54.0);
+    closed_form([-282.1, 98.05, 486.0, 105.85], 1.0);
+    closed_form([-282.1, 46.2, 486.0, 54.0], 25.925 / 1.5);
+}
+
+/// The fit of `rates` at 0°, 90°, 180° and 270°, ± 3 each, against its
+/// closed form, the wave's ±s `wider` times it.
+fn closed_form([r0, r90, r180, r270]: [f64; 4], wider: f64) {
     let s = 3.0;
     let f = fit(
         &[
@@ -50,17 +58,20 @@ fn four_positions_give_the_closed_form_and_its_se() {
     ));
     // The user's 8-angle fit put the fast side at 181°.
     assert!(close(w.peak_deg.value, 180.6, 0.05), "{}", w.peak_deg.value);
-    let se_ab = 0.5 * (2.0 * s * s).sqrt();
+    let se_ab = 0.5 * (2.0 * s * s).sqrt() * wider;
     assert!(close(w.size.se.unwrap(), se_ab, 1e-9));
     // The angle's ± by test inversion: asin(1.96·σ⊥/size)/1.96, which is
-    // the delta method's σ⊥/size at this signal to within 0.01%.
+    // the delta method's σ⊥/size at a high signal, to within 0.01% where
+    // nothing is widened.
     let inverted = (1.96 * se_ab / size).asin().to_degrees() / 1.96;
     assert!(close(w.peak_deg.se.unwrap(), inverted, 1e-9));
-    assert!(close(
-        inverted,
-        (se_ab / size).to_degrees(),
-        1e-4 * inverted
-    ));
+    if wider == 1.0 {
+        assert!(close(
+            inverted,
+            (se_ab / size).to_degrees(),
+            1e-4 * inverted
+        ));
+    }
     let d = f.shape_cos2_s_per_day.unwrap();
     assert!(close(d.value, (r0 + r180 - r90 - r270) / 4.0, 1e-9));
     assert!(close(d.se.unwrap(), (4.0 * s * s).sqrt() / 4.0, 1e-9));
@@ -338,7 +349,9 @@ fn the_heavy_spot_is_recovered_either_side_of_the_null_and_withheld_in_it() {
 /// share of a two-dimensional normal beyond [`CLEAR_SIZE_SE`]; with a wave
 /// 4 SE clear, in nearly all. With one of four stops missing that wave is
 /// less than 4 of its own ±, and 0.787 of tests name it (60,000 of them,
-/// worked apart from this code), less 3 SE of a share over 900 tests.
+/// worked apart from this code), less 3 SE of a share over 900 tests. With
+/// four, whose one position to spare can widen the ±, 0.850 do (600,000 of
+/// them, #4359), less 3 SE likewise.
 #[test]
 fn the_measured_waves_se_covers_the_true_wave() {
     for (angles, k) in [
@@ -382,7 +395,11 @@ fn the_measured_waves_se_covers_the_true_wave() {
             assert!((0.92..=0.975).contains(&c), "{angles:?} {k} SE: {c}");
         }
         if k > 0.0 {
-            let least = if angles.len() == 3 { 0.73 } else { 0.9 };
+            let least = match angles.len() {
+                3 => 0.73,
+                4 => 0.81,
+                _ => 0.9,
+            };
             assert!(named >= least, "{angles:?}: named {named}");
         } else {
             assert!((0.02..=0.07).contains(&named), "{angles:?}: named {named}");
@@ -392,10 +409,11 @@ fn the_measured_waves_se_covers_the_true_wave() {
 
 /// Noise alone, eight stops of a watch with nothing to find: a heavy spot,
 /// a fastest hour and the amplitude's own wave are each named in about 1
-/// test in 22, as anything else is past 2 of its ±, and not in 1 in 7, as
-/// a size past 2 of its ± would be (#4302).
+/// test in 31: 1 in 22, as anything else is past 2 of its ±, and not 1 in
+/// 7, as a size past 2 of its ± would be (#4302), less those whose stops
+/// chance to scatter past their ±s, which widens the wave's (#4359).
 #[test]
-fn noise_alone_names_a_heavy_spot_in_about_one_test_in_22() {
+fn noise_alone_names_a_heavy_spot_in_about_one_test_in_31() {
     const TESTS: usize = 20_000;
     let mut rng = Rng::new(4302);
     let mut named = [0usize; 3];
@@ -408,9 +426,9 @@ fn noise_alone_names_a_heavy_spot_in_about_one_test_in_22() {
     let named = named.map(|n| share(n, TESTS));
     println!("noise alone: heavy spot, fastest hour, amplitude wave {named:.4?}");
     for n in named {
-        assert!((0.04..=0.05).contains(&n), "{named:?}");
+        assert!((0.028..=0.037).contains(&n), "{named:?}");
     }
-    // The same 1 in 22 as the comparison's own bar for two figures.
+    // The limit is the same 1 in 22 as the comparison's own bar for two figures.
     let bar = crate::poise_compare::agree_chi2().sqrt();
     assert!(close(CLEAR_SIZE_SE, bar, 0.005), "{bar}");
 }
@@ -596,21 +614,21 @@ fn the_sentence_states_the_wave_then_the_heavy_spot() {
     assert_eq!(f.text, f.sentence());
     assert_eq!(
         f.text,
-        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way, \
-         fastest at 181 ± 1° (nearest 6H at the top). Twice-round terms: cos 2α +25.9 ± \
-         1.0 s/d. Amplitude 180°. Heavy spot hangs lowest with 6H at the top (181 ± 1°). The \
+        "Once-round wave over 4 upright positions: 384.1 ± 36.7 s/d each way, \
+         fastest at 181 ± 6° (nearest 6H at the top). Twice-round terms: cos 2α +25.9 ± \
+         1.0 s/d. Amplitude 180°. Heavy spot hangs lowest with 6H at the top (181 ± 2°). The \
          heavy spot is from the fit at each position's own amplitude, so it rests on the lift \
          angle."
     );
     assert_eq!(
         f.short_text,
-        "Once-round wave: 384.1 ± 1.5 s/d each way, fastest near 6H at the top · at 180°"
+        "Once-round wave: 384.1 ± 36.7 s/d each way, fastest near 6H at the top · at 180°"
     );
     // Two tests drawn together lead each wave's line with its range
     // (#2672), the same words after it.
     assert_eq!(
         f.wave_line(),
-        "At 180°: 384.1 ± 1.5 s/d each way, fastest near 6H at the top"
+        "At 180°: 384.1 ± 36.7 s/d each way, fastest near 6H at the top"
     );
     for p in &mut pts {
         p.amplitude_deg = Some(260.0);
@@ -618,7 +636,7 @@ fn the_sentence_states_the_wave_then_the_heavy_spot() {
     let f = fit(&pts, None).unwrap();
     assert!(
         f.heavy_text
-            .starts_with("Heavy spot hangs lowest with 12H at the top (1 ± 1°)"),
+            .starts_with("Heavy spot hangs lowest with 12H at the top (1 ± 3°)"),
         "above 219.5° the heavy spot is opposite the fastest hour: {}",
         f.heavy_text
     );
@@ -627,7 +645,7 @@ fn the_sentence_states_the_wave_then_the_heavy_spot() {
         f.heavy_spot_row(),
         (
             "Heavy spot".to_string(),
-            "12H at the top, 1 ± 1°".to_string()
+            "12H at the top, 1 ± 3°".to_string()
         )
     );
     assert_eq!(pending_text(), "Fitted once 5 positions are measured");
@@ -728,9 +746,9 @@ fn poise_samples() {
 /// The corpus's four YM42 vertical takes (ym42_CU_8h, ym42_CL_90min,
 /// ym42_CD_90min, ym42_CR_long; part 002 of each, `analyze --lift 55
 /// --bph 28800`). They ran at 224–237°, inside the null band, so only the
-/// measured wave is stated; the amplitude is 13° lower crown up, which is
-/// named because it aliases into that wave.
-/// The corpus YM42 take's four verticals, at 224–237°.
+/// measured wave is stated. The amplitude is 13° lower crown up, but the
+/// four scatter too far from a once-round wave for it to be named (#4359);
+/// the first three, with none to spare to tell by, name it.
 fn ym42_verticals() -> Vec<Point> {
     let rows = [
         (90.0, -15.99, 0.83, 223.8, 0.68),
@@ -756,10 +774,10 @@ fn the_corpus_ym42_verticals_state_the_wave_and_withhold_the_heavy_spot() {
     let f = fit(&ym42_verticals(), None).unwrap();
     assert!(matches!(f.withheld, Some(Withheld::NullBand { .. })));
     assert!(f.heavy_spot.is_none());
-    assert!(matches!(
-        f.caveats.as_slice(),
-        [Caveat::AmplitudeWave { .. }]
-    ));
+    assert!(f.caveats.is_empty(), "{:?}", f.caveats);
+    let [rate, amplitude] = [f.wave.size, f.amplitude_wave.unwrap().size];
+    assert!(close(rate.se.unwrap(), 16.2, 0.1), "{rate:?}");
+    assert!(close(amplitude.se.unwrap(), 4.1, 0.1), "{amplitude:?}");
     assert!(clear(&f.wave.size));
     assert!(f.wave_clear, "the JSON flag agrees with the words");
     assert!((f.wave.size.value - 44.4).abs() < 0.05, "{}", f.text);
@@ -778,7 +796,7 @@ fn the_corpus_ym42_verticals_state_the_wave_and_withhold_the_heavy_spot() {
 /// no second word on 219.5°.
 #[test]
 fn in_the_band_each_fact_is_said_once() {
-    let f = fit(&ym42_verticals(), None).unwrap();
+    let f = fit(&ym42_verticals()[..3], None).unwrap();
     let (spot, caveat) = (f.heavy_spot_line(), f.caveat_line());
     assert_eq!(
         spot,
@@ -1116,4 +1134,180 @@ fn an_amplitude_wave_that_reads_zero_is_not_named() {
         );
         assert!(!f.text.contains("0 ± 1°"), "{}", f.text);
     }
+}
+
+/// Eight stops with nothing to find, their rates `rates` and ± `ses` in the
+/// order read, held at `order` in turn.
+fn stops_in(order: &[crate::session::Position; 8], rates: &[f64], ses: &[f64]) -> Vec<Point> {
+    let read = rates.iter().zip(ses);
+    let tops = order.iter().map(|p| p.top_deg().expect("upright"));
+    tops.zip(read).map(|(a, (&r, &s))| pt(a, r, s)).collect()
+}
+
+/// Watches never turned, read as eight stops, name a fastest hour in 2 of
+/// 74 stretches (#4359, Norm 263): each watch's rate wanders by more from
+/// one stop to the next than its ± inside a stop says. Round the dial in
+/// turn the same stretches name 16, as a slow wander then has the shape of
+/// a once-round wave; with the stops' own ± in place of the wider one, 14
+/// in the test's order.
+#[test]
+fn a_watch_never_turned_names_a_fastest_hour_in_2_of_74() {
+    use crate::session::Position;
+    #[derive(serde::Deserialize)]
+    struct Stretch {
+        rates: Vec<f64>,
+        ses: Vec<f64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Still {
+        stretches: Vec<Stretch>,
+    }
+    let still: Still =
+        serde_json::from_str(include_str!("../tests/fixtures/poise_still_stretches.json")).unwrap();
+    assert_eq!(still.stretches.len(), 74);
+    let named = |order| {
+        let fits = |s: &&Stretch| {
+            let f = fit(&stops_in(order, &s.rates, &s.ses), None).unwrap();
+            assert_eq!(f.wave_clear, f.heavy_spot.is_some());
+            f.wave_clear
+        };
+        still.stretches.iter().filter(fits).count()
+    };
+    assert_eq!(named(&Position::POISE_RUN), 2);
+    assert_eq!(named(&Position::UPRIGHT), 16);
+}
+
+/// Two balanced watches, each stop read to a few thousandths of 1 s/d
+/// (#4359, Norm 268): a rate drifting 12 s/d an hour, and one going twice
+/// round the dial by 3 s/d, which leaks into the once-round wave as the
+/// stops' ±s differ. Neither names a fastest hour, at 0.19 and 0.66 of its
+/// ±. The drift does round the dial, at 3.05, and both do hundreds of
+/// times over by the stops' own ±s.
+#[test]
+fn a_drift_or_a_twice_round_wave_is_not_named() {
+    use crate::session::Position;
+    // A stop and its turn every 65 s.
+    let drift: Vec<f64> = (0..8)
+        .map(|i| 12.0 * f64::from(i) * 65.0 / 3600.0)
+        .collect();
+    let twice = Position::POISE_RUN.map(|p| {
+        let deg = p.top_deg().expect("upright");
+        3.0 * (2.0 * deg).to_radians().cos()
+    });
+    let (near, far) = (0.0013, 0.0024);
+    let ses = [near, near, far, near, far, near, near, far];
+    let clear_by = |order, rates: &[f64], ses: &[f64]| {
+        let f = fit(&stops_in(order, rates, ses), None).unwrap();
+        let by = f.wave.size.value / f.wave.size.se.unwrap();
+        assert_eq!(f.wave_clear, by > CLEAR_SIZE_SE);
+        assert_eq!(f.heavy_spot.is_some(), f.wave_clear, "{}", f.text);
+        by
+    };
+    let run = &Position::POISE_RUN;
+    assert!(close(clear_by(run, &drift, &[far; 8]), 0.19, 0.005));
+    assert!(close(clear_by(run, &twice, &ses), 0.66, 0.005));
+    let round = clear_by(&Position::UPRIGHT, &drift, &[far; 8]);
+    assert!(close(round, 3.05, 0.005), "{round}");
+}
+
+/// A wave's ± is widened by the root of χ² ÷ (stops − 3) where that is
+/// over 1, and is the stops' own to the last digit where it isn't (#4359,
+/// Norm 263): the size's, the mean's, the angle's by its inversion, and
+/// the twice-round terms' by their own fit's χ² ÷ (stops − 5).
+#[test]
+fn a_wave_is_widened_only_where_the_stops_scatter_past_their_pm() {
+    // Two cycles and four of the eight stops: no part in either fit.
+    let off = |i: usize| if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let at = |k: f64| -> PoiseFit {
+        let stop = |(i, deg): (usize, f64)| {
+            let wave = 20.0 * (deg - 100.0).to_radians().cos();
+            pt(deg, 5.0 + wave + k * off(i), 1.0)
+        };
+        fit(
+            &eight()
+                .into_iter()
+                .enumerate()
+                .map(stop)
+                .collect::<Vec<_>>(),
+            None,
+        )
+        .unwrap()
+    };
+    let plain = at(0.0);
+    let own = plain.wave.size.se.unwrap();
+    assert!(close(own, 0.5, 1e-12), "√(2/8) of 1 s/d: {own}");
+    // χ² = 8k²: 4.5 of the 5 there are to spare, then 8 and 32.
+    let within = at(0.75);
+    assert_eq!(within.wave.size.se, plain.wave.size.se);
+    assert_eq!(within.wave.mean.se, plain.wave.mean.se);
+    for k in [1.0, 2.0] {
+        let f = at(k);
+        let wider = (8.0 * k * k / 5.0).sqrt();
+        assert!(close(f.wave.size.value, plain.wave.size.value, 1e-9));
+        assert!(close(f.wave.size.se.unwrap(), own * wider, 1e-9));
+        let mean = plain.wave.mean.se.unwrap();
+        assert!(close(f.wave.mean.se.unwrap(), mean * wider, 1e-9));
+        let turned = (1.96 * own * wider / 20.0).asin().to_degrees() / 1.96;
+        assert!(close(f.wave.peak_deg.se.unwrap(), turned, 1e-9));
+        let shape = (8.0 * k * k / 3.0).sqrt();
+        let (cos2, sin2) = (f.shape_cos2_s_per_day, f.shape_sin2_s_per_day);
+        for (term, plain) in [
+            (cos2, plain.shape_cos2_s_per_day),
+            (sin2, plain.shape_sin2_s_per_day),
+        ] {
+            let (se, plain) = (term.unwrap().se.unwrap(), plain.unwrap().se.unwrap());
+            assert!(close(se, plain * shape, 1e-9), "{se} {plain}");
+        }
+    }
+}
+
+/// The amplitude's wave is widened as the rate's is; and the ± a lift or a
+/// slope puts on every stop together is no scatter, so it is added after
+/// the widening, never widened itself (#4359).
+#[test]
+fn an_amplitude_wave_is_widened_and_a_slopes_own_pm_is_not() {
+    let stops = |k: f64| -> Vec<Point> {
+        let off = |i: usize| if i.is_multiple_of(2) { k } else { -k };
+        let stop = |(i, deg): (usize, f64)| {
+            let wave = 12.0 * (deg - 90.0).to_radians().cos();
+            Point {
+                amplitude_deg: Some(180.0 + wave + off(i)),
+                ..pt(deg, 5.0 + off(i), 1.0)
+            }
+        };
+        eight().into_iter().enumerate().map(stop).collect()
+    };
+    let amplitude = |k| {
+        let f = fit(&stops(k), None).unwrap();
+        f.amplitude_wave.unwrap().size.se.unwrap()
+    };
+    let own = amplitude(0.0);
+    let wider = (8.0f64 * 4.0 / 5.0).sqrt();
+    assert!(close(amplitude(2.0), own * wider, 1e-9));
+    // The shared error is the slope's ± times the amplitude's own wave.
+    let shared = 12.0 * 0.5;
+    let rate = |k: f64| {
+        let ys: Vec<f64> = stops(k).iter().map(|p| p.rate_s_per_day).collect();
+        let lever: Vec<f64> = stops(0.0)
+            .iter()
+            .map(|p| p.amplitude_deg.unwrap() - 180.0)
+            .collect();
+        // A wave of its own along the amplitude's, so its size has that ±.
+        let ys: Vec<f64> = ys.iter().zip(&lever).map(|(y, l)| y + l).collect();
+        let w = wave_fit(
+            &stops(k),
+            &[1.0; 8],
+            &ys,
+            Some(&[1.0; 8]),
+            Some((&lever, 0.5)),
+        );
+        w.unwrap().size.se.unwrap()
+    };
+    assert!(
+        close(rate(0.0), 0.5f64.hypot(shared), 1e-9),
+        "{}",
+        rate(0.0)
+    );
+    let both = (0.5 * wider).hypot(shared);
+    assert!(close(rate(2.0), both, 1e-9), "{} {both}", rate(2.0));
 }

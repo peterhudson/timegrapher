@@ -39,12 +39,28 @@ rate(α) = m + A × cos(α − φ)
   so the 95% half-width is `asin(1.96 × σ⊥ ÷ A)`, shown as one standard
   error (divided by 1.96). A small wave gives a wide angle. With any
   position lacking a ±, the fit is unweighted and gives none.
+- **Wider where the positions scatter:** a position's ± knows only the
+  scatter while it was measured, and a rate also wanders from one
+  position to the next. So where the positions lie further from the wave
+  than their ± allow, the ± of `m`, `A` and `φ` are all made wider, by
+
+  ```text
+  √( χ² ÷ (positions − 3) ),     χ² = Σ (rate − wave)² ÷ SE²
+  ```
+
+  and left alone where that is 1 or less. Three positions leave none to
+  judge by, so nothing is widened. The heavy spot's ± and the amplitude's
+  wave's are made wider in the same way. On 74 stretches of recordings
+  of watches that were never turned, read as if they were tests, this and
+  the order of the positions (chapter 20b) named a fastest hour in 2, where
+  going round the dial in order with the positions' own ± named 23.
 - **Clear of the noise:** the fastest hour is named only when `A` is more
   than 2.49 of its standard errors. Otherwise the line says the wave is
   "not clear of the noise", and names no hour. A size can't fall below
   zero, so noise alone takes it past 2 standard errors in about 1 test in
   7. Past 2.49 it is 1 in 22, as 2 gives for a figure that can fall
-  either side of zero.
+  either side of zero; over a test's eight positions, whose ± can also be
+  made wider, about 1 in 31.
 
 **The twice-round check.** Beside the wave, the fit adds `cos 2α`, where
 the positions leave room for a fourth unknown, and `sin 2α` where they
@@ -52,7 +68,9 @@ leave room for a fifth (at 90° steps `sin 2α` is zero at every position,
 so only a 45° test gives it). These are no part of the answer. Poise
 gives only the once-round wave; pivots and the hairspring can give a
 twice-round one, so a large twice-round term says the wave isn't all
-poise. Info gives both, in s/d.
+poise. Info gives both, in s/d, their ± widened as the wave's are, by
+their own fit. A real twice-round term counts as scatter about the
+once-round wave, so it widens the wave's ± too: the safe side.
 
 ## The Heavy Spot
 
@@ -140,6 +158,11 @@ isochronism." The pane does not take the isochronism off the rates.
 - **A mass.** `U` is in s/d, as a small swing would show it, not in
   milligrams.
 - **The heavy spot near 219.5°,** or where the wave is within its noise.
+- **A watch that settles a little differently in each position.** No
+  order of the positions cancels an error that is new at every one, and
+  eight positions tell its size only roughly: a wave that isn't there is
+  then named in about 1 test in 8, and with only five positions in
+  about 1 in 5.
 - **Effects that look like poise:** a once-round wave in the amplitude,
   through isochronism, is named but not taken off.
 

@@ -97,6 +97,47 @@ fn a_guided_tests_row_is_washed_while_it_settles_and_measures() {
     assert!(washes.is_empty(), "{washes:?}");
 }
 
+/// A running Dynamic Poise test's word is in the row of the stop it is at,
+/// wherever that row is (#4359): "Settling…" and "Measuring…" in the row
+/// washed, "Reading…" in the stop's just measured, and "Turning…" in the
+/// next one's.
+#[test]
+fn a_poise_tests_word_is_in_the_row_of_the_stop_it_is_at() {
+    let one = &crate::guided::tests::six_readings()[0];
+    let read = |p: &Position| {
+        let mut r = one.clone();
+        (r.position, r.label) = (p.core(), p.code().into());
+        r
+    };
+    let mut test = Test::poise().timed(20.0, 60.0);
+    for step in 0..POISE_ORDER.len() {
+        test.done = POISE_ORDER[..step].iter().map(read).collect();
+        let start = 100.0 * step as f64;
+        let word_at = |test: &Test, phase, word: &str, p: Position| {
+            let (texts, _) = washed(None, |ui| test_table(ui, test, Some(phase), None));
+            let y = |t: &str| {
+                let all: Vec<_> = texts.iter().filter(|x| x.0 == t).collect();
+                assert_eq!(all.len(), 1, "one {t:?} at step {step}: {texts:?}");
+                all[0].1.center().y
+            };
+            let row = y(&shown(Kind::Poise, p.core()));
+            assert!((y(word) - row).abs() < 2.0, "{word} at {p:?}: {texts:?}");
+        };
+        let here = POISE_ORDER[step];
+        for (after, word) in [(5.0, "Settling…"), (30.0, "Measuring…")] {
+            let phase = test.tick(start + after);
+            word_at(&test, phase, word, here);
+        }
+        assert_eq!(test.tick(start + 90.0), Phase::Turn);
+        word_at(&test, Phase::Turn, "Reading…", here);
+        if let Some(&next) = POISE_ORDER.get(step + 1) {
+            test.done.push(read(&here));
+            word_at(&test, Phase::Moving, "Turning…", next);
+            test.advance(start + 100.0);
+        }
+    }
+}
+
 /// The Dynamic Poise table washes the stop worked on, read or not.
 #[test]
 fn the_poise_tables_stop_worked_on_is_washed() {
@@ -217,6 +258,41 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
             &washes,
             &Kind::Positions.shown_row(&position_label(stop), names),
         );
+    }
+}
+
+/// Held by the E-STOP while the watch is turned by hand, "Held" is in the
+/// next position's row, as the one before has its figures; held while a
+/// position settles or is measured, or before it is read, in its own.
+#[test]
+fn held_is_in_the_row_of_the_position_not_yet_read() {
+    let mut one = crate::guided::tests::six_readings()[0].clone();
+    for new in [Test::poise as fn() -> Test, Test::new] {
+        for (measured, read) in [(false, false), (true, false), (true, true)] {
+            let mut test = new().timed(20.0, 60.0);
+            let here = test.position();
+            test.tick(0.0);
+            if measured {
+                assert_eq!(test.tick(90.0), Phase::Turn);
+            }
+            if read {
+                (one.position, one.label) = (here.core(), here.code().into());
+                test.done.push(one.clone());
+            }
+            test.hold(95.0);
+            let phase = test.tick(96.0);
+            assert_eq!(phase, Phase::Held);
+            let (texts, _) = washed(None, |ui| test_table(ui, &test, Some(phase), None));
+            let y = |t: &str| {
+                let all: Vec<_> = texts.iter().filter(|x| x.0 == t).collect();
+                assert_eq!(all.len(), 1, "one {t:?}, {:?}: {texts:?}", test.kind);
+                all[0].1.center().y
+            };
+            let next = test.next_position().expect("a second position");
+            let at = if read { next } else { here };
+            let row = y(&shown(test.kind, at.core()));
+            assert!((y("Held") - row).abs() < 2.0, "at {at:?}: {texts:?}");
+        }
     }
 }
 

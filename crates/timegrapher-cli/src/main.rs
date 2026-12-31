@@ -85,6 +85,11 @@ fn parse_positive(text: &str) -> Result<f64, String> {
 fn parse_non_negative(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::at_least(number(text)?, 0.0)
 }
+/// `record --temperature-c`: °C a person can type in
+/// ([`timegrapher_core::temperature::typed_c`]).
+fn parse_temperature(text: &str) -> Result<f64, String> {
+    timegrapher_core::temperature::typed_c(number(text)?)
+}
 /// `stand read --for`: seconds to keep reading, above 0 and at most
 /// core's `MAX_READ_FOR_S`.
 fn parse_read_for(text: &str) -> Result<f64, String> {
@@ -658,6 +663,11 @@ enum Command {
         /// session file when not given.
         #[arg(long, value_parser = parse_non_negative)]
         wind_h: Option<f64>,
+        /// The temperature of the watch and the room, °C, typed in: from
+        /// -40 to 125, kept to a tenth with the take, and left out when
+        /// not given. No reading is changed by it.
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_temperature)]
+        temperature_c: Option<f64>,
         /// A Power Reserve Test: record until the watch stops (the last
         /// beat heard before 10 minutes with none) or 80 hours pass, in
         /// place of --seconds, and keep the run, hour by hour, in the
@@ -1876,6 +1886,7 @@ fn tool_command(c: Command) -> Result<(), String> {
             bph,
             lift,
             wind_h,
+            temperature_c,
             json,
             live,
             power_reserve,
@@ -1897,6 +1908,7 @@ fn tool_command(c: Command) -> Result<(), String> {
                 bph,
                 lift,
                 wind_h,
+                temperature_c,
                 json,
                 live,
                 power_reserve,
@@ -2232,7 +2244,7 @@ fn opt(v: Option<f64>, digits: usize) -> String {
 
 /// Beat error from the unlock as the headline, with the drop's alongside;
 /// from the drop, why (core's reason in the reading's `caveats`: the
-/// unlock not found, or its signs disagreeing, #1439). `drop_ms` is none
+/// unlock not found, or its two sides disagreeing, #1788). `drop_ms` is none
 /// on a co-axial (`Escapement::drop_beat_error`, #2313): the unlock's
 /// alone, or "none" with the reason core gives for it
 /// (`DropWhy::coaxial_of`), and a bare "none" where it gives none.
