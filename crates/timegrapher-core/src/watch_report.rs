@@ -379,13 +379,13 @@ fn row(v: &PositionValue, name: &dyn Fn(Position) -> String) -> [String; 4] {
     ]
 }
 
-/// The rows under the table, each where the test gives it.
+/// The rows under the table, each where the test gives it: vertical minus
+/// horizontal only for one of all six.
 fn differences(table: &PositionsFigures, name: &dyn Fn(Position) -> String) -> Vec<[String; 2]> {
     let ix = &table.ix;
     let text = |v: Option<f64>, digits, signed, unit: &str| {
         v.map(|v| format!("{}{unit}", true_minus(&figure(v, None, digits, signed))))
     };
-    let six = |v: Option<f64>| v.filter(|_| table.six);
     let largest = ix.beat_error_max.map(|m| {
         let pm = ix.beat_error_max_se();
         let figure = figure_with_pm(m.beat_error_ms, pm, base_digits::BEAT_ERROR, false);
@@ -398,11 +398,11 @@ fn differences(table: &PositionsFigures, name: &dyn Fn(Position) -> String) -> V
         ),
         (
             "Vertical minus horizontal, rate",
-            text(six(ix.dvh_rate), base_digits::RATE, true, " s/d"),
+            text(ix.dvh_rate, base_digits::RATE, true, " s/d"),
         ),
         (
             "Vertical minus horizontal, amplitude",
-            text(six(ix.dvh_amplitude), base_digits::AMPLITUDE, true, "°"),
+            text(ix.dvh_amplitude, base_digits::AMPLITUDE, true, "°"),
         ),
         ("Largest beat error", largest),
     ]
