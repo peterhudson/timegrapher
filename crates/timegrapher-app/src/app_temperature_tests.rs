@@ -447,3 +447,235 @@ fn the_typed_box_opens_empty_on_a_range() {
         painted_text(&out)
     );
 }
+
+/// The app's sensor as the thread that reads it would leave it: `status`,
+/// and `c` read five times just now.
+fn sensor_is(app: &TimegrapherApp, status: Status, c: Option<f64>) {
+    let sensor = &app.probe.sensor;
+    sensor.set(|now| now.status = status);
+    for _ in 0..5 {
+        c.into_iter()
+            .for_each(|c| sensor.take(std::time::SystemTime::now(), c));
+    }
+}
+
+/// A take recorded of `rows`' seconds, the sensor reading one a second:
+/// ten seconds of each.
+fn heard_with(name: &str, rows: &[f64]) -> (TimegrapherApp, PathBuf) {
+    let (mut app, base) = save_failure_fixture(name);
+    app.note_settings();
+    app.probe.sensor.set(|now| now.status = Status::Connected);
+    for (i, c) in (2..).zip(rows.iter().flat_map(|c| [c; 10])) {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(i as f64 - 0.5);
+        app.probe.sensor.take(at, *c);
+        append_save_test_second(&mut app, i);
+    }
+    (app, base)
+}
+
+/// Every row of the menu drawn in `out`, top to bottom, from `first` on.
+fn rows_from(out: &egui::FullOutput, first: &str) -> Vec<String> {
+    let mut all: Vec<(egui::Pos2, String)> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.rect.min + t.pos.to_vec2(),
+                t.galley.text().to_string(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let at = all.iter().rfind(|r| r.1 == first).expect(first).0;
+    all.retain(|(p, _)| p.y >= at.y && (p.x - at.x).abs() < 4.0);
+    all.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    all.into_iter().map(|r| r.1).collect()
+}
+
+/// With a sensor the field is its live figure, before a take and while one
+/// is heard, and the menu has its row first, at every width; one typed in
+/// is that take's alone, and the next is back to the sensor.
+#[test]
+fn the_sensors_figure_is_live() {
+    for (w, h, field) in [
+        (2560.0, 1440.0, true),
+        (1000.0, 700.0, false),
+        (800.0, 560.0, false),
+    ] {
+        let size = Vec2::new(w, h);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        sensor_is(&app, Status::Connected, Some(22.4));
+        let ctx = themed();
+        let out = window(&mut app, &ctx, size, &[]);
+        assert_eq!(drawn(&out, "22.4 °C").is_some(), field, "{w}");
+        assert_eq!(app.temperature(), None, "{w}: no take has it yet");
+        let wind = wind_box(&mut app, &out);
+        let opens = |words| match field {
+            true => words,
+            false => &*wind,
+        };
+        let at = drawn(&out, opens("22.4 °C")).unwrap().center();
+        let out = window(&mut app, &ctx, size, &click(at));
+        let rows = rows_from(&out, "USB Sensor · 22.4 °C");
+        assert_eq!(
+            rows[..4],
+            [
+                "USB Sensor · 22.4 °C",
+                "Typed",
+                "Not Given",
+                "Find a Sensor…"
+            ]
+        );
+        window(&mut app, &ctx, size, &click(egui::pos2(5.0, h - 60.0)));
+
+        type_in(&mut app, &ctx, size, opens("22.4 °C"), "21.0");
+        assert_eq!(app.temperature(), typed(21.0), "{w}: {:?}", app.message);
+        assert!(app.temperature_sensor().is_none(), "{w}: not logged");
+        app.reset_session(48_000, "first".into());
+        assert_eq!(app.temperature(), typed(21.0), "{w}");
+        app.reset_session(48_000, "second".into());
+        assert!(
+            app.temperature_sensor().is_some(),
+            "{w}: the sensor's again"
+        );
+        assert_eq!(app.temperature(), None, "{w}");
+        // The one typed for this take, changed back to the sensor.
+        app.set_temperature(Some(20.0));
+        let out = window(&mut app, &ctx, size, &[]);
+        let at = drawn(&out, opens("Typed 20.0 °C")).unwrap().center();
+        let out = window(&mut app, &ctx, size, &click(at));
+        let row = drawn(&out, "USB Sensor · 22.4 °C").expect("its row");
+        window(&mut app, &ctx, size, &click(row.center()));
+        assert!(app.temperature_sensor().is_some(), "{w}");
+        assert_eq!(app.typed_temperature_c(), None, "{w}");
+    }
+}
+
+/// While a take is heard the field is live; stopped, saved and opened again
+/// it has the lowest and highest logged, its menu says so, and none can be
+/// typed in their place. The recording logs whatever the window does.
+#[test]
+fn a_take_logged_shows_its_lowest_and_highest() {
+    let (mut app, base) = heard_with("logged", &[22.44, 23.0, 22.9]);
+    let (ctx, size) = (themed(), Vec2::new(2560.0, 1440.0));
+    sensor_is(&app, Status::Connected, Some(24.0));
+    let out = window(&mut app, &ctx, size, &[]);
+    assert!(drawn(&out, "24.0 °C").is_some(), "{}", painted_text(&out));
+    let figures = |app: &TimegrapherApp| app.temperature().unwrap().figures();
+    assert_eq!(figures(&app), "22.4 to 23.0", "the take's so far");
+    let said = app.guided_about().temperature.over.unwrap().line();
+    assert_eq!(said, "Temperature: 22.4 to 23.0 °C.");
+
+    let _ = app.bench.session.pause(31.0);
+    let shows = |app: &mut TimegrapherApp| {
+        let out = window(app, &ctx, size, &[]);
+        let at = drawn(&out, "22.4 to 23.0 °C").unwrap_or_else(|| panic!("{}", painted_text(&out)));
+        let out = window(app, &ctx, size, &click(at.center()));
+        let rows = rows_from(&out, "Logged · 22.4 to 23.0 °C");
+        assert_eq!(
+            rows[..4],
+            [
+                "Logged · 22.4 to 23.0 °C",
+                "Typed",
+                "Not Given",
+                "Find a Sensor…"
+            ]
+        );
+        let at = drawn(&out, "Not Given").unwrap().center();
+        window(app, &ctx, size, &click(at));
+        assert_eq!(app.temperature().unwrap().figures(), "22.4 to 23.0");
+        window(app, &ctx, size, &click(egui::pos2(5.0, size.y - 60.0)));
+    };
+    shows(&mut app);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+    app.bench.session.discard_recording();
+    drop(app);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    sensor_is(&app, Status::Connected, Some(25.0));
+    app.bench.keeping.opened_path = saved.display().to_string();
+    app.bench.session.analyse();
+    shows(&mut app);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The status bar says once that the sensor went, and lets go of it once it
+/// is back; one away since the app started isn't news. An error showing
+/// stays, and the fault is said after it. The recording goes on.
+#[test]
+fn the_status_bar_says_the_sensors_faults() {
+    let (mut app, base) = heard_with("faults", &[22.4]);
+    let says = |app: &mut TimegrapherApp| {
+        app.sensor_faults();
+        app.message_here().map(|m| m.0)
+    };
+    assert_eq!(says(&mut app), None);
+    sensor_is(&app, Status::Unplugged, None);
+    app.error("No room.".into());
+    assert_eq!(says(&mut app).as_deref(), Some("No room."));
+    app.message_past();
+    assert_eq!(
+        says(&mut app).as_deref(),
+        Some("Temperature sensor unplugged")
+    );
+    let out = window(&mut app, &themed(), Vec2::new(2560.0, 1440.0), &[]);
+    assert!(
+        drawn(&out, "Temp \u{2014}").is_some(),
+        "{}",
+        painted_text(&out)
+    );
+    assert!(!app.bench.session.paused(), "still heard");
+    sensor_is(&app, Status::Connected, Some(22.4));
+    assert_eq!(says(&mut app), None);
+    sensor_is(&app, Status::Refused, None);
+    let refused = "Can't open the temperature sensor: add your user to the dialout group, \
+                   then log in again";
+    assert_eq!(says(&mut app).as_deref(), Some(refused));
+    app.done_msg("Saved.".into());
+    assert_eq!(says(&mut app).as_deref(), Some("Saved."), "said once");
+
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    sensor_is(&app, Status::Unplugged, None);
+    assert_eq!(says(&mut app), None, "never seen plugged in");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// While the look for a sensor runs its row says so and no look for stands
+/// starts; one that found none says that. A look for stands holds it off.
+#[test]
+fn the_look_says_how_it_goes() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (ctx, size) = (themed(), Vec2::new(2560.0, 1440.0));
+    app.probe.sensor.set(|now| now.looking = true);
+    let waits = "Looking for a temperature sensor now";
+    assert_eq!(app.look_refused().as_deref(), Some(waits));
+    let out = window(&mut app, &ctx, size, &[]);
+    let at = drawn(&out, "Temp \u{2014}").unwrap().center();
+    let out = window(&mut app, &ctx, size, &click(at));
+    assert!(drawn(&out, "Looking…").is_some(), "{}", painted_text(&out));
+    assert!(drawn(&out, "Find a Sensor…").is_none());
+    app.probe.sensor.set(|now| {
+        now.looking = false;
+        now.none_found = true;
+    });
+    assert_eq!(app.look_refused(), None);
+    let out = window(&mut app, &ctx, size, &[]);
+    let find = drawn(&out, "No sensor found. Look Again").expect("in the open menu");
+    // Held off, it opens nothing.
+    let (_looks, stands) = std::sync::mpsc::channel();
+    app.stands.finding = Some(stands);
+    window(&mut app, &ctx, size, &click(find.center()));
+    assert!(!app.probe.sensor.now().looking);
+    // The sensor found, the menu goes and the field shows it.
+    app.stands.finding = None;
+    app.probe.sensor.set(|now| now.none_found = false);
+    sensor_is(&app, Status::Connected, Some(22.4));
+    let out = window(&mut app, &ctx, size, &[]);
+    assert!(drawn(&out, "22.4 °C").is_some());
+    assert!(drawn(&out, "Not Given").is_none(), "{}", painted_text(&out));
+    // Opened again it has room for every row.
+    let at = drawn(&out, "22.4 °C").unwrap().center();
+    let out = window(&mut app, &ctx, size, &click(at));
+    for row in ["USB Sensor · 22.4 °C", "Not Given", "Find a Sensor…"] {
+        assert!(drawn(&out, row).is_some(), "{row}: {}", painted_text(&out));
+    }
+}

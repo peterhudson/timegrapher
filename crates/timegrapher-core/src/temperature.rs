@@ -1,17 +1,26 @@
-//! The temperature a take was made at (#739), typed in by hand: kept in
-//! the take's own `session.json`, one reader and one writer for every
-//! surface, and never read into another figure. It is there, and not in
-//! `session.toml`, because older builds refuse a `session.toml` with a key
-//! they don't know and drop the take from their list (#3801), and pass
-//! over one here.
+//! The temperature a take was made at (#739), logged from a USB sensor or
+//! typed in by hand: one reader for every surface, and never read into
+//! another figure.
+//!
+//! - [`log`]: what a [`sensor`] read as the take was recorded, in a file
+//!   beside its sound. Where a take has any, that is its temperature.
+//! - One typed in is kept in the take's own `session.json`. It is there, and
+//!   not in `session.toml`, because older builds refuse a `session.toml` with
+//!   a key they don't know and drop the take from their list (#3801), and
+//!   pass over one here.
 
 use crate::figure_text::fixed_text;
-use crate::session::{Manifest, Position};
+use crate::session::{Manifest, Position, RecordingEntry};
 use crate::session_doc::position_of;
 use crate::take;
+use log::Log;
+use sensor::{Now, Status};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+pub mod log;
+pub mod sensor;
 
 /// The `session.json` key of a temperature typed in, °C to a tenth: under
 /// a name of its own, so it is never taken for one a sensor measured.
@@ -27,6 +36,8 @@ pub const TYPED_RANGE_C: std::ops::RangeInclusive<f64> = -40.0..=125.0;
 pub enum Source {
     /// A person typed it in.
     Typed,
+    /// A sensor measured it as the take was recorded.
+    Logged,
 }
 
 /// The temperature over a take or a reading, °C: its lowest and highest,
@@ -52,8 +63,12 @@ pub fn typed_c(value: f64) -> Result<f64, String> {
             TYPED_RANGE_C.end()
         ));
     }
-    // `+ 0.0`: never a minus zero.
-    Ok((value * 10.0).round() / 10.0 + 0.0)
+    Ok(tenth(value))
+}
+
+/// `c` to the tenth every surface gives it at, never a minus zero.
+fn tenth(c: f64) -> f64 {
+    (c * 10.0).round() / 10.0 + 0.0
 }
 
 impl Temperature {
@@ -79,14 +94,15 @@ impl Temperature {
         }
     }
 
-    /// "22.5 °C, typed in", and how many readings it is of where some were
-    /// given none: "22.5 °C, typed in, for 1 of 3 readings".
+    /// "22.4 to 22.9 °C", or "22.5 °C, typed in", and how many readings it is
+    /// of where some have none: "22.5 °C, typed in, for 1 of 3 readings".
     pub fn words(&self) -> String {
         let of = self.readings.map_or_else(String::new, |[given, all]| {
             format!(", for {given} of {all} readings")
         });
         match self.source {
             Source::Typed => format!("{} °C, typed in{of}", self.figures()),
+            Source::Logged => format!("{} °C{of}", self.figures()),
         }
     }
 
@@ -97,10 +113,16 @@ impl Temperature {
 }
 
 /// The lowest and highest over readings, `each` one's own, and how many it
-/// is of where some were given none; none where all were.
+/// is of where some have none; none where all have. Where some were logged
+/// it is of those alone: one typed in is never taken for a measured one.
 pub fn over(each: &[Option<Temperature>]) -> Option<Temperature> {
-    let given = each.iter().flatten().count();
-    let all = each.iter().flatten().copied().reduce(|a, b| Temperature {
+    let logged = |t: &&Temperature| t.source == Source::Logged;
+    let any = each.iter().flatten().any(|t| logged(&t));
+    let own: Vec<_> = (each.iter().flatten())
+        .filter(|t| !any || logged(t))
+        .collect();
+    let given = own.len();
+    let all = own.into_iter().copied().reduce(|a, b| Temperature {
         source: a.source,
         low_c: a.low_c.min(b.low_c),
         high_c: a.high_c.max(b.high_c),
@@ -112,14 +134,90 @@ pub fn over(each: &[Option<Temperature>]) -> Option<Temperature> {
     })
 }
 
-/// What the Listen card's field says: "Typed 22.5 °C", or "Temp —" where
-/// none is given.
+/// What the Listen card's field says: "22.4 °C", "Typed 22.5 °C", or
+/// "Temp —" where there is none.
 pub fn field_words(t: Option<Temperature>) -> String {
     match t {
         Some(t) => match t.source {
             Source::Typed => format!("Typed {} °C", t.figures()),
+            Source::Logged => format!("{} °C", t.figures()),
         },
         None => "Temp \u{2014}".to_string(),
+    }
+}
+
+/// A log's figures as wide as a room's are, for the room they are given.
+pub const A_LOGGED_ONE: Temperature = Temperature {
+    source: Source::Logged,
+    low_c: 22.4,
+    high_c: 28.8,
+    readings: None,
+};
+
+/// The field's menu row for a take that was logged: "Logged · 22.4 to
+/// 22.9 °C".
+pub fn logged_row(t: &Temperature) -> String {
+    format!("Logged · {} °C", t.figures())
+}
+
+/// Said once as the sensor goes.
+const UNPLUGGED: &str = "Temperature sensor unplugged";
+
+/// Said where Linux refuses its port.
+const REFUSED: &str = "Can't open the temperature sensor: add your user to the dialout group, \
+     then log in again";
+
+/// Why nothing can be typed in for a take that has a log.
+pub const LOGGED: &str = "This take's temperature is logged by the USB sensor";
+
+impl Now {
+    /// Whether a sensor was ever found on this computer.
+    pub fn found(&self) -> bool {
+        self.status != Status::NotFound
+    }
+
+    /// What the status bar says as the sensor, `was` before, is as it is
+    /// now: that it went, or that Linux refuses it. One that was already
+    /// away as the app started is only shown so.
+    pub fn fault_since(&self, was: Status) -> Option<&'static str> {
+        match (was, self.status) {
+            (Status::Connected, Status::Unplugged) => Some(UNPLUGGED),
+            (was, Status::Refused) if was != Status::Refused => Some(REFUSED),
+            _ => None,
+        }
+    }
+
+    /// The temperature now, as one logged is.
+    pub fn temperature(&self) -> Option<Temperature> {
+        self.c.map(|c| Temperature {
+            source: Source::Logged,
+            low_c: c,
+            high_c: c,
+            readings: None,
+        })
+    }
+
+    /// The field's menu row for the sensor, "USB Sensor · 22.4 °C"; none
+    /// where none was ever found.
+    pub fn row(&self) -> Option<String> {
+        self.found().then(|| match self.temperature() {
+            Some(t) => format!("USB Sensor · {} °C", t.figures()),
+            None => "USB Sensor · \u{2014}".to_string(),
+        })
+    }
+
+    /// Why a sensor found gives no temperature now.
+    pub fn why_none(&self) -> Option<&'static str> {
+        match self.status {
+            _ if self.c.is_some() => None,
+            Status::NotFound => None,
+            Status::Connected => Some("No reading from the temperature sensor in the last 10 s"),
+            Status::Unplugged => Some(UNPLUGGED),
+            Status::Refused => Some(REFUSED),
+            Status::NotOpened => {
+                Some("Can't open the temperature sensor: another program may be using it")
+            }
+        }
     }
 }
 
@@ -132,17 +230,26 @@ pub fn hover_words(t: Option<Temperature>) -> String {
     )
 }
 
-/// The temperature the `session.json` in the folder `dir` gives; none where
-/// none was given, or there is no file that can be read.
-fn in_folder(dir: &Path) -> Option<Temperature> {
+/// The temperature typed in that the `session.json` in the folder `dir`
+/// gives; none where none was given, or there is no file that can be read.
+fn typed_in(dir: &Path) -> Option<Temperature> {
     let about = crate::breaks::read_session(&dir.join(take::RECORD)).ok()??;
     Temperature::typed(about.get(TYPED_KEY)?.as_f64()?)
 }
 
-/// The folder whose `session.json` speaks for the recording `file` a
+/// All of a recording, as a span of it.
+const WHOLE: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+
+/// The temperature of the recording in the folder `dir`, whole: the logged
+/// one, else the one typed in.
+fn in_folder(dir: &Path) -> Option<Temperature> {
+    Log::read(dir).over(&[WHOLE]).or_else(|| typed_in(dir))
+}
+
+/// The folder whose files speak for the recording `file` a
 /// session file in `base` lists: the folder it is or lies in, where that
-/// has one (`timegrapher record` keeps each position in a folder of its
-/// own), else `base`.
+/// has a `session.json` (`timegrapher record` keeps each position in a
+/// folder of its own), else `base`.
 fn folder(base: &Path, file: &str) -> PathBuf {
     let at = base.join(file);
     let own = if at.is_dir() { Some(&*at) } else { at.parent() };
@@ -154,19 +261,36 @@ fn can_keep_in(dir: &Path) -> bool {
     dir.join(take::RECORD).is_file()
 }
 
-/// The temperature of the recording `file` a session file in `base` lists.
-pub(crate) fn of_entry(base: &Path, file: &str) -> Option<Temperature> {
+/// The temperature of the recording `file` a session file in `base` lists,
+/// whole.
+fn of_entry(base: &Path, file: &str) -> Option<Temperature> {
     in_folder(&folder(base, file))
 }
 
-/// The temperature a take was given: over it all, and in each position of
-/// one whose recordings are in folders of their own.
+/// A reading of a take: the stretches of a recording it is over, and its
+/// temperature.
+#[derive(Debug, Clone, PartialEq)]
+struct Own {
+    file: String,
+    spans: Vec<(f64, f64)>,
+    position: Option<Position>,
+    t: Option<Temperature>,
+}
+
+/// The stretch of its recording the entry `e` is read over.
+fn span(e: &RecordingEntry) -> (f64, f64) {
+    let (from, to) = WHOLE;
+    (e.start_s.unwrap_or(from), e.end_s.unwrap_or(to))
+}
+
+/// The temperature a take was made at: over it all, and in each of its
+/// readings where they can differ.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Given {
     /// Over the take.
     pub over: Option<Temperature>,
-    /// Each recording's position and its own, where they differ in folder.
-    each: Vec<(Option<Position>, Option<Temperature>)>,
+    /// Each reading's own; none where all have the take's.
+    each: Vec<Own>,
 }
 
 impl Given {
@@ -179,7 +303,7 @@ impl Given {
     }
 
     /// The take in the folder `take`'s, by its session file, else by its
-    /// own `session.json` alone.
+    /// own files alone.
     pub fn of_take(take: &Path) -> Given {
         match crate::library::manifest_of(take) {
             Ok(m) => Given::listed(take, &m),
@@ -188,31 +312,122 @@ impl Given {
     }
 
     /// [`Given::of_take`] for the session file `m` in `base`. Each folder's
-    /// file is read once, however many of its stretches are listed (Felix
+    /// files are read once, however many of its stretches are listed (Felix
     /// on #4818).
     pub(crate) fn listed(base: &Path, m: &Manifest) -> Given {
         let folders = folders(base, m);
         let apart: BTreeSet<&PathBuf> = folders.iter().collect();
-        if apart.len() < 2 {
-            return Given::one(in_folder(folders.first().map_or(base, |f| f)));
+        let logs: BTreeMap<_, _> = (apart.iter().map(|f| (*f, Log::read(f))))
+            .filter(|(_, log)| !log.is_empty())
+            .collect();
+        if logs.is_empty() && apart.len() < 2 {
+            let first = m.recordings.first().map_or("", |e| &*e.file);
+            return Given::one(of_entry(base, first));
         }
-        let read: BTreeMap<_, _> = apart.into_iter().map(|f| (f, in_folder(f))).collect();
-        let own: Vec<_> = folders.iter().map(|f| read[f]).collect();
-        let positions = m.recordings.iter().map(|e| position_of(e).ok());
+        let mut each: Vec<Own> = (m.recordings.iter())
+            .map(|e| Own {
+                file: e.file.clone(),
+                spans: vec![span(e)],
+                position: position_of(e).ok(),
+                t: None,
+            })
+            .collect();
+        let mut own_folders = folders.clone();
+        if let Some(of) = (!logs.is_empty()).then(|| cycled(base, m)).flatten() {
+            own_folders = vec![folders[folders.len() - 1].clone(); of.len()];
+            each = of;
+        }
+        // A folder's readings are all logged ones, or all typed.
+        for f in apart {
+            let own = || own_folders.iter().zip(0..).filter(|(o, _)| *o == f);
+            let mut logged = false;
+            if let Some(log) = logs.get(f) {
+                for (_, i) in own() {
+                    each[i].t = log.over(&each[i].spans);
+                    logged |= each[i].t.is_some();
+                }
+            }
+            if !logged {
+                let typed = typed_in(f);
+                own().for_each(|(_, i)| each[i].t = typed);
+            }
+        }
+        Given::of_each(each)
+    }
+
+    fn of_each(each: Vec<Own>) -> Given {
+        let own: Vec<_> = each.iter().map(|o| o.t).collect();
         Given {
             over: over(&own),
-            each: positions.zip(own).collect(),
+            each,
         }
     }
 
-    /// The one of `position`: the take's, or its own recordings'.
+    /// The one of a take being recorded, or stopped and not opened, as its
+    /// saved copy would give it: `log`'s over each of its stretches, as
+    /// [`crate::recorder::Recorder`]'s sound has them, else the one typed in.
+    pub fn recorded(
+        log: &Log,
+        typed: Option<Temperature>,
+        stretches: impl IntoIterator<Item = (Option<f64>, Option<f64>, Option<Position>)>,
+    ) -> Given {
+        let own = |(from, to, position): (Option<f64>, Option<f64>, _)| {
+            let spans = vec![(from.unwrap_or(WHOLE.0), to.unwrap_or(WHOLE.1))];
+            Own {
+                file: String::new(),
+                t: log.over(&spans),
+                spans,
+                position,
+            }
+        };
+        let logged = Given::of_each(match log.is_empty() {
+            true => Vec::new(),
+            false => stretches.into_iter().map(own).collect(),
+        });
+        match logged.over {
+            Some(_) => logged,
+            None => Given::one(typed),
+        }
+    }
+
+    /// The one of `position`: the take's, or its own readings'.
     pub fn at(&self, position: Position) -> Option<Temperature> {
         if self.each.is_empty() {
             return self.over;
         }
-        let own = self.each.iter().filter(|(p, _)| *p == Some(position));
-        over(&own.map(|(_, t)| *t).collect::<Vec<_>>())
+        let own = self.each.iter().filter(|o| o.position == Some(position));
+        over(&own.map(|o| o.t).collect::<Vec<_>>())
     }
+
+    /// The one of the entry `e` of the session file.
+    pub(crate) fn of(&self, e: &RecordingEntry) -> Option<Temperature> {
+        if self.each.is_empty() {
+            return self.over;
+        }
+        let its = |o: &&Own| o.file == e.file && o.spans == [span(e)];
+        self.each.iter().find(its)?.t
+    }
+}
+
+/// The positions of a run a stand turned the watch through
+/// ([`take::cycled_run`]), each over the stretches it was measured in; none
+/// for any other take.
+fn cycled(base: &Path, m: &Manifest) -> Option<Vec<Own>> {
+    let run = take::cycled_run(base, m).ok()??;
+    let visits = &run.cycle.as_ref()?.visits;
+    let mut each: Vec<Own> = Vec::new();
+    for (p, from, to) in crate::power_reserve::cycle::measured_in(visits, WHOLE.1) {
+        match each.iter_mut().find(|o| o.position == Some(p)) {
+            Some(o) => o.spans.push((from, to)),
+            None => each.push(Own {
+                file: m.recordings.last()?.file.clone(),
+                spans: vec![(from, to)],
+                position: Some(p),
+                t: None,
+            }),
+        }
+    }
+    Some(each)
 }
 
 /// The folder of each recording `m` in `base` lists ([`folder`]).
@@ -271,7 +486,7 @@ pub fn set_typed(take: &Path, c: Option<f64>) -> Result<(), String> {
         return c.map_or(Ok(()), |_| Err(NOT_KEPT.into()));
     }
     let want = c.and_then(Temperature::typed);
-    if folders.iter().all(|f| in_folder(f) == want) {
+    if folders.iter().all(|f| typed_in(f) == want) {
         return Ok(());
     }
     crate::library::keeping_reading(take, || {

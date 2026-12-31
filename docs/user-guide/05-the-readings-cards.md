@@ -119,7 +119,7 @@ or noisy take. A wrong beat rate gives readings far out, or none.
 | 8 | Length and state | The take's length, and its state: Not Started, Ready (a test set up, waiting for Start Test), Listening, Stopped, Opening or Opened. | To see how much has been heard. |
 | 9 | **Average Over** | How many seconds of beats each reading covers: 2, 4, 8, 10, 12, 20, 30 or 60 s. 10 s unless changed. | See [Choosing Average Over](#choosing-average-over). |
 | 16 | **Wind** | Beside Average Over: when the watch was last fully wound, as "Full 2.0 h ago", counting up. Its menu sets it: **Full Wind Now**, **Full Wind [ ] h ago**, or **Not Given**. | So each take is saved with its hours since full wind. See [Wind](#wind). |
-| | **Temp** | At the right end of the upper row, above Wind: the temperature typed in for the take, as "Typed 22.5 °C", or "Temp —". | See [Temperature](#temperature). |
+| | **Temp** | At the right end of the upper row, above Wind: the temperature, live from a USB sensor as "22.4 °C" or typed in as "Typed 22.5 °C", or "Temp —". | See [Temperature](#temperature). |
 | 17 | **Headphones** | Plays what the microphone hears. | See [Hearing the Watch](03-setting-up-the-microphone.md#hearing-the-watch). |
 
 ### Choosing Average Over
@@ -167,18 +167,44 @@ for a take opened, or "Wind not given" until it is set.
 
 ### Temperature
 
-A watch's rate can move with its temperature. If you have a thermometer by
-the watch, note what it says: click **Temp —**, type the figure in **Typed
-[ ] °C** and press Return. It is saved with the take, and no reading is
-changed by it. The app says "typed in" wherever it shows the figure, since
-it did not measure it.
+A watch's rate can move with its temperature. The app can log it from a USB
+temperature sensor as each take is recorded, or you can type in what a
+thermometer by the watch says. No reading is changed by either.
+
+**With a USB sensor.** Plug it in, click **Temp —** and pick **Find a
+Sensor…**. The app looks on the USB serial ports your stands aren't on, and
+only when you ask it to. Once found, the field shows the temperature live, as
+"22.4 °C", and every take logs it. The app finds the sensor by itself the
+next time it starts, as long as it is in the same USB port; after moving it
+to another port, use **Find a Sensor…** again.
+
+- **After Stop,** and for a take opened from Watches, the field shows the
+  lowest and highest logged in the take, as "22.4 to 22.9 °C". A take shorter
+  than 10 s has none.
+- **Which sensors.** One kind is read: a probe on a USB board that answers
+  Modbus RTU at 9600 baud, address 1, with its first probe in tenths of a
+  degree. The app shows what the sensor gives and doesn't check it, so put
+  the probe close to the watch, and give it a few minutes to settle.
+- **"Temperature sensor unplugged"** on the status bar: the take goes on, with
+  nothing logged until the sensor is back in the same port.
+- **"Can't open the temperature sensor"** on the status bar: on Linux, add
+  your user to the `dialout` group as it says, then log in again.
+- **"No sensor found. Look Again":** check that it is plugged in, and that no
+  other program is using it, then click the row to look again.
+
+**Typed in.** Click the field, type the figure in **Typed [ ] °C** and press
+Return. The app says "typed in" wherever it shows the figure, since it did
+not measure it.
 
 - **One take's.** Type it while the take runs, after Stop, or for a take
-  opened from Watches; pick **Not Given** to take it out.
-- **The next take** goes back to **Not Given**. After Stop the field is still
-  the take just made's, so type the next one's once it is listening. You can
-  type it before Listen only while no take is on the card, as after **New
-  Test**. The field's hover says which take it is saved with.
+  opened from Watches; pick **Not Given** to take it out. With a sensor,
+  picking either before Listen means that take isn't logged. Once a take has
+  a log, neither can be picked for it.
+- **The next take** goes back to the sensor, or to **Not Given** without
+  one. After Stop the field is still the take just made's, so type the next
+  one's once it is listening. You can type it before Listen only while no
+  take is on the card, as after **New Test**. The field's hover says which
+  take it is saved with.
 - **On a narrow window,** such as 1000 or 800 wide, the same choices are at
   the end of the **Wind** menu, under **Temperature**.
 - **Greyed on a take opened:** the take has no `session.json`, the file the

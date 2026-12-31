@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::feetech::sim::{SimBus, SimServo};
 use super::feetech::{ByteStream, MID_POSITION};
+use crate::temperature::sensor::Kept;
 
 /// The servo bus rate, bits per second: the ST table's factory setting
 /// (address 6, baud rate code 0 = 1000000).
@@ -134,28 +135,43 @@ impl std::fmt::Display for PortError {
 
 impl std::error::Error for PortError {}
 
-/// The USB serial ports on this computer (none with `OTG_STAND_NO_USB`
-/// set), a board with no serial number by its USB port path where it can
-/// be read, then the simulated controllers `OTG_SIM_STAND` asks for. Ports that aren't USB (a built-in COM port,
-/// Bluetooth) are left out: a stand controller is a USB board.
+/// The USB serial ports on this computer that may be a stand's ([`usb`],
+/// less the temperature sensor's, #739), then the simulated controllers
+/// `OTG_SIM_STAND` asks for.
 pub(crate) fn list() -> Result<Vec<ControllerInfo>, PortError> {
-    let mut out = if usb_left_out(std::env::var(NO_USB_ENV).ok().as_deref()) {
-        Vec::new()
-    } else {
-        let ports = serialport::available_ports().map_err(|e| PortError::List(e.to_string()))?;
-        let mut out = usb_controllers(ports);
-        for c in &mut out {
-            if let ControllerKey::Port(p) = &c.key {
-                if let Some(path) = usb_port_of(p) {
-                    c.key = ControllerKey::UsbPort(path);
-                }
-            }
-        }
-        out
-    };
+    let mut out = usb()?;
+    Kept::left_out(Kept::read().as_ref(), &mut out);
     out.extend(sim_controllers(sim_count(
         std::env::var(SIM_ENV).ok().as_deref(),
     )));
+    Ok(out)
+}
+
+/// The port of the temperature sensor remembered, which [`list`] leaves out,
+/// where it is plugged in.
+pub(crate) fn sensor() -> Option<String> {
+    let kept = Kept::read()?;
+    let on = usb().ok()?.into_iter().find(|i| kept.is(i))?;
+    Some(on.port)
+}
+
+/// Every USB serial port on this computer, a temperature sensor's too (none
+/// with `OTG_STAND_NO_USB` set), a board with no serial number by its USB
+/// port path where it can be read. Ports that aren't USB (a built-in COM
+/// port, Bluetooth) are left out: a stand controller is a USB board.
+pub(crate) fn usb() -> Result<Vec<ControllerInfo>, PortError> {
+    if usb_left_out(std::env::var(NO_USB_ENV).ok().as_deref()) {
+        return Ok(Vec::new());
+    }
+    let ports = serialport::available_ports().map_err(|e| PortError::List(e.to_string()))?;
+    let mut out = usb_controllers(ports);
+    for c in &mut out {
+        if let ControllerKey::Port(p) = &c.key {
+            if let Some(path) = usb_port_of(p) {
+                c.key = ControllerKey::UsbPort(path);
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -290,17 +306,20 @@ fn open_with(info: &ControllerInfo, sims: usize, paced: bool) -> Result<Stream, 
             }
             Ok(Box::new(sim_stream(n, paced)))
         }
-        _ => {
-            let port = serialport::new(&info.port, BUS_BAUD)
-                .timeout(REPLY_TIMEOUT)
-                .open()
-                .map_err(|e| PortError::Open {
-                    port: info.port.clone(),
-                    why: e.to_string(),
-                })?;
-            Ok(Box::new(SerialStream(port)))
-        }
+        _ => open_serial(&info.port, BUS_BAUD, REPLY_TIMEOUT).map_err(|e| PortError::Open {
+            port: info.port.clone(),
+            why: e.to_string(),
+        }),
     }
+}
+
+/// A port opened, or why it didn't.
+pub(crate) type Opened = Result<Stream, serialport::Error>;
+
+/// Open the serial port `port` at `baud`, a reply waited for at most `wait`.
+pub(crate) fn open_serial(port: &str, baud: u32, wait: Duration) -> Opened {
+    let port = serialport::new(port, baud).timeout(wait).open()?;
+    Ok(Box::new(SerialStream(port)))
 }
 
 /// A serial port as the servo driver's byte stream.

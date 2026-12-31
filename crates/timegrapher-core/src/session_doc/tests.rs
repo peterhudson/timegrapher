@@ -32,6 +32,7 @@ fn a_defaulted_lift_angle_is_unknown() {
             quiet: true,
             card_clock: false,
             usb: Default::default(),
+            temperature: Default::default(),
         };
         lift_known(&c, cal)
     };
@@ -76,6 +77,7 @@ fn persisted_lift_context_follows_the_winning_value() {
             quiet: true,
             card_clock: false,
             usb: Default::default(),
+            temperature: Default::default(),
         };
         let (cfg, cal) = stream_config(&c).unwrap();
         assert_eq!(lift_known(&c, cal), expected, "{text}, {flag:?}");
@@ -198,6 +200,7 @@ fn analysis_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> AnalysisC
         quiet: true,
         card_clock: false,
         usb: Default::default(),
+        temperature: Default::default(),
     };
     stream_config(&ctx).unwrap().0.analysis
 }
@@ -424,6 +427,7 @@ fn usb_lines_set_the_rate_without_a_clock_log() {
             quiet: true,
             card_clock,
             usb: Default::default(),
+            temperature: Default::default(),
         };
         read_one(&m.recordings[0], &c).unwrap().measurement
     };

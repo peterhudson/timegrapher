@@ -260,8 +260,8 @@ fn takes_json(e: &WatchEntry, readings: &[Option<Reading>]) -> Vec<Value> {
                 // Hours from full wind to its start; null where the wind
                 // was not given, never taken as full wind (#1665).
                 "wind_h": t.wind_h,
-                // The temperature it was made at, and that it was typed
-                // in; null where none was given (#739).
+                // The temperature it was made at, and whether it was
+                // logged or typed in; null where none was given (#739).
                 "temperature": t.temperature,
                 // The person's own note on the take; null where it has
                 // none (#2222).

@@ -555,8 +555,8 @@ pub const TOOLS: &[ToolSpec] = &[
             take (`at_end`, to be retired), and its hours from full wind to its start \
             (`wind_h`, null where the wind was not given: never take that as full wind), and \
             `notes`, the person's own note on the take, or null, and `temperature`, the \
-            temperature it was made at (`low_c` and `high_c`, °C, `source` typed for one a \
-            person typed in), or null. \
+            temperature it was made at (`low_c` and `high_c`, °C, `source` logged for one a \
+            sensor measured or typed for one a person typed in), or null. \
             The watch's `full_wind` is when it was last fully wound, UTC, or null. Pass a take's `path` to run_session, long_run or \
             check_steadiness to analyse it; a take with `audio` false holds only its \
             analysis. It changes nothing in the library.",

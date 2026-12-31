@@ -516,10 +516,14 @@ impl TimegrapherApp {
         } else {
             String::new()
         };
+        let rows = temperature.then(|| self.temperature_first_row().is_some());
+        let whole = row.ctx().content_rect().height();
         row.add_enabled_ui(field.settable || temperature, |ui| {
             // Open while its hours are typed: a pick closes it.
-            let menu = arrows(egui::ComboBox::from_id_salt("card wind"))
+            // One for each set of rows, as egui keeps a menu's height.
+            let menu = arrows(egui::ComboBox::from_id_salt(("card wind", rows)))
                 .width(ui.available_width())
+                .height(whole)
                 .selected_text(RichText::new(form.wind(&field.words)).color(colour))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {

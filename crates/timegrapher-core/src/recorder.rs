@@ -357,6 +357,8 @@ pub struct Recorder {
     wind_h_from_watch: Option<f64>,
     /// See [`Recorder::set_typed_temperature_c`].
     typed_temperature_c: Option<f64>,
+    /// See [`Recorder::log_temperature`].
+    warmth: crate::temperature::log::Logger,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -533,6 +535,7 @@ impl Recorder {
             settle_s: None,
             wind_h_from_watch: None,
             typed_temperature_c: None,
+            warmth: Default::default(),
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -747,6 +750,8 @@ impl Recorder {
                 (at, lost) => lost.or(at),
             };
         }
+        let from_s = self.duration_s();
+        let broke = self.paused_at.is_some();
         if let Some(before) = self.paused_at.take() {
             let device = self
                 .resumed_on
@@ -769,6 +774,8 @@ impl Recorder {
             writeln!(self.clock, "{line}")?;
         }
         self.frames += b.samples.len() as u64;
+        let heard = (from_s, self.duration_s());
+        self.warmth.sound(&self.dir, heard, b.at, broke);
         let ahead_s = -crate::breaks::offset_s(b.at, self.duration_s());
         if self.arrivals.push(b.samples.len() as u64, ahead_s) {
             let line = waited::log_line(b.samples.len() as u64, self.frames);
@@ -923,6 +930,17 @@ impl Recorder {
     /// ([`crate::temperature`]).
     pub fn set_typed_temperature_c(&mut self, c: Option<f64>) {
         self.typed_temperature_c = c;
+    }
+
+    /// Log what `sensor` reads beside the sound from the next sound on
+    /// ([`crate::temperature::log`]), or nothing from here on.
+    pub fn log_temperature(&mut self, sensor: Option<crate::temperature::sensor::Sensor>) {
+        self.warmth.set(sensor);
+    }
+
+    /// The temperature logged so far.
+    pub fn temperature_log(&self) -> &crate::temperature::log::Log {
+        self.warmth.log()
     }
 
     /// Update the settings saved with the recording (a new position, lift

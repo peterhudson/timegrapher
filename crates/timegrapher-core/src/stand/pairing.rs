@@ -240,11 +240,19 @@ pub fn find() -> Found {
         let mut ctl = Controller::open(info).map_err(|e| NoAnswer::Port(e.to_string()))?;
         (ctl.scan(0..=SCAN_UP_TO)).map_err(|e| NoAnswer::Bus(e.to_string()))
     });
+    if found.stands.is_empty() {
+        found.notes.extend(port::sensor().map(|p| sensor_note(&p)));
+    }
     if let Some(e) = unreadable {
         found.notes.push(format!("{}.", capitalised(UNREADABLE)));
         found.faults.push(e);
     }
     found
+}
+
+/// Why a look that found no stand left the port `port` out.
+fn sensor_note(port: &str) -> String {
+    format!("Didn't look on {port}: it is the temperature sensor's port.")
 }
 
 /// The words when the stands' settings can't be read, for a look's note
