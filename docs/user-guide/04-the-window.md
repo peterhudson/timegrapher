@@ -178,8 +178,8 @@ closes by itself once it is done:
 
 The bar shows how much is copied, "214.3 MB of 345.6 MB", then
 "Checking…" while the files are checked and put in place. It stays empty
-for a report, which takes a few seconds. **Stay Open** calls off the
-closing, and the save, copy, move or report carries on. If a save
+for a report, which can take half a minute for a long test. **Stay Open**
+calls off the closing, and the save, copy, move or report carries on. If a save
 fails, the app stays open. Where more than the last few seconds would be
 lost it asks "Quit without saving?", with the reason first, and **Save…**
 there tries again; a Quick Listen you chose to save is asked about too. If a
