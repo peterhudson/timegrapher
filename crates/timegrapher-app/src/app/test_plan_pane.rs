@@ -34,7 +34,7 @@ pub(super) const NO_PLAN: &str =
 /// The pane's words with no plan kept.
 const NO_PLANS_KEPT: &str =
     "No plan kept yet. Choose Edit Plans… in the Plan menu to make one in Settings: its steps \
-     run in turn on a stand, after one full wind.";
+     run in turn, on a stand or by hand.";
 
 /// The plans kept, app-wide; why a card's last change wasn't kept, and
 /// Delete Plan…'s question while it asks.
@@ -255,8 +255,10 @@ impl TimegrapherApp {
                     return;
                 }
                 if let Some(rows) = self.running_rows() {
-                    if running_body(ui, &rows, window_w) {
-                        self.plan_continue();
+                    match running_body(ui, &rows, window_w) {
+                        Some(Press::Continue) => self.plan_continue(),
+                        Some(Press::Resume) => self.plan_resume(),
+                        None => {}
                     }
                     if self.run_down_offered() {
                         ui.add_space(8.0);
@@ -277,6 +279,8 @@ impl TimegrapherApp {
                     );
                     return;
                 };
+                // Its steps as they run.
+                let p = &p.laid_out();
                 ui.add(
                     egui::Label::new(
                         RichText::new(words::plan_title(p))
@@ -295,9 +299,12 @@ impl TimegrapherApp {
                     }
                     None => {
                         let next = match (testing, ready) {
-                            (true, _) => words::TEST_RUNNING,
-                            (false, true) => words::BEFORE_START,
-                            (false, false) => words::BEFORE_NEW_TEST,
+                            (true, _) => words::TEST_RUNNING.to_string(),
+                            (false, false) => words::BEFORE_NEW_TEST.to_string(),
+                            (false, true) if self.plan_by_hand() => {
+                                plan::pause::before_start_by_hand(p, names)
+                            }
+                            (false, true) => words::BEFORE_START.to_string(),
                         };
                         ui.add(
                             egui::Label::new(
@@ -317,6 +324,7 @@ impl TimegrapherApp {
                         now: false,
                         progress: None,
                         left_out: Vec::new(),
+                        wraps: p.steps[i].is_pause(),
                     })
                     .collect();
                 step_rows(ui, &rows, window_w);
@@ -339,6 +347,8 @@ pub(super) struct StepRow {
     /// The visits a Cycle left out, or the positions a test's stand turned
     /// back to, a line each, under its settings.
     pub(super) left_out: Vec<String>,
+    /// Its settings are a message of any length, which wraps.
+    pub(super) wraps: bool,
 }
 
 /// The pane while a plan runs, or once it has: its title line and its
@@ -355,6 +365,14 @@ pub(super) struct RunningRows {
     /// Whether that is a warning: the next step's stand or microphone isn't
     /// connected.
     pub(super) warns: bool,
+    /// What to do while the plan is paused, with Resume beside it.
+    pub(super) paused: Option<String>,
+}
+
+/// A button pressed in the pane while a plan runs.
+enum Press {
+    Continue,
+    Resume,
 }
 
 /// A step done.
@@ -396,6 +414,7 @@ impl TimegrapherApp {
                             .filter(|l| *l > 0.0)
                             .map(|l| (elapsed_s / l).clamp(0.0, 1.0) as f32),
                     ),
+                    Some(plan::RowState::Paused { .. }) => (true, None),
                     _ => (false, None),
                 };
                 StepRow {
@@ -406,6 +425,7 @@ impl TimegrapherApp {
                     now,
                     progress,
                     left_out: words::left_out_lines(&r.run, i, names),
+                    wraps: steps[i].is_pause(),
                 }
             })
             .collect();
@@ -414,6 +434,7 @@ impl TimegrapherApp {
             stopped_why: r.stopped_why().map(str::to_string),
             waits: self.plan_waits(),
             warns: self.plan_needs_gone().is_some(),
+            paused: self.plan_paused_at(now).map(|s| s.line()),
             rows,
         })
     }
@@ -421,11 +442,11 @@ impl TimegrapherApp {
 
 /// The pane's body while a plan runs: its title line, then its rows.
 /// The running plan's title, why it stopped, what its step waits for with
-/// Continue where that ends it, and its rows; whether Continue was
-/// pressed.
-fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
+/// Continue where that ends it, what to do while it is paused with Resume,
+/// and its rows; the button pressed.
+fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> Option<Press> {
     let pal = theme::pal(ui);
-    let mut pressed = false;
+    let mut pressed = None;
     ui.add(
         egui::Label::new(
             RichText::new(&rows.title)
@@ -445,11 +466,25 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
             } else {
                 ui.label(RichText::new(waits).color(pal.text));
             }
-            if *continues {
-                pressed = ui
-                    .add(theme::primary(ui, CONTINUE))
+            if *continues
+                && (ui.add(theme::primary(ui, CONTINUE)))
                     .on_hover_text(CONTINUE_HINT)
-                    .clicked();
+                    .clicked()
+            {
+                pressed = Some(Press::Continue);
+            }
+        });
+    }
+    if let Some(todo) = &rows.paused {
+        ui.add_space(6.0);
+        ui.label(RichText::new(todo).color(pal.text));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if (ui.add(theme::primary(ui, words::RESUME)))
+                .on_hover_text(STEP_RESUME_HINT)
+                .clicked()
+            {
+                pressed = Some(Press::Resume);
             }
         });
     }
@@ -461,6 +496,8 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
 /// The button that ends a Cycle until Continue, and its hover.
 pub(super) const CONTINUE: &str = "Continue";
 pub(super) const CONTINUE_HINT: &str = "End this step and go on with the plan";
+/// The hover of the button that ends a plan's pause.
+pub(super) const STEP_RESUME_HINT: &str = "Start the plan's next step now";
 
 /// Whether the rows' states sit at their right: in a window
 /// [`STATE_BESIDE_MIN_W`] wide or wider, where the widest name and the
@@ -473,7 +510,11 @@ pub(super) fn state_beside(ui: &egui::Ui, rows: &[StepRow], avail: f32, window_w
             .map(|(t, pt)| text_w(ui, t, pt))
             .fold(0.0, f32::max)
     };
-    let name_w = widest(&|r| vec![(&r.name, NAME_PT), (&r.settings, SMALL_PT)]);
+    // A pause's message may be long, and wraps.
+    let name_w = widest(&|r| match r.wraps {
+        true => vec![(&r.name, NAME_PT)],
+        false => vec![(&r.name, NAME_PT), (&r.settings, SMALL_PT)],
+    });
     let state_w = widest(&|r| r.state.iter().map(|s| (s.as_str(), SMALL_PT)).collect());
     window_w >= STATE_BESIDE_MIN_W && NUMBER_W + name_w + STATE_GAP + state_w <= avail
 }
