@@ -468,6 +468,20 @@ fn a_windows_microphone_is_timed_for_longer() {
         t.push(600 * 48_000, std::time::UNIX_EPOCH);
         assert_eq!(app.clock_timing().unwrap().needed_s, needed_s, "{id}");
         assert_eq!(app.clock_note().unwrap().short(), short, "{id}");
+
+        // And from the moment the input opens, not only after a restart.
+        use crate::app::recording::opening::HOLD_OPEN;
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        HOLD_OPEN.with(|h| h.set(true));
+        app.start_microphone();
+        HOLD_OPEN.with(|h| h.set(false));
+        let (mut capture, _tx) = quiet_input(&base);
+        capture.device_id = Some(id.into());
+        app.opened_with(capture);
+        assert!(app.running(), "{:?}", app.message);
+        let opened = app.bench.recording.clock_track.as_ref().unwrap();
+        assert_eq!(opened.tracker.needed_s(), needed_s, "{id}, just opened");
+        app.stop();
     }
     let _ = std::fs::remove_dir_all(base);
 }

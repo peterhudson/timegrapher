@@ -232,8 +232,8 @@ fn report(
             return Err(refusal(d, &w));
         }
         // Stored, it would lose its bound and pass for a measurement (#4769).
-        if fit.bound_ppm().is_some() {
-            return Err(too_rough(d));
+        if let Some(bound) = fit.bound_ppm() {
+            return Err(too_rough(d, bound));
         }
         let ((), _, p) = ClockStore::update(|s| match keep {
             Keep::Input { twin } => {
@@ -280,15 +280,29 @@ fn refusal(d: &DeviceClock, w: &clock::Withheld) -> String {
     )
 }
 
-/// Why a clock that a log only bounds ([`ClockFit::bound_ppm`]) isn't stored.
-fn too_rough(d: &DeviceClock) -> String {
+/// Why a clock that a log only bounds ([`ClockFit::bound_ppm`]) isn't
+/// stored: `bound` is how far, in ppm, it can be from what was measured.
+fn too_rough(d: &DeviceClock, bound: f64) -> String {
+    let min = |s: f64| fixed_text(s / 60.0, 0);
+    let then = if d.span_s < clock::PACED_MEASURE_S {
+        format!(
+            "{} min was too short to show how fast the microphone's clock runs; measure it for \
+             {} min or more, without a break",
+            min(d.span_s),
+            min(clock::PACED_MEASURE_S)
+        )
+    } else {
+        format!(
+            "{} min shows only that the microphone's clock runs between {} and {} ppm fast; only a \
+             longer time without a break can show more",
+            min(d.span_s),
+            fixed_text(d.ppm - bound, 1),
+            fixed_text(d.ppm + bound, 1)
+        )
+    };
     format!(
-        "not stored: the computer hands over the sound of '{}' in blocks at its own pace, and {} \
-         min was too short to show how fast the microphone's clock runs; measure it for {} min \
-         or more, without a break",
-        d.device,
-        fixed_text(d.span_s / 60.0, 0),
-        fixed_text(clock::PACED_MEASURE_S / 60.0, 0)
+        "not stored: the computer hands over the sound of '{}' in blocks at its own pace, and {then}",
+        d.device
     )
 }
 

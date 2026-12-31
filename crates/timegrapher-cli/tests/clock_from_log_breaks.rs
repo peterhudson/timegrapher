@@ -126,10 +126,21 @@ fn a_take_whose_breaks_are_unknown_stores_nothing() {
 /// though it is sure to 17 ppm (#4769). Two in one stretch measure it.
 #[test]
 fn a_clock_only_bounded_is_not_stored() {
-    for (steps, stored) in [(&[][..], false), (&[300.0], false), (&[100.0, 500.0], true)] {
-        let t = Take::new(&format!("paced-{}", steps.len()), &["a.wav"]);
+    let short = "10 min was too short to show how fast the microphone's clock runs; measure it \
+                 for 70 min or more, without a break";
+    // Told to measure for 70 minutes, nobody who did is told so again.
+    let long = "120 min shows only that the microphone's clock runs between -1.5 and 1.5 ppm \
+                fast; only a longer time without a break can show more";
+    for (minutes, steps, refused) in [
+        (10, &[][..], Some(short)),
+        (10, &[300.0], Some(short)),
+        (10, &[100.0, 500.0], None),
+        (120, &[], Some(long)),
+    ] {
+        let stored = refused.is_none();
+        let t = Take::new(&format!("paced-{minutes}-{}", steps.len()), &["a.wav"]);
         let mut log = String::from("unix_s,frames\n# waited,80,0\n");
-        for i in 0..=60 {
+        for i in 0..=minutes * 6 {
             let audio = i as f64 * 10.0;
             for s in steps.iter().filter(|&&s| s == audio) {
                 log += &format!("# waited,80,{}\n", s * 8000.0);
@@ -143,7 +154,7 @@ fn a_clock_only_bounded_is_not_stored() {
         assert_eq!(out.status.success(), stored, "{steps:?}: {}", stderr(&out));
         assert_eq!(t.0.join("config/clocks.json").exists(), stored, "{steps:?}");
         assert!(
-            stored || stderr(&out).contains("70 min or more"),
+            refused.is_none_or(|why| stderr(&out).contains(why)),
             "{}",
             stderr(&out)
         );
