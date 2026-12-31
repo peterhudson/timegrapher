@@ -150,6 +150,7 @@ mod test_body;
 mod test_read;
 mod to_open;
 pub(crate) mod tucked;
+mod watch_details;
 mod watches_pane;
 mod wind;
 
@@ -807,6 +808,11 @@ pub(crate) const WATCH_LIST_W: f32 = 280.0;
 /// How wide the watch's side grows, pt: across a 2560 window a figure
 /// would sit far from its date.
 const WATCH_SIDE_MAX: f32 = 1100.0;
+/// The Watches view's details column, pt.
+const WATCH_DETAILS_W: f32 = 380.0;
+/// The least the takes have beside the details, pt: with less, the two
+/// take turns.
+const WATCH_TAKES_LEAST: f32 = 650.0;
 /// The Watches view's width from which the list and the watch sit side by
 /// side; narrower, one shows at a time.
 const WATCHES_SIDE_BY_SIDE: f32 = 900.0;
@@ -3426,6 +3432,7 @@ impl eframe::App for TimegrapherApp {
         self.no_beat_follow();
         theme::focus_in_view(ctx);
         self.panels(ctx);
+        self.keep_details(ctx.memory(|m| m.focused()));
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);
         self.kept_delete_dialog(ctx);
@@ -3485,6 +3492,7 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
+        self.keep_details(None);
         // What a bench not on show holds goes only by its own answer at Close
         // (#4091), else it is kept for the next start to offer back (#1862).
         let shown = self.shown_at;
@@ -3690,6 +3698,10 @@ mod lift_tests;
 #[cfg(test)]
 #[path = "app_typed_fields_tests.rs"]
 mod typed_fields_tests;
+
+#[cfg(test)]
+#[path = "app_watch_details_tests.rs"]
+mod watch_details_tests;
 
 #[cfg(test)]
 #[path = "app_typed_rate_tests.rs"]

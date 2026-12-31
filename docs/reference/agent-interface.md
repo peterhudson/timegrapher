@@ -863,7 +863,9 @@ user's own calibres (`calibres --search` finds it; `""` on `edit` sets
 none), and the lift angle and beat rate it gives become the watch's, as
 in the app's form: `--bph` or `--lift` for a figure the calibre gives is
 refused. `--field` sets a field the watch has (its label ignoring case),
-or adds it as text. `add-take` copies a take folder (a `session.toml` or
+or adds it as text. Every watch has the same fields, listed in the app's
+Settings › General (#4833): a label not among them yet, or taken out of
+them, joins them. `add-take` copies a take folder (a `session.toml` or
 `session.json` with its sound, or `analysis/` for one kept as its
 analysis) into a watch's `takes/`, or moves it with `--move`; it is put
 together beside its place and moved in whole, so a copy cut short is

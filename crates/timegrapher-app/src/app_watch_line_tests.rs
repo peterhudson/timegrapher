@@ -74,7 +74,9 @@ fn the_watches_view_puts_the_list_beside_the_watch_when_wide() {
         "Pepsi",
         "New Take",
         "Takes",
-        "Details",
+        "Customer",
+        "Edit Fields…",
+        "Notes on This Watch",
         "Photos",
         "Edit…",
         "Add Photos…",
@@ -82,13 +84,25 @@ fn the_watches_view_puts_the_list_beside_the_watch_when_wide() {
         assert!(find(&wide, t).is_some(), "{t} not drawn: {wide:?}");
     }
     assert!(find(&wide, "All Watches").is_none());
-    let y = |t: &str| find(&wide, t).unwrap().top();
-    assert!(y("New Take") < y("Takes") && y("Takes") < y("Details") && y("Details") < y("Photos"));
-    let right = find(&wide, "Add Photos…").unwrap().right();
+    // The list, then the watch's details, then its takes (#4833).
+    let (x, y) = (
+        |t: &str| find(&wide, t).unwrap().left(),
+        |t: &str| find(&wide, t).unwrap().top(),
+    );
+    assert!(y("Customer") < y("Notes on This Watch") && y("Notes on This Watch") < y("Photos"));
+    assert!(y("New Take") < y("Takes"));
+    assert!(x("Rolex") < x("Customer") && x("Customer") < x("New Take"));
+    let details = find(&wide, "Add Photos…").unwrap().right();
+    assert!(details < x("New Take"), "the details reach {details}");
+    // Below the toolbar, whose ? is at the window's right.
+    let page = wide.iter().filter(|(_, at)| at.top() > y("Edit…") - 30.0);
+    let right = page.map(|(_, at)| at.right()).fold(0.0, f32::max);
     assert!(
-        right <= WATCH_LIST_W + 17.0 + WATCH_SIDE_MAX + 20.0,
+        right <= WATCH_LIST_W + WATCH_DETAILS_W + 42.0 + WATCH_SIDE_MAX + 20.0,
         "the watch's side reaches {right}"
     );
+    // Added long ago, not just now, which opens it on its details.
+    app.watches_view.details_of = None;
     let narrow = tops(&mut app, 800.0);
     assert!(
         find(&narrow, "Rolex").is_none(),
@@ -240,8 +254,9 @@ fn line_app(tag: &str, names: &[&str], calibre: Option<&str>) -> (TimegrapherApp
         });
         app.save_watch_form();
     }
-    // Saving a new watch picks it: start from No Watch.
+    // Saving a new watch picks it, on its details: start from No Watch.
     app.pick_unsorted();
+    app.watches_view.details_of = None;
     (app, base)
 }
 
@@ -612,14 +627,14 @@ fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// List Shows is in the Watches toolbar only once a watch has a field
-/// added: before that the calibre is its one choice, and a drop-down of
-/// one says nothing (#2342).
+/// List Shows is in the Watches toolbar only once there is a watch: every
+/// watch has the same fields to choose from (#4833), and with none the
+/// list has no row to show one on.
 #[test]
-fn list_shows_waits_for_a_field_to_choose() {
-    let (mut app, base) = line_app("list-shows-one", &["Pepsi"], None);
-    let ctx = themed();
-    let drawn = |app: &mut TimegrapherApp| {
+fn list_shows_waits_for_a_watch() {
+    for watches in [&["Pepsi"][..], &[]] {
+        let (mut app, base) = line_app("list-shows-one", watches, None);
+        let ctx = themed();
         for _ in 0..3 {
             let _ = ctx.run(screen(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -627,46 +642,32 @@ fn list_shows_waits_for_a_field_to_choose() {
                 });
             });
         }
-        theme::tools_drawn_at(&ctx)
-            .into_iter()
+        let keys: Vec<_> = (theme::tools_drawn_at(&ctx).into_iter())
             .map(|(k, _)| k)
-            .collect::<Vec<_>>()
-    };
-    let keys = drawn(&mut app);
-    assert!(keys.iter().any(|k| k == "Watches/Sort"), "{keys:?}");
-    assert!(!keys.iter().any(|k| k == "Watches/List Shows"), "{keys:?}");
-    if let Ok(Some(l)) = &mut app.library {
-        l.watches[0].watch.fields.push(library::Field {
-            label: "Customer".into(),
-            kind: library::FieldKind::Text,
-            value: "Ada".into(),
-        });
+            .collect();
+        assert!(keys.iter().any(|k| k == "Watches/Sort"), "{keys:?}");
+        let there = keys.iter().any(|k| k == "Watches/List Shows");
+        assert_eq!(there, !watches.is_empty(), "{keys:?}");
+        let _ = std::fs::remove_dir_all(base);
     }
-    let keys = drawn(&mut app);
-    assert!(keys.iter().any(|k| k == "Watches/List Shows"), "{keys:?}");
-    let _ = std::fs::remove_dir_all(base);
 }
 
-/// List Shows is kept between runs. A field no watch has shows as the
-/// calibre, the choice still kept.
+/// List Shows is kept between runs. One that isn't among the fields every
+/// watch has shows as the calibre, the choice still kept.
 #[test]
 fn list_shows_is_kept_between_runs() {
     let (mut app, base) = line_app("list-shows", &["Pepsi"], None);
-    app.watches_view.watch_list_shows = Some("Customer".into());
-    assert_eq!(app.list_shows(), None, "no watch has Customer");
+    app.watches_view.watch_list_shows = Some("Strap".into());
+    assert_eq!(app.list_shows(), None, "Strap isn't in the list");
     if let Ok(Some(l)) = &mut app.library {
-        l.watches[0].watch.fields.push(library::Field {
-            label: "Customer".into(),
-            kind: library::FieldKind::Text,
-            value: "Ada".into(),
-        });
+        l.add_field("Strap").unwrap();
     }
-    assert_eq!(app.list_shows(), Some("Customer"));
+    assert_eq!(app.list_shows(), Some("Strap"));
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.apply_settings(app.settings());
     assert_eq!(
         again.watches_view.watch_list_shows.as_deref(),
-        Some("Customer")
+        Some("Strap")
     );
     let _ = std::fs::remove_dir_all(base);
 }

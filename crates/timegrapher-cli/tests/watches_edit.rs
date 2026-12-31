@@ -1009,3 +1009,27 @@ fn a_take_kept_in_the_wrong_watch_and_moved_reads_as_recorded() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Every watch has the same fields: a label set with `--field` joins them,
+/// one the user had removed too, and one given nothing doesn't.
+#[test]
+fn a_field_set_is_one_every_watch_has() {
+    let base = scratch("fields");
+    let new = ["watches", "new", "Pepsi", "--field", "Strap=Oyster"];
+    ok(&base, &new);
+    let fields = || Library::read(&base.join("lib")).unwrap().fields().to_vec();
+    let first = ["Customer", "Job Number", "Serial Number"];
+    assert_eq!(fields(), [&first[..], &["Strap"]].concat());
+    let mut lib = Library::open(&base.join("lib")).unwrap();
+    lib.remove_field("Strap").unwrap();
+    lib.remove_field("Customer").unwrap();
+    drop(lib);
+    let edit = ["watches", "edit", "Pepsi", "--notes", "Oiled"];
+    ok(&base, &edit);
+    assert_eq!(fields(), first[1..]);
+    let edit = ["watches", "edit", "Pepsi", "--field", "strap=Jubilee"];
+    let edit = [&edit[..], &["--field", "Customer="]].concat();
+    ok(&base, &edit);
+    assert_eq!(fields(), [&first[1..], &["strap"]].concat());
+    let _ = std::fs::remove_dir_all(&base);
+}

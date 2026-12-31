@@ -20,11 +20,11 @@ Its pages are across the top. **Stations** is in
 
 ## General
 
-![Settings at General, marks 1 to 6](images/settings-general.png)
+![Settings at General, marks 1 to 7](images/settings-general.png)
 
 The marks are the page's groups: 1 **Appearance**, 2 **Position Names**,
-3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below) and 6
-**More**. The picture has some switches off that are on in a new
+3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below), 6
+**Fields on Every Watch** (below) and 7 **More**. The picture has some switches off that are on in a new
 installation; the table says which start on.
 
 | Setting | What it does | Why you'd change it |
@@ -77,6 +77,22 @@ same setting, one removes a station, both add some, or both give one
 microphone or stand to different stations, the one saved last is kept.
 A change to a calibre the other copy has just renamed or deleted isn't
 kept, and Manage Calibres says so.
+
+### Fields on Every Watch
+
+Every watch has the same boxes on its page in the Watches view
+([chapter 22](22-watches-view.md)), and this is the list of them:
+**Customer**, **Job Number** and **Serial Number** to begin with.
+
+- **Add Field** gives every watch one more: a suggested one, such as
+  **Owner** or **Received**, or **Your Own…**, whose name you type.
+- **×** on a field takes its box off every watch, and the field out of the
+  search and **List Shows**. What you filled in is kept in each watch's
+  file, and comes back if you add the field again.
+
+If you filled in other fields with an earlier version, they are in the list
+already. The list is kept in the Watches folder, so it goes with your
+watches.
 
 ### If the Settings Can't Be Read
 
