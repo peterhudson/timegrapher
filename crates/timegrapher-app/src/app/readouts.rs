@@ -2082,6 +2082,15 @@ impl TimegrapherApp {
                 {
                     self.plan_continue();
                 }
+                // A plan paused (#4789).
+                if self.plan_paused().is_some()
+                    && ui
+                        .small_button(timegrapher_core::plan::words::RESUME)
+                        .on_hover_text(test_plan_pane::STEP_RESUME_HINT)
+                        .clicked()
+                {
+                    self.plan_resume();
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     // Nothing runs under the notices, even past an ellipsis.
                     ui.shrink_clip_rect(ui.max_rect());
