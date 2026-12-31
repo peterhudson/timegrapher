@@ -12,7 +12,7 @@ marks = [[1, 694, 141], [2, 278, 205], [3, 440, 218], [4, 621, 194],
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 5], ["click", 571, 107], ["sleep", 8], ["key", "ctrl+comma"], ["sleep", 4], ["click", 831, 73], ["sleep", 14]]
+actions = [["sleep", 5], ["click", 571, 107], ["sleep", 8], ["key", "ctrl+comma"], ["sleep", 4], ["click", 776, 73], ["sleep", 14]]
 
 [data]
 corpus = "dd3235_DU_30min"

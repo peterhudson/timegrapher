@@ -2,6 +2,10 @@
 # are kept in reports.json.
 output = "settings-reports.png"
 
+# 1 Your Shop, 2 Paper, 3 the name, 4 the small page, 5 what is ticked,
+# 6 the switches.
+marks = [[1, 272, 204], [2, 178, 614], [3, 852, 205], [4, 860, 262], [5, 1110, 283], [6, 1155, 331]]
+
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
 actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 1130, 73], ["sleep", 3]]
