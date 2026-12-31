@@ -266,7 +266,10 @@ is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
 when it began and ended, any stop, and in `left_out` the position of each
 reading left out and why (`moved` or `not_read`, #3415; absent when
-none, and an older build can't read a file with it). A Cycle's visit left
+none, and an older build can't read a file with it). A step that is a
+pause (#4789) keeps in `paused`, while the plan is paused, its station and
+the visits its rules can still need; an older build can't read a run or a
+`plans.json` with a pause. A Cycle's visit left
 out is missing from the run. A Positions Test's or Dynamic Poise's position
 was measured again (#3855) and has the figure of its second reading, or none
 if the plan stopped there. The app writes it as a plan's step

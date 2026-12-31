@@ -568,9 +568,15 @@ impl TimegrapherApp {
     }
 
     /// Where the station on show's stand is believed to be: at the
-    /// position shown, by its Set Up, read once for each position.
+    /// position shown, by its Set Up, read once for each position; or,
+    /// while the app asks whether it matches its drawing, where that
+    /// drawing has it.
     fn stand_pane_pose(&mut self) -> Option<StandPose> {
         let id = self.station().stand.clone()?;
+        // Its turn waits for the answer (#4799).
+        if let Some(asked) = self.stand_holders(|s| s.asked_pose()) {
+            return Some(asked);
+        }
         // As it turns, where it goes: a cycled run's shown position is the
         // one it leaves (Norm 262 on #3567).
         let motion = self.stands.motions.get(&id);

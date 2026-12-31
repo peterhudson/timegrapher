@@ -525,7 +525,7 @@ pub struct Measurement {
     pub coverage: crate::confidence::FigureCoverage,
     /// Whether amplitude (from the 2 s windows) and rate (from 10 s
     /// readings) sit at two levels the watch switches between. Not looked
-    /// for in a table's rows ([`take_tables`]).
+    /// for in a table's rows ([`take_tables`]) or a Power Reserve hour.
     pub amplitude_states: TwoState,
     pub rate_states: TwoState,
     /// Beats in the measured stretch with a clipped sample within their
@@ -1324,6 +1324,19 @@ pub fn measure_reading(
     measure_reading_joined(take, (masked, masked), (from_s, to_s), read, None)
 }
 
+/// [`measure_reading`] of an hour of a Power Reserve run, or of one visit in
+/// it, with its two levels not looked for, as in a table's rows: nothing
+/// shows an hour's, and they took half its time (#4747).
+pub(crate) fn measure_hour(
+    take: (&BeatLog, Option<&ClockFit>, &[Break]),
+    masked: &[(f64, f64)],
+    span: (f64, f64),
+    read: &[(f64, f64)],
+) -> Measurement {
+    let none_kept = KeptFits::default();
+    measure_reading_joined(take, (masked, masked), span, read, Some(&none_kept))
+}
+
 /// [`measure_reading`] of a reading whose `masked` stretches hold, besides
 /// the take's own masks `take_masked`, the time between its stretches (a
 /// position read twice, [`measure_together`]). The time between is the
@@ -1449,9 +1462,15 @@ pub(crate) fn measure_reading_joined(
     let assessed = crate::measure::regularity_assessed(judged_s, judged.holds_window);
     // Its runs from the latest cut before the stretch, counted from its
     // start: a run the stretch's start cuts is no short run (Norm on #2311).
+    // Of the beats before it the last good one says that, so the reading
+    // costs the same late in a long take as early (#4747).
     let cut_from = holes.look_back_from(from_t);
+    let run = stretch_beats(&log.beats, from_s, to_s);
+    let before = (log.beats[..run.start].iter())
+        .rposition(|b| b.is_good() && !holes.is_masked(b.time))
+        .unwrap_or(run.start);
     let since_cut: Vec<Beat> = holes
-        .beats(&log.beats[stretch_beats(&log.beats, 0.0, to_s)])
+        .beats(&log.beats[before..run.end])
         .into_iter()
         .filter(|b| b.time >= cut_from)
         .collect();
@@ -3771,6 +3790,45 @@ mod reading_coverage_tests {
         jump_every(&mut log, 24.5, 40.0);
         let states = measure(&log, None, 0.0, 720.0).rate_states;
         assert!(states.fitted && !states.two_levels, "{states:?}");
+    }
+
+    /// A Power Reserve hour looks for no two levels, which nothing shows and
+    /// which took half its time, and reads all else as any stretch (#4747).
+    #[test]
+    fn an_hour_looks_for_no_two_levels_and_reads_the_same() {
+        let mut log = long_log(12);
+        jump_every(&mut log, 24.5, 40.0);
+        let (masked, span) = ([(100.0, 130.0)], (60.0, 700.0));
+        let mut whole = measure_masked(&log, None, &[], &masked, span.0, span.1);
+        assert!(whole.rate_states.fitted && whole.amplitude_states.fitted);
+        (whole.rate_states, whole.amplitude_states) = (no_states(), no_states());
+        let hour = measure_hour((&log, None, &[]), &masked, span, &[]);
+        assert_eq!(format!("{hour:?}"), format!("{whole:?}"));
+    }
+
+    /// Beats that come in one 8 s run, too short to read: it is said to be a
+    /// short run only where it begins in the reading. One the reading's start
+    /// cuts is not, though the beat before the start is in doubt or masked
+    /// (Norm on #2311), which is all a reading asks of the sound before it
+    /// (#4747).
+    #[test]
+    fn a_run_cut_by_a_readings_start_is_no_short_run() {
+        let mut log = log();
+        log.beats.retain(|b| (22.0..30.0).contains(&b.time));
+        let why = |log: &BeatLog, masked: &[(f64, f64)], from_s: f64| {
+            let m = measure_masked(log, None, &[], masked, from_s, 40.0);
+            assert!(!m.watch_heard, "{m:?}");
+            crate::measure::no_watch_reason_in(&m.caveats)
+        };
+        use crate::measure::NoWatchReason::{Scatter, TooShort};
+        assert_eq!(why(&log, &[], 21.0), Some(TooShort));
+        assert_eq!(why(&log, &[], 25.0), Some(Scatter));
+        let before = |b: &Beat| b.time < 25.0 - 1e-6;
+        let last = log.beats.iter().rposition(before).unwrap();
+        let at = log.beats[last].time;
+        assert_eq!(why(&log, &[(at - 0.01, at + 0.01)], 25.0), Some(Scatter));
+        log.beats[last].quality = 0.0;
+        assert_eq!(why(&log, &[], 25.0), Some(Scatter));
     }
 
     /// A 10 s reading with a gap in it gives no rate, as no 10 s run of

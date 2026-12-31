@@ -18,6 +18,7 @@
 use super::cycle::{left_out, measured, settlings, Cycle, Cycled};
 use super::{grid, Hour, Pause, Sound, Visit};
 use crate::clean::Cuts;
+use crate::cores::on_every_core;
 use crate::dsp::mean_of;
 use crate::figure_text::fixed_text;
 use crate::measure::{self, Caveat};
@@ -376,30 +377,25 @@ pub(super) fn hours(
     };
     if rounds.by_round {
         let rows = rounds.rows(&cuts, (first_s, last_s));
-        return (rows.iter().skip(from as usize))
-            .map(|row| {
-                let read = row.round.iter();
-                let read: Vec<_> = read
-                    .map(|r| round_read(sound, &masked, &stops, r))
-                    .collect();
-                let span_s = row.to_s - row.from_s;
-                let hour = (row.from_s / 3600.0).floor() as u32;
-                mean(&read, Some(row.from_s), hour, span_s)
-            })
-            .collect();
-    }
-    let closed = rounds.closed();
-    grid(&cuts, first_s, last_s, from)
-        .into_iter()
-        .map(|(hour, ta, tb)| {
-            let read: Vec<Vec<Read>> = closed
-                .iter()
-                .filter(|r| hour_of(&cuts, first_s, r) == Some(hour))
+        return on_every_core(rows.get(from as usize..).unwrap_or_default(), |row| {
+            let read = row.round.iter();
+            let read: Vec<_> = read
                 .map(|r| round_read(sound, &masked, &stops, r))
                 .collect();
-            mean(&read, None, hour, tb - ta)
-        })
-        .collect()
+            let span_s = row.to_s - row.from_s;
+            let hour = (row.from_s / 3600.0).floor() as u32;
+            mean(&read, Some(row.from_s), hour, span_s)
+        });
+    }
+    let closed = rounds.closed();
+    on_every_core(&grid(&cuts, first_s, last_s, from), |&(hour, ta, tb)| {
+        let read: Vec<Vec<Read>> = closed
+            .iter()
+            .filter(|r| hour_of(&cuts, first_s, r) == Some(hour))
+            .map(|r| round_read(sound, &masked, &stops, r))
+            .collect();
+        mean(&read, None, hour, tb - ta)
+    })
 }
 
 /// Each visit of `round` read by the one core reading over its measured
@@ -423,8 +419,7 @@ fn round_read(
         .iter()
         .map(|s| {
             let span = (s.from_s, s.to_s);
-            let m =
-                session::measure_reading(&log, sound.clock, sound.breaks, &masked, span, &stops);
+            let m = session::measure_hour((&log, sound.clock, sound.breaks), &masked, span, &stops);
             Read {
                 position: s.position.clone(),
                 rate: m.rate_s_per_day,

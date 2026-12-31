@@ -1228,15 +1228,21 @@ fn a_crash_before_the_stand_first_arrives_leaves_no_position() {
 }
 
 /// The Analysis Only run's take as a crash leaves it once its parts hold
-/// `to_s` seconds, opened.
+/// `to_s` seconds, opened. Heard on until they do, as a part waits for the
+/// sound after it where the reading's threads are slow; and until they are
+/// copied whole, as they are written on a thread of their own (#4780). No
+/// faster than 5 s of sound a second, for a slow disk to keep up.
 fn crashed_analysis(b: &mut Bench, tag: &str, to_s: f64) -> TimegrapherApp {
     let rec = b.app.bench.session.recorder.as_ref().unwrap();
     let (from, to) = (rec.dir().to_path_buf(), b.base.join(tag));
-    // Its parts are written on a thread of their own.
-    crate::app::e_stop::tests::wait("no part kept", || {
-        timegrapher_core::checkpoint::length_s(&from).is_ok_and(|s| s >= to_s)
+    hear_on(b, "no part kept and copied", |_| {
+        let kept = timegrapher_core::checkpoint::length_s(&from).is_ok_and(|s| s >= to_s)
+            && crate::app::unsaved::copy_tree(&from, &to).is_ok();
+        if !kept {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        kept
     });
-    crate::app::unsaved::copy_tree(&from, &to).unwrap();
     opened_in_place(&to)
 }
 

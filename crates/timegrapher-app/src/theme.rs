@@ -1395,6 +1395,9 @@ pub fn destructive(ui: &Ui, text: &str) -> egui::Button<'static> {
 pub enum Role {
     /// Filled; Return presses it.
     Default,
+    /// Filled, in the default's place, but Return doesn't press it: a
+    /// press must be meant (a plan's Resume, #4789).
+    Go,
     /// Beside the default; Esc never presses it (Esc is the E-STOP,
     /// #3285).
     Cancel,
@@ -1459,7 +1462,7 @@ pub fn dialog_buttons(ui: &mut Ui, buttons: &[DialogButton<'_>]) -> Option<usize
 /// others. Destructive buttons are left to the caller's left side.
 pub fn dialog_buttons_right(ui: &mut Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     let mut hit = None;
-    for role in [Role::Default, Role::Cancel, Role::Other] {
+    for role in [Role::Default, Role::Go, Role::Cancel, Role::Other] {
         for (i, b) in buttons.iter().enumerate() {
             if b.role == role && dialog_button(ui, b) {
                 hit = Some(i);
@@ -1504,7 +1507,7 @@ pub fn dialog_keys(ui: &Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
 
 fn dialog_button(ui: &mut Ui, b: &DialogButton<'_>) -> bool {
     let button = match b.role {
-        Role::Default => primary(ui, b.label),
+        Role::Default | Role::Go => primary(ui, b.label),
         Role::Destructive => destructive(ui, b.label),
         Role::Cancel | Role::Other => secondary(ui, b.label),
     };
