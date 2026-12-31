@@ -92,6 +92,8 @@ pub enum IssueCode {
     /// No regular beat found, as `analyze` finds it, or a beat it finds
     /// with `signal_x` under [`NO_TICKS_SIGNAL_X`].
     NoTicks,
+    /// Sound was lost while listening ([`SignalCheck::with_losses`]).
+    SoundLost,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +173,28 @@ pub struct SignalCheck {
 impl SignalCheck {
     pub fn has(&self, code: IssueCode) -> bool {
         self.issues.iter().any(|i| i.code == code)
+    }
+
+    /// The check of sound an input was listened to for, which lost some
+    /// `losses` times meanwhile: said as a condition, since the sound
+    /// checked has none of them in it (#4756).
+    pub fn with_losses(mut self, losses: usize) -> Self {
+        let times = match losses {
+            0 => return self,
+            1 => "once".to_string(),
+            n => format!("{n} times"),
+        };
+        self.issues.push(Issue {
+            code: IssueCode::SoundLost,
+            title: format!(
+                "The computer fell behind reading this input {times}, and some sound may be lost"
+            ),
+            evidence: format!(
+                "the check reads {} s of sound without a break",
+                crate::library::fixed_text(self.duration_s, 1)
+            ),
+        });
+        self
     }
 }
 
@@ -583,6 +607,30 @@ mod tests {
         // `signal_x` is an f32 figure (`live::signal_figure`).
         assert_eq!(signal_text(f64::from(2.3f32)), "2.3×");
         assert_eq!(signal_text(f64::from(2.9999998f32)), "2.9×");
+    }
+
+    /// Lost sound is one more condition of the check, with how often and
+    /// how much sound was checked; with none lost nothing is added (#4756).
+    #[test]
+    fn lost_sound_is_a_condition_of_the_check() {
+        let audio = Audio {
+            samples: vec![0.0; 8_000],
+            sample_rate: 1_000,
+        };
+        let check = |losses| check(&audio, &DiagnoseConfig::default()).with_losses(losses);
+        let before = check(0).issues.len();
+        assert!(!check(0).has(IssueCode::SoundLost));
+        for (losses, times) in [(1, "once"), (2, "2 times")] {
+            let c = check(losses);
+            assert_eq!(c.issues.len(), before + 1);
+            let i = c.issues.last().unwrap();
+            assert_eq!(serde_json::to_value(i.code).unwrap(), "sound_lost");
+            assert_eq!(
+                i.title,
+                format!("The computer fell behind reading this input {times}, and some sound may be lost")
+            );
+            assert_eq!(i.evidence, "the check reads 8.0 s of sound without a break");
+        }
     }
 
     /// One or two clipped samples are a stray, not clipping: only three or

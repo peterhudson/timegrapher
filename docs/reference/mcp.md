@@ -251,14 +251,15 @@ After selecting the input format, it also checks the sample count against the
 actual sample rate before opening the stream. A length that rounds to zero
 samples is rejected. Buffered microphone checks additionally validate their
 buffer capacity and two-second delivery deadline, and report allocation
-failure as an error. Defaults remain 120 seconds for recording, 5 seconds for
+failure as an error. Defaults remain 120 seconds for recording, 10 seconds for
 a microphone check and 20 minutes for clock measurement. These acquisition
 rules do not change analysis offsets or spans.
 
 CLI children have wall-clock execution deadlines. Offline tools allow six hours
 by default, independently of the recording's duration. Acquisition allows the
-requested length (120 seconds for `record_position`, 5 for `check_microphone`
-when omitted) plus 120 seconds for setup and processing. When the microphone of
+requested length (120 seconds for `record_position`, 10 for `check_microphone`
+when omitted; twice it for `check_microphone`, which listens again where sound
+is lost) plus 120 seconds for setup and processing. When the microphone of
 `record_position` falls silent or is unplugged, it is opened again and the take
 goes on, but only within that time: with no sound by then, the call ends with
 the error "execution deadline exceeded" and the last line the command said,

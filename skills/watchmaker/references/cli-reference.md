@@ -116,7 +116,7 @@ timegrapher doctor [--device NAME] [--card N] [--seconds S] [--file WAV]
 | --- | --- |
 | `--device NAME` | Input to use: part of its name or its id from `devices` (default: system default input) |
 | `--card N` | Linux: ALSA card number or name whose mixer to read (default: from the device, or the only USB card) |
-| `--seconds S` | How long to listen (default 5) |
+| `--seconds S` | How long to listen (default 10); up to twice that where sound is lost |
 | `--file WAV` | Check a recording instead of listening, read with the beat rate, escapement and other settings `analyze` reads it with. A `session.toml` that can't be read is named on stderr |
 | `--save WAV` | Keep what it heard, with `WAV.json` beside it (device, format, mixer settings) |
 | `--apply` | Run the proposed mixer commands (Linux) and check again. **Only after the person agrees.** |
@@ -148,7 +148,7 @@ found: a co-axial has no beat error from the drop), `not_assessed` (why there
 are no figures though a watch is heard, else null),
 `suggested_gain_change_db` (negative: turn down), and `issues`:
 `[{ code, title, evidence }]` with `code` one of `silent`, `too_quiet`,
-`clipping`, `hot`, `agc_suspected`, `no_ticks` (`doctor/2`). What each
+`clipping`, `hot`, `agc_suspected`, `no_ticks`, `sound_lost` (`doctor/2`). What each
 means and how to fix it:
 [setup-and-microphone.md](setup-and-microphone.md#checking-the-signal-with-doctor).
 
