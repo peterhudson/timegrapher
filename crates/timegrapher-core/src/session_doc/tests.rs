@@ -31,7 +31,7 @@ fn a_defaulted_lift_angle_is_unknown() {
             say: &silent,
             quiet: true,
             card_clock: false,
-            opened: Default::default(),
+            opened: take::OpenedOnce::of(base, m),
         };
         lift_known(&c, cal)
     };
@@ -75,7 +75,7 @@ fn persisted_lift_context_follows_the_winning_value() {
             say: &silent,
             quiet: true,
             card_clock: false,
-            opened: Default::default(),
+            opened: take::OpenedOnce::of(base, &m),
         };
         let (cfg, cal) = stream_config(&c).unwrap();
         assert_eq!(lift_known(&c, cal), expected, "{text}, {flag:?}");
@@ -197,7 +197,7 @@ fn analysis_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> AnalysisC
         say: &silent,
         quiet: true,
         card_clock: false,
-        opened: Default::default(),
+        opened: take::OpenedOnce::of(Path::new("."), m),
     };
     stream_config(&ctx).unwrap().0.analysis
 }
@@ -423,7 +423,7 @@ fn usb_lines_set_the_rate_without_a_clock_log() {
             say: &silent,
             quiet: true,
             card_clock,
-            opened: Default::default(),
+            opened: take::OpenedOnce::of(&base, &m),
         };
         read_one(&m.recordings[0], &c).unwrap().measurement
     };

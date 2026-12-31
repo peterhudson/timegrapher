@@ -1263,22 +1263,13 @@ pub fn open_entry(
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
-    let opened = open_unmasked(base, m, e, s, usb, correction, progress)?;
+    let s = &crate::set_rate::as_recorded(base, s);
+    let opened = open_sound(sound_of(base, m, e)?, s, usb, correction, progress)?;
     Ok(with_masks(opened, &e.masked))
 }
 
-/// [`open_entry`] before the entry's masks are cut ([`with_masks`], which
-/// every open ends with): what entries of one recording share.
-fn open_unmasked(
-    base: &Path,
-    m: &Manifest,
-    e: &RecordingEntry,
-    s: &EntrySettings,
-    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
-    correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
-    progress: impl FnMut(f64, f64),
-) -> Result<OpenedEntry, String> {
-    let s = &crate::set_rate::as_recorded(base, s);
+/// What [`open_entry`] opens of entry `e` of the take `m` at `base`.
+fn sound_of<'a>(base: &Path, m: &Manifest, e: &'a RecordingEntry) -> Result<Sound<'a>, String> {
     let path = base.join(&e.file);
     let kept = kept_take(&path, m, e)?;
     let files = match &kept {
@@ -1293,17 +1284,15 @@ fn open_unmasked(
         .as_ref()
         .map(|_| breaks::read_session(&path.join(RECORD)));
     let first = files.first().cloned().unwrap_or_else(|| path.join(RECORD));
-    let sound = Sound {
+    Ok(Sound {
         name: &e.file,
+        recording: Some(recording_of(base, e)),
         kept,
         json,
         files,
         first,
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
-    };
-    let mut opened = open_sound(sound, s, usb, correction, progress)?;
-    opened.recording = Some(recording_of(base, e));
-    Ok(opened)
+    })
 }
 
 /// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
@@ -1315,22 +1304,26 @@ pub fn entry_sound(base: &Path, e: &RecordingEntry) -> Result<Vec<PathBuf>, Stri
     sound_files(&[path])
 }
 
-/// The entries of a take opened for one read of it, each as [`open_entry`]
-/// opens it: those of one recording on one clock log are opened once, and
-/// each takes its own masks from that one read (#1958, #4298). Made anew for
-/// each read of a take, which is at one set of settings.
-#[derive(Default)]
-pub struct OpenedOnce(std::cell::RefCell<Vec<(RecordingEntry, Result<OpenedEntry, String>)>>);
+/// The entries of the take `m` in the folder `base` opened for one read of
+/// it, each as [`open_entry`] opens it: those of one recording on one clock
+/// log are opened once, and each takes its own masks from that one read
+/// (#1958, #4298). Made anew for each read of a take, which is at one set of
+/// settings.
+pub struct OpenedOnce<'a> {
+    base: &'a Path,
+    m: &'a Manifest,
+    held: std::cell::RefCell<Vec<(RecordingEntry, Result<OpenedEntry, String>)>>,
+}
 
-impl OpenedOnce {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "what open_entry takes, and the opened entries"
-    )]
+impl<'a> OpenedOnce<'a> {
+    pub fn of(base: &'a Path, m: &'a Manifest) -> OpenedOnce<'a> {
+        let held = Default::default();
+        OpenedOnce { base, m, held }
+    }
+
+    /// Entry `e` of the take, the rest as [`open_entry`] takes it.
     pub fn open(
         &self,
-        base: &Path,
-        m: &Manifest,
         e: &RecordingEntry,
         s: &EntrySettings,
         usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
@@ -1338,15 +1331,17 @@ impl OpenedOnce {
         progress: impl FnMut(f64, f64),
     ) -> Result<OpenedEntry, String> {
         let same = |r: &RecordingEntry| r.file == e.file && r.clock == e.clock;
-        let known = (self.0.borrow().iter())
+        let known = (self.held.borrow().iter())
             .find(|(r, _)| same(r))
             .map(|(_, o)| o.clone());
         let opened = known.unwrap_or_else(|| {
-            let o = open_unmasked(base, m, e, s, usb, correction, progress);
+            let s = &crate::set_rate::as_recorded(self.base, s);
+            let o = sound_of(self.base, self.m, e)
+                .and_then(|sound| open_sound(sound, s, usb, correction, progress));
             // Held only where another entry asks for it: a long take's
             // beats are many.
-            if m.recordings.iter().filter(|r| same(r)).count() > 1 {
-                self.0.borrow_mut().push((e.clone(), o.clone()));
+            if self.m.recordings.iter().filter(|r| same(r)).count() > 1 {
+                self.held.borrow_mut().push((e.clone(), o.clone()));
             }
             o
         });
@@ -1372,6 +1367,7 @@ pub fn open_files(
     let name = first.display().to_string();
     let sound = Sound {
         name: &name,
+        recording: None,
         kept: None,
         json: None,
         files,
@@ -1386,6 +1382,8 @@ pub fn open_files(
 struct Sound<'a> {
     /// The name its errors are given under.
     name: &'a str,
+    /// The recording it is ([`recording_of`]); none for loose sound files.
+    recording: Option<PathBuf>,
     /// The take kept as its analysis alone, when it is one.
     kept: Option<analysis_take::Stored>,
     /// That take's `session.json`, read.
@@ -1409,6 +1407,7 @@ fn open_sound(
 ) -> Result<OpenedEntry, String> {
     let Sound {
         name,
+        recording,
         kept,
         json,
         files,
@@ -1445,7 +1444,7 @@ fn open_sound(
     )?;
     let breaks::Found { breaks, unlisted } = found;
     Ok(OpenedEntry {
-        recording: None,
+        recording,
         files,
         kept,
         log,
@@ -2124,9 +2123,9 @@ mod tests {
             card_clock: false,
             settle_s: None,
         };
-        let once = OpenedOnce::default();
+        let once = OpenedOnce::of(&dir, &m);
         for (e, i) in m.recordings.iter().zip(order) {
-            let opened = once.open(&dir, &m, e, &s, usb, |_| Ok(None), |_, _| {});
+            let opened = once.open(e, &s, usb, |_| Ok(None), |_, _| {});
             let ppm = opened.unwrap().clock_ppm.map(f64::round);
             assert_eq!(ppm, [Some(-20.0), Some(30.0), None][i], "file {i}");
         }

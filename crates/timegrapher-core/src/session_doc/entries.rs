@@ -25,7 +25,7 @@ pub struct Ctx<'a> {
     /// ([`session::Reference::same_clock_as`]), as `regress` does.
     pub card_clock: bool,
     /// This take's entries as they are opened.
-    pub opened: take::OpenedOnce,
+    pub opened: take::OpenedOnce<'a>,
 }
 
 impl<'a> Ctx<'a> {
@@ -47,7 +47,7 @@ impl<'a> Ctx<'a> {
             say,
             quiet,
             card_clock: false,
-            opened: Default::default(),
+            opened: take::OpenedOnce::of(base, m),
         }
     }
 }
@@ -309,7 +309,7 @@ fn open(
     settings: &take::EntrySettings,
 ) -> Result<take::OpenedEntry, String> {
     let correction = |first: &Path| take::correction_for(c.m, first, None, None);
-    (c.opened).open(c.base, c.m, e, settings, take::usb, correction, |_, _| {})
+    (c.opened).open(e, settings, take::usb, correction, |_, _| {})
 }
 
 fn read_one_inner(

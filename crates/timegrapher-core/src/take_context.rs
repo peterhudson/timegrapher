@@ -742,9 +742,9 @@ pub fn measure_entries(
     correction: impl Fn(&Path) -> Result<Option<(f64, String)>, String>,
     mut progress: impl FnMut(f64, f64),
 ) -> Vec<Result<take::EntryRead, take::EntryError>> {
-    let once = take::OpenedOnce::default();
+    let once = take::OpenedOnce::of(base, m);
     let mut read = |e: &RecordingEntry| {
-        let opened = once.open(base, m, e, s, &usb, &correction, &mut progress)?;
+        let opened = once.open(e, s, &usb, &correction, &mut progress)?;
         take::measure_opened(opened, m, e, s)
     };
     m.recordings.iter().map(&mut read).collect()
