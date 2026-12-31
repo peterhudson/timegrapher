@@ -361,7 +361,9 @@ impl TimegrapherApp {
         // that has one.
         let logged = self.temperature_logged().is_some();
         let typed = ui.add_enabled_ui(!logged, |ui| self.typed_rows(ui));
-        (typed.response).on_disabled_hover_text(format!("{}.", temperature::LOGGED));
+        if logged {
+            (typed.response).on_disabled_hover_text(format!("{}.", temperature::LOGGED));
+        }
         let picked = typed.inner;
         ui.separator();
         self.find_sensor_row(ui);

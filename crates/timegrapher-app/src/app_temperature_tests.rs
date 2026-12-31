@@ -751,3 +751,40 @@ fn a_look_for_stands_holds_the_sensors_off() {
     let text = painted_text(&out.unwrap());
     assert!(text.contains("Looking for stands now"), "{text}");
 }
+
+/// Where the choices are in the Wind menu, an opened take that can't be
+/// given a temperature has them all greyed, and each says that one reason.
+#[test]
+fn a_menu_greyed_whole_has_one_hover() {
+    let base = std::env::temp_dir().join(format!("tg-app-temp-greyed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let toml = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    std::fs::write(base.join(MANIFEST), toml).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.opened_path = base.display().to_string();
+    app.bench.session.analyse();
+    let (ctx, size) = (themed(), Vec2::new(1000.0, 700.0));
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let out = window(&mut app, &ctx, size, &[]);
+    let at = drawn(&out, &wind_box(&mut app, &out)).unwrap().center();
+    let out = window(&mut app, &ctx, size, &click(at));
+    let why = format!("{}.", temperature::NOT_KEPT);
+    for (row, own) in [
+        ("Typed", "Type a temperature first"),
+        ("Find a Sensor…", FIND_HINT),
+    ] {
+        let at = drawn(&out, row).unwrap_or_else(|| panic!("{}", painted_text(&out)));
+        // From outside the menu, so that the last row's hover has gone.
+        let over = [egui::pos2(5.0, 5.0), at.center()].map(egui::Event::PointerMoved);
+        let out = window(&mut app, &ctx, size, &over);
+        assert!(drawn(&out, &why).is_some(), "{row}: {}", painted_text(&out));
+        assert!(drawn(&out, own).is_none(), "{row}");
+        let logged = format!("{}.", temperature::LOGGED);
+        assert!(drawn(&out, &logged).is_none(), "{row}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
