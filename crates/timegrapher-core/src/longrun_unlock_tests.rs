@@ -1,6 +1,6 @@
 //! `long` judges the unlock's beat error as `session` and `analyze` do
-//! (#4511): none where its windows disagree in sign, over the run and in
-//! each slice, with the reason in the caveats.
+//! (#4511), over the run and in each slice, with the reason in the caveats
+//! where there is none.
 use super::*;
 use crate::escapement::Escapement;
 use crate::measure::{Caveat, DropWhy};
@@ -57,28 +57,19 @@ fn said(caveats: &[Caveat]) -> Vec<Caveat> {
 
 #[test]
 fn a_run_whose_unlock_changes_sign_gives_the_beat_error_session_gives() {
-    let why = DropWhy::UnlockInconsistent;
-    for (escapement, caveat, drop) in [
-        (
-            Escapement::SwissLever,
-            Caveat::BeatErrorFromDrop { why },
-            true,
-        ),
-        (
-            Escapement::CoAxial,
-            Caveat::CoaxialBeatError { why: Some(why) },
-            false,
-        ),
-    ] {
+    for (escapement, drop) in [(Escapement::SwissLever, true), (Escapement::CoAxial, false)] {
+        // A co-axial's is the unlock's alone, said; a lever's needs no word.
+        let unlocks = Caveat::CoaxialBeatError { why: None };
+        let want = if drop { vec![] } else { vec![unlocks] };
         let log = moved_unlock(escapement);
         let (r, m) = (long(&log), whole(&log));
-        assert_eq!(
-            (r.beat_error_unlock_ms, m.beat_error_unlock_ms),
-            (None, None)
-        );
+        let (Some(a), Some(b)) = (r.beat_error_unlock_ms, m.beat_error_unlock_ms) else {
+            panic!("{escapement:?}: no unlock beat error");
+        };
+        assert!((a - b).abs() < 1e-9 && a > 0.4, "{a} {b}");
         assert_eq!(
             (said(&r.caveats), said(&m.caveats)),
-            (vec![caveat], vec![caveat])
+            (want.clone(), want.clone())
         );
         let (long_ms, session_ms) = (r.drop_beat_error_ms(), m.beat_error_ms);
         assert_eq!((long_ms.is_some(), session_ms.is_some()), (drop, drop));
@@ -102,17 +93,15 @@ fn a_run_whose_unlock_changes_sign_gives_the_beat_error_session_gives() {
         let lc = LongConfig::default();
         let st = crate::steadiness::check(&log, None, &r, &lc, &Default::default());
         assert_eq!(st.beat_error_source, Some(BeatErrorSource::Unlock));
-        let unlocks = Caveat::CoaxialBeatError { why: None };
-        let want = if drop { vec![] } else { vec![unlocks] };
         assert_eq!(said(&st.caveats), want);
     }
 }
 
-/// A slice judges its own windows: with the unlock on the far side in six
-/// of every slice's fifteen, none gives it, its drop's kept beside it. With
-/// six in every other slice alone, those give none and the rest do.
+/// A slice reads its own windows: with the unlock at -3 ms in nine of a
+/// slice's fifteen, its median is there, whatever the other slices' is, and
+/// its drop's is kept beside it.
 #[test]
-fn a_slice_whose_unlock_changes_sign_gives_none() {
+fn a_slice_gives_its_own_windows_median_of_the_unlock() {
     let mut log = moved_unlock(Escapement::SwissLever);
     let window = log.amplitude_windows[0].clone();
     let period = 3600.0 / f64::from(log.bph);
@@ -131,7 +120,7 @@ fn a_slice_whose_unlock_changes_sign_gives_none() {
                 start_s: k as f64 * 2.0,
                 end_s: k as f64 * 2.0 + 2.0,
                 beat_error_unlock_ms: Some(
-                    if k / 15 % every == 0 && k % 15 < 6 {
+                    if k / 15 % every == 0 && k % 15 < 9 {
                         -3.0
                     } else {
                         0.5
@@ -144,14 +133,15 @@ fn a_slice_whose_unlock_changes_sign_gives_none() {
         assert_eq!((r.slice_s, r.slices.len()), (30.0, 400));
         for (k, s) in r.slices.iter().enumerate() {
             assert!(s.beat_error_ms.is_some(), "{k}: {s:?}");
-            let given = s.beat_error_unlock_ms.is_some();
-            assert_eq!(given, k % every != 0, "{k}: {s:?}");
+            let want = if k % every == 0 { -3.0 } else { 0.5 };
+            let ms = s.beat_error_unlock_ms.unwrap();
+            assert!((ms - want).abs() < 0.01, "{k}: {s:?}");
         }
     }
 }
 
-/// A beat error that drifts slowly through zero over the run disagrees in
-/// sign no more than its spread allows: the unlock's figure stays.
+/// A beat error that drifts slowly through zero over the run keeps the
+/// unlock's figure.
 #[test]
 fn a_beat_error_drifting_through_zero_keeps_the_unlock() {
     let cfg = SynthConfig {

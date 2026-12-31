@@ -217,9 +217,7 @@ Work through them in this order. The reasons are in
    - `"drop"`: quote it (`overall.beat_error_ms` on `analyze`, the
      reading's `beat_error_ms` elsewhere), and say it is from the drop, as the caveat
      `beat_error_from_drop` says. Core uses the drop when the unlock
-     wasn't found, or when the caveat's `why` is `unlock_inconsistent`:
-     the unlock was found but its windows disagreed on which side is late,
-     so core judged it unfit to quote, or `sides_disagree`: in most
+     wasn't found, or when the caveat's `why` is `sides_disagree`: in most
      windows that found both sides' unlocks, Tick's and Tock's
      unlock-to-drop times disagreed, so one side's unlock was read on the
      wrong sound. Either way, don't quote

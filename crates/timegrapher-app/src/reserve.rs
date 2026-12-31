@@ -1134,7 +1134,7 @@ fn thin(h: &power_reserve::Hour, figure: Figure) -> Option<String> {
 
 /// The hour's beat error's hover and whether it is grey: its source in
 /// words, then core's word on why it is from the drop where it is (the
-/// unlock not found, or inconsistent, #1439), then its coverage caveat
+/// unlock not found, or its two sides disagreeing, #1788), then its coverage caveat
 /// when thin ([`thin`]).
 fn beat_error_hover(h: &power_reserve::Hour) -> (String, bool) {
     let src = h.beat_error_source;
