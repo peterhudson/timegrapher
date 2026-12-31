@@ -764,6 +764,10 @@ impl Recorder {
             w.write_sample(stored_sample(s)).map_err(io_err)?;
             self.seg_frames += 1;
         }
+        if self.frames == 0 && waited::paced(self.device_id.as_deref()) {
+            let line = waited::pace_line(b.samples.len() as u64);
+            writeln!(self.clock, "{line}")?;
+        }
         self.frames += b.samples.len() as u64;
         let ahead_s = -crate::breaks::offset_s(b.at, self.duration_s());
         if self.arrivals.push(b.samples.len() as u64, ahead_s) {

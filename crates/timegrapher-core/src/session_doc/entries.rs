@@ -437,6 +437,7 @@ fn long_run_of(
             // (#3218).
             breaks: &read.reading_breaks(),
             masked: &read.masked,
+            lost: &[],
         },
         &read.holes(),
         &positions_listed(c),
@@ -555,6 +556,7 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
             clock: ctx.clock.as_ref(),
             breaks: &breaks,
             masked: &ctx.masked,
+            lost: &[],
         },
         // Its settlings left out of its hours as a mask is (#1233); the run
         // still starts at its first beat.

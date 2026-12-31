@@ -183,8 +183,7 @@ says when it did.
 
 **Grey** in the table marks a figure that stands on less than the rest, and
 the Info panel says what each kind of grey means. A beat error from the drop, where the
-unlock isn't found or its windows disagree in sign beyond their spread
-(M5), or whose source wasn't recorded, is grey, and its hover names its
+unlock isn't found or its two sides disagree (M5), or whose source wasn't recorded, is grey, and its hover names its
 source. An amplitude or beat error read from under 60%
 of the hour's 2 s windows, or a rate from under 60% of its 10 s windows, is
 grey too, and its hover says how many

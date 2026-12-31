@@ -37,7 +37,10 @@ impl TimegrapherApp {
     }
 
     /// Draw `pane` for a picture on the next frames and save it to `path`.
+    /// One tucked away comes out for it: it may have gone back while the
+    /// file was named.
     pub(super) fn start_export(&mut self, pane: Pane, path: PathBuf) {
+        self.bench.panes_view.tucks.come_out(pane);
         self.bench.panes_view.export = Some(PaneExport {
             pane,
             path,

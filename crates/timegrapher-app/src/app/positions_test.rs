@@ -142,7 +142,7 @@ impl TimegrapherApp {
         self.bench.test.guided_unused.clear();
         self.bench.test.guided_measured.clear();
         self.mask_engine();
-        self.reveal_pane(match kind {
+        self.reveal_begun(match kind {
             guided::Kind::Positions => Pane::PositionsTest,
             guided::Kind::Poise => Pane::DynamicPoise,
             guided::Kind::Complication => Pane::Complication,

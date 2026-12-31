@@ -391,19 +391,24 @@ fn an_hour_at_the_top_is_named_as_chosen() {
 }
 
 /// A four-stop fit with a clear wave and a named heavy spot: the fit's own
-/// words (poise_tests' `the_sentence_states_the_wave_then_the_heavy_spot`).
+/// words, on rates that lie on a once-round wave (poise_tests'
+/// `four_positions_give_the_closed_form_and_its_se`).
 fn clear_fit(amplitude_deg: f64) -> crate::poise::PoiseFit {
-    let pts: Vec<crate::poise::Point> =
-        [(-282.1, 0.0), (46.2, 90.0), (486.0, 180.0), (54.0, 270.0)]
-            .iter()
-            .map(|&(r, a)| crate::poise::Point {
-                angle_deg: a,
-                rate_s_per_day: r,
-                rate_se: Some(2.0),
-                amplitude_deg: Some(amplitude_deg),
-                amplitude_se: Some(1.0),
-            })
-            .collect();
+    let pts: Vec<crate::poise::Point> = [
+        (-282.1, 0.0),
+        (98.05, 90.0),
+        (486.0, 180.0),
+        (105.85, 270.0),
+    ]
+    .iter()
+    .map(|&(r, a)| crate::poise::Point {
+        angle_deg: a,
+        rate_s_per_day: r,
+        rate_se: Some(2.0),
+        amplitude_deg: Some(amplitude_deg),
+        amplitude_se: Some(1.0),
+    })
+    .collect();
     crate::poise::fit(&pts, None).unwrap()
 }
 
@@ -436,7 +441,7 @@ fn the_fits_words_name_hours_as_hour_down_does() {
     assert_eq!(
         HourDown.poise_text(&f.text),
         "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way, \
-         fastest at 1 ± 1° (nearest 12 Down). Twice-round terms: cos 2α +25.9 ± \
+         fastest at 1 ± 1° (nearest 12 Down). Twice-round terms: cos 2α 0.0 ± \
          1.0 s/d. Amplitude 180°. Heavy spot hangs lowest in 12 Down (1 ± 1°). The \
          heavy spot is from the fit at each position's own amplitude, so it rests on the lift \
          angle."
