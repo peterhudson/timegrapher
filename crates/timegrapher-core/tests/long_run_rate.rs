@@ -456,3 +456,68 @@ fn a_long_run_with_no_slice_to_read_keeps_its_lines_beat_error() {
         assert!((be - 0.1).abs() < 0.01, "{be}");
     }
 }
+
+/// Under 35 min heard the drop's beat error is each stretch's one line's,
+/// as it was, however long the run takes with its breaks (Norm 268 on
+/// #4650).
+#[test]
+fn a_run_that_hears_under_35_min_keeps_its_lines_beat_error() {
+    let lines = |b: &[Beat], k: usize| {
+        let fits = [&b[..k], &b[k..]].map(|p| timing::fit(p, BPH));
+        let read = |f: &timing::TimingFit| Some((f.beat_error_ms?, f.beats_used as f64));
+        let parts: Vec<_> = fits.iter().flatten().filter_map(read).collect();
+        timing::signed_across(&parts)
+    };
+    let mut beats = uneven_run(0.4);
+    let short = &beats[..beats.partition_point(|b| b.time < 1800.0)];
+    let one = lines(short, 0).expect("one line's");
+    assert!((one - 0.4).abs() > 0.1, "{one}");
+    let read = |b: &[Beat], cuts: &[f64]| timing::fit_pieces(b, BPH, cuts).unwrap().beat_error_ms;
+    assert_eq!(read(short, &[]), Some(one));
+    // 1000 s heard at each end of the two hours.
+    beats.retain(|b| b.time < 1000.0 || b.time >= RUN_S - 1000.0);
+    let k = beats.partition_point(|b| b.time < 3600.0);
+    assert_eq!(read(&beats, &[3600.0]), lines(&beats, k));
+}
+
+/// A slice counts by the beats it used: with half of both sides' beats
+/// missed in the hour that reads 0.4 ms, the hour that reads 0.8 counts
+/// twice.
+#[test]
+fn a_slice_counts_by_its_beats() {
+    let mut run = falling_run(None);
+    run.rate = |_| 6.0;
+    let (mut beats, _) = run.beats();
+    beats.retain(|b| b.time >= 3600.0 || b.index % 4 < 2);
+    for b in &mut beats {
+        let be_ms = if b.time < 3600.0 { 0.4 } else { 0.8 };
+        let half = (be_ms - 0.1) / 2000.0;
+        b.time += if b.index % 2 == 0 { half } else { -half };
+    }
+    let be = timing::fit_pieces(&beats, BPH, &[])
+        .unwrap()
+        .beat_error_ms
+        .unwrap();
+    assert!((be - 2.0 / 3.0).abs() < 0.01, "{be}");
+}
+
+/// A stretch counts by the beats its slices used: the hour that reads 0.4
+/// ms hears one side alone in its second half, so the hour that reads 0.8
+/// counts twice.
+#[test]
+fn a_stretch_counts_by_the_beats_its_slices_used() {
+    let mut run = falling_run(None);
+    run.rate = |_| 6.0;
+    let (mut beats, _) = run.beats();
+    beats.retain(|b| !(1800.0..3600.0).contains(&b.time) || b.index % 2 == 0 || b.index % 6 == 1);
+    for b in &mut beats {
+        let be_ms = if b.time < 3600.0 { 0.4 } else { 0.8 };
+        let half = (be_ms - 0.1) / 2000.0;
+        b.time += if b.index % 2 == 0 { half } else { -half };
+    }
+    let be = timing::fit_pieces(&beats, BPH, &[3600.0])
+        .unwrap()
+        .beat_error_ms
+        .unwrap();
+    assert!((be - 2.0 / 3.0).abs() < 0.01, "{be}");
+}

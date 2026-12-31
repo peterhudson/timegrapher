@@ -223,8 +223,10 @@ to the right. Hour by hour, the amplitude falls from 253° in the first hour
 to about 210° at 42 hours, then faster, to 121° in the 56–57 h
 hour: the steady fall and the late drop of a mainspring letting down. The
 last two steps of the amplitude chart are grey; the table's
-last hours, below, say why. The last part hour's beat error, 1.93 ms, is
-off the scale of the others, so an arrow at the chart's edge marks it. The rate is −50 s/d in the first hour,
+last hours, below, say why. Three hours' beat errors are off the scale of
+the others, so arrows at the chart's edges mark them: 0.14 ms in the
+56–57 h hour, 0.88 ms in the 58–59 h hour and 1.90 ms in the last part
+hour. The rate is −50 s/d in the first hour,
 between −65 and −73 s/d from then to 15 hours, about −103 s/d at
 42 hours, then climbs to about −35 s/d from 51 to 54 hours, and falls to
 −144 s/d in the last part hour. So this watch's rate moves by about 70 s/d over its reserve: what it
@@ -242,7 +244,7 @@ keeps on the wrist depends on how far down it is allowed to run.
 The amplitude falls from 179° in the 50–51 h hour to 85° in the last. As
 the beats grow faint, the unlock that the amplitude and the beat error
 are timed from is found in fewer of the hour's windows: the beat error
-is grey from 54 hours, and the amplitude from 58. The dip to 0.16 ms in
+is grey from 54 hours, and the amplitude from 58. The dip to 0.14 ms in
 the 56–57 h hour is a misreading, not the watch: for a few minutes the app
 timed one side on a sound before the drop. Without them the hour reads
 0.47 ms. The wide band on the amplitude chart there comes from the same
