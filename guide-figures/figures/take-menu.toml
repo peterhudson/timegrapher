@@ -4,7 +4,7 @@ output = "take-menu.png"
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
 actions = [["sleep", 3], ["click", 283, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40],
-           ["click", 391, 437], ["sleep", 2], ["click", 1366, 254], ["sleep", 2]]
+           ["hover", 391, 437], ["sleep", 2], ["click", 391, 437], ["sleep", 2], ["click", 1366, 254], ["sleep", 2]]
 
 [wait]
 at_least = 5

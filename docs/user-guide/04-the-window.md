@@ -187,15 +187,17 @@ closes by itself once it is done:
 | **Saving…** | A take. One still recording into its own folder on the tab you see is stopped first; one on another tab is stopped and saved after the window has closed. |
 | **Copying a Take…** | A take, copied into a watch. |
 | **Moving Your Watches…** | The Watches folder, moved by **Move Watches…**. |
+| **Making a Watch Report…** | A watch report, asked for in a take's menu. |
 
 The bar shows how much is copied, "214.3 MB of 345.6 MB", then
-"Checking…" while the files are checked and put in place. **Stay Open**
-calls off the closing, and the save, copy or move carries on. If a save
+"Checking…" while the files are checked and put in place. It stays empty
+for a report, which can take half a minute for a long test. **Stay Open**
+calls off the closing, and the save, copy, move or report carries on. If a save
 fails, the app stays open. Where more than the last few seconds would be
 lost it asks "Quit without saving?", with the reason first, and **Save…**
 there tries again; a Quick Listen you chose to save is asked about too. If a
-copy or a move fails, the app stays open and says why in the status bar, and
-the original is as it was.
+copy, a move or a report fails, the app stays open and says why in the
+status bar, and the original is as it was.
 
 | The status bar says | What it means |
 | --- | --- |

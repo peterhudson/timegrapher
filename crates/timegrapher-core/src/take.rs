@@ -44,6 +44,17 @@ pub fn clock_log_in(dir: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The correction a take's rates are read with, as a report for a person
+/// says it ([`crate::watch_report`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockApplied {
+    pub from: ClockFrom,
+    /// How fast the sound card's clock runs, ppm.
+    pub ppm: f64,
+    /// Its standard error, for a clock log; none is known for the others.
+    pub sd: Option<f64>,
+}
+
 /// Where a take's clock comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockFrom {
@@ -1068,6 +1079,8 @@ pub struct OpenedEntry {
     pub clock_ppm: Option<f64>,
     /// Where the clock came from, in words ([`clock_source_text`]).
     pub clock_source: Option<String>,
+    /// The correction the readings are on ([`ReadClock::applied`]).
+    pub clock_applied: Option<ClockApplied>,
     /// The USB lines read, when they don't apply ([`ReadClock::usb_not_used`]).
     pub usb_not_used: Option<UsbClock>,
     /// The clock log's text, when the entry has one.
@@ -1431,6 +1444,7 @@ fn open_sound(
         from: clock_from,
         ppm: clock_ppm,
         source: clock_source,
+        applied: clock_applied,
         usb_not_used,
     } = entry_clock(
         kept.as_ref(),
@@ -1452,6 +1466,7 @@ fn open_sound(
         clock_from,
         clock_ppm,
         clock_source,
+        clock_applied,
         usb_not_used,
         clock_text,
         breaks,
@@ -1580,6 +1595,8 @@ pub struct ReadClock {
     pub ppm: Option<f64>,
     /// Where the clock came from, in words ([`clock_source_text`]).
     pub source: Option<String>,
+    /// The correction the rates are read with; none on the card's clock.
+    pub applied: Option<ClockApplied>,
     /// The USB lines read, when they don't apply ([`UsbClock::applies`]):
     /// kept out of the clock, and said ([`Caveat::UsbLinesNotUsed`]).
     ///
@@ -1669,11 +1686,18 @@ pub fn read_clock(
             path,
         )
     });
+    let corrects = fit.as_ref().filter(|f| f.corrects());
+    let applied = from.zip(corrects).map(|(from, fit)| ClockApplied {
+        from,
+        ppm: fit.ppm,
+        sd: (from == ClockFrom::Log).then_some(fit.ppm_sd),
+    });
     Ok(ReadClock {
         fit,
         from,
         ppm,
         source,
+        applied,
         usb_not_used: usb_read.filter(|_| usb_applied.is_none()),
     })
 }
@@ -1913,6 +1937,7 @@ pub fn measure_opened(
         clock_from,
         clock_ppm,
         clock_source,
+        clock_applied,
         usb_not_used,
         clock_text,
         breaks,
@@ -1991,6 +2016,7 @@ pub fn measure_opened(
     }
     let not_used = usb_not_used.map(|c| c.not_used(fit.as_ref()));
     clock_said(&mut measurement, clock_ppm, &clock_source, not_used);
+    measurement.clock_applied = clock_applied;
     Ok(EntryRead {
         files,
         kept,
