@@ -414,12 +414,14 @@ fn round_read(
         let inside = spans.iter().filter(|(a, b)| *b > lo && *a < hi);
         inside.copied().collect()
     };
-    let (log, masked, stops) = (part_of(sound.log, lo, hi), near(masked), near(stops));
+    let (log, stops) = (part_of(sound.log, lo, hi), near(stops));
+    let (masked, lost) = (near(masked), near(sound.lost));
     round
         .iter()
         .map(|s| {
             let span = (s.from_s, s.to_s);
-            let m = session::measure_hour((&log, sound.clock, sound.breaks), &masked, span, &stops);
+            let take = (&log, sound.clock, sound.breaks);
+            let m = session::measure_hour(take, (&masked, &lost), span, &stops);
             Read {
                 position: s.position.clone(),
                 rate: m.rate_s_per_day,

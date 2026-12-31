@@ -1086,7 +1086,7 @@ enum ClockAction {
     List,
     /// Time an input against the system clock (which must be kept by
     /// NTP). Nothing needs to be on the microphone. Twenty minutes gives
-    /// the error to a fraction of a ppm.
+    /// the error to a fraction of a ppm; on Windows it takes 70 or more.
     Measure {
         /// Sound input: part of its name or id from `devices` (default:
         /// the system's default input).
