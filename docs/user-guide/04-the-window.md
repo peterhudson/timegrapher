@@ -106,7 +106,7 @@ Every other pane starts hidden.
 
 | Mark | Part | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 9 | **Tab** | The pane's name, with ✕ to hide it. | Drag a tab to move its pane beside, above or behind another. |
+| 9 | **Tab** | The pane's name, with – to tuck it away and ✕ to hide it. | Drag a tab to move its pane beside, above or behind another. |
 | 10 | **Toolbar** | Every control for that pane, and only that pane. | A setting in a pane's toolbar changes that pane alone. |
 | 11 | **?** | The pane's help: hover for a hint, click for more. | To learn what a pane shows without leaving the app. |
 
@@ -114,6 +114,16 @@ Every other pane starts hidden.
   beside or under it, or onto its tab row to stack it as a tab. Drag a
   divider to resize.
 - **The arrangement is kept** between sessions.
+- **Tucking a pane away:** the **–** beside a tab's ✕ turns the pane into
+  a small tab on the nearest edge of the window: left, right or bottom. You can
+  also drag a pane's tab onto one of those edges. Rest the pointer on the
+  small tab and the pane comes out over the others; move away and it goes
+  back. Click the small tab to hold the pane out while you work elsewhere, and
+  click it again to put it away. Drag the pane's inner edge to make it
+  wider or taller, and click the pin at its top right to put it back
+  among the others.
+  Use it for a pane you look at now and then, such as Charts, so the ones
+  you watch all the time have the room. A test goes on while its pane is tucked away.
 - **View > Reset Panes** puts them back as the app starts.
 - **Export…** (the share icon in most toolbars) saves the pane as a
   picture: a PNG (Portable Network Graphics) as it is on screen, or an

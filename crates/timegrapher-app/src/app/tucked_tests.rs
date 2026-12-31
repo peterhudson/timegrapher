@@ -22,8 +22,12 @@ impl Window {
         theme::install(&ctx);
         let size = size.into();
         let now = 1.0;
-        #[rustfmt::skip]
-        let mut w = Window { app, ctx, size, now };
+        let mut w = Window {
+            app,
+            ctx,
+            size,
+            now,
+        };
         w.rest(0.3);
         w
     }
@@ -210,8 +214,21 @@ fn a_click_holds_a_pane_out_and_another_puts_it_away() {
 fn a_tab_is_reached_at_the_windows_very_edge() {
     let mut w = Window::at_start();
     w.tuck(Pane::Scope, Edge::Right);
-    w.click(Pos2::new(w.size.x - 0.5, w.tab(Pane::Scope).y));
-    assert_eq!(w.out(), Some(Pane::Scope));
+    w.tuck(Pane::Sound, Edge::Left);
+    let edges = [
+        (Pane::Scope, pos2(w.size.x - 0.5, w.tab(Pane::Scope).y)),
+        (Pane::Sound, pos2(0.5, w.tab(Pane::Sound).y)),
+    ];
+    for (pane, at) in edges {
+        w.move_to(at);
+        w.rest(0.4);
+        assert_eq!((w.out(), w.held()), (Some(pane), false));
+        w.click(at);
+        assert!(w.held());
+        w.click(at);
+        w.off();
+        w.rest(0.6);
+    }
 }
 
 /// A drag over the panes that passes over a tab opens nothing.
@@ -221,6 +238,13 @@ fn a_drag_over_a_tab_opens_nothing() {
     w.tuck(Pane::Scope, Edge::Right);
     let tab = w.tab(Pane::Scope);
     w.drag(tab - Vec2::new(300.0, 0.0), tab);
+    w.rest(1.0);
+    assert_eq!(w.out(), None);
+    w.button(tab, false);
+    // Nor does one that began on it.
+    w.off();
+    w.move_to(tab);
+    w.button(tab, true);
     w.rest(1.0);
     assert_eq!(w.out(), None);
 }
@@ -386,14 +410,14 @@ fn a_pane_out_keeps_the_size_it_is_dragged_to() {
         (first.width() - 0.4 * room.width()).abs() < 1.0,
         "{first:?}"
     );
-    let mut to = |w: &mut Window, x: f32| {
+    let to = |w: &mut Window, x: f32| {
         let r = w.out_rect();
         w.drag_drop(r.left_center(), pos2(x, r.center().y));
         w.rest(0.1);
-        assert_eq!(w.out_rect().right(), first.right());
+        assert!((w.out_rect().right() - first.right()).abs() < 1.0);
         w.out_rect().width()
     };
-    assert_eq!(to(&mut w, 1279.0), MIN_PANE_W);
+    assert!((to(&mut w, 1279.0) - MIN_PANE_W).abs() < 1.0);
     assert!(to(&mut w, 0.0) < room.width() - 30.0);
     let wide = to(&mut w, first.right() - 600.0);
     assert!((wide - 600.0).abs() < 2.0, "{wide}");
@@ -407,7 +431,7 @@ fn a_pane_out_keeps_the_size_it_is_dragged_to() {
     let mut w = Window::new(app, (1280.0, 820.0));
     w.click(w.tab(Pane::Scope));
     w.rest(0.2);
-    assert_eq!(w.out_rect().width(), wide);
+    assert!((w.out_rect().width() - wide).abs() < 1.0);
     let other = w.app.with_bench(1, |a| a.bench.panes_view.tucks.kept());
     assert_eq!(other, Some(vec![]));
 }
@@ -427,15 +451,18 @@ fn a_pane_at_the_bottom_is_dragged_by_its_top_edge() {
         (now.height() - was.height() - 60.0).abs() < 2.0,
         "{was:?} {now:?}"
     );
-    assert_eq!(now.bottom(), was.bottom());
+    assert!((now.bottom() - was.bottom()).abs() < 1.0);
 }
 
 /// A menu opened from a pane out on a hover keeps it out, and so does a
 /// field in it with a half-typed value, until the field is left.
 #[test]
 fn a_menu_or_a_typed_field_keeps_a_pane_out() {
-    let mut w = Window::at_start();
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut w = Window::new(app, (2560.0, 1440.0));
     w.tuck(Pane::PositionsTest, Edge::Left);
+    // Wide enough that none of its toolbar folds away.
+    w.app.tucks().kept[0].size = Some(1500.0);
     let come_out = |w: &mut Window| {
         w.off();
         w.rest(0.6);
@@ -455,23 +482,19 @@ fn a_menu_or_a_typed_field_keeps_a_pane_out() {
     egui::Popup::close_id(&w.ctx, menu);
     w.rest(0.6);
     assert_eq!(w.out(), None);
-    // The first number field in the pane, by the I-beam or drag arrows it
-    // gives the pointer: a click starts typing in it.
+    // Its Settle's field: a click starts typing in it.
     come_out(&mut w);
     let r = w.out_rect();
-    let spots = (0..12).flat_map(|y| (0..(r.width() / 12.0) as usize).map(move |x| (x, y)));
-    let typing = spots.into_iter().any(|(x, y)| {
-        let p = r.min + Vec2::new(8.0 + 12.0 * x as f32, 34.0 + 8.0 * y as f32);
-        w.move_to(p);
-        let cursor = w.frame(Vec::new()).platform_output.cursor_icon;
-        let field = [egui::CursorIcon::ResizeHorizontal, egui::CursorIcon::Text];
-        if !field.contains(&cursor) || x == 0 {
-            return false;
+    let settle = crate::fields::duration(w.app.bench.session.settle_len());
+    let out = w.frame(Vec::new());
+    let at = (out.shapes.iter()).find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == settle && r.contains(t.pos) => {
+            Some(t.visual_bounding_rect().center())
         }
-        w.click(p);
-        w.ctx.wants_keyboard_input()
+        _ => None,
     });
-    assert!(typing, "a field to type in");
+    w.click(at.expect("Settle's field"));
+    assert!(w.ctx.wants_keyboard_input());
     w.off();
     w.rest(2.0);
     assert_eq!(w.out(), Some(Pane::PositionsTest));

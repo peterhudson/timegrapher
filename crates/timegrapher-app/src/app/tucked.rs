@@ -12,11 +12,10 @@ use serde::{Deserialize, Serialize};
 /// How deep an edge's tabs are, points.
 const TAB: f32 = 28.0;
 /// How far they reach into the window's own margin round the panes, so
-/// they take less of the panes' room.
+/// they take less of the panes' room. What is left beyond them is within
+/// egui's reach of a widget (`interact_radius`), so a pointer at the
+/// window's very edge is on them.
 const REACH: f32 = 8.0;
-/// What is left of that margin beyond them, which hears the pointer for
-/// them.
-const BESIDE: f32 = BENCH_MARGIN - REACH;
 /// Between the panes and an edge's tabs, as between panes.
 const GAP: f32 = 8.0;
 /// Between one tab and the next.
@@ -224,10 +223,11 @@ impl Tucks {
     pub(super) fn hold_out(&mut self, pane: Pane) -> bool {
         let tucked = self.show(pane, true);
         if tucked {
-            let held = true;
-            #[rustfmt::skip]
-            let out = Out { pane, held, left: None };
-            self.out = Some(out);
+            self.out = Some(Out {
+                pane,
+                held: true,
+                left: None,
+            });
         }
         tucked
     }
@@ -291,8 +291,11 @@ impl Tucks {
         if now - since < OUT_AFTER_S {
             repaint_in(ctx, since + OUT_AFTER_S - now);
         } else {
-            let (held, left) = (false, None);
-            self.out = Some(Out { pane, held, left });
+            self.out = Some(Out {
+                pane,
+                held: false,
+                left: None,
+            });
         }
     }
 
@@ -483,6 +486,8 @@ impl TimegrapherApp {
         egui::Area::new(id)
             .order(layer.order)
             .fixed_pos(rect.min)
+            // Drawn at `rect`, not moved for the size it had.
+            .constrain(false)
             .show(ctx, |ui| {
                 ui.advance_cursor_after_rect(rect);
                 // The area's first pass only measures it.
@@ -536,7 +541,7 @@ impl TimegrapherApp {
         let in_body = egui::UiBuilder::new().id_salt(pane).max_rect(body);
         let mut child = ui.new_child(in_body);
         child.set_clip_rect(body.intersect(ui.clip_rect()));
-        dock::PaneBehavior::new(self).pane_ui(&mut child, TileId::from_u64(0), &mut pane);
+        let _ = dock::PaneBehavior::new(self).pane_ui(&mut child, TileId::from_u64(0), &mut pane);
         if pin.clicked() {
             self.put_back(pane);
         }
@@ -563,7 +568,6 @@ impl TimegrapherApp {
         let mine = |k: &&mut Tucked| k.pane == t.pane;
         if let (Some(p), Some(k)) = (at, self.tucks().kept.iter_mut().find(mine)) {
             k.size = Some(t.edge.depth(p, room));
-            k.size = Some(k.size_in(room, least));
         }
     }
 }
@@ -629,15 +633,8 @@ fn edge_tab(
 ) -> egui::Response {
     let pal = theme::pal(ui);
     let id = egui::Id::new(("tucked tab", pane));
-    // Up to the window's very edge.
-    let mut hears = rect;
-    match edge {
-        Edge::Left => hears.min.x -= BESIDE,
-        Edge::Right => hears.max.x += BESIDE,
-        Edge::Bottom => hears.max.y += BESIDE,
-    }
     let mut r = ui
-        .interact(hears, id, egui::Sense::click_and_drag())
+        .interact(rect, id, egui::Sense::click_and_drag())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let role = egui::WidgetType::Button;
     r.widget_info(|| egui::WidgetInfo::selected(role, true, out, pane.title()));
