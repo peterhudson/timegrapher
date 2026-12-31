@@ -2246,8 +2246,7 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) -> Option<Option
     let given = given(w.calibre.as_deref().unwrap_or_default());
     w.hold_calibre(given);
     lift_row(ui, w, given);
-    let refused = bph_row(ui, w, given);
-    refused
+    bph_row(ui, w, given)
 }
 
 /// The watch's lift angle: the calibre's (`given`) where it gives one,
