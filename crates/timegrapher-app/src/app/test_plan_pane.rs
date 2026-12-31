@@ -34,7 +34,7 @@ pub(super) const NO_PLAN: &str =
 /// The pane's words with no plan kept.
 const NO_PLANS_KEPT: &str =
     "No plan kept yet. Choose Edit Plans… in the Plan menu to make one in Settings: its steps \
-     run in turn on a stand, after one full wind.";
+     run in turn, on a stand or by hand.";
 
 /// The plans kept, app-wide; why a card's last change wasn't kept, and
 /// Delete Plan…'s question while it asks.

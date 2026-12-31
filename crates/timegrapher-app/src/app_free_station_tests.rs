@@ -283,9 +283,9 @@ fn test_plan_asks_which_station_and_sets_the_plan_up_there() {
         (
             NewTake::TestPlan,
             "Test Plan",
-            "A saved plan's steps one after another, the stand turning the watch for each, \
-             each step's take saved into the watch",
-            "Several tests, on a stand"
+            "A saved plan's steps one after another, on a stand or by hand, each step's \
+             take saved into the watch",
+            "Several tests, one after another"
         )
     );
     let asking: Vec<NewTake> = (NEW_TAKES.iter().map(|t| t.0))

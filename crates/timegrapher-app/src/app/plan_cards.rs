@@ -477,15 +477,18 @@ pub(super) fn verticals_of(step: &Step) -> bool {
 }
 
 /// Pause row `(c, i)`'s message, across the card. Kept as it is typed, so
-/// never longer than core takes.
-fn pause_note(ui: &mut egui::Ui, (c, i): (usize, usize), note: &mut String) {
-    ui.add(
+/// never longer than core takes, and a tab pasted in is a space.
+pub(super) fn pause_note(ui: &mut egui::Ui, (c, i): (usize, usize), note: &mut String) {
+    let field = ui.add(
         egui::TextEdit::singleline(note)
             .id_salt(("plan pause note", c, i))
             .hint_text(PAUSE_NOTE_HINT)
             .char_limit(plan::pause::NOTE_MAX)
             .desired_width(ui.available_width()),
     );
+    if field.changed() {
+        *note = note.replace(char::is_control, " ");
+    }
 }
 
 /// Pause row `(c, i)`'s settings: when it pauses, to choose where a Cycle

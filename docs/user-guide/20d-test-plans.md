@@ -2,8 +2,8 @@
 
 ![The Test Plan pane with a plan of five steps set up on a clear Bench, ready for Start Plan, marks 1 to 6](images/test-plan.png)
 
-**What it shows:** a **test plan**, several tests one after another on a
-motorised stand, and where each step stands: done, under way, due, or
+**What it shows:** a **test plan**, several tests one after another, on a
+motorised stand or by hand, and where each step stands: done, under way, due, or
 not run.
 
 **Why you'd use it:** a plan runs a morning's tests, or a day's, without

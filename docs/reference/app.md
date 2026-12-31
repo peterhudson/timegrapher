@@ -640,7 +640,7 @@ under it its calibre, beat rate, lift angle and added fields, with
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
   Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
-  Test** and **Test Plan** ("Several tests, on a stand", #3062), six
+  Test** and **Test Plan** ("Several tests, one after another", #3062), six
   equal buttons, each with a line under it saying what it does: in one
   row where the window is wide enough for every name and line to show
   whole, else as few to a row as that takes, the rows as even as can be
@@ -1247,7 +1247,7 @@ minutes that listening is still going.
 
 **Test Plan.** The Test Plan pane (#3062), hidden to begin with, first
 under Tests in the icon bar and the View menu (its icon dominoes), runs
-several tests in turn on a station's stand after one full wind. Its
+several tests in turn, on a station's stand or by hand. Its
 toolbar has **Plan** (the plans kept on this computer, app-wide, in
 `plans.json` beside the settings, then **Edit Plans…**, which opens
 Settings › Test Plans), and **New Test**, which sets the plan up on a clear

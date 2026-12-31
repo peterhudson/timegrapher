@@ -316,6 +316,9 @@ fn a_plan_left_paused_comes_back_paused_and_one_in_a_cycle_ends() {
     b.app.bench.test.plan_run = None;
     b.app.bench.recording.listen_pending = true;
     b.app.scan_library();
+    if let Ok(Some(l)) = &mut b.app.library {
+        l.watches[0].watch.lift = Some(48.0);
+    }
     let now = T0 + 9.0 * H;
     b.app.stop_cut_short_plans_at(now);
     assert!(b.app.bench.test.plan_run.is_none());
@@ -328,6 +331,9 @@ fn a_plan_left_paused_comes_back_paused_and_one_in_a_cycle_ends() {
     assert!(says.todo.iter().any(|t| t == "Note the dial time"));
     let r = b.app.bench.test.plan_run.as_ref().unwrap();
     assert!(r.pause.sheet && !b.app.bench.recording.listen_pending);
+    assert_eq!(b.app.bench.take.lift_deg, 48.0, "the watch's own");
+    let tab = b.app.tab_hint(b.app.shown_at);
+    assert!(tab.ends_with("Its test plan is paused."), "{tab}");
     // A second look finds nothing more.
     b.app.restore_paused_plans_at(now);
     b.app.plan_tick_at(now);
@@ -460,4 +466,62 @@ fn a_pause_on_a_card_starts_at_once_and_goes_back_to_it() {
     p.steps[1] = Step::cycle(up, Until::Stops);
     p.settle_pauses();
     assert_eq!(p.steps[0], pause(true, false, ""));
+}
+
+/// A tab pasted into a Pause's message is a space, as core takes no other
+/// (Felix 97 on #4801).
+#[test]
+fn a_tab_pasted_into_the_message_is_a_space() {
+    let ctx = crate::app::tests::themed();
+    let mut note = String::new();
+    for paste in [false, true, false] {
+        let events = match paste {
+            true => vec![egui::Event::Paste("Set\tthe hands".into())],
+            false => Vec::new(),
+        };
+        let raw = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                plan_cards::pause_note(ui, (0, 0), &mut note);
+                let salt = egui::Id::new(("plan pause note", 0_usize, 0_usize));
+                let field = ui.make_persistent_id(salt);
+                ui.memory_mut(|m| m.request_focus(field));
+            });
+        });
+    }
+    assert_eq!(note, "Set the hands");
+}
+
+/// A pause on the station on show waits behind another's sheet that is
+/// already up, so its Resume is not under a click meant for the other's
+/// (Walter 305 on #4801).
+#[test]
+fn a_sheet_that_is_up_stays_until_it_is_answered() {
+    let mut b = paused_by_hand("two-sheets", "");
+    let ctx = crate::app::tests::themed();
+    frame(&mut b, &ctx, Vec::new(), true);
+    let first = b.app.shown_at;
+    let up = |a: &TimegrapherApp, i: usize| {
+        let r = a.bench_at(i).test.plan_run.as_ref();
+        r.is_some_and(|r| r.pause.up)
+    };
+    assert!(up(&b.app, first));
+    b.app.add_station();
+    b.app.station_tabs_settled();
+    let other = (0..b.app.bench_count()).find(|&i| i != first).unwrap();
+    let r = b.app.bench.test.plan_run.as_ref().unwrap();
+    let (run, dir) = (r.run.clone(), r.watch_dir().to_path_buf());
+    let path = store::run_path(&dir, run.id()).unwrap();
+    let mut second = Running::new(run, path, dir, "Other".into());
+    second.pause.sheet = true;
+    b.app
+        .with_bench(other, |a| a.bench.test.plan_run = Some(second));
+    b.app.show_bench(other);
+    frame(&mut b, &ctx, Vec::new(), true);
+    assert!(up(&b.app, first) && !up(&b.app, other));
+    frame(&mut b, &ctx, key(egui::Key::Escape), true);
+    assert!(!up(&b.app, first) && up(&b.app, other), "then the other's");
 }

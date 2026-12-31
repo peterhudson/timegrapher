@@ -809,9 +809,7 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
 pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::plan::words::{AFTER_RUN_DOWN, BEFORE_START};
     worded(vec![
-        "Runs several tests in turn on a stand, unattended, after one full wind: each step \
-     keeps its own take."
-            .into(),
+        "Runs several tests in turn, on a stand or by hand: each step keeps its own take.".into(),
         "## Steps".into(),
         "1. Choose a plan in the Plan menu; Edit Plans… there opens Settings › Test Plans, \
      where a card for each plan changes its name and its steps."

@@ -20,6 +20,8 @@ const LATER_HINT: &str = "Close this; the plan stays paused";
 pub(super) struct Shown {
     /// The sheet is open: neither Later nor Resume pressed yet.
     pub(super) sheet: bool,
+    /// Its sheet is the one up, until answered: another station's waits.
+    up: bool,
     /// The window is still to ask for attention.
     pub(super) attention: bool,
 }
@@ -55,6 +57,7 @@ impl TimegrapherApp {
             r.pause = Shown {
                 sheet: true,
                 attention: true,
+                ..Shown::default()
             };
         }
         applog::info(&format!("test plan: step {} pauses it", i + 1));
@@ -110,7 +113,7 @@ impl TimegrapherApp {
     }
 
     /// The sheet of the first bench whose plan is paused, the one on show
-    /// before the others, until its Later (`esc` is one too) or its Resume:
+    /// before the others and the one up before it, until its Later (`esc` is one too) or its Resume:
     /// never over a question about the plan or its stand.
     pub(super) fn plan_pause_dialog(&mut self, ctx: &egui::Context, esc: bool) {
         let shown = self.shown_at;
@@ -132,13 +135,18 @@ impl TimegrapherApp {
                     let once = egui::UserAttentionType::Informational;
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(once));
                 }
-                if r.pause.sheet && open.is_none() {
+                if r.pause.sheet && (open.is_none() || r.pause.up) {
                     open = Some(i);
                 }
             });
         }
         if let Some(i) = open.filter(|_| !asks) {
-            self.with_bench(i, |a| a.plan_pause_sheet(ctx, esc));
+            self.with_bench(i, |a| {
+                if let Some(r) = a.bench.test.plan_run.as_mut() {
+                    r.pause.up = true;
+                }
+                a.plan_pause_sheet(ctx, esc);
+            });
         }
     }
 
@@ -182,7 +190,7 @@ impl TimegrapherApp {
             Some(0) => self.plan_resume(),
             Some(_) => {
                 if let Some(r) = self.bench.test.plan_run.as_mut() {
-                    r.pause.sheet = false;
+                    r.pause = Shown::default();
                 }
             }
             None => {}
@@ -244,6 +252,10 @@ impl TimegrapherApp {
         if let Some(id) = self.plan_watch(&self.bench) {
             self.watches_view
                 .pick_behind(watches_view::Picked::watch(id));
+            // The cards show its settings, as before the app closed.
+            if let Some(w) = self.open_watch().map(|e| e.watch.clone()) {
+                self.apply_watch(&w);
+            }
         }
         // The E-STOP that held it went with the app.
         if held {

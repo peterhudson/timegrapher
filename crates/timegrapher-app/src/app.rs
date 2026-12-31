@@ -680,8 +680,7 @@ impl Pane {
                  long it ran, kept in the watch's history"
             }
             Pane::TestPlan => {
-                "Several tests run in turn on a stand, unattended, after one full wind: each \
-                 step keeps its own take"
+                "Several tests run in turn, on a stand or by hand: each step keeps its own take"
             }
             Pane::Stand => stand_pane::HINT,
         }

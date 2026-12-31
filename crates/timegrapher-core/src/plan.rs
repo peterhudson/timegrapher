@@ -1,5 +1,5 @@
 //! Test plans (#3062): a named list of steps the app runs one after
-//! another on a stand, unattended, after one full wind. A Positions Test
+//! another, on a stand or by hand, after a full wind. A Positions Test
 //! at full wind, a Dynamic Poise, a position held for a time, a
 //! Positions Test 24 hours after winding, and a run-down to a stop is
 //! one plan.

@@ -1190,7 +1190,8 @@ impl TimegrapherApp {
             Err(e) => {
                 // Stopped here all the same, so no step starts and Quit
                 // closes (#3664); its file is written once it can be, or
-                // the next launch ends the run in it.
+                // the next launch ends the run in it, but for one stopped in
+                // a pause, which that launch brings back paused.
                 let _ = r.run.stop(&at, take.as_deref());
                 r.stop_unwritten = Some(Instant::now());
                 let unnoted = format!("Couldn't note that the plan stopped: {e}");

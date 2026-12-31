@@ -1040,7 +1040,7 @@ fn new_take_offers_every_take_with_its_own_caption() {
     );
     assert_eq!(
         caption(NewTake::TestPlan),
-        Some("Several tests, on a stand")
+        Some("Several tests, one after another")
     );
     let names: Vec<(&str, &str, &str)> = NEW_TAKES.iter().map(|t| (t.1, t.2, t.3)).collect();
     let ctx = egui::Context::default();
