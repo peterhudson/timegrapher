@@ -431,8 +431,9 @@ fn track_slides(
     // once the track is lost half a beat before each span's highest peak,
     // so a loud noise over, the watch is told from the noise now, not from
     // that one (#4787): after a peak of the noise, the watch's first beat
-    // back may be. While lost it rises at once: rising slowly, a noise that
-    // starts in the quiet after the watch stops passed for beats.
+    // back may be. A noise twice as loud while lost is a new one, taken at
+    // once: rising slowly, a noise that starts in the quiet after the watch
+    // stops passed for beats.
     let mut noise: Option<f32> = None;
     // Where the track was carried off the watch ([`Slide`]).
     let mut slide = Slide::carrying(carried);
@@ -563,7 +564,7 @@ fn track_slides(
         if (held || lost) && mid >= w && mid + w < n as f64 {
             let m = rms(&x[(mid - w) as usize..(mid + w) as usize]);
             noise = Some(match noise {
-                Some(o) if !lost || m < o => 0.95 * o + 0.05 * m,
+                Some(o) if !lost || m < 2.0 * o => 0.95 * o + 0.05 * m,
                 _ => m,
             });
         }
