@@ -502,7 +502,8 @@ stands and `stand list` leave that port out. A look that gets no answer from
 the port remembered forgets it. The status bar says "Temperature sensor
 unplugged" as it goes, and on Linux "Can't open the temperature sensor: add
 your user to the dialout group, then log in again" where its port is refused;
-no fault of it stops or delays a recording. `OTG_SIM_TEMPERATURE` naming a
+no fault of it stops or delays a recording. After a read that fails, the port
+is opened anew for the next, at its own speed. `OTG_SIM_TEMPERATURE` naming a
 file plugs in a simulated sensor, whose answer is the file's first word:
 `22.4`, or `none`, `bad`, `silent`, `unplugged` or `refused`. Compact, Calibre keeps
 its pop-up with the lift and beat rate under it; on the narrowest

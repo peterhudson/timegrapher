@@ -394,15 +394,12 @@ impl<P: Ports> Reader<P> {
         match ask(port) {
             Ok(Some(c)) => self.sensor.take(SystemTime::now(), c),
             Ok(None) => {}
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => {}
-            Err(e) => {
-                let gone = plugged_in(&self.ports).is_none();
-                if gone {
+            Err(_) => {
+                // Opened anew for the next: another program that opened the
+                // port may have left it at a speed of its own.
+                self.open = None;
+                if plugged_in(&self.ports).is_none() {
                     self.sensor.set_status(Status::Unplugged);
-                }
-                // One that only didn't answer is asked again.
-                if gone || e.kind() != io::ErrorKind::TimedOut {
-                    self.open = None;
                 }
             }
         }

@@ -27,6 +27,8 @@ struct Made {
     opened: Vec<u8>,
     sent: Vec<u8>,
     stands: Vec<ControllerKey>,
+    /// The ports' speed isn't the one they were opened at.
+    other_speed: bool,
 }
 
 #[derive(Clone, Default)]
@@ -61,6 +63,7 @@ impl MadePorts {
         made.sent.extend(bytes);
         Ok(match made.ports.get(&n) {
             None => return Err(io::ErrorKind::BrokenPipe.into()),
+            Some(_) if made.other_speed => Vec::new(),
             Some(Does::Reads(raw)) => answer(*raw),
             Some(Does::SecondTime(raw)) if asks > 1 => answer(*raw),
             Some(Does::BadSum) => [&answer(231)[..5], &[1, 2]].concat(),
@@ -89,6 +92,7 @@ impl Ports for MadePorts {
             .find(|n| info(*n) == *i)
             .unwrap();
         made.opened.push(n);
+        made.other_speed = false;
         let fails = |kind| Err(serialport::Error::new(kind, "made up"));
         match made.ports[&n] {
             Does::Refused => fails(serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied)),
@@ -183,6 +187,24 @@ fn unplugged_and_back() {
     assert_eq!(r.sensor.now().status, Status::Connected);
     assert_eq!(*readings(&r).last().unwrap(), 23.0);
     assert_eq!(ports.opened(), [3, 3], "never the other port");
+}
+
+/// Another program that opens the sensor's port at a speed of its own leaves
+/// it so for every program, and the sensor silent (seen on the real one): its
+/// port is opened anew, which sets the speed, and it is read again by itself.
+#[test]
+fn a_port_whose_speed_was_changed_is_read_again() {
+    let (ports, mut r) = reader(Some(0), None);
+    ports.set(0, Does::Reads(224));
+    r.read();
+    ports.0.lock().unwrap().other_speed = true;
+    r.read();
+    assert_eq!(readings(&r), [22.4], "silent");
+    ports.set(0, Does::Reads(230));
+    r.read();
+    assert_eq!(readings(&r), [22.4, 23.0]);
+    assert_eq!(r.sensor.now().status, Status::Connected);
+    assert_eq!(ports.opened(), [0, 0]);
 }
 
 /// A port that doesn't open says why: Linux refusing it, or not.
