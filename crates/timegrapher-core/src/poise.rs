@@ -888,9 +888,11 @@ pub(crate) fn all_se(ses: impl Iterator<Item = Option<f64>>) -> Option<Vec<f64>>
 
 /// y = m + scale_i·(a·cos α_i + b·sin α_i), weighted by 1/se² where every
 /// point has one: the wave's mean, size √(a² + b²) and peak angle.
-/// `common` is an error shared by every point, σ·d_i (a slope's ± times
-/// each point's lever d): σ²·g·gᵀ is added to the covariance, g the fit's
-/// response to d, and the weights stay the points' own.
+/// The covariance is widened where the points scatter further from the
+/// wave than their ±s allow ([`widen_by_scatter`]). `common` is an error
+/// shared by every point, σ·d_i (a slope's ± times each point's lever d):
+/// σ²·g·gᵀ is added after that, as it moves every point together and is no
+/// scatter, g the fit's response to d, and the weights stay the points' own.
 fn wave_fit(
     pts: &[Point],
     scale: &[f64],
@@ -907,6 +909,7 @@ fn wave_fit(
         })
         .collect();
     let (beta, mut cov) = wls(&rows, y, ses)?;
+    widen_by_scatter(cov.as_mut(), &rows, y, &beta, ses);
     if let (Some(c), Some((d, sigma))) = (cov.as_mut(), common) {
         add_common(&rows, ses, c, d, sigma)?;
     }
@@ -924,6 +927,37 @@ fn wave_fit(
         size,
         peak_deg,
     })
+}
+
+/// Widens a fit's covariance by χ² ÷ (points − unknowns) where that is over
+/// 1 (Norm 263 on #4359), so its ±s by the root of it: the points then lie
+/// further from the fit than their own ±s allow. A stop's ± knows only the
+/// scatter inside the stop, and a rate also wanders from one stop to the
+/// next. With no point to spare there is nothing to judge by, and nothing
+/// is widened.
+///
+/// A real twice-round wave counts as scatter about the once-round one, and
+/// widens its ± too: the safe side. An error new at every stop, such as a
+/// watch that settles a little differently each time, is allowed for only
+/// roughly, as the few points to spare know its size only roughly.
+fn widen_by_scatter(
+    cov: Option<&mut Matrix>,
+    rows: &[Vec<f64>],
+    y: &[f64],
+    beta: &[f64],
+    ses: Option<&[f64]>,
+) {
+    let (Some(cov), Some(ses)) = (cov, ses) else {
+        return;
+    };
+    let spare = rows.len().saturating_sub(beta.len());
+    if spare == 0 {
+        return;
+    }
+    let over = chi2(rows, y, beta, ses) / spare as f64;
+    if over > 1.0 {
+        cov.iter_mut().flatten().for_each(|v| *v *= over);
+    }
 }
 
 /// Adds an error shared by every point, σ·d_i, to a fit's covariance:
@@ -985,7 +1019,8 @@ pub(crate) fn turn_of(a: f64, b: f64, cov: Option<[[f64; 2]; 2]>) -> (Term, Term
 /// The twice-round terms, fitted beside the once-round wave: cos 2α where
 /// the positions leave room for a fourth unknown, sin 2α where they leave
 /// room for one more, each only where it is not zero at every position
-/// (sin 2α is, at 90° steps).
+/// (sin 2α is, at 90° steps). Their ±s are widened by their own fit's
+/// scatter ([`widen_by_scatter`]).
 fn shape_fit(pts: &[Point], y: &[f64], ses: Option<&[f64]>) -> (Option<Term>, Option<Term>) {
     let n = pts.len();
     let col = |f: fn(f64) -> f64| -> Vec<f64> {
@@ -1009,9 +1044,10 @@ fn shape_fit(pts: &[Point], y: &[f64], ses: Option<&[f64]>) -> (Option<Term>, Op
             r
         })
         .collect();
-    let Some((beta, cov)) = wls(&rows, y, ses) else {
+    let Some((beta, mut cov)) = wls(&rows, y, ses) else {
         return (None, None);
     };
+    widen_by_scatter(cov.as_mut(), &rows, y, &beta, ses);
     let term = |k: usize| Term {
         value: beta[k],
         se: cov.as_ref().map(|c| c[k][k].max(0.0).sqrt()),
@@ -1025,8 +1061,8 @@ fn shape_fit(pts: &[Point], y: &[f64], ses: Option<&[f64]>) -> (Option<Term>, Op
 pub(crate) type Matrix = Vec<Vec<f64>>;
 
 /// The weighted sum of squared residuals of `y` about the fit `beta` on
-/// `rows`, each residual in its own ± `ses`: the χ² every poise fit that
-/// profiles the lift is judged by.
+/// `rows`, each residual in its own ± `ses`: the χ² every poise fit is
+/// judged by.
 pub(crate) fn chi2(rows: &[Vec<f64>], y: &[f64], beta: &[f64], ses: &[f64]) -> f64 {
     rows.iter()
         .zip(y)

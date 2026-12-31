@@ -413,6 +413,7 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
                 notes: None,
                 plan_run: None,
                 stand_notes: Vec::new(),
+                temperature: None,
             }
         })
         .collect();
@@ -889,6 +890,7 @@ fn wind_reading(
         cycles: Vec::new(),
         shape: None,
         reference: None,
+        temperature: None,
     }
 }
 

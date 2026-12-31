@@ -1140,11 +1140,13 @@ impl TimegrapherApp {
         let info = self.info("", 0, 0);
         let settle_s = self.settle_taken_with();
         let wind_h = self.wind_h_from_watch();
+        let typed_c = self.typed_temperature_c();
         // Kept in memory and written next time if this write fails; the
         // last good session.json stays as it was (#1639).
         let written = self.bench.session.recorder.as_mut().map(|r| {
             r.set_settle_s(settle_s);
             r.set_wind_h_from_watch(wind_h);
+            r.set_typed_temperature_c(typed_c);
             r.set_info(info)
         });
         if let Some(Err(e)) = written {

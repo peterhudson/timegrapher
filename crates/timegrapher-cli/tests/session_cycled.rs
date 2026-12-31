@@ -109,6 +109,8 @@ fn take(root: &Path) {
         },
     });
     std::fs::write(dir.join("power-reserve.json"), run.to_string()).unwrap();
+    // Its temperature, typed in (#739).
+    std::fs::write(dir.join("session.json"), "{\"typed_temperature_c\": 22.5}").unwrap();
 }
 
 const RUN: &str = "over a 2 min run from full wind";
@@ -141,6 +143,7 @@ fn check_readings(doc: &Value) {
         assert_eq!(r["run"]["visits"], 2);
         assert_eq!(r["run"]["text"], RUN);
         assert_eq!(r["cycles"], json!([]));
+        assert_eq!(r["temperature"]["low_c"], 22.5);
     }
     let middle = |i: usize| readings[i]["run"]["middle_h"].as_f64().unwrap() * 3600.0;
     assert!((middle(0) - 41.95).abs() < 0.1, "{}", middle(0));
@@ -165,6 +168,7 @@ fn check_the_rest(doc: &Value) {
     assert_eq!(report["isochronism"], json!([]));
     assert_eq!(report["states"][0]["run"], RUN);
     assert_eq!(report["run_note"], NOTE);
+    assert_eq!(report["temperature"], "Temperature: 22.5 °C, typed in.");
     // Over the positions the run was set to go round, Crown Up unread (#3727).
     assert_eq!(report["test_positions"], json!(["CH", "CB", "3H"]));
     let x = report["states"][0]["x"].as_f64().unwrap();

@@ -8,17 +8,21 @@ use crate::test_marks::{Test, TestMarks};
 use PositionNames::{Crown, HourDown, HourUp, Pendant};
 
 /// A Dynamic Poise test's stops are the eight upright positions in the
-/// order the stand turns them, 9H first, each 45° on from the last
-/// (#3284, Norm 245 item 5).
+/// order it runs them, 9H first: half way round, then 45° clockwise, in
+/// turn (#4359). Each is run once.
 #[test]
-fn the_poise_stops_are_the_eight_from_9h() {
+fn the_poise_stops_go_half_way_round_then_45_clockwise() {
     let stops = Stop::poise();
-    assert_eq!(stops, Position::UPRIGHT.map(Stop::Position).to_vec());
-    assert_eq!(stops[0], Stop::Position(Position::H9));
-    let tops: Vec<f64> = stops.iter().map(|s| s.top_deg().unwrap()).collect();
-    for (a, b) in tops.iter().zip(tops.iter().cycle().skip(1)) {
-        assert_eq!((a - b).rem_euclid(360.0), 45.0, "{a} to {b}");
+    let hours: Vec<String> = stops.iter().map(|s| s.code().unwrap()).collect();
+    let run = ["9H", "3H", "1H30", "7H30", "6H", "12H", "10H30", "4H30"];
+    assert_eq!(hours, run);
+    let at: Vec<Position> = stops.iter().map(|s| s.position().unwrap()).collect();
+    for (i, w) in at.windows(2).enumerate() {
+        let deg = if i.is_multiple_of(2) { 180.0 } else { 45.0 };
+        let turned = crate::pose::turn(w[0], w[1]);
+        assert_eq!(turned, Some(crate::pose::Turn::Rotate { deg }), "{w:?}");
     }
+    assert!(Position::UPRIGHT.iter().all(|p| at.contains(p)));
 }
 
 /// Typed angles are never a named position, even on one's angles (no

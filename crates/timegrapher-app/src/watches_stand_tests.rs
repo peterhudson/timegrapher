@@ -29,6 +29,7 @@ fn take(name: &str, stand_notes: Vec<StandNote>) -> Take {
         notes: None,
         plan_run: None,
         stand_notes,
+        temperature: None,
     }
 }
 

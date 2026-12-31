@@ -113,6 +113,7 @@ fn drawn_along(
                         [true; 3],
                         false,
                         (List::Six, "Dial Up"),
+                        None,
                     ),
                 );
             });
@@ -414,6 +415,7 @@ fn the_lane_worked_on_is_lit_in_every_chart() {
                             [true; 3],
                             false,
                             (List::Six, "Dial Up"),
+                            None,
                         ),
                     );
                 });
