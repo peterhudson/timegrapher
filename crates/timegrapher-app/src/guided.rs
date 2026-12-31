@@ -335,8 +335,8 @@ pub const ORDER: [Position; 6] = [
 ];
 
 /// The ten, in core's one order ([`timegrapher_core::plan::picks::ORDER`]):
-/// the two horizontals, then the eight upright stops, 45° apart, turned the
-/// same way round as the Dynamic Poise test turns them ([`POISE_ORDER`]).
+/// the two horizontals, then the eight upright stops, 45° apart, the same
+/// way round the dial throughout.
 pub const TEN_ORDER: [Position; 10] = [
     Position::DialUp,
     Position::DialDown,
@@ -406,17 +406,18 @@ impl List {
     }
 }
 
-/// The Dynamic Poise test's order: the eight upright stops, 45° apart,
-/// turned the same way round as the Positions Test turns the four (#1474).
+/// The order the Dynamic Poise test runs its eight upright stops in, core's
+/// ([`session::Position::POISE_RUN`]): half way round, then 45° on, and so
+/// on (#4359). Its tables list them round the dial ([`Kind::rows`]).
 pub const POISE_ORDER: [Position; 8] = [
     Position::CrownDown,
-    Position::Up7h30,
-    Position::CrownLeft,
-    Position::Up4h30,
     Position::CrownUp,
     Position::Up1h30,
+    Position::Up7h30,
+    Position::CrownLeft,
     Position::CrownRight,
     Position::Up10h30,
+    Position::Up4h30,
 ];
 
 /// Which guided test: the six positions, the eight upright stops of the
@@ -441,6 +442,16 @@ impl Kind {
             Kind::Positions => &ORDER,
             Kind::Poise => &POISE_ORDER,
             Kind::Complication => &[],
+        }
+    }
+
+    /// The positions in the order the test's table lists them: a Dynamic
+    /// Poise test's round the dial ([`session::Position::UPRIGHT`]),
+    /// whatever order it runs them in (#4359); any other's as it runs.
+    pub fn rows(self) -> &'static [Position] {
+        match self {
+            Kind::Poise => &TEN_ORDER[TEN_ORDER.len() - POISE_ORDER.len()..],
+            _ => self.order(),
         }
     }
 
@@ -761,8 +772,8 @@ impl Test {
         }
     }
 
-    /// A Dynamic Poise test: the eight upright stops, in the order the
-    /// stand turns them, 9H first.
+    /// A Dynamic Poise test: the eight upright stops, in the order it runs
+    /// them ([`POISE_ORDER`]), 9H first.
     pub fn poise() -> Self {
         Test {
             kind: Kind::Poise,
@@ -804,6 +815,15 @@ impl Test {
     /// The positions this test leads the watch through, in order.
     pub fn order(&self) -> &[Position] {
         &self.order
+    }
+
+    /// The positions in the order this test's table lists them
+    /// ([`Kind::rows`]).
+    pub fn rows(&self) -> &[Position] {
+        match self.kind {
+            Kind::Poise => self.kind.rows(),
+            _ => self.order(),
+        }
     }
 
     /// The stops this test measures, in order (#3062).
@@ -1883,6 +1903,15 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
     (title, detail, if on { 1.0 } else { 0.0 })
 }
 
+/// How far step `step`'s stop is turned to the next one, in words
+/// ([`timegrapher_core::pose::how_far`]).
+fn turned(test: &Test, step: usize) -> String {
+    let at = |i: usize| test.order().get(i).map(|p| p.core());
+    let far = at(step).zip(at(step + 1));
+    far.and_then(|(a, b)| timegrapher_core::pose::how_far(a, b))
+        .unwrap_or_default()
+}
+
 /// [`phase_words`] at step `step`.
 fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32) {
     let (settle, measure) = (test.settle_s, test.measure_s);
@@ -1941,8 +1970,9 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
             Some(p) if test.kind == Kind::Poise && !test.poise_by_top() => (
                 turn_title(test, step),
                 format!(
-                    "Turn the watch 45°, to {}, then press Start {} Measurement. Until \
+                    "Turn the watch {}, to {}, then press Start {} Measurement. Until \
                      then the strip marks it Not Used.",
+                    turned(test, step),
                     p.label_in(test.names),
                     p.code_in(test.names),
                 ),
@@ -1951,8 +1981,9 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
             Some(p) if test.kind == Kind::Poise => (
                 turn_title(test, step),
                 format!(
-                    "Turn the watch 45°, to {} ({}) at the top, then press Start {} \
+                    "Turn the watch {}, to {} ({}) at the top, then press Start {} \
                      Measurement. Until then the strip marks it Not Used.",
+                    turned(test, step),
                     p.name(),
                     p.witschi(),
                     p.witschi(),
@@ -2325,9 +2356,9 @@ pub(crate) const TIGHT_TABLE_W: f32 = 470.0 + TIGHT_FIGURE_W + TIGHT_GAP;
 const WIDE_W: f32 = 100.0;
 const LABEL_W: f32 = 150.0;
 
-/// One test's table: a row for each of its positions, in order. The
-/// first `t.rows.len()` hold figures; `status` names what the next row is
-/// doing (settling, measuring) while the test runs. Then the means, and
+/// One test's table: a row for each of its positions, in order; `status`
+/// is the position under way and what it is doing (settling, measuring)
+/// while the test runs. Then the means, and
 /// for the Positions Test the largest difference, vertical less
 /// horizontal and any conditions. Both call their means Average (Hugh on
 /// #2128); the Dynamic Poise table has no largest difference, an NIHS
@@ -2336,7 +2367,7 @@ fn table_grid(
     ui: &mut egui::Ui,
     (id, kind): (&str, Kind),
     t: &Table,
-    status: Option<String>,
+    status: Option<(Position, &str)>,
     live: Option<&FreeCell>,
 ) {
     let pal = theme::pal(ui);
@@ -2377,7 +2408,6 @@ fn table_grid(
         .with_row_color(crate::position_lanes::row_colours(ui, washed))
         .show(ui, |ui| {
             head_row(ui, &c, from_word, &be_hint);
-            let mut status = status;
             for &(row, p) in &slots {
                 tops.push(ui.cursor().top());
                 match row.and_then(|i| Some((i, t.rows.get(i)?, table_cols::row_cells(t, i)?))) {
@@ -2406,7 +2436,8 @@ fn table_grid(
                         );
                     }
                     None => {
-                        unread_row(ui, (t, kind, p), (&c, dur), (status.take(), live));
+                        let doing = status.filter(|(at, _)| p == Some(*at)).map(|s| s.1);
+                        unread_row(ui, (t, kind, p), (&c, dur), (doing, live));
                     }
                 }
                 ui.end_row();
@@ -2475,14 +2506,14 @@ pub(crate) fn poise_hover_ids() -> (egui::Id, egui::Id) {
 /// A table's rows top to bottom, each with the position it is of, placed
 /// by its position, never by its count, so each position is listed once
 /// (#1855: the Dynamic Poise table listed Crown Up twice and lost 7H30).
-/// Matched by [`Kind::row_label`]. Dynamic Poise: each of its order in its
-/// stand slot, read or not, never reordering (Hugh and Trevor on #1964);
+/// Matched by [`Kind::row_label`]. Dynamic Poise: each stop in its slot
+/// round the dial, read or not, never reordering (Hugh and Trevor on #1964);
 /// then any row of a position not in it. Otherwise (the Positions Test's
 /// tables, which keep their rows' order, #1853): every row read, then
 /// each position of the order with no row.
 #[cfg(test)]
 pub(crate) fn table_slots(rows: &[Row], kind: Kind) -> Vec<(Option<usize>, Option<Position>)> {
-    table_slots_over(rows, kind, kind.order())
+    table_slots_over(rows, kind, kind.rows())
 }
 
 /// [`table_slots`] over `order`, the table's own positions (a Positions
@@ -2521,7 +2552,7 @@ fn unread_row(
     ui: &mut egui::Ui,
     (t, kind, p): (&Table, Kind, Option<Position>),
     (c, dur): (&Cols, bool),
-    (status, live): (Option<String>, Option<&FreeCell>),
+    (status, live): (Option<&str>, Option<&FreeCell>),
 ) {
     let names = crate::app::position::names(ui.ctx());
     let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
@@ -2550,7 +2581,7 @@ fn unread_row(
 fn pending_row(
     ui: &mut egui::Ui,
     (label, c, dur, short): (String, &Cols, bool, Option<f64>),
-    status: Option<String>,
+    status: Option<&str>,
     live: Option<&FreeCell>,
 ) {
     let pal = theme::pal(ui);
@@ -2574,7 +2605,7 @@ fn pending_row(
         (Some(s), _) => {
             ui.label(RichText::new(label).strong().color(pal.text));
             blank(ui);
-            status_cell(ui, (c.rate, c.tight), s, pal.accent);
+            status_cell(ui, (c.rate, c.tight), s.to_string(), pal.accent);
             for _ in 0..3 {
                 ui.label("");
             }
@@ -3234,6 +3265,16 @@ pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str>
     }
 }
 
+/// The position [`row_status`]'s word is of: the one measured while it is
+/// read, else the one the step panel's drawing shows, the next while the
+/// watch is turned to it.
+fn row_under_way(t: &Test, phase: Phase) -> Option<Position> {
+    if t.needs_reading() && matches!(phase, Phase::Turn | Phase::Moving) {
+        return Some(t.position());
+    }
+    step_drawing::shown(t, phase).map(|s| s.0)
+}
+
 /// A test's table, filling in as each position is measured, with
 /// [`row_status`] in the row under way; the banner has the seconds.
 pub(crate) fn test_table(
@@ -3242,7 +3283,7 @@ pub(crate) fn test_table(
     phase: Option<Phase>,
     live: Option<&FreeCell>,
 ) {
-    let status = row_status(t, phase).map(str::to_string);
+    let status = row_status(t, phase);
     let live = live.filter(|_| matches!(phase, Some(Phase::Measuring(_))));
     let id = match t.kind {
         Kind::Positions => "positions",
@@ -3250,11 +3291,12 @@ pub(crate) fn test_table(
         Kind::Complication => "complication",
     };
     if t.kind == Kind::Complication {
-        complication_grid(ui, t, status, live);
+        complication_grid(ui, t, status.map(str::to_string), live);
     } else {
         let mut shown = test_rows(t);
         shown.notes.extend(t.stand_notes());
-        table_grid(ui, (id, t.kind), &shown, status, live);
+        let at = phase.and_then(|p| row_under_way(t, p));
+        table_grid(ui, (id, t.kind), &shown, at.zip(status), live);
     }
 }
 
@@ -3538,7 +3580,7 @@ pub struct Table {
 /// prints for the same stretches and its position names, over the
 /// positions of `kind`.
 pub fn table(readings: &[Reading], kind: Kind) -> Table {
-    table_in(readings, kind, kind.order())
+    table_in(readings, kind, kind.rows())
 }
 
 /// Core's lines on what was found in the sound of reading `r`, its position
@@ -3561,7 +3603,7 @@ fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
 /// A test's table so far. A position its saved take left out says why in
 /// core's words for that, as the take opened again and `session` do.
 pub(crate) fn test_rows(t: &Test) -> Table {
-    let mut shown = table_in(t.readings_so_far(), t.kind, t.order());
+    let mut shown = table_in(t.readings_so_far(), t.kind, t.rows());
     if t.kind == Kind::Positions {
         shown.notes = table_in(&t.noted(), t.kind, t.order()).notes;
         shown.notes.extend(t.unread_lines());
@@ -3648,7 +3690,7 @@ fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
 /// the six, or the Dynamic Poise test's eight upright stops.
 #[cfg(test)]
 fn table_of(figures: &[SourcedFigures], notes: Vec<String>, kind: Kind) -> Table {
-    table_of_over(figures, notes, kind, kind.order())
+    table_of_over(figures, notes, kind, kind.rows())
 }
 
 /// [`table_of`] over `order`, a Positions Test's list. Over a list other
@@ -4174,10 +4216,9 @@ fn csv_head(about: &About) -> csv_report::Head {
 }
 
 /// A Dynamic Poise table as core [`csv_report::poise`] writes it, its
-/// rows in the order read.
+/// rows round the dial as the pane's table has them.
 fn poise_csv(head: &csv_report::Head, readings: &[Reading], sep: char) -> String {
-    let order = csv_report::order_of(&text_report::figures(readings));
-    csv_report::poise(head, readings, &order, sep)
+    csv_report::poise(head, readings, &session::Position::UPRIGHT, sep)
 }
 
 /// The Dynamic Poise table's Average rate, and its name on the picture's

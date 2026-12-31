@@ -86,6 +86,9 @@ pub enum Turn {
     Rotate { deg: f64 },
 }
 
+/// A half turn, degrees: the same place either way round.
+const HALF_TURN_DEG: f64 = 180.0;
+
 /// The move from `from` to `to`; `None` when they are the same.
 pub fn turn(from: Position, to: Position) -> Option<Turn> {
     if from == to {
@@ -100,9 +103,20 @@ pub fn turn(from: Position, to: Position) -> Option<Turn> {
         (Some(a), Some(b)) => {
             let d = (a - b).rem_euclid(360.0);
             Some(Turn::Rotate {
-                deg: if d > 180.0 { d - 360.0 } else { d },
+                deg: if d > HALF_TURN_DEG { d - 360.0 } else { d },
             })
         }
+    }
+}
+
+/// How far a standing watch is turned from `from` to `to`, for a sentence
+/// telling a person to turn it: "half way round", or "45°". None where the
+/// move isn't a turn in the watch's own plane.
+pub fn how_far(from: Position, to: Position) -> Option<String> {
+    match turn(from, to)? {
+        Turn::Rotate { deg } if deg == HALF_TURN_DEG => Some("half way round".into()),
+        Turn::Rotate { deg } => Some(format!("{}°", deg.abs())),
+        _ => None,
     }
 }
 
@@ -161,10 +175,10 @@ mod tests {
         );
     }
 
-    /// The Dynamic Poise test's eight stops, 9H first, are each 45°
+    /// The eight upright stops round the dial, 9H first, are each 45°
     /// clockwise from the last, seen from the dial.
     #[test]
-    fn the_poise_stops_each_turn_45_clockwise() {
+    fn the_upright_stops_each_turn_45_clockwise() {
         for w in Position::UPRIGHT.windows(2) {
             assert_eq!(
                 turn(w[0], w[1]),
@@ -173,6 +187,21 @@ mod tests {
                 w
             );
         }
+    }
+
+    /// A turn is told as its angle, either way round, a half turn as one;
+    /// a watch turned over or stood up isn't turned so far.
+    #[test]
+    fn a_turn_is_told_as_its_angle_or_half_way_round() {
+        let told = |a, b| how_far(a, b);
+        let half = Some("half way round".to_string());
+        assert_eq!(told(Position::H9, Position::H3), half);
+        assert_eq!(told(Position::H3, Position::H9), half);
+        assert_eq!(told(Position::H3, Position::H1h30).as_deref(), Some("45°"));
+        assert_eq!(told(Position::H1h30, Position::H3).as_deref(), Some("45°"));
+        assert_eq!(told(Position::H9, Position::H6).as_deref(), Some("90°"));
+        assert_eq!(told(Position::CH, Position::H9), None);
+        assert_eq!(told(Position::H9, Position::H9), None);
     }
 
     /// The Positions Test's order: over, up, then a quarter turn

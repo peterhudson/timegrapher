@@ -697,12 +697,12 @@ pub fn poise_turn(names: Names) -> &'static str {
 
 /// The eight stops of a Dynamic Poise test as `names` names them, from
 /// where it begins: "from 9H at the top: 9H, 7H30 … and 10H30", or in Hour
-/// Down "from 3 Down: 3 Down, 1:30 Down … and 4:30 Down".
+/// Down "from 3 Down: 3 Down, 9 Down … and 10:30 Down".
 fn poise_stops(names: Names) -> String {
     use timegrapher_core::position_names::hour_short_in;
     use timegrapher_core::session::Position;
     let deg = |p: Position| p.top_deg().expect("an upright stop");
-    let codes: Vec<String> = Position::UPRIGHT
+    let codes: Vec<String> = Position::POISE_RUN
         .iter()
         .map(|p| hour_short_in(deg(*p), names))
         .collect();
@@ -720,7 +720,7 @@ fn poise_stops(names: Names) -> String {
 /// `hour_at_top_in`, #2940).
 pub fn poise_first_stop(names: Names) -> String {
     use timegrapher_core::session::Position;
-    let first = Position::UPRIGHT[0].top_deg().expect("an upright stop");
+    let first = Position::POISE_RUN[0].top_deg().expect("an upright stop");
     timegrapher_core::position_names::hour_at_top_in(first, names)
 }
 
@@ -735,7 +735,7 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
      it."
         .into(),
         format!(
-            "2. Turn the watch the same way round each time, {}.",
+            "2. Turn the watch half way round, then 45° on, and so on, {}.",
             poise_stops(names)
         ),
         "3. Each settles and is measured for the times under Settle and Each Position, which \
@@ -1207,8 +1207,8 @@ mod tests {
         for names in [Names::Crown, Names::HourUp, Names::Pendant] {
             let t = dynamic_poise(names);
             for line in [
-                "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
-                 6H, 4H30, 3H, 1H30, 12H and 10H30.",
+                "2. Turn the watch half way round, then 45° on, and so on, from 9H at the top: \
+                 9H, 3H, 1H30, 7H30, 6H, 12H, 10H30 and 4H30.",
                 "- The banner says which hour to turn to the top, and before the first is in \
                  it gives the amplitude so far.",
                 "- The picture has each rate at the hour that was at the top, with its ±.",
@@ -1224,8 +1224,8 @@ mod tests {
     fn the_dynamic_poise_help_names_hour_down_stops_as_the_pane_does() {
         let down = dynamic_poise(Names::HourDown);
         for line in [
-            "2. Turn the watch the same way round each time, from 3 Down: 3 Down, 1:30 Down, \
-             12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down and 4:30 Down.",
+            "2. Turn the watch half way round, then 45° on, and so on, from 3 Down: 3 Down, \
+             9 Down, 7:30 Down, 1:30 Down, 12 Down, 6 Down, 4:30 Down and 10:30 Down.",
             "- The banner says which position to turn the watch to, and before the first is \
              in it gives the amplitude so far.",
             "- The picture has each rate at the hour that was at the bottom, with its ±.",

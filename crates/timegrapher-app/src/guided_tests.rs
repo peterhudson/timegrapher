@@ -1161,9 +1161,10 @@ fn a_table_with_no_beat_errors_has_none_grey() {
 }
 
 /// The Dynamic Poise test's banner names each stop by the hour at the
-/// top, says to turn the watch 45°, and its unused time is its own.
+/// top, says to turn the watch half way round, and its unused time is its
+/// own.
 #[test]
-fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
+fn the_poise_banner_turns_the_watch_half_way_round_by_the_hour() {
     let mut t = Test::poise().timed(1.0, 2.0);
     assert_eq!(t.position(), Position::CrownDown);
     t.tick(0.0);
@@ -1173,15 +1174,16 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     assert_eq!(title, "Done: Crown Down (9H, 1 of 8)");
     assert!(
         detail.starts_with(
-            "Turn the watch 45°, to 7:30 Up (7H30) at the top, then press Start 7H30 Measurement."
+            "Turn the watch half way round, to Crown Up (3H) at the top, then press Start 3H \
+             Measurement."
         ),
         "{detail}"
     );
     assert!(t.unused(4.0).iter().any(|u| u.2 == NOT_USED_POISE));
-    assert_eq!(t.advance(4.0), Some(Position::Up7h30));
+    assert_eq!(t.advance(4.0), Some(Position::CrownUp));
     let phase = t.tick(4.5);
     let (title, _, _) = phase_words(&t, phase);
-    assert_eq!(title, "7:30 Up (7H30, 2 of 8)");
+    assert_eq!(title, "Crown Up (3H, 2 of 8)");
     assert_eq!(Kind::Poise.code(Position::CrownLeft), "6H");
     assert_eq!(Kind::Positions.code(Position::CrownLeft), "CL");
 }
@@ -1220,25 +1222,44 @@ fn a_poise_test_names_its_stops_as_chosen() {
             assert!(!has_hour_h(&w), "step {i}: {w}");
         }
     }
-    let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+    // Before a half turn, then before a 45° one (#4359).
+    let told = |t: &Test| [0, 1].map(|i| phase_words_at(t, i, Phase::Turn).1);
     assert_eq!(
-        detail,
-        "Turn the watch 45°, to 1:30 Down, then press Start 1:30 Down Measurement. \
-         Until then the strip marks it Not Used."
+        told(&t),
+        [
+            "Turn the watch half way round, to 9 Down, then press Start 9 Down Measurement. \
+             Until then the strip marks it Not Used.",
+            "Turn the watch 45°, to 7:30 Down, then press Start 7:30 Down Measurement. \
+             Until then the strip marks it Not Used."
+        ]
     );
     t.names = Names::HourUp;
-    let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
     assert_eq!(
-        detail,
-        "Turn the watch 45°, to 7:30 Up (7H30), then press Start 7H30 Measurement. \
-         Until then the strip marks it Not Used."
+        told(&t),
+        [
+            "Turn the watch half way round, to 3 Up (3H), then press Start 3H Measurement. \
+             Until then the strip marks it Not Used.",
+            "Turn the watch 45°, to 1:30 Up (1H30), then press Start 1H30 Measurement. \
+             Until then the strip marks it Not Used."
+        ]
     );
     for names in [Names::Crown, Names::Pendant] {
         t.names = names;
-        let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+        let [half, eighth] = told(&t);
+        assert!(
+            half.starts_with("Turn the watch half way round, to "),
+            "{names:?} {half}"
+        );
+        assert!(
+            half.ends_with(
+                "(3H) at the top, then press Start 3H Measurement. Until then the strip marks it \
+             Not Used."
+            ),
+            "{names:?} {half}"
+        );
         assert_eq!(
-            detail,
-            "Turn the watch 45°, to 7:30 Up (7H30) at the top, then press Start 7H30 \
+            eighth,
+            "Turn the watch 45°, to 1:30 Up (1H30) at the top, then press Start 1H30 \
              Measurement. Until then the strip marks it Not Used.",
             "{names:?}"
         );
@@ -1817,6 +1838,52 @@ fn the_poise_text_report_is_cores() {
     assert_ne!(text, text_report::positions(&header, &readings, None));
 }
 
+/// Eight stops read in the order a Dynamic Poise test runs them list round
+/// the dial in the pane's table, the text report and the CSV (#4359), each
+/// figure on its own stop's row, as the same stops read round the dial do.
+#[test]
+fn a_poise_tests_rows_go_round_the_dial_whatever_order_it_ran() {
+    let from = &six_readings()[0];
+    let read = |order: &[Position]| -> Vec<Reading> {
+        let of = |p: &Position| {
+            let mut r = from.clone();
+            (r.position, r.label) = (p.core(), p.code().into());
+            r.measurement.rate_s_per_day = p.core().top_deg();
+            r
+        };
+        order.iter().map(of).collect()
+    };
+    let about = About::default();
+    let shown = |readings: Vec<Reading>| {
+        let mut t = Test::poise();
+        t.readings = Some(readings);
+        let rows = test_rows(&t);
+        let slots = table_slots_over(&rows.rows, Kind::Poise, &rows.order);
+        let slots: Vec<(Option<f64>, Option<Position>)> = slots
+            .into_iter()
+            .map(|(i, p)| (i.and_then(|i| rows.rows[i].1), p))
+            .collect();
+        let text = report_text(&t, &about, true, None).unwrap();
+        (slots, text, export_text(&t, &about, ','))
+    };
+    let run = shown(read(&POISE_ORDER));
+    assert_ne!(&POISE_ORDER[..], Kind::Poise.rows());
+    let rates = run.0.iter().map(|(rate, p)| (*rate, p.unwrap().core()));
+    let round = session::Position::UPRIGHT.map(|p| (p.top_deg(), p));
+    assert_eq!(rates.collect::<Vec<_>>(), round);
+    for text in [&run.1, &run.2] {
+        let at = |p: &Position| {
+            let label = Kind::Poise.row_label(p.core());
+            text.find(&label)
+                .unwrap_or_else(|| panic!("{label}: {text}"))
+        };
+        let at: Vec<usize> = Kind::Poise.rows().iter().map(at).collect();
+        assert!(at.is_sorted(), "{at:?} {text}");
+    }
+    let round = shown(read(Kind::Poise.rows()));
+    assert_eq!(run, round);
+}
+
 /// A saved Dynamic Poise test opened again has no test on the Bench:
 /// Save as Text… writes core's poise report of the stops the pane shows,
 /// with no Settle or Each Position, as `timegrapher session` does (#1509).
@@ -1898,8 +1965,9 @@ fn a_table_of_some_stops_lists_each_stop_once() {
             (None, Position::Up10h30),
         ]
     );
-    // Every stop read in the stand's order: its rows alone, in order.
-    let all: Vec<Row> = POISE_ORDER
+    // Every stop read in the table's order: its rows alone, in order.
+    let all: Vec<Row> = Kind::Poise
+        .rows()
         .iter()
         .map(|p| (Kind::Poise.row_label(p.core()), Some(1.0), None, None, None))
         .collect();
@@ -3124,7 +3192,7 @@ fn a_test_is_named_for_the_positions_it_holds() {
     let core = |ps: &[Position]| ps.iter().map(|p| p.core()).collect::<Vec<_>>();
     assert_eq!(core(&ORDER), picks::Set::Six.positions());
     assert_eq!(core(&TEN_ORDER), picks::ORDER);
-    assert_eq!(TEN_ORDER[2..], POISE_ORDER);
+    assert_eq!(&TEN_ORDER[2..], Kind::Poise.rows());
     let two = [Position::DialDown, Position::Up10h30];
     let mut turned = ORDER;
     turned.reverse();
