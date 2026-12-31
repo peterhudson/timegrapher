@@ -386,6 +386,38 @@ fn the_strip_keeps_its_least_inside_a_row() {
     }
 }
 
+/// A row inside a column inside a row: what each needs adds up both ways.
+/// All start as slivers in a window with just enough width for the three
+/// side by side.
+#[test]
+fn leasts_add_up_both_ways() {
+    let mut w = Window::new(synthetic(122.0, 5.0), (800.0, 600.0));
+    let mut tiles = egui_tiles::Tiles::default();
+    let mut row = |p: Pane| {
+        let pane = tiles.insert_pane(p);
+        tiles.insert_tab_tile(vec![pane])
+    };
+    let [strip, sound, charts, scope] =
+        [Pane::Strip, Pane::Sound, Pane::Charts, Pane::Scope].map(&mut row);
+    let inner = tiles.insert_horizontal_tile(vec![strip, sound]);
+    let column = tiles.insert_vertical_tile(vec![inner, charts]);
+    let root = tiles.insert_horizontal_tile(vec![column, scope]);
+    for (line, sliver) in [(inner, sound), (column, inner), (root, column)] {
+        if let Some(Tile::Container(Container::Linear(l))) = tiles.get_mut(line) {
+            l.shares.set_share(sliver, 0.01);
+        }
+    }
+    w.app.bench.panes_view.panes = egui_tiles::Tree::new("panes", root, tiles);
+    w.rest(0.5);
+    for p in [Pane::Strip, Pane::Sound, Pane::Scope] {
+        let wide = w.row(p).1.width();
+        assert!(wide > MIN_PANE_W - 1.0, "{p:?}: {wide}");
+    }
+    let least = w.app.bench.panes_view.pane_need[&Pane::Strip] + TAB_BAR_H;
+    let tall = w.row(Pane::Strip).1.height();
+    assert!(tall > least.max(MIN_PANE_H) - 1.0, "{tall} of {least}");
+}
+
 /// A row that takes the place of the one a pane left is a line of its own:
 /// the pane joins it, and still lands on its mark.
 #[test]
