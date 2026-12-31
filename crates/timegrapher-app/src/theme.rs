@@ -2642,6 +2642,22 @@ pub fn tool_field<R>(
     })
 }
 
+/// Whether the pointer is on `rect` of `layer` with nothing over it there,
+/// as a tucked pane that is out is over the others. A tooltip doesn't
+/// count: the one `rect` shows may reach the pointer.
+pub fn pointer_on(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) -> bool {
+    let Some(p) = ctx.pointer_hover_pos().filter(|p| rect.contains(*p)) else {
+        return false;
+    };
+    ctx.memory(|m| {
+        m.layer_ids()
+            .filter(|l| l.order != egui::Order::Tooltip && m.areas().is_visible(l))
+            .filter(|l| m.area_rect(l.id).is_some_and(|r| r.contains(p)))
+            .last()
+            .is_none_or(|top| top == layer)
+    })
+}
+
 /// A search box in a toolbar: the magnifying glass every app puts beside
 /// one, then the box; with its name under "…" or in a settings list.
 pub fn tool_search<R>(ui: &mut Ui, hint: &str, control: impl FnOnce(&mut Ui) -> R) -> Option<R> {

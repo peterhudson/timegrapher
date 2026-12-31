@@ -446,7 +446,11 @@ impl TimegrapherApp {
             for (pane, rect, named) in tab_places(ui, &panes, edge, bench, room) {
                 let out = self.tucks().out_from(pane).is_some();
                 let r = edge_tab(ui, pane, (edge, rect), named, out);
-                if r.hovered() {
+                // A tab just put here isn't hovered in its first frame, and
+                // must not count as rested on afresh in its second.
+                let put = self.tucks().over == Some((pane, f64::INFINITY));
+                let on_it = |p| r.rect.contains(p);
+                if r.hovered() || put && ui.ctx().pointer_hover_pos().is_some_and(on_it) {
                     over = Some(pane);
                 }
                 if r.clicked() {

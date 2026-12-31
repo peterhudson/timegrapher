@@ -141,6 +141,24 @@ impl Window {
         Pane::ALL.into_iter().filter_map(at).collect()
     }
 
+    /// The tucked panes whose tabs show.
+    fn shown(&self) -> Vec<Pane> {
+        let kept = self.app.bench.panes_view.tucks.kept();
+        kept.iter().filter(|t| t.shown).map(|t| t.pane).collect()
+    }
+
+    /// The middle of the last words drawn that start with `words`: a menu
+    /// or a tooltip is drawn after what it is over.
+    fn text_at(&mut self, words: &str) -> Option<Pos2> {
+        let out = self.frame(Vec::new());
+        out.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(words) => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    }
+
     fn tuck(&mut self, pane: Pane, edge: Edge) {
         self.app.tuck(pane, edge);
         self.rest(0.2);
@@ -179,6 +197,150 @@ fn a_tab_rested_on_brings_its_pane_out_over_the_others() {
     w.rest(0.3);
     assert_eq!(w.out(), None);
     assert_eq!(w.places(), under);
+}
+
+/// Whether one of the strip's own hovers shows.
+fn hovers(w: &mut Window) -> bool {
+    let texts = crate::app::tests::painted_text(&w.frame(Vec::new()));
+    let ours = ["Rate (s/d)", "Amplitude (°)", "Rate: ", "Amplitude: "];
+    texts.lines().any(|t| ours.iter().any(|s| t.starts_with(s)))
+}
+
+/// A chart under a pane that is out shows none of its hovers for a pointer
+/// on that pane. With nothing over it, a hover stays for as long as the
+/// pointer rests, its own tooltip no pane over it.
+#[test]
+fn nothing_under_a_pane_out_shows_its_hover() {
+    let mut w = Window::new(synthetic(122.0, 5.0), (1280.0, 820.0));
+    w.app.bench.panes_view.overlays = [true, true, false];
+    for horizontal in [true, false] {
+        w.app.bench.panes_view.strip.horizontal = horizontal;
+        w.rest(0.5);
+        let strip = (w.places().into_iter())
+            .find(|p| p.0 == Pane::Strip)
+            .unwrap()
+            .1;
+        let mut found = Vec::new();
+        for i in 0..(strip.width() / 14.0) as usize {
+            for j in 0..(strip.height() / 10.0) as usize {
+                let p = strip.min + Vec2::new(7.0 + 14.0 * i as f32, 5.0 + 10.0 * j as f32);
+                w.move_to(p);
+                if hovers(&mut w) || hovers(&mut w) {
+                    found.push(p);
+                }
+            }
+        }
+        assert!(!found.is_empty());
+        for &p in found.iter().step_by(5) {
+            w.move_to(p);
+            w.frame(Vec::new());
+            for i in 0..10 {
+                assert!(hovers(&mut w), "{horizontal}, {p:?}, frame {i}");
+            }
+        }
+        for edge in Edge::ALL {
+            w.tuck(Pane::Scope, edge);
+            w.app.tucks().kept[0].size = Some(700.0);
+            w.click(w.tab(Pane::Scope));
+            w.rest(0.3);
+            let r = w.out_rect().shrink(8.0);
+            for &p in found.iter().filter(|p| r.contains(**p)) {
+                w.move_to(p);
+                assert!(!hovers(&mut w), "{edge:?}, {p:?}");
+            }
+            w.app.put_back(Pane::Scope);
+            w.rest(0.3);
+        }
+    }
+}
+
+/// A pane out on a hover stays while it is sized, though the pointer goes
+/// past the size it can have.
+#[test]
+fn a_pane_being_sized_stays_out() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    w.move_to(w.tab(Pane::Scope));
+    w.rest(0.5);
+    let r = w.out_rect();
+    let from = pos2(r.left() + 1.0, r.center().y);
+    w.drag(from, pos2(2.0, from.y));
+    w.rest(1.0);
+    assert_eq!((w.out(), w.held()), (Some(Pane::Scope), false));
+}
+
+/// It stays, too, while the pointer rests on its tab.
+#[test]
+fn a_pane_stays_out_while_its_tab_is_rested_on() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    w.move_to(w.tab(Pane::Scope));
+    w.rest(0.5);
+    for i in 0..40 {
+        w.frame(Vec::new());
+        assert_eq!(w.out(), Some(Pane::Scope), "frame {i}");
+    }
+}
+
+/// A pane just tucked doesn't come out by its new tab landing under the
+/// pointer that let it go.
+#[test]
+fn a_tab_landing_under_the_pointer_stays_in() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    let lands = w.tab(Pane::Scope);
+    w.app.put_back(Pane::Scope);
+    w.rest(0.2);
+    let from = w.pane_tab(Pane::Scope).0.left_center() + Vec2::new(20.0, 0.0);
+    w.drag_drop(from, pos2(w.size.x - 5.0, lands.y));
+    assert_eq!(w.tucked(), [(Pane::Scope, Edge::Right)]);
+    w.rest(1.0);
+    assert_eq!(w.out(), None);
+}
+
+/// A tucked pane's icon, and its item in the folded Analysis menu, are lit
+/// as for one among the others: pressed, they hide its tab.
+#[test]
+fn a_tucked_panes_icon_hides_its_tab() {
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut w = Window::new(app, (1000.0, 700.0));
+    w.ctx.all_styles_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    w.tuck(Pane::Scope, Edge::Right);
+    w.tuck(Pane::Charts, Edge::Right);
+    let icon = (0..100)
+        .map(|i| pos2(300.0 + 6.0 * i as f32, 22.0))
+        .find(|&p| {
+            w.move_to(p);
+            w.frame(Vec::new());
+            w.text_at("Scope: ").is_some()
+        });
+    w.click(icon.expect("the Scope's icon"));
+    assert_eq!(w.shown(), [Pane::Charts]);
+    let menu = w.text_at("Analysis").expect("folded");
+    w.click(menu);
+    w.rest(0.2);
+    let item = w.text_at("Charts").expect("its item");
+    w.click(item);
+    assert_eq!(w.shown(), []);
+}
+
+/// A row makes room for a pane that opens a run in it, but not for one
+/// tucked away, which has left it.
+#[test]
+fn a_tucked_panes_row_keeps_its_height() {
+    let mut w = Window::at_start();
+    w.tuck(Pane::Scope, Edge::Right);
+    let was = w.places();
+    let grow = |w: &mut Window, pane| {
+        grow_row(&mut w.app.bench.panes_view.panes.tiles, pane, 600.0);
+        w.rest(0.3);
+        w.places()
+    };
+    assert_eq!(grow(&mut w, Pane::Scope), was);
+    assert_ne!(grow(&mut w, Pane::Sound), was);
 }
 
 /// A click holds the pane out while the pointer works elsewhere; a second

@@ -1311,7 +1311,7 @@ fn hour_grid(ui: &mut egui::Ui, hours: Labelled, hover: Option<usize>) -> Option
     }
     pin_titles(ui, &titles, grid.response.rect, rows.len());
     let pointer = ui.ctx().pointer_hover_pos()?;
-    if !ui.rect_contains_pointer(ui.clip_rect()) {
+    if !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect()) {
         return None;
     }
     spans.iter().position(|r| band(*r).contains(pointer))

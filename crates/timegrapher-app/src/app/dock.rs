@@ -55,9 +55,9 @@ impl TimegrapherApp {
 
     /// A "Hid …" note goes once its pane shows again (#3367).
     pub(super) fn drop_hid_note(&mut self) {
-        let view = &self.bench.panes_view;
+        let tiles = &self.bench.panes_view.panes.tiles;
         let shown = |(m, error): &(String, bool)| {
-            !error && (Pane::ALL.iter()).any(|&p| *m == hid_note(p) && view.shows(p))
+            !error && (Pane::ALL.iter()).any(|&p| *m == hid_note(p) && pane_visible(tiles, p))
         };
         if self.message.as_ref().is_some_and(shown) {
             self.message = None;

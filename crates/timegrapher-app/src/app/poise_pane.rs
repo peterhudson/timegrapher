@@ -1239,7 +1239,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     plot_key(&painter, area, pic, pal);
     plot_points(&painter, (&x, &y), pic, pal);
     let pointer = ui.ctx().pointer_hover_pos()?;
-    if !rect.contains(pointer) || !ui.rect_contains_pointer(ui.clip_rect()) {
+    if !rect.contains(pointer) || !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect()) {
         return None;
     }
     pic.all_points()

@@ -2546,8 +2546,9 @@ impl TimegrapherApp {
             return;
         }
         if self.bench.panes_view.tucks.show(pane, on) {
-            self.drop_hid_note();
-        } else if on {
+            return;
+        }
+        if on {
             self.reveal_pane(pane);
         } else {
             self.undrag(pane);
@@ -2569,7 +2570,7 @@ impl TimegrapherApp {
     /// out.
     fn reveal_pane(&mut self, pane: Pane) {
         if self.bench.panes_view.tucks.hold_out(pane) {
-            return self.drop_hid_note();
+            return;
         }
         let was = pane_visible(&self.bench.panes_view.panes.tiles, pane);
         if !was {
