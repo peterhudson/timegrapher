@@ -12,7 +12,8 @@ const CAPTION: &str = "Printed on every page of every report. An empty field is 
 /// The room a row's name has before its field, points.
 const NAMES_W: f32 = 130.0;
 /// The logo's most room in its row.
-const LOGO_ROOM: Vec2 = Vec2::new(96.0, 34.0);
+const LOGO_W: f32 = 96.0;
+const LOGO_H: f32 = 34.0;
 
 /// One of the shop's lines.
 type Line = fn(&mut Shop) -> &mut String;
@@ -191,7 +192,8 @@ fn logo_row(g: &mut theme::Group<'_>, logo: Option<&Result<Logo, String>>) -> Op
     });
     g.row("Logo", caption, hint, |ui| {
         if let Some(Ok(l)) = logo {
-            let r = ui.allocate_exact_size(l.fitted(LOGO_ROOM), egui::Sense::hover());
+            let r =
+                ui.allocate_exact_size(l.fitted(Vec2::new(LOGO_W, LOGO_H)), egui::Sense::hover());
             l.paint(ui.painter(), r.0);
         }
         let choose = match logo {
