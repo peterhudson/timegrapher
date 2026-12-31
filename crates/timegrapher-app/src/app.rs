@@ -69,6 +69,7 @@ mod dialogs;
 mod distributions;
 mod dock;
 pub(crate) mod e_stop;
+mod edge_dock;
 mod guided_test;
 mod input_meter;
 mod keeping;

@@ -1,0 +1,322 @@
+//! A pane let go just inside an edge of the panes takes that side (#4803),
+//! dragged through the window as a hand would.
+
+use super::*;
+use crate::app::{dock::drop_marks, edge_dock::band};
+use egui_tiles::{Container, Tile};
+
+/// The sizes the layout is looked at: wide, and the narrow windows.
+const SIZES: [(f32, f32); 3] = [(2560.0, 1440.0), (1000.0, 700.0), (800.0, 600.0)];
+
+impl Window {
+    fn showing(size: (f32, f32), panes: &[Pane]) -> Window {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        for &p in panes {
+            app.show_pane(p, true);
+        }
+        let mut w = Window::new(app, size);
+        w.rest(0.3);
+        w
+    }
+
+    /// All the panes' room.
+    fn room(&self) -> Rect {
+        let panes = &self.app.bench.panes_view.panes;
+        panes.tiles.rect(panes.root().unwrap()).unwrap()
+    }
+
+    /// The tab row holding `pane`: its panes on show, and its place.
+    fn row(&self, pane: Pane) -> (Vec<Pane>, Rect) {
+        let tiles = &self.app.bench.panes_view.panes.tiles;
+        let row = tiles.parent_of(self.tile(pane).unwrap()).unwrap();
+        let Some(Tile::Container(Container::Tabs(t))) = tiles.get(row) else {
+            panic!("{pane:?} is in no tab row");
+        };
+        let shown = t.children.iter().filter(|&&c| tiles.is_visible(c));
+        let panes = shown.map(|c| *tiles.get_pane(c).expect("only panes in a tab row"));
+        (panes.collect(), tiles.rect(row).unwrap())
+    }
+
+    /// Every tab row holds panes alone, and no pane is lost.
+    fn is_whole(&self) -> bool {
+        let panes = &self.app.bench.panes_view.panes;
+        let only_panes = |t: &Tile<Pane>| match t {
+            Tile::Container(Container::Tabs(t)) => {
+                (t.children.iter()).all(|c| panes.tiles.get_pane(c).is_some())
+            }
+            _ => true,
+        };
+        panes.tiles.tiles().all(only_panes) && layout_is_whole(panes)
+    }
+
+    fn grab(&self, pane: Pane) -> Pos2 {
+        self.pane_tab(pane).0.left_center() + Vec2::new(12.0, 0.0)
+    }
+
+    /// The one place marked for the drop.
+    fn mark(&mut self) -> Option<Rect> {
+        let fill = drop_marks(&self.ctx.style().visuals).1;
+        let out = self.frame(Vec::new());
+        let mut marks = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
+            _ => None,
+        });
+        let mark = marks.next();
+        assert_eq!(marks.next(), None, "one mark");
+        mark
+    }
+
+    /// `pane` dragged to `to` and let go: where it was marked to land.
+    fn dock(&mut self, pane: Pane, to: Pos2) -> Option<Rect> {
+        self.drag(self.grab(pane), to);
+        let mark = self.mark();
+        self.button(to, false);
+        self.rest(0.5);
+        mark
+    }
+}
+
+fn near(a: Rect, b: Rect) -> bool {
+    (a.min - b.min).length() < 1.5 && (a.max - b.max).length() < 1.5
+}
+
+/// `at` of the way along `edge`, `deep` points in from it, below any tab
+/// row at the top.
+fn along(room: Rect, edge: Edge, at: f32, deep: f32) -> Pos2 {
+    let y = egui::lerp(room.top() + 60.0..=room.bottom() - 1.0, at);
+    match edge {
+        Edge::Left => pos2(room.left() + deep, y),
+        Edge::Right => pos2(room.right() - deep, y),
+        Edge::Bottom => pos2(
+            egui::lerp(room.left() + 50.0..=room.right() - 50.0, at),
+            room.bottom() - deep,
+        ),
+    }
+}
+
+/// Whether `p` is over a tab row.
+fn over_a_row(w: &Window, p: Pos2) -> bool {
+    Pane::ALL.into_iter().any(|pane| {
+        let tiles = &w.app.bench.panes_view.panes.tiles;
+        w.tile(pane).and_then(|id| tiles.rect(id)).is_some() && {
+            let r = w.row(pane).1;
+            r.contains(p) && p.y <= r.top() + TAB_BAR_H
+        }
+    })
+}
+
+/// Let go anywhere along an edge, a pane takes that whole side: a third of
+/// the room, no less than its least, just where the mark was. So does a
+/// pane from a tab row and one alone in its row, at every size.
+#[test]
+fn a_pane_let_go_inside_an_edge_takes_that_side() {
+    for size in SIZES {
+        // Charts shares a tab row; the Paper Strip has its own.
+        for pane in [Pane::Charts, Pane::Strip] {
+            for edge in Edge::ALL {
+                let mut landed = Vec::new();
+                for (at, deep) in [
+                    (0.0, 2.0),
+                    (0.3, 38.0),
+                    (0.5, 20.0),
+                    (0.75, 5.0),
+                    (1.0, 38.0),
+                ] {
+                    let mut w = Window::showing(size, &[Pane::Charts]);
+                    let room = w.room();
+                    let to = along(room, edge, at, deep);
+                    if over_a_row(&w, to) {
+                        continue;
+                    }
+                    let case = format!("{size:?}, {pane:?}, {edge:?}, {at}, {deep}");
+                    let mark = w.dock(pane, to).expect("marked");
+                    let r = w.row(pane).1;
+                    assert!(near(mark, r), "{case}: marked {mark:?}, landed {r:?}");
+                    assert_eq!(w.tucked(), [], "{case}");
+                    assert_eq!(w.row(pane).0, [pane], "{case}: alone");
+                    assert!(w.is_whole(), "{case}");
+                    let (part, all) = match edge.at_side() {
+                        true => (r.width(), room.width()),
+                        false => (r.height(), room.height()),
+                    };
+                    assert!(near(edge.out(room, part), r), "{case}: {r:?}");
+                    if edge.at_side() {
+                        let third = (all / 3.0).max(MIN_PANE_W);
+                        assert!((part - third).abs() < 1.5, "{case}: {part}");
+                    } else if size.0 > 2000.0 {
+                        assert!((part - all / 3.0).abs() < 1.5, "{case}: {part}");
+                    }
+                    landed.push(r);
+                }
+                assert!(landed.len() >= 3, "{size:?}, {edge:?}");
+                assert!(landed.iter().all(|&r| near(r, landed[0])), "{landed:?}");
+            }
+        }
+    }
+}
+
+/// Deeper in than the band, and along the top, egui_tiles finds the place
+/// as before.
+#[test]
+fn past_the_band_a_drop_is_as_before() {
+    let mut w = Window::showing((2560.0, 1440.0), &[Pane::Charts]);
+    let (room, strip) = (w.room(), w.row(Pane::Strip).1);
+    let to = pos2(room.right() - 60.0, strip.center().y);
+    w.dock(Pane::Charts, to);
+    let r = w.row(Pane::Charts).1;
+    assert!(
+        r.bottom() < room.bottom() - 100.0,
+        "beside the strip: {r:?}"
+    );
+    assert!(band(pos2(room.center().x, room.top() + 1.0), room).is_none());
+}
+
+/// A side taken already: the next pane goes outside it, and the panes there
+/// keep their sizes to one another.
+#[test]
+fn a_second_pane_goes_outside_the_first() {
+    for (edge, size) in Edge::ALL.into_iter().flat_map(|e| SIZES.map(|s| (e, s))) {
+        let mut w = Window::showing(size, &[Pane::Charts, Pane::Distributions]);
+        let to = |w: &Window| along(w.room(), edge, 0.5, 5.0);
+        w.dock(Pane::Charts, to(&w));
+        let mark = w.dock(Pane::Distributions, to(&w)).unwrap();
+        let (first, second) = (w.row(Pane::Charts).1, w.row(Pane::Distributions).1);
+        assert!(
+            near(mark, second),
+            "{size:?}, {edge:?}: {mark:?}, {second:?}"
+        );
+        assert!(edge.depth(second.center(), w.room()) < edge.depth(first.center(), w.room()));
+        match edge.at_side() {
+            true => assert!((first.height() - second.height()).abs() < 1.0),
+            false => assert!((first.width() - second.width()).abs() < 1.0),
+        }
+        assert!(w.is_whole());
+    }
+}
+
+/// The only pane on show stays as it was, and nothing is marked.
+#[test]
+fn the_only_pane_on_show_stays() {
+    for edge in Edge::ALL {
+        let mut w = Window::at_start();
+        for p in Pane::ALL {
+            w.app.show_pane(p, p == Pane::Strip);
+        }
+        w.rest(0.3);
+        let was = format!("{:?}", w.app.bench.panes_view.panes.tiles);
+        let to = along(w.room(), edge, 0.5, 5.0);
+        assert_eq!(w.dock(Pane::Strip, to), None);
+        assert_eq!(format!("{:?}", w.app.bench.panes_view.panes.tiles), was);
+        assert_eq!(w.tucked(), []);
+    }
+}
+
+/// Over a tab row at the window's side the row wins: first at the left,
+/// last at the right, where the row's tabs don't reach. On the edge itself
+/// the pane is tucked.
+#[test]
+fn a_tab_row_at_the_side_takes_the_tab() {
+    for size in SIZES {
+        let row_at = |w: &Window, right: bool| {
+            let r = w.row(Pane::Strip).1;
+            let x = if right {
+                r.right() - 5.0
+            } else {
+                r.left() + 5.0
+            };
+            pos2(x, r.top() + TAB_BAR_H / 2.0)
+        };
+        let mut w = Window::showing(size, &[Pane::Charts]);
+        let mark = w.dock(Pane::Charts, row_at(&w, false)).unwrap();
+        assert!(mark.height() <= TAB_BAR_H, "{mark:?}");
+        assert_eq!(w.row(Pane::Strip).0, [Pane::Charts, Pane::Strip]);
+        // Last, from the same row, and shown.
+        let last = w.pane_tab(Pane::Strip).0;
+        let mark = w.dock(Pane::Charts, row_at(&w, true)).unwrap();
+        assert_eq!(w.row(Pane::Strip).0, [Pane::Strip, Pane::Charts]);
+        assert!(
+            (mark.left() - last.right()).abs() < 1.5,
+            "{mark:?}, {last:?}"
+        );
+        assert!(w.places().iter().any(|p| p.0 == Pane::Charts));
+        assert!(w.is_whole());
+        // Let go where it was taken hold of, it stays.
+        let at = w.grab(Pane::Strip);
+        w.dock(Pane::Strip, at + Vec2::new(8.0, 0.0));
+        assert_eq!(w.row(Pane::Strip).0, [Pane::Strip, Pane::Charts]);
+        // Past the panes: tucked.
+        let past = pos2(w.size.x - 3.0, w.room().center().y);
+        w.dock(Pane::Charts, past);
+        assert_eq!(w.tucked(), [(Pane::Charts, Edge::Right)]);
+    }
+}
+
+/// With tabs tucked at an edge, its band is inside them.
+#[test]
+fn the_band_is_inside_the_tucked_tabs() {
+    let mut w = Window::showing((1280.0, 820.0), &[Pane::Charts]);
+    w.tuck(Pane::Scope, Edge::Right);
+    let room = w.room();
+    let to = pos2(room.right() - 2.0, room.center().y);
+    let mark = w.dock(Pane::Charts, to).unwrap();
+    assert_eq!(w.tucked(), [(Pane::Scope, Edge::Right)]);
+    assert!(near(mark, w.row(Pane::Charts).1));
+    assert_eq!(mark.right(), room.right());
+}
+
+/// Esc lets go of a pane over the band: it stays where it was.
+#[test]
+fn esc_over_the_band_leaves_the_panes() {
+    let mut w = Window::showing((1280.0, 820.0), &[Pane::Charts]);
+    let was = w.places();
+    let to = along(w.room(), Edge::Right, 0.5, 5.0);
+    w.drag(w.grab(Pane::Charts), to);
+    assert!(w.mark().is_some());
+    w.frame(vec![Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    w.button(to, false);
+    w.rest(0.3);
+    assert_eq!(w.places(), was);
+}
+
+/// A row of panes whose dividers were dragged shares its room out afresh
+/// for a pane that joins it at the side: none is left under its least.
+#[test]
+fn a_dragged_row_makes_room_for_the_pane_that_joins() {
+    let mut w = Window::showing((1000.0, 700.0), &[Pane::Charts, Pane::Distributions]);
+    let to = |w: &Window| along(w.room(), Edge::Right, 0.5, 5.0);
+    w.dock(Pane::Charts, to(&w));
+    // The divider beside Charts, dragged to make it wide.
+    let line = pos2(w.row(Pane::Charts).1.left() - 4.0, w.room().center().y);
+    w.drag_drop(line, line - Vec2::new(300.0, 0.0));
+    w.rest(0.3);
+    assert!(w.row(Pane::Charts).1.width() > 600.0);
+    let mark = w.dock(Pane::Distributions, to(&w)).unwrap();
+    assert!(near(mark, w.row(Pane::Distributions).1));
+    for (pane, _) in w.places() {
+        let wide = w.row(pane).1.width();
+        assert!(wide > MIN_PANE_W - 1.0, "{pane:?}: {wide}");
+    }
+}
+
+/// A whole tab row, dragged by the empty part of its bar, takes a side as
+/// one pane does.
+#[test]
+fn a_whole_row_takes_a_side() {
+    let mut w = Window::showing((1280.0, 820.0), &[Pane::Charts]);
+    let (held, row) = w.row(Pane::Charts);
+    let from = pos2(row.right() - 60.0, row.top() + 12.0);
+    let to = along(w.room(), Edge::Left, 0.4, 5.0);
+    w.drag(from, to);
+    let mark = w.mark().unwrap();
+    w.button(to, false);
+    w.rest(0.5);
+    assert_eq!(w.row(Pane::Charts).0, held);
+    assert!(near(mark, w.row(Pane::Charts).1));
+    assert!(w.is_whole());
+}

@@ -799,3 +799,6 @@ fn side_tabs_leave_the_profile_room_at_800_by_600() {
     w.rest(0.3);
     assert!(!w.app.bench.panes_view.panes_short.contains(&Pane::Sound));
 }
+
+#[path = "edge_dock_tests.rs"]
+mod edge_dock;
