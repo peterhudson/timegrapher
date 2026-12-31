@@ -131,7 +131,7 @@ fn saved_words(to: &Path, missing: &str) -> String {
     match missing.chars().count() {
         0 => saved,
         _ => format!(
-            "{saved} It shows an empty box for each letter its font lacks: {}",
+            "{saved} It shows an empty box for each letter it found no font for: {}",
             missing
                 .chars()
                 .map(String::from)

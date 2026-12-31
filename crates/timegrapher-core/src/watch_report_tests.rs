@@ -61,7 +61,12 @@ fn page_and_table(dir: &Path, watch: Option<&Watch>) -> (String, String) {
         names: PositionNames::Crown,
     };
     with_session(dir, about.names, |s| {
-        let sheet = draw(&title(s, dir, &about), &parts(s, about.names), about.paper);
+        let sheet = draw(
+            &title(s, dir, &about),
+            &parts(s, about.names),
+            about.paper,
+            &[],
+        );
         let page: Vec<String> = (texts(&sheet).into_iter().flatten()).map(|t| t.1).collect();
         let (readings, _) = shown(s);
         let (order, list) = positions_over(s, &readings);
@@ -191,7 +196,13 @@ fn the_clock_line_says_what_was_corrected_and_how_well() {
 }
 
 /// A page on `watch` of `positions` rows with `notes`.
-fn made(watch: &str, positions: usize, notes: &str, paper: Paper) -> Sheet {
+fn made<'a>(
+    watch: &str,
+    positions: usize,
+    notes: &str,
+    paper: Paper,
+    spare: &'a [SystemFont],
+) -> Sheet<'a> {
     let title = Title {
         watch: watch.into(),
         details: vec!["Calibre 3285".into(), "Customer: A. Rossi".into()],
@@ -225,7 +236,7 @@ fn made(watch: &str, positions: usize, notes: &str, paper: Paper) -> Sheet {
         Part::Differences(vec![["A difference".into(), "1".into()]; 4]),
         Part::Notes(notes.into()),
     ];
-    draw(&title, &parts, paper)
+    draw(&title, &parts, paper, spare)
 }
 
 /// Ten positions and a line of notes fit on one page of either paper.
@@ -233,7 +244,7 @@ fn made(watch: &str, positions: usize, notes: &str, paper: Paper) -> Sheet {
 fn a_test_of_ten_is_one_page() {
     for paper in [Paper::Letter, Paper::A4] {
         assert_eq!(
-            made("Explorer", 10, "Serviced.", paper).pages(),
+            made("Explorer", 10, "Serviced.", paper, &[]).pages(),
             1,
             "{paper:?}"
         );
@@ -249,7 +260,7 @@ fn what_is_too_long_runs_on_to_the_next_page() {
     let watch = "Explorer II of a rather long name with a reference 226570 and more words, \
                  on an Oyster bracelet, serviced 2025";
     for paper in [Paper::Letter, Paper::A4] {
-        let sheet = made(watch, 45, &notes.join("\n"), paper);
+        let sheet = made(watch, 45, &notes.join("\n"), paper, &[]);
         for m in sheet.marks().into_iter().flatten() {
             if let Mark::Text { at, text, style } = m {
                 let right = at.0 + sheet.width(text, *style);
@@ -285,10 +296,36 @@ fn what_is_too_long_runs_on_to_the_next_page() {
 /// customer's page; the accents of Latin names are there.
 #[test]
 fn a_letter_the_font_lacks_is_reported() {
-    let missing = |notes| made("Explorer", 6, notes, Paper::A4).missing;
+    let missing = |notes| made("Explorer", 6, notes, Paper::A4, &[]).missing;
     assert!(missing("Müller, Łódź, Škoda, Ångström").is_empty());
     let japanese = missing("腕時計");
     assert_eq!(japanese.into_iter().collect::<String>().chars().count(), 3);
+}
+
+/// A watch's name the page's own font lacks is drawn with this computer's,
+/// each letter as wide as that font has it, and the file carries the letters
+/// used, not the whole font. A letter none has is still reported.
+#[test]
+fn a_letter_the_font_lacks_is_drawn_with_this_computers_font() {
+    let cjk = include_bytes!("../../timegrapher-app/assets/fonts/NotoSansCJK-Subset.ttf");
+    let spare = [SystemFont {
+        family: "Someone's Chinese".into(),
+        data: cjk.to_vec(),
+        index: 0,
+    }];
+    let sheet = made("Seiko 日秒", 6, "日の", Paper::A4, &spare);
+    assert_eq!(sheet.missing.iter().collect::<String>(), "の");
+    let style = Style {
+        px: 10.0,
+        semibold: true,
+        colour: 0,
+    };
+    let both = sheet.width("Seiko 日秒", style);
+    assert!((both - sheet.width("Seiko ", style) - 20.0).abs() < 0.01);
+    let pdf = sheet.pdf("t").unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("+Someone'sChinese"));
+    assert!(pdf.len() < 100_000, "{}", pdf.len());
 }
 
 /// The file is named for the watch and the day of the test, and a name

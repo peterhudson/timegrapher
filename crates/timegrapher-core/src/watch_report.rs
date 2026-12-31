@@ -17,6 +17,7 @@ use crate::position_names::PositionNames;
 use crate::session::{mean_of_words, Position, PositionValue, Reading};
 use crate::session_doc::{positions_over, unread_lines, Options, Session};
 use crate::stop::table::{averages, OverStops, PositionsFigures};
+use crate::system_fonts::{self, SystemFont};
 use crate::take::{ClockApplied, ClockFrom};
 use crate::{position_line, text_report};
 use sheet::{Sheet, Style};
@@ -39,8 +40,8 @@ pub struct About<'a> {
 /// A report made.
 pub struct Report {
     pub pdf: Vec<u8>,
-    /// Characters the page's font has no letter for, printed as an empty
-    /// box.
+    /// Characters neither the page's font nor any on this computer has a
+    /// letter for, printed as an empty box.
     pub missing: String,
 }
 
@@ -57,11 +58,19 @@ pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
     let (title, parts) = with_session(dir, about.names, |s| {
         (title(s, dir, about), parts(s, about.names))
     })?;
-    let sheet = draw(&title, &parts, about.paper);
-    Ok(Report {
-        missing: sheet.missing.iter().collect(),
-        pdf: sheet.pdf(&format!("{} report", title.watch)),
-    })
+    let report = |sheet: &Sheet| {
+        Some(Report {
+            missing: sheet.missing.iter().collect(),
+            pdf: sheet.pdf(&format!("{} report", title.watch))?,
+        })
+    };
+    let own = draw(&title, &parts, about.paper, &[]);
+    let spare = system_fonts::covering_in_a_file(&own.missing);
+    let with_spare = (!spare.is_empty())
+        .then(|| report(&draw(&title, &parts, about.paper, &spare)))
+        .flatten();
+    // A font of this computer's that can't be put in the file leaves boxes.
+    (with_spare.or_else(|| report(&own))).ok_or_else(|| "its fonts don't read".into())
 }
 
 /// `make` of the take in `dir`, read as `timegrapher session` reads it.
@@ -457,8 +466,8 @@ const ROW: f32 = 26.0;
 const CLOSE_ROW: f32 = 20.0;
 
 /// The page being filled, from the top down.
-struct Layout {
-    sheet: Sheet,
+struct Layout<'a> {
+    sheet: Sheet<'a>,
     /// Where the next thing goes, from the page's top.
     y: f32,
     /// How high a row of the chart or a table is.
@@ -467,7 +476,7 @@ struct Layout {
     again: String,
 }
 
-impl Layout {
+impl Layout<'_> {
     fn right(&self) -> f32 {
         self.sheet.size().0 - SIDE
     }
@@ -517,14 +526,15 @@ impl Layout {
     }
 }
 
-fn draw(title: &Title, parts: &[Part], paper: Paper) -> Sheet {
+/// `spare`: fonts for the letters the page's own lacks.
+fn draw<'a>(title: &Title, parts: &[Part], paper: Paper, spare: &'a [SystemFont]) -> Sheet<'a> {
     let rows = parts.iter().find_map(|p| match p {
         Part::Table(t) => Some(t.rows.len()),
         _ => None,
     });
     let positions = rows.unwrap_or(0);
     let mut l = Layout {
-        sheet: Sheet::new(paper),
+        sheet: Sheet::new(paper, spare),
         y: TOP,
         row: if positions > Position::ALL.len() {
             CLOSE_ROW
