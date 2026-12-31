@@ -4460,6 +4460,53 @@ fn a_take_put_in_a_watch_by_opens_question_keeps_its_positions() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Quick Listen left by a crash that was heard where nobody knew, put in a
+/// watch by the question **Open Folder…** asks: all of it is read in the
+/// position answered there.
+#[test]
+fn a_position_answered_as_an_unsaved_take_is_added_is_read() {
+    let base = std::env::temp_dir().join(format!("otg-app-ask-nowhere-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    (tank.lift, tank.bph) = (Some(48.0), Some(21_600));
+    lib.add(&tank).unwrap();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    // Begun in no position, so its folder isn't named by one.
+    let mut info = app.info("", 48_000, 16);
+    info.position.clear();
+    let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
+    r.not_known_from(0.0).unwrap();
+    let start = std::time::SystemTime::now();
+    for s in 1..=60 {
+        let at = start + Duration::from_secs(s);
+        let samples = vec![0.0; 48_000];
+        r.write(&timegrapher_core::capture::Block { samples, at })
+            .unwrap();
+    }
+    r.flush().unwrap();
+    let mut a = app.open_ask_for(r.dir()).expect("asked");
+    drop(r);
+    (a.add, a.new_watch, a.watch) = (true, false, Some(tank.id.clone()));
+    let need = app.open_need(&a);
+    assert!(need.position);
+    a.position = Some(Position::CrownLeft);
+    app.answer_open_ask(a, need);
+    let take = PathBuf::from(&app.bench.keeping.opened_path);
+    let (m, _) = read_manifest(&take).unwrap().expect("a session file");
+    let read: Vec<_> = (m.recordings.iter())
+        .map(|e| (e.position.as_deref(), e.masked.len()))
+        .collect();
+    assert_eq!(read, [(Some("CL"), 0)]);
+    app.stop_listening();
+    super::take_tab_tests::read_whole(&mut app);
+    assert_eq!(app.bench.take.masked, [], "the take on show");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take saved with no calibre, its settings left out or as the app saves a
 /// Quick Listen's, added to a watch that has one: the card, its file and its
 /// row in Watches are read with that watch's settings at once, as it opens

@@ -3110,6 +3110,21 @@ fn fill_take(take: &Path, watch: &library::Watch, fill: &Fill) -> Result<(), Str
     Ok(())
 }
 
+/// Read all of the take at `take`, whose session file was just made for it:
+/// what that masks is only where nobody knew its position, said since.
+fn unmask_take(take: &Path) -> Result<(), String> {
+    let file = take.join(MANIFEST);
+    let wrong = |e: String| format!("{}: {e}", file.display());
+    let text = timegrapher_core::recorder::read_settled(&file).map_err(|e| wrong(e.to_string()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| wrong(e.to_string()))?;
+    if let Some(t) = doc["recording"].as_array_of_tables_mut() {
+        t.iter_mut().for_each(|t| drop(t.remove("masked")));
+    }
+    write_replacing(&file, &doc.to_string())
+}
+
 /// `text` as a minute in this computer's time, written 2026-10-22 14:30.
 fn parse_local_minute(text: &str) -> Option<std::time::SystemTime> {
     use chrono::TimeZone;

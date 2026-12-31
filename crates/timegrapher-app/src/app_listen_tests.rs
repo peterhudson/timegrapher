@@ -988,6 +988,7 @@ fn a_take_kept_in_a_watch_while_copied_into_another_is_the_one_it_is_kept_in() {
             // Its earlier hours can be read from there, so it can't go.
             assert!(app.take_busy(&from, false).is_some());
             copy_ends(&mut app);
+            assert!(app.take_busy(&from, false).is_some(), "still saved from");
             go.send(()).unwrap();
             app.wait_for_save();
         }
@@ -1000,6 +1001,56 @@ fn a_take_kept_in_a_watch_while_copied_into_another_is_the_one_it_is_kept_in() {
         assert_eq!(app.bench.take.lift_deg, 44.0, "{fails}: the card");
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// A take whose save into Alpha failed, its folder then copied into Alpha:
+/// the copy is the one take of it there, and the next save goes into it.
+#[test]
+fn a_take_copied_into_the_watch_it_couldnt_be_saved_in_is_there_once() {
+    let (mut app, base, _capture) = listening("copied-after-failing");
+    let alpha = add_set_watch(&mut app, "Alpha", 44.0);
+    let in_alpha = takes_of(&app, "Alpha");
+    app.stop_listening();
+    let folder = base.join("Elsewhere");
+    app.save_into(&folder);
+    app.wait_for_save();
+    let _ = std::fs::remove_dir_all(&in_alpha);
+    std::fs::write(&in_alpha, "in the way").unwrap();
+    app.keep_in_watch(&alpha.id);
+    app.wait_for_save();
+    std::fs::remove_file(&in_alpha).unwrap();
+    app.start_take_add(takes_in(&folder).remove(0), alpha.id.clone(), true);
+    copy_ends(&mut app);
+    app.save_again();
+    app.wait_for_save();
+    assert_eq!(filed_as(&in_alpha), filed_under(&alpha));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take saved in a folder that is being copied into Bravo is saved in
+/// another folder as the copy ends: the take on show is the one in that
+/// folder, no watch's.
+#[test]
+fn a_take_saved_elsewhere_while_copied_into_a_watch_is_no_watchs() {
+    let (mut app, base, _capture) = listening("elsewhere-twice");
+    let bravo = add_set_watch(&mut app, "Bravo", 46.0);
+    let in_bravo = takes_of(&app, "Bravo");
+    app.stop_listening();
+    let [first, second] = ["First", "Second"].map(|f| base.join(f));
+    app.save_into(&first);
+    app.wait_for_save();
+    app.start_take_add(takes_in(&first).remove(0), bravo.id.clone(), true);
+    app.save_into(&second);
+    let go = hold_save(&mut app);
+    copy_ends(&mut app);
+    go.send(()).unwrap();
+    app.wait_for_save();
+    assert_eq!(app.named_watch(), None);
+    let on = app.bench.session.saved_to().expect("saved");
+    assert!(on.starts_with(&second), "{}", on.display());
+    assert_eq!(filed_as(&second).0, "");
+    assert_eq!(filed_as(&in_bravo), filed_under(&bravo));
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 fn held_save(name: &str) -> HeldSave {

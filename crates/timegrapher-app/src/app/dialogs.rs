@@ -1708,13 +1708,17 @@ fn add_into(
                 .to_path_buf()
         };
         let (take, _) = lib.add_take(&dir, id, true)?;
+        let unsaved = library::recorded_manifest(&take, user).is_some();
         // The watch's settings by core's one rule for a take added, which
         // gives one never saved its session file too (#4469).
         let filed = match library::added_takes_settings(&take, &watch, user) {
             true => library::file_take_under(&take, None, &watch, user).map(|_| ()),
             false => Ok(()),
         };
-        let filled = filed.and_then(|()| fill_take(&take, &watch, fill));
+        let mut filled = filed.and_then(|()| fill_take(&take, &watch, fill));
+        if unsaved && fill.position.is_some() {
+            filled = filled.and_then(|()| unmask_take(&take));
+        }
         let filled = filled.err().map(|e| {
             format!(
                 "The take is in the watch, but what it was missing couldn't be saved with it: {e}"

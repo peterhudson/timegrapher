@@ -152,7 +152,8 @@ impl TimegrapherApp {
     ) {
         match done {
             Ok((to, _)) => {
-                self.show_added(id, self.kept_elsewhere(from));
+                let stays = self.kept_elsewhere(from, &id);
+                self.show_added(id, stays);
                 match self.file_added(&to) {
                     Some(why) => self.add_failed(why),
                     None => self.info_msg(in_use_words(&file_name(&to))),
@@ -175,8 +176,9 @@ impl TimegrapherApp {
             Ok((to, left)) => {
                 // What is on show is now the watch's take, copied or
                 // moved.
-                let stays = plan.keep_original && self.kept_elsewhere(&plan.from);
-                self.take_went(&plan.from, &to, plan.keep_original);
+                let copied = plan.keep_original.then_some(id.as_str());
+                let stays = copied.is_some_and(|id| self.kept_elsewhere(&plan.from, id));
+                self.take_went(&plan.from, &to, copied);
                 self.show_added(id, stays);
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {

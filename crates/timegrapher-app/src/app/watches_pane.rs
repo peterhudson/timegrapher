@@ -1050,11 +1050,14 @@ impl TimegrapherApp {
 
     /// Whether the bench's session, saved in `take`, is kept somewhere else
     /// since: being saved there now, or in a watch it isn't in yet. A copy
-    /// of `take` made meanwhile isn't its take (#4677).
-    pub(super) fn kept_elsewhere(&self, take: &Path) -> bool {
+    /// of `take` made meanwhile into the watch `id` isn't its take (#4677),
+    /// but where it is kept in that same watch, and in it only by the copy.
+    pub(super) fn kept_elsewhere(&self, take: &Path, id: &str) -> bool {
         let saving = self.bench.keeping.saving.as_ref();
+        let theirs = self.watches_view.watch_open.as_deref() == Some(id);
         (self.bench.session.saved_to()).is_some_and(|p| p.starts_with(take))
-            && (saving.is_some_and(|s| !s.dest.starts_with(take)) || self.saved_before_its_watch())
+            && (saving.is_some_and(|s| !s.dest.starts_with(take))
+                || self.saved_before_its_watch() && !theirs)
     }
 
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
@@ -1155,19 +1158,19 @@ impl TimegrapherApp {
     /// A take moved: the recording opened from it follows, and so does
     /// Save Again.
     pub(super) fn take_moved(&mut self, from: &Path, to: &Path) {
-        self.take_went(from, to, false);
+        self.take_went(from, to, None);
     }
 
-    /// [`Self::take_moved`], or, with `copied`, a take copied with the
+    /// [`Self::take_moved`], or, `copied` into the watch of that id, with the
     /// original left: what is on show is the copy from now, but not on a
     /// bench whose session is kept elsewhere since
     /// ([`Self::kept_elsewhere`]).
-    pub(super) fn take_went(&mut self, from: &Path, to: &Path, copied: bool) {
+    pub(super) fn take_went(&mut self, from: &Path, to: &Path, copied: Option<&str>) {
         self.report.paths_moved(from, to);
         self.kept_take_moved(from, to);
         for i in 0..self.bench_count() {
             self.with_bench(i, |a| {
-                if !(copied && a.kept_elsewhere(from)) {
+                if !copied.is_some_and(|id| a.kept_elsewhere(from, id)) {
                     a.bench_take_moved(from, to);
                 }
             });
