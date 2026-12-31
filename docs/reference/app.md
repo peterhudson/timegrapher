@@ -640,7 +640,7 @@ under it its calibre, beat rate, lift angle and added fields, with
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
   Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
-  Test** and **Test Plan** ("Several tests, on a stand", #3062), six
+  Test** and **Test Plan** ("Several tests in a row", #3062), six
   equal buttons, each with a line under it saying what it does: in one
   row where the window is wide enough for every name and line to show
   whole, else as few to a row as that takes, the rows as even as can be
@@ -1247,7 +1247,7 @@ minutes that listening is still going.
 
 **Test Plan.** The Test Plan pane (#3062), hidden to begin with, first
 under Tests in the icon bar and the View menu (its icon dominoes), runs
-several tests in turn on a station's stand after one full wind. Its
+several tests in turn, on a station's stand or by hand. Its
 toolbar has **Plan** (the plans kept on this computer, app-wide, in
 `plans.json` beside the settings, then **Edit Plans…**, which opens
 Settings › Test Plans), and **New Test**, which sets the plan up on a clear
@@ -1295,7 +1295,22 @@ from the box's ⏷, as Settle and Each Position are, #4686), until it is under a
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
-Until It Stops no step starts. A Cycle, of one position too, runs as the
+Until It Stops no step starts before the next Full Wind pause; and
+**Pause** (#4789, core's `plan::pause`): the plan waits, listening to
+nothing and recording nothing, until **Resume**, showing a message of 200
+characters at most (`NOTE_MAX`). It is set to **Once**, or, before a Cycle
+through two or more positions, to **Before Each Position**, which runs as a
+pause and a one-position Cycle for each (`Plan::laid_out`; no pause first
+where the plan would begin with it), so the card says "Runs as 11 steps"
+and the pane lists all 11. With **Full Wind** ticked its Resume is the
+watch's new wind: every step counts from, and reads visits since, the
+latest wind before it (`Run::wound_for`), and a step the watch stopped in
+goes on to the next such pause, the steps between "Skipped: the watch
+stopped". The pause shows on a sheet (what to do, "Resume starts step 3:
+Dial Down for 24 h.", "Paused for 3 h 12 min. Nothing is recorded until
+Resume.", **Later**, which Esc is too, and **Resume**, which Return never
+presses), on the pane and on the status bar, each with Resume; the window
+asks for attention once when it isn't in front. A Cycle, of one position too, runs as the
 Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
 `plan::Step`). A Cycle in one position shows neither: it is read in 5 min
@@ -1314,7 +1329,9 @@ a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
-the station, a 24 Hours After step with nothing to pair with, a Cycle
+the station where a step has to turn the watch (`plan::pause::needs_stand`:
+none does where each step holds one position and a pause comes wherever it
+changes; the watch is then put in each by hand), a 24 Hours After step with nothing to pair with, a Cycle
 kept at Current Position Only before #3705 (core's `plan::needs_positions`,
 hover "Step 2 needs its positions: choose them in Settings, Test Plans"),
 a Cycle until fallen with no step
@@ -1365,7 +1382,10 @@ watch and is greyed, and so is New Test in every test's pane, each hover
 saying why. The plan runs only while the
 app is open: Quit, or closing the window, asks Stop Plan…'s question
 first, on the plan's station, and closes once the plan is stopped, also
-when the stop can't be written to the watch's folder (#3664). **After a cut** (#3198: no Resume): at launch the app ends
+when the stop can't be written to the watch's folder (#3664). A paused
+plan isn't asked about: it stays paused in its run's file, with its station
+and the visits its rules can still need (`plan::pause::Kept`), and the next
+launch has it paused still, the one exception to what follows (#4789). **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,
 the latest time the run notes or the end of the sound of a take of the
@@ -1378,10 +1398,11 @@ lock does. A copy that takes the library over ends none either: the
 other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
-ended run's rows, where two or more of its Cycle steps have a take
+ended run's rows, where two or more of its Cycle steps on one wind have a take
 (`plan::run_down::offered`), hover `run_down::OPEN_RUN_DOWN_HINT`. **Open** on the run's row in Watches does the
 same from the run's file in the watch's folder, so a run opens after another
-plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`),
+plan or a new launch too. Only Cycles are read (`plan::run_down::read_steps`), those of the
+latest wind with two or more, the others named as left out,
 never a Positions Test or a Dynamic Poise. It opens in a tab of its own, named for the plan, as a
 take does (#4685); a run already open is read again in the tab it has. It writes a Cycle's results
 still waiting for the disk first, and opens nothing while they can't be written
@@ -2706,6 +2727,31 @@ and changing the strip's direction keeps the choice. **Reset Panes**
 (in the View menu) puts the panes back as they start, with the readings
 shown. Periodicity views will join
 them.
+
+**Tucked panes** (#4802, `app/tucked.rs`). The **–** beside a tab's ×
+tucks its pane away as a tab on the window's nearest edge, left, right
+or bottom (the bottom for a pane across the whole width); so does its tab
+let go past the panes at that edge, marked as it is dragged there (nearer
+in it docks beside the others), and an edge's tab can be dragged to
+another edge. The edge's tabs, 28 pt deep, partly in the window's
+margin, show each pane's icon and name, at a side turned a quarter; where
+the edge is too short for the names they show icons, the name in the
+hover. The pointer resting on a tab for 0.3 s
+brings its pane out over the others, which don't move or change size; it
+goes back 0.4 s after the pointer leaves both, but not while a button is
+down, a menu is open or a field in it is typed in. A click on the tab holds the pane
+out until the tab is clicked again. One is out at a time. Esc doesn't
+close it: it is the E-STOP's alone. Its inner edge dragged sizes it, from
+40% of the panes' width at a side and 45% of their height at the bottom,
+never under a pane's least size nor over all the others, and the pin at its top right puts it back
+among the panes where it was. A tucked pane counts as shown: its icon stays
+lit and its View item ticked, and either hides its tab and brings it back. It is
+drawn, and so worked out, only while it is out; a test goes on
+without it. Start Test, New Test and a test's take opened hold a tucked pane out where
+they would bring it to the front; a plan going on to its next step
+leaves it tucked. Each station keeps its own tucked panes and their
+sizes with its layout (`panes_tucked`), Reset Panes clears them, and an
+older build finds the panes hidden.
 
 **Tick Tock Profile.** The typical sound of the ticks (blue) and of
 the tocks (deep orange) over the averaging time (Average Over, up to 60 s, so

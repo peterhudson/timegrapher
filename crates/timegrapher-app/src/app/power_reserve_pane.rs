@@ -394,7 +394,7 @@ impl TimegrapherApp {
                 "keeping the analysis only"
             }
         ));
-        self.reveal_pane(Pane::PowerReserve);
+        self.reveal_begun(Pane::PowerReserve);
     }
 
     /// The bench's work whether it is drawn or not, behind another tab or

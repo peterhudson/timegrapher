@@ -98,6 +98,7 @@ mod paper_strip;
 mod picks;
 mod plan_cards;
 mod plan_mic;
+mod plan_pause;
 mod plan_reads;
 mod plan_run;
 mod poise_pane;
@@ -146,6 +147,7 @@ use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
 mod to_open;
+pub(crate) mod tucked;
 mod watches_pane;
 mod wind;
 
@@ -679,8 +681,7 @@ impl Pane {
                  long it ran, kept in the watch's history"
             }
             Pane::TestPlan => {
-                "Several tests run in turn on a stand, unattended, after one full wind: each \
-                 step keeps its own take"
+                "Several tests run in turn, on a stand or by hand: each step keeps its own take"
             }
             Pane::Stand => stand_pane::HINT,
         }
@@ -1199,6 +1200,8 @@ fn add_missing(tree: &mut Tree<Pane>, pane: Pane) {
 /// least width, side by side: room for its toolbar and one plot.
 const MIN_PANE_H: f32 = 140.0;
 const MIN_PANE_W: f32 = 240.0;
+/// The window's margin at the sides of the panes and below them.
+const BENCH_MARGIN: f32 = 12.0;
 /// The height of a pane's tab bar.
 const TAB_BAR_H: f32 = 24.0;
 
@@ -1367,9 +1370,10 @@ fn batch_words(frac: f64, known: bool) -> String {
 /// points where it is shorter, no more than half the rows' room, so the
 /// rows above keep the larger part, the other rows sharing the rest as
 /// they did; from where the panes were last laid out. Never down: other
-/// panes share the row (#3501).
+/// panes share the row (#3501). Nor for a pane hidden or tucked away,
+/// which has no part of it.
 fn grow_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    let Some(id) = tiles.find_pane(&pane) else {
+    let Some(id) = tiles.find_pane(&pane).filter(|&id| tiles.is_visible(id)) else {
         return;
     };
     let row = tiles
@@ -1866,6 +1870,7 @@ impl TimegrapherApp {
             app.bench.test.test_positions.picked(),
         );
         app.stop_cut_short_plans();
+        app.restore_paused_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
         app
@@ -2485,7 +2490,7 @@ impl TimegrapherApp {
             ));
         egui::Popup::menu(&button).show(|ui| {
             for &pane in panes {
-                let mut shown = pane_visible(&self.bench.panes_view.panes.tiles, pane);
+                let mut shown = self.bench.panes_view.shows(pane);
                 if ui
                     .checkbox(&mut shown, pane.title())
                     .on_hover_text(pane.hint())
@@ -2507,7 +2512,7 @@ impl TimegrapherApp {
                 .on_hover_text(hint);
         }
         for &pane in panes {
-            let on = pane_visible(&self.bench.panes_view.panes.tiles, pane);
+            let on = self.bench.panes_view.shows(pane);
             let icon = pane_icon(pane);
             // Greyed as View > Stand is: only while hidden, so a pane left
             // open when its stand is unpaired can still be hidden (Hugh 211
@@ -2541,6 +2546,9 @@ impl TimegrapherApp {
         if on && pane == Pane::Stand && self.stand_pane_off() {
             return;
         }
+        if self.bench.panes_view.tucks.show(pane, on) {
+            return;
+        }
         if on {
             self.reveal_pane(pane);
         } else {
@@ -2559,8 +2567,12 @@ impl TimegrapherApp {
         }
     }
 
-    /// Show a pane and bring its tab to the front.
+    /// Show a pane and bring its tab to the front; one tucked away is held
+    /// out.
     fn reveal_pane(&mut self, pane: Pane) {
+        if self.bench.panes_view.tucks.hold_out(pane) {
+            return;
+        }
         let was = pane_visible(&self.bench.panes_view.panes.tiles, pane);
         if !was {
             self.undrag(pane);
@@ -2608,10 +2620,7 @@ impl TimegrapherApp {
 
         // A drag can leave a container holding only hidden panes.
         sync_containers(&mut self.bench.panes_view.panes.tiles);
-        if Pane::ALL
-            .iter()
-            .all(|&p| !pane_visible(&self.bench.panes_view.panes.tiles, p))
-        {
+        if Pane::ALL.iter().all(|&p| !self.bench.panes_view.shows(p)) {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 ui.label(
@@ -2654,15 +2663,14 @@ impl TimegrapherApp {
             return false;
         }
         self.bench.panes_view.panes_short.insert(pane);
+        let remedy = match self.bench.panes_view.tucks.out_from(pane) {
+            None => "Drag the divider up or make the window taller.",
+            Some(tucked::Edge::Bottom) => "Drag its top edge up or make the window taller.",
+            Some(_) => "Make the window taller.",
+        };
         let pal = theme::pal(ui);
         ui.centered_and_justified(|ui| {
-            ui.label(
-                RichText::new(no_room(
-                    pane.title(),
-                    "Drag the divider up or make the window taller.",
-                ))
-                .color(pal.text_secondary),
-            );
+            ui.label(RichText::new(no_room(pane.title(), remedy)).color(pal.text_secondary));
         });
         true
     }
@@ -3266,10 +3274,10 @@ impl TimegrapherApp {
         self.position_cursor(ctx);
         egui::CentralPanel::default()
             .frame(bar.inner_margin(egui::Margin {
-                left: 12,
-                right: 12,
+                left: BENCH_MARGIN as i8,
+                right: BENCH_MARGIN as i8,
                 top: 8,
-                bottom: 12,
+                bottom: BENCH_MARGIN as i8,
             }))
             .show(ctx, |ui| match self.watches_view.view {
                 View::Bench => self.main_view(ui),
@@ -3403,6 +3411,7 @@ impl eframe::App for TimegrapherApp {
         self.stand_confirm_dialog(ctx);
         self.all_clear_dialog(ctx);
         self.stop_plan_dialog(ctx);
+        self.plan_pause_dialog(ctx, esc);
         self.delete_plan_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);

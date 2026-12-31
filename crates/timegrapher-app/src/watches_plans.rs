@@ -46,7 +46,7 @@ pub fn picked_run(e: &WatchEntry, cx: &TakesContext) -> Option<PlanGroup> {
 /// two Cycle takes (Hugh 213).
 pub const STILL_RUNNING: &str = "This plan is still running: open it once it has ended";
 pub const TOO_FEW_CYCLES: &str =
-    "Only a plan run with two or more Cycle takes opens as one: pick a take under it instead";
+    "Only a plan run with two or more Cycle takes on one wind opens as one: pick a take under it instead";
 
 /// Whether a bench runs `g`'s plan now.
 fn running(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
