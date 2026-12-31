@@ -119,6 +119,7 @@ or noisy take. A wrong beat rate gives readings far out, or none.
 | 8 | Length and state | The take's length, and its state: Not Started, Ready (a test set up, waiting for Start Test), Listening, Stopped, Opening or Opened. | To see how much has been heard. |
 | 9 | **Average Over** | How many seconds of beats each reading covers: 2, 4, 8, 10, 12, 20, 30 or 60 s. 10 s unless changed. | See [Choosing Average Over](#choosing-average-over). |
 | 16 | **Wind** | Beside Average Over: when the watch was last fully wound, as "Full 2.0 h ago", counting up. Its menu sets it: **Full Wind Now**, **Full Wind [ ] h ago**, or **Not Given**. | So each take is saved with its hours since full wind. See [Wind](#wind). |
+| | **Temp** | At the right end of the upper row, above Wind: the temperature typed in for the take, as "Typed 22.5 °C", or "Temp —". | See [Temperature](#temperature). |
 | 17 | **Headphones** | Plays what the microphone hears. | See [Hearing the Watch](03-setting-up-the-microphone.md#hearing-the-watch). |
 
 ### Choosing Average Over
@@ -163,6 +164,24 @@ wind with **Set Wind** on its row (chapter 22).
 The box's hover always gives the whole of it: "Full wind 2.0 h ago"
 before a take, "Full wind 54.1 h before it began" once one has begun or
 for a take opened, or "Wind not given" until it is set.
+
+### Temperature
+
+A watch's rate can move with its temperature. If you have a thermometer by
+the watch, note what it says: click **Temp —**, type the figure in **Typed
+[ ] °C** and press Return. It is saved with the take, and no reading is
+changed by it. The app says "typed in" wherever it shows the figure, since
+it did not measure it.
+
+- **One take's.** The next take goes back to **Not Given**. Type it before
+  Listen, while the take runs, after Stop, or for a take opened from
+  Watches; pick **Not Given** to take it out.
+- **On a narrow window,** such as 1000 or 800 wide, the same choices are at
+  the end of the **Wind** menu, under **Temperature**.
+- **Greyed on a take opened:** the take has no `session.json`, the file the
+  temperature is kept in, as with a sound file recorded elsewhere.
+- **Where it shows:** under the Positions Test's table and in its CSV file
+  (chapter 20).
 
 ## Rate, Amplitude and Beat Error
 

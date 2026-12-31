@@ -1895,6 +1895,9 @@ pub struct Reading {
     /// ([`RecordingEntry::complication`]); left out of the JSON for any
     /// other reading (#3945).
     pub complication: Option<crate::complication::Stretch>,
+    /// The temperature its take was made at ([`crate::temperature`]); left
+    /// out of the JSON where none was given (#739).
+    pub temperature: Option<crate::temperature::Temperature>,
 }
 
 impl Reading {
@@ -2034,6 +2037,11 @@ pub struct SessionReport {
     /// and for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
+    /// The temperature the readings were made at, in words
+    /// ([`crate::temperature::line_over`]); left out where none was given
+    /// (#739).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<String>,
     /// That the characteristic values are over the six positions alone
     /// ([`SIX_ONLY_NOTE`]), where another was read too and the take is not
     /// a test of other positions (#3153, #2998).
@@ -2391,6 +2399,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         ie,
         findings,
         run_note: None,
+        temperature: None,
         six_note: None,
         test_note: None,
         complication: None,

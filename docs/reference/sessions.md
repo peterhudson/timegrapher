@@ -14,7 +14,8 @@ timegrapher session recordings/dandong-3235/
 The command prints a summary and writes `session_report/` next to the
 session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording, with a last column
-`complication` for a Complication Test's take), and the
+`complication` for a Complication Test's take, and `temperature_c` where
+a [temperature](#a-takes-temperature) was given), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
 read, no 45° stop was, or the take is a test of
@@ -236,6 +237,28 @@ was given there comes from the watch's full wind, `session.json` says so
 with `"wind_h_from_watch": 5.0`, those hours (#4509): they go when the take
 leaves that watch, and any other `wind_h` stays. Older builds ignore the
 key.
+
+### A take's temperature
+
+A temperature typed in for a take, on the app's Listen card or with
+`record --temperature-c`, is in its `session.json` as
+`"typed_temperature_c": 22.5`: °C to a tenth, from -40 to 125 (#739). One
+that isn't a number in that range is passed over, and the key is left out,
+or null once cleared, where none was given. It is not in `session.toml`:
+v1.3.0 and before refuse a session file with a key they don't know, and
+would drop the take from Watches, while they ignore one in `session.json`.
+So recordings listed by hand, with no `session.json` beside them, can't be
+given one.
+
+It is one take's, and no figure is changed by it. Core `temperature` reads
+and writes it for every surface: a reading's `temperature` in the JSON
+(`source` `typed`, `low_c` and `high_c`), the last column of
+`positions-report.csv` and of `readings.csv`, and one line in core's words,
+"Temperature: 22.5 °C, typed in.", under the app's Positions Test table, in
+the CSV's notes, in the text output and as `report.temperature`. Where the
+readings' takes differ it gives the lowest and highest, and where some have
+none, how many it is of. The plain-text reports and `report.html` don't
+give it yet.
 
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,

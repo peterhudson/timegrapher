@@ -19,6 +19,7 @@ use crate::poise;
 use crate::power_reserve::Results;
 use crate::session::{self, Position, PositionValue, Reading, SourcedFigures};
 use crate::stop::table::PositionsFigures;
+use crate::temperature::{self, Temperature};
 use crate::text_report::{self, Earlier};
 
 /// The file names `timegrapher session` writes the tables to, beside the
@@ -63,6 +64,9 @@ pub struct Head {
     /// Why each position with no figures has none, as the text report's
     /// [`text_report::Header::unread`].
     pub unread: Vec<String>,
+    /// The temperature of the one take the test is ([`crate::temperature`]),
+    /// for readings that don't say their own.
+    pub temperature: Option<Temperature>,
 }
 
 /// The lines about the watch and the test, one `name sep value` each.
@@ -183,7 +187,8 @@ pub fn order_of(figures: &[SourcedFigures]) -> Vec<Position> {
 /// [`session::sourced_indices_over`]), Average, Largest Difference, the
 /// vertical less horizontal figures and the notes: the largest beat
 /// error, each condition `readings` found in the sound and the Beat
-/// Error average's note. Then, with `earlier`, the full-wind test against
+/// Error average's note. Where a temperature was given, a last column has
+/// each position's and a note says where it came from (#739). Then, with `earlier`, the full-wind test against
 /// it ([`comparison`]).
 pub fn positions(
     h: &Head,
@@ -211,22 +216,30 @@ pub fn positions_listed(
     out.push('\n');
     let pf = crate::stop::table::positions_figures(figures, order, list);
     let label = |p: Position| p.label_in(h.names);
-    out += &table(&pf, &label, sep);
+    let own: Vec<_> = (readings.iter())
+        .map(|r| r.temperature.or(h.temperature))
+        .collect();
+    let warmth = temperature::line_over(&own);
+    let at = |p: Position| {
+        let of = readings.iter().zip(&own).filter(|(r, _)| r.position == p);
+        temperature::over(of.filter_map(|(_, t)| *t)).map_or_else(String::new, |t| t.figures())
+    };
+    let warm: Option<&dyn Fn(Position) -> String> = warmth.is_some().then_some(&at);
+    out += &table(&pf, &label, warm, sep);
     let ix = pf.ix;
     let blank = String::new;
-    out += &line(
-        &[
-            pf.largest_label,
-            num(ix.d_rate, base_digits::RATE),
-            blank(),
-            blank(),
-            num(ix.d_amplitude, base_digits::AMPLITUDE),
-            blank(),
-            num(ix.d_beat_error, base_digits::BEAT_ERROR),
-            blank(),
-        ],
-        sep,
-    );
+    let mut largest = vec![
+        pf.largest_label,
+        num(ix.d_rate, base_digits::RATE),
+        blank(),
+        blank(),
+        num(ix.d_amplitude, base_digits::AMPLITUDE),
+        blank(),
+        num(ix.d_beat_error, base_digits::BEAT_ERROR),
+        blank(),
+    ];
+    largest.extend(warm.map(|_| blank()));
+    out += &line(&largest, sep);
     out.push('\n');
     let dvh = [
         ("rate (s/d)", ix.dvh_rate, base_digits::RATE),
@@ -252,6 +265,7 @@ pub fn positions_listed(
         .chain(estimate)
         .chain(left_out)
         .chain(run)
+        .chain(warmth)
     {
         out += &line(&[n], sep);
     }
@@ -276,7 +290,7 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     let ix = session::sourced_indices_over(None, &figures, order);
     let pf = PositionsFigures::of(ix);
     let label = |p: Position| p.poise_label_in(h.names);
-    out += &table(&pf, &label, sep);
+    out += &table(&pf, &label, None, sep);
     if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
@@ -297,43 +311,50 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
 }
 
 /// The table's head, a row for each position and the Average row
-/// ([`crate::stop::table::average_row`], #3598).
-fn table(pf: &PositionsFigures, name: &dyn Fn(Position) -> String, sep: char) -> String {
-    let mut out = line(
-        &[
-            "Position",
-            "Rate (s/d)",
-            "Rate Standard Error (s/d)",
-            "From Average (s/d)",
-            "Amplitude (°)",
-            "Amplitude Standard Error (°)",
-            "Beat Error (ms)",
-            "Beat Error Standard Error (ms)",
-        ]
-        .map(String::from),
-        sep,
-    );
+/// ([`crate::stop::table::average_row`], #3598), with each position's
+/// temperature last where `warm` gives them.
+fn table(
+    pf: &PositionsFigures,
+    name: &dyn Fn(Position) -> String,
+    warm: Option<&dyn Fn(Position) -> String>,
+    sep: char,
+) -> String {
+    let mut heads = [
+        "Position",
+        "Rate (s/d)",
+        "Rate Standard Error (s/d)",
+        "From Average (s/d)",
+        "Amplitude (°)",
+        "Amplitude Standard Error (°)",
+        "Beat Error (ms)",
+        "Beat Error Standard Error (ms)",
+    ]
+    .map(String::from)
+    .to_vec();
+    heads.extend(warm.map(|_| "Temperature (°C)".to_string()));
+    let mut out = line(&heads, sep);
     let averages = pf.average_row();
     for v in &pf.ix.positions {
-        out += &line(&row(v, averages.and_then(|a| a[0]), name), sep);
+        let mut cells = row(v, averages.and_then(|a| a[0]), name);
+        cells.extend(warm.map(|t| t(v.position)));
+        out += &line(&cells, sep);
     }
     let Some([rate, amplitude, beat_error]) = averages else {
         return out;
     };
     let blank = String::new;
-    out += &line(
-        &[
-            crate::poise_picture::AVERAGE.into(),
-            num(rate, base_digits::RATE),
-            blank(),
-            blank(),
-            num(amplitude, base_digits::AMPLITUDE),
-            blank(),
-            num(beat_error, base_digits::BEAT_ERROR),
-            blank(),
-        ],
-        sep,
-    );
+    let mut average = vec![
+        crate::poise_picture::AVERAGE.into(),
+        num(rate, base_digits::RATE),
+        blank(),
+        blank(),
+        num(amplitude, base_digits::AMPLITUDE),
+        blank(),
+        num(beat_error, base_digits::BEAT_ERROR),
+        blank(),
+    ];
+    average.extend(warm.map(|_| blank()));
+    out += &line(&average, sep);
     out
 }
 

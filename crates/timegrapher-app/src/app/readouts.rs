@@ -128,6 +128,10 @@ const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session or
 /// the headphones (#4546).
 pub(super) const LISTEN_WIDE_W: f32 = 350.0;
 pub(super) const LISTEN_HOURS_W: f32 = 264.0;
+/// The Listen card with three icons, wide enough for its temperature field
+/// whole beside them and the take's length (#739): two leave it room at
+/// [`LISTEN_WIDE_W`].
+pub(super) const LISTEN_THREE_WIDE_W: f32 = 404.0;
 
 /// The cards' widths at `total`: Current Position, Listen, Calibre and
 /// each reading card; `three` while the Listen card holds three icons
@@ -143,7 +147,13 @@ fn card_widths(total: f32, gap: f32, three: bool) -> [f32; 4] {
     // reading cards keep theirs (a reading card needs little room for
     // its figure alone), then Listen, Position and Calibre go compact in
     // turn, the reading cards keeping room for their captions whole.
+    let widest_w = if three {
+        LISTEN_THREE_WIDE_W
+    } else {
+        LISTEN_WIDE_W
+    };
     let layouts = [
+        (POSITION_W, widest_w, CALIBRE_W, READING_FULL_W),
         // Listen wider while the reading cards keep their full width, for
         // its Wind box in words (Hugh on #1915): "Wind: full 2.0 h ago",
         // then "Wind 2.0 h".

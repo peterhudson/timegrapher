@@ -54,6 +54,7 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: None,
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(full.stops, stops);
@@ -109,6 +110,7 @@ fn a_later_builds_stops_leave_the_results_readable() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: None,
     };
     let json = t.kept(&about).unwrap().to_json();
     let later = json.replace("\"7H30\"\n  ]", "\"7H30\",\n    {\"dial_deg\": 7.0}\n  ]");
@@ -171,6 +173,7 @@ fn a_my_list_with_typed_angles_runs_and_keeps_them() {
         lift_angle_deg: 52.0,
         names: Default::default(),
         unread: Vec::new(),
+        temperature: None,
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     let codes: Vec<&str> = full.positions.iter().map(|k| k.position.as_str()).collect();

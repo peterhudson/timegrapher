@@ -185,10 +185,24 @@ impl TimegrapherApp {
         if icons.headphones {
             self.headphones(ui_b);
         }
+        // The temperature's field only where the length and it both show
+        // whole: else its choices are in the Wind menu (#739).
+        let field_w = Self::temperature_w(ui_b);
+        let has_field = !compact && {
+            let words = length_w(ui_b, &length, state);
+            ui_b.cursor().min.x + words + LISTEN_GAP + field_w <= top.right()
+        };
         if !compact {
-            listen_length(ui_b, top, &length, state);
+            let mut words = top;
+            if has_field {
+                words.max.x -= field_w + LISTEN_GAP;
+            }
+            listen_length(ui_b, words, &length, state);
         }
-        self.listen_fields(ui, foot);
+        if has_field {
+            self.temperature_field(ui, top);
+        }
+        self.listen_fields(ui, foot, !has_field);
     }
 
     /// Which icons the Listen card holds after Listen or Stop: the one
@@ -429,7 +443,8 @@ impl TimegrapherApp {
     /// whole ([`field_forms`]): never cut, nor set smaller. Wind before a
     /// take is the watch's, set from its menu; from a take's start, and
     /// for a take opened, the take's own, in the same box, read-only.
-    fn listen_fields(&mut self, ui: &mut egui::Ui, foot: egui::Rect) {
+    /// With `temperature`, the Wind menu ends with the temperature's choices.
+    fn listen_fields(&mut self, ui: &mut egui::Ui, foot: egui::Rect, temperature: bool) {
         let pal = theme::pal(ui);
         let field = self.wind_field();
         let mut row = ui.new_child(
@@ -496,23 +511,36 @@ impl TimegrapherApp {
             pal.text_secondary
         };
         let mut picked = None;
-        row.add_enabled_ui(field.settable, |ui| {
+        let also = if temperature {
+            self.temperature_hover()
+        } else {
+            String::new()
+        };
+        row.add_enabled_ui(field.settable || temperature, |ui| {
             // Open while its hours are typed: a pick closes it.
             let menu = arrows(egui::ComboBox::from_id_salt("card wind"))
                 .width(ui.available_width())
                 .selected_text(RichText::new(form.wind(&field.words)).color(colour))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show_ui(ui, |ui| picked = self.wind_menu(ui));
+                .show_ui(ui, |ui| {
+                    ui.add_enabled_ui(field.settable, |ui| picked = self.wind_menu(ui));
+                    if temperature {
+                        self.temperature_in_wind(ui);
+                    }
+                });
             if menu.inner.is_none() {
                 self.bench.take.wind.ago = None;
+                if temperature {
+                    self.bench.take.temperature.edit = None;
+                }
             }
             menu.response
         })
         .inner
-        .on_hover_text(if form.arrows || field.says_click {
-            field.hover.clone()
+        .on_hover_text(if form.arrows || field.says_click || !field.settable {
+            format!("{}{also}", field.hover)
         } else {
-            format!("{} {WIND_CLICK}", field.hover)
+            format!("{} {WIND_CLICK}{also}", field.hover)
         })
         .on_disabled_hover_text(&field.hover);
         if let Some(p) = picked {
@@ -2361,7 +2389,7 @@ fn arrowless_pad(
 
 /// The width of a box saying `text` in `ui`'s style: its words in the
 /// body font, its padding and its arrow.
-fn combo_w(ui: &egui::Ui, text: &str) -> f32 {
+pub(super) fn combo_w(ui: &egui::Ui, text: &str) -> f32 {
     let s = ui.spacing();
     let words = text_w(ui, text, egui::TextStyle::Body.resolve(ui.style()));
     words + 2.0 * s.button_padding.x + s.icon_width + s.icon_spacing
@@ -2378,12 +2406,36 @@ fn text_w(ui: &egui::Ui, text: &str, font: egui::FontId) -> f32 {
 /// The Listen card's fields' labels, points.
 const FIELD_LABEL_PT: f32 = 13.0;
 
+/// The take's length on the Listen card, points.
+const LENGTH_PT: f32 = 15.0;
+/// Its state under it.
+const STATE_PT: f32 = 12.0;
+/// The gap before both.
+const LENGTH_GAP: f32 = 4.0;
+
+/// The room [`listen_length`] needs for `length` and `state` whole: at
+/// least that of a take under 100 h, not started, so it is the same from a
+/// take's start to its end.
+fn length_w(ui: &egui::Ui, length: &str, state: &str) -> f32 {
+    let w = |t: &str, pt| text_w(ui, t, egui::FontId::proportional(pt));
+    [
+        (length, LENGTH_PT),
+        ("00:00:00", LENGTH_PT),
+        (state, STATE_PT),
+        ("Not Started", STATE_PT),
+    ]
+    .map(|(t, pt)| w(t, pt))
+    .into_iter()
+    .fold(0.0, f32::max)
+        + LENGTH_GAP
+}
+
 /// The Listen card's take length, live while listening, and its state,
 /// after the buttons in `top`.
 fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str) {
     let pal = theme::pal(ui_b);
     // The take's length, live while listening, and its state.
-    ui_b.add_space(4.0);
+    ui_b.add_space(LENGTH_GAP);
     let at = ui_b.cursor().min.x;
     let words = egui::Rect::from_min_max(egui::pos2(at, top.top()), top.max);
     let clip = ui_b.painter().with_clip_rect(words);
@@ -2391,14 +2443,14 @@ fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str
         egui::pos2(at, top.center().y + 1.0),
         egui::Align2::LEFT_BOTTOM,
         length,
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(LENGTH_PT),
         pal.text,
     );
     clip.text(
         egui::pos2(at, top.center().y + 2.0),
         egui::Align2::LEFT_TOP,
         state,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(STATE_PT),
         pal.text_secondary,
     );
     ui_b.interact(words, ui_b.id().with("take length"), egui::Sense::hover())

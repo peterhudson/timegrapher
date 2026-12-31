@@ -2607,6 +2607,7 @@ mod tests {
                 cycles: Vec::new(),
                 shape: None,
                 reference: None,
+                temperature: None,
             })
             .collect()
     }

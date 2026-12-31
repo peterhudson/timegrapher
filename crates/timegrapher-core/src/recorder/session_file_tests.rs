@@ -249,3 +249,32 @@ fn what_a_copy_would_say_is_what_it_says() {
     }
     let _ = fs::remove_dir_all(&parent);
 }
+
+/// A temperature typed in for a take is in its `session.json` and in every
+/// copy written since, whatever else is set or saved after it, and gone
+/// from both once it is cleared (#739).
+#[test]
+fn a_typed_temperature_is_in_every_copy_until_it_is_cleared() {
+    use crate::temperature::{of_take, set_typed, Temperature};
+    let (mut r, base) = tests::save_fixture("temperature");
+    let text = |d: &Path| fs::read_to_string(d.join(take::RECORD)).unwrap();
+    assert!(!text(r.dir()).contains("temperature"), "none is left out");
+    r.set_typed_temperature_c(Some(22.5));
+    let watch = tests::takes_of(&base.join("watch"));
+    let copy = r.save_copy(&watch, "", None).unwrap();
+    assert_eq!(of_take(&copy), Temperature::typed(22.5));
+    // Changed on the copy too, then a lift set and saved again.
+    r.set_typed_temperature_c(Some(23.0));
+    set_typed(&copy, Some(23.0)).unwrap();
+    let mut info = r.info.clone();
+    info.lift_deg = 53.0;
+    r.set_info(info).unwrap();
+    assert_eq!(of_take(r.dir()), Temperature::typed(23.0));
+    assert_eq!(r.save_copy(&watch, "", None).unwrap(), copy);
+    assert_eq!(of_take(&copy), Temperature::typed(23.0));
+    r.set_typed_temperature_c(None);
+    r.save_copy(&watch, "", None).unwrap();
+    assert!(!text(&copy).contains("temperature"), "{}", text(&copy));
+    drop(r);
+    let _ = fs::remove_dir_all(&base);
+}

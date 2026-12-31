@@ -1,0 +1,258 @@
+//! The temperature typed in on the Listen card and kept in its take (#739).
+
+use super::super::tests::{append_save_test_second, painted_text, save_failure_fixture, themed};
+use super::*;
+
+fn typed(c: f64) -> Option<Temperature> {
+    Temperature::typed(c)
+}
+
+/// Where `text` is drawn in `out`.
+fn drawn(out: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
+    out.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text() == text => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    })
+}
+
+/// The window at `size`, after `events`, each in a frame of its own.
+fn window(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    size: Vec2,
+    events: &[egui::Event],
+) -> egui::FullOutput {
+    let quiet = [Vec::new(), Vec::new(), Vec::new()];
+    let frames = quiet
+        .into_iter()
+        .chain(events.iter().map(|e| vec![e.clone()]));
+    let mut out = None;
+    for (i, events) in frames.chain([Vec::new(), Vec::new()]).enumerate() {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            time: Some(ctx.input(|i| i.time) + 0.02 * (i + 1) as f64),
+            events,
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    out.unwrap()
+}
+
+fn click(at: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(at), button(true), button(false)]
+}
+
+/// Open the box saying `words`, and type `figure` in its Typed field with
+/// Return.
+fn type_in(app: &mut TimegrapherApp, ctx: &egui::Context, size: Vec2, words: &str, figure: &str) {
+    let out = window(app, ctx, size, &[]);
+    let at = drawn(&out, words).unwrap_or_else(|| panic!("no {words}: {}", painted_text(&out)));
+    let out = window(app, ctx, size, &click(at.center()));
+    let unit = drawn(&out, "°C").unwrap_or_else(|| panic!("no menu: {}", painted_text(&out)));
+    let mut events = click(egui::pos2(unit.left() - 20.0, unit.center().y));
+    events.push(egui::Event::Text(figure.into()));
+    events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    });
+    window(app, ctx, size, &events);
+}
+
+/// At 2560 x 1440 the field is at the right end of the Listen card's upper
+/// row, above Wind, greyed with nothing given; at 1000 and 800 wide, where
+/// it can't be shown whole, its choices end the Wind menu under their own
+/// heading. Typed in either, it is the next take's.
+#[test]
+fn the_field_or_the_wind_menu_takes_a_temperature() {
+    for (w, h, field) in [
+        (2560.0, 1440.0, true),
+        (1000.0, 700.0, false),
+        (800.0, 560.0, false),
+    ] {
+        let size = Vec2::new(w, h);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let ctx = themed();
+        let out = window(&mut app, &ctx, size, &[]);
+        let wind = app.wind_field().words;
+        let wind = listen_card::FIELD_FORMS
+            .iter()
+            .map(|f| f.wind(&wind).to_string())
+            .find(|t| drawn(&out, t).is_some())
+            .expect("a Wind box");
+        let none = drawn(&out, "Temp \u{2014}");
+        assert_eq!(none.is_some(), field, "{w}: {}", painted_text(&out));
+        let open = if let Some(at) = none {
+            let below = drawn(&out, &wind).unwrap();
+            assert!(at.bottom() < below.top(), "{w}: above Wind");
+            assert!(at.right() > below.center().x, "{w}: at the right end");
+            let state = drawn(&out, "Not Started").expect("the state");
+            assert!(state.right() < at.left(), "{w}: {state:?} meets {at:?}");
+            "Temp \u{2014}".to_string()
+        } else {
+            wind.clone()
+        };
+        type_in(&mut app, &ctx, size, &open, "22.46");
+        assert_eq!(app.temperature(), typed(22.5), "{w}: {:?}", app.message);
+        let out = window(&mut app, &ctx, size, &[]);
+        assert_eq!(drawn(&out, "Typed 22.5 °C").is_some(), field, "{w}");
+        for c in &out.shapes {
+            if let egui::Shape::Text(t) = &c.shape {
+                let t = t.galley.text();
+                assert!(!(t.contains("°C") && t.contains('±')), "{w}: {t}");
+            }
+        }
+        // Not Given clears it.
+        let open = if field { "Typed 22.5 °C" } else { &wind };
+        let at = drawn(&out, open).unwrap().center();
+        let out = window(&mut app, &ctx, size, &click(at));
+        assert_eq!(drawn(&out, "Temperature").is_some(), !field, "{w}");
+        let all = out.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Not Given" => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        });
+        let last = all.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        window(&mut app, &ctx, size, &click(last.center()));
+        assert_eq!(app.temperature(), None, "{w}");
+    }
+}
+
+/// With three icons, as in a Quick Listen on the microphone, the card is
+/// wider for the field where the reading cards stay whole beside it: a full
+/// row, a long take's length and all, and the card's padding kept.
+#[test]
+fn three_icons_leave_the_field_its_room() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.input = Input::Microphone;
+    app.bench.recording.quick_listen = true;
+    assert!(app.listen_icons().three());
+    app.set_temperature(Some(-40.0));
+    let ctx = themed();
+    let out = window(&mut app, &ctx, Vec2::new(2560.0, 1440.0), &[]);
+    let field = drawn(&out, "Typed -40.0 °C").expect("the field");
+    let state = drawn(&out, "Not Started").expect("the state");
+    assert!(state.right() < field.left(), "{state:?} meets {field:?}");
+    let widths = readouts::six_widths_for(2500.0, theme::GAP, true);
+    assert_eq!(widths[1], readouts::LISTEN_THREE_WIDE_W);
+    for total in (600..2600).step_by(10) {
+        let w = readouts::six_widths_for(total as f32, theme::GAP, true);
+        assert!(w[1] <= readouts::LISTEN_WIDE_W || w[2] >= READING_FULL_W);
+    }
+}
+
+/// Typed before Listen it is the take's, in its file from the start, and
+/// the next take starts with none, whether or not one was typed since.
+#[test]
+fn a_typed_temperature_is_one_takes() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_temperature(Some(22.5));
+    app.reset_session(48_000, "first".into());
+    assert_eq!(app.temperature(), typed(22.5), "typed before it");
+    app.set_temperature(Some(23.0));
+    assert_eq!(app.temperature(), typed(23.0), "changed while it runs");
+    app.reset_session(48_000, "second".into());
+    assert_eq!(app.temperature(), None, "the next has none");
+    app.set_temperature(Some(21.0));
+    app.new_session();
+    assert_eq!(app.temperature(), None, "a new session has none");
+}
+
+/// Stopped or saved, a take's temperature is typed, changed and cleared in
+/// its file at once, and a change of the lift angle and a save after it
+/// keep it; opened again it is there (Felix's guard).
+#[test]
+fn a_saved_take_keeps_its_temperature_through_later_saves() {
+    let (mut app, base) = save_failure_fixture("temperature");
+    let own = app.recording_dir().unwrap();
+    app.set_temperature(Some(21.5));
+    assert_eq!(temperature::of_take(&own), typed(21.5), "in its recording");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+    assert_eq!(temperature::of_take(&saved), typed(21.5));
+    app.set_temperature(Some(22.5));
+    assert_eq!(temperature::of_take(&saved), typed(22.5), "at once");
+
+    app.bench.take.lift_deg = 48.0;
+    app.note_settings();
+    append_save_test_second(&mut app, 2);
+    app.save_into(&base.join("saved"));
+    // Changed while that save is written: it goes in once it is done.
+    app.set_temperature(Some(23.5));
+    app.wait_for_save();
+    app.run_after_save();
+    assert_eq!(temperature::of_take(&saved), typed(23.5));
+
+    app.set_temperature(None);
+    assert_eq!(temperature::of_take(&saved), None);
+    app.set_temperature(Some(24.0));
+    app.bench.session.discard_recording();
+    drop(app);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.opened_path = saved.display().to_string();
+    app.bench.session.analyse();
+    assert_eq!(app.temperature(), typed(24.0), "opened again");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A take opened shows its own, and is given another or none in its file;
+/// one with no file to keep it in has the field greyed, saying why, and
+/// nothing is written.
+#[test]
+fn a_take_opened_has_its_own_temperature() {
+    let base = std::env::temp_dir().join(format!("tg-app-temp-opened-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let toml = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    let (with, without) = (base.join("with"), base.join("without"));
+    for take in [&with, &without] {
+        std::fs::create_dir_all(take).unwrap();
+        std::fs::write(take.join(MANIFEST), toml).unwrap();
+    }
+    let record = with.join(timegrapher_core::take::RECORD);
+    std::fs::write(&record, "{\"typed_temperature_c\": 19.0}").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.opened_path = with.display().to_string();
+    app.bench.session.analyse();
+    app.read_temperature();
+    assert_eq!(app.temperature(), typed(19.0));
+    assert_eq!(app.temperature_not_kept(), None);
+    app.set_temperature(Some(20.0));
+    assert_eq!(app.temperature(), typed(20.0));
+    let about = app.guided_about();
+    assert_eq!(about.temperature, typed(20.0), "for its table's CSV");
+    assert_eq!(temperature::of_take(&with), typed(20.0));
+    app.set_temperature(None);
+    assert_eq!(app.temperature(), None);
+
+    app.bench.keeping.opened_path = without.display().to_string();
+    assert_eq!(app.temperature(), None);
+    assert_eq!(app.temperature_not_kept(), Some(temperature::NOT_KEPT));
+    let ctx = themed();
+    let size = Vec2::new(2560.0, 1440.0);
+    let out = window(&mut app, &ctx, size, &[]);
+    let at = drawn(&out, "Temp \u{2014}").expect("the field").center();
+    let out = window(&mut app, &ctx, size, &click(at));
+    assert!(drawn(&out, "°C").is_none(), "no menu opens");
+    app.set_temperature(Some(20.0));
+    assert!(!without.join(timegrapher_core::take::RECORD).exists());
+    let said = app
+        .message
+        .as_ref()
+        .map(|m| m.0.clone())
+        .unwrap_or_default();
+    assert!(said.contains(temperature::NOT_KEPT), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}

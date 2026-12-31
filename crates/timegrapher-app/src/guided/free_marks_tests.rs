@@ -376,6 +376,7 @@ fn poise_stop_read() -> Vec<Reading> {
         cycles: Vec::new(),
         shape: None,
         reference: None,
+        temperature: None,
     }]
 }
 
@@ -625,6 +626,7 @@ fn an_opened_test_of_ten_is_one_test_in_its_table_lines_and_full_wind() {
         ready: false,
         list: List::Ten,
         first: "",
+        temperature: None,
     };
     let shown = opened_test_table(&t, &marks);
     assert_eq!(shown.mean_rate, Some(6.0));
@@ -645,4 +647,49 @@ fn an_opened_test_of_ten_is_one_test_in_its_table_lines_and_full_wind() {
     };
     let order = [P::H9, P::H6, P::H3, P::H12].map(y);
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+}
+
+/// The Positions Test pane says the take's temperature once, in core's
+/// words, under its table, and its CSV gives it for the position; with none
+/// neither says anything, and with no table the pane doesn't (#739).
+#[test]
+fn the_pane_says_a_typed_temperature_once_under_its_table() {
+    let table = dial_up_read();
+    let marks = FreeMarks::default();
+    let text = |line: Option<&str>, free: Option<(&FreeTable, &FreeMarks)>| {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let list = (List::Six, "Dial Up");
+                let look = ("", false, [false; 3], false, list, line);
+                pane(
+                    ui, None, None, None, None, free, None, 20.0, false, None, look,
+                );
+            });
+        });
+        let words = out.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        });
+        words.collect::<Vec<_>>()
+    };
+    let given = timegrapher_core::temperature::Temperature::typed(22.5);
+    let line = given.unwrap().line();
+    let said = text(Some(&line), Some((&table, &marks)));
+    assert_eq!(said.iter().filter(|t| **t == line).count(), 1, "{said:?}");
+    for quiet in [text(None, Some((&table, &marks))), text(Some(&line), None)] {
+        assert!(
+            !quiet.iter().any(|t| t.contains("Temperature")),
+            "{quiet:?}"
+        );
+    }
+    for temperature in [None, given] {
+        let about = About {
+            temperature,
+            ..Default::default()
+        };
+        let csv = kept_rows_text(&poise_stop_read(), Kind::Positions, &about, ',');
+        assert_eq!(csv.contains(&line), temperature.is_some(), "{csv}");
+    }
 }

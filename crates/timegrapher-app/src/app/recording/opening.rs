@@ -326,6 +326,7 @@ impl TimegrapherApp {
         match Recorder::start(&scratch_dir(), info) {
             Ok(mut r) => {
                 r.keep_saved_hours_in_copy(); // #2040
+                r.set_typed_temperature_c(self.typed_temperature_c());
                 if let Err(e) = r
                     .on_endpoint(c.device_id.clone(), twin)
                     .and_then(|()| r.on_usb_port(input.port))

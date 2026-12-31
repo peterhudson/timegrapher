@@ -141,6 +141,7 @@ mod take_add;
 mod take_io;
 mod take_reads;
 mod take_settings;
+mod temperature;
 mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
