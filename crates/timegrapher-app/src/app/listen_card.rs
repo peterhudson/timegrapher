@@ -581,14 +581,15 @@ impl TimegrapherApp {
         // is no Save Again.
         let recording_in = self.streams().then(|| self.kept_place());
         let watches = self.keep_rows();
-        let into_watch = self.addable_take().is_some() || self.holds_quick_listen();
+        let addable = self.addable_take().is_some();
+        let into_watch = addable || self.holds_quick_listen();
         let into_unsorted = can && self.saves_into_unsorted();
         let listening = self.running();
         // A take opened with painting or masks changed: kept in its folder.
         let changes = self.marks_unsaved();
         let mut picked = None;
         let (mut new, mut folder, mut unsorted, mut marks) = (false, false, false, false);
-        ui.add_enabled_ui(can || changes || self.addable_take().is_some(), |ui| {
+        ui.add_enabled_ui(can || changes || addable, |ui| {
             let button = theme::icon_button(
                 ui,
                 Icon::Save,
@@ -631,11 +632,17 @@ impl TimegrapherApp {
                         }
                         if into_watch {
                             // A Quick Listen heard is kept in one and goes on.
-                            let keeps = !listening || self.bench.recording.quick_listen;
+                            // A take being copied into one goes into no other.
+                            let waits = if addable && self.bench.keeping.take_add.is_some() {
+                                Some(self.adding_already())
+                            } else {
+                                (listening && !self.bench.recording.quick_listen)
+                                    .then(|| KEEP_AFTER_STOP.into())
+                            };
                             let heard = (listening && self.bench.recording.quick_listen)
                                 .then_some(KEEP_HEARD_HINT);
                             let (at, add) = (&mut picked, &mut new);
-                            save_menu_watches(ui, &watches, keeps, heard, can, at, add);
+                            save_menu_watches(ui, &watches, waits.as_deref(), heard, can, at, add);
                         }
                         if let Some(place) = &recording_in {
                             saving_to(ui, place);
@@ -2532,14 +2539,14 @@ struct KeepRow {
 }
 
 /// The Save menu's Keep in a Watch: each of `watches`, then New Watch…,
-/// greyed unless the take `keeps` (it has ended, or is a Quick Listen,
-/// which goes on as the watch's take), and a line under them
+/// greyed where the take `waits`, saying why (a recording still played, or a
+/// take being copied into a watch), and a line under them
 /// when Save in a Folder… follows (`can`). `heard` is the watches' hover
 /// while a Quick Listen still heard is kept in one. Sets `picked` or `new`.
 fn save_menu_watches(
     ui: &mut egui::Ui,
     watches: &[KeepRow],
-    keeps: bool,
+    waits: Option<&str>,
     heard: Option<&str>,
     can: bool,
     picked: &mut Option<String>,
@@ -2551,25 +2558,23 @@ fn save_menu_watches(
             .small()
             .color(pal.text_secondary),
     );
-    // A recording played goes into a watch once it ends: greyed, saying
-    // so, while it is heard.
     for KeepRow { id, name, taken } in watches {
         let b = theme::menu_name(ui, name, |ui, n| {
-            ui.add_enabled(keeps && taken.is_none(), egui::Button::new(n))
+            ui.add_enabled(waits.is_none() && taken.is_none(), egui::Button::new(n))
         });
         let b = match heard {
             Some(h) => b.on_hover_text(h),
             None => b,
         };
-        let why = taken.as_deref().unwrap_or(KEEP_AFTER_STOP);
+        let why = waits.or(taken.as_deref()).unwrap_or_default();
         if b.on_disabled_hover_text(why).clicked() {
             *picked = Some(id.clone());
         }
     }
     if ui
-        .add_enabled(keeps, egui::Button::new("New Watch…"))
+        .add_enabled(waits.is_none(), egui::Button::new("New Watch…"))
         .on_hover_text("Add a watch, and keep this in it when you add it")
-        .on_disabled_hover_text(KEEP_AFTER_STOP)
+        .on_disabled_hover_text(waits.unwrap_or_default())
         .clicked()
     {
         *new = true;

@@ -238,6 +238,134 @@ fn keep_in_a_watch_waits_for_a_played_recording_to_end() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take from outside the watches on show, being copied into the first of
+/// two watches: the app, its folder and the watches' ids.
+fn being_copied(tag: &str) -> (TimegrapherApp, PathBuf, [String; 2]) {
+    let base = std::env::temp_dir().join(format!("otg-app-keep-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Planned")).unwrap();
+    lib.add(&library::Watch::new("Second One")).unwrap();
+    let ids = ["Planned", "Second One"].map(|n| lib.find(n).unwrap().watch.id.clone());
+    drop(lib);
+    let from = base.join("outside");
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::write(from.join("take.wav"), vec![7u8; 1 << 20]).unwrap();
+    let toml = "bph = 28800\n\n[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\n";
+    std::fs::write(from.join("session.toml"), toml).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    app.bench.recording.input = Input::File;
+    app.bench.keeping.opened_path = from.display().to_string();
+    app.keep_into(&ids[0]);
+    let ask = app.watches_view.take_ask.take().expect("asked");
+    app.answer_take_ask(ask);
+    assert!(app.bench.keeping.take_add.is_some(), "{:?}", app.message);
+    (app, base, ids)
+}
+
+/// The copy's end, as each frame polls for it.
+fn copied(app: &mut TimegrapherApp) {
+    let t = Instant::now();
+    while app.bench.keeping.take_add.is_some() && t.elapsed().as_secs() < 60 {
+        app.poll_take_add();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.message.clone().unwrap().0.starts_with("Added \""));
+}
+
+/// The Save icon drawn at the panel's top left, one frame for each call.
+fn save_menu_passes(
+) -> impl FnMut(&mut TimegrapherApp, Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+    let ctx = theme_ctx();
+    let mut time = 0.0;
+    move |app, events| {
+        time += 0.25;
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        drawn_at(&ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.save_menu(ui, 32.0));
+        }))
+    }
+}
+
+/// A take being copied into a watch goes into no other until it is in: the
+/// Save menu's watches and New Watch… are greyed and say why. Answered once
+/// the copy was in, that watch's tab took the other's name and changed its
+/// take (#4829).
+#[test]
+fn a_take_being_copied_into_a_watch_goes_into_no_other() {
+    let (mut app, base, [planned, _]) = being_copied("two");
+    let why = app.adding_already();
+    let mut pass = save_menu_passes();
+    pass(&mut app, Vec::new());
+    for item in ["Second One", "New Watch…"] {
+        pass(&mut app, click_at(egui::pos2(24.0, 24.0)));
+        let drawn = pass(&mut app, Vec::new());
+        let at = drawn.iter().find(|t| t.0 == item);
+        let at = at.unwrap_or_else(|| panic!("{item}: {drawn:?}")).1;
+        pass(&mut app, vec![egui::Event::PointerMoved(at)]);
+        let said = (0..8).any(|_| pass(&mut app, Vec::new()).iter().any(|t| t.0 == why));
+        pass(&mut app, click_at(at));
+        assert!(app.watches_view.take_ask.is_none(), "{item}");
+        assert!(app.watches_view.watch_form.is_none(), "{item}");
+        assert_eq!(app.watches_view.watch_open.as_ref(), Some(&planned));
+        assert!(said, "{item}: its hover says why");
+        // The menu closed, for the next.
+        pass(&mut app, click_at(egui::pos2(600.0, 500.0)));
+        pass(&mut app, Vec::new());
+    }
+
+    // The copy in, the tab shows it, in the watch it names.
+    copied(&mut app);
+    let Ok(Some(l)) = &app.library else {
+        panic!("a library");
+    };
+    let of = l.watch_of(Path::new(&app.bench.keeping.opened_path));
+    assert_eq!(of.map(|e| &e.watch.id), Some(&planned));
+    assert_eq!(app.watches_view.watch_open, Some(planned));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The station goes on to another watch while a take is copied: as the copy
+/// ends, what is heard stays that watch's, and only the page of the one
+/// copied into shows (#4829). A Quick Listen heard meanwhile can still be
+/// kept in a watch.
+#[test]
+fn a_copy_that_ends_leaves_the_watch_heard_since() {
+    let (mut app, base, [planned, second]) = being_copied("heard");
+    app.line_pick(Some(second.clone()), false);
+    app.take_setup();
+    let _tx = queued_capture(&mut app, &base);
+    assert!(app.running() && !app.opened_recording());
+    app.bench.recording.quick_listen = true;
+    let mut pass = save_menu_passes();
+    pass(&mut app, Vec::new());
+    pass(&mut app, click_at(egui::pos2(24.0, 24.0)));
+    let drawn = pass(&mut app, Vec::new());
+    let at = drawn.iter().find(|t| t.0 == "Second One").unwrap().1;
+    pass(&mut app, vec![egui::Event::PointerMoved(at)]);
+    let said = (0..8).any(|_| {
+        pass(&mut app, Vec::new())
+            .iter()
+            .any(|t| t.0 == KEEP_HEARD_HINT)
+    });
+    assert!(said, "not greyed");
+    app.bench.recording.quick_listen = false;
+    copied(&mut app);
+    assert_eq!(app.watches_view.watch_open, Some(second));
+    assert_eq!(
+        app.watches_view.shown(),
+        watches_view::Picked::watch(planned)
+    );
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A theme installed on a fresh context.
 fn theme_ctx() -> egui::Context {
     let ctx = egui::Context::default();

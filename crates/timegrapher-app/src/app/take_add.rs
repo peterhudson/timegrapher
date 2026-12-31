@@ -147,7 +147,7 @@ impl TimegrapherApp {
     fn added_in_use(&mut self, id: String, done: Result<(PathBuf, Option<String>), String>) {
         match done {
             Ok((to, _)) => {
-                self.pick_answered(watches_view::Picked::watch(id));
+                self.pick_added(id);
                 match self.file_added(&to) {
                     Some(why) => self.add_failed(why),
                     None => self.info_msg(in_use_words(&file_name(&to))),
@@ -170,7 +170,7 @@ impl TimegrapherApp {
                 // What is on show is now the watch's take, copied or
                 // moved.
                 self.take_moved(from, &to);
-                self.pick_answered(watches_view::Picked::watch(id));
+                self.pick_added(id);
                 let unfiled = self.file_added(&to);
                 match left.or(unfiled) {
                     Some(why) => self.add_failed(why),
@@ -180,6 +180,17 @@ impl TimegrapherApp {
                 }
             }
             Err(e) => self.add_failed(format!("The take couldn't be added: {e}")),
+        }
+    }
+
+    /// Pick the watch `id` a take was added to. With a take on the Bench, only
+    /// its page is shown: [`Self::take_moved`] picked it for the take added,
+    /// and another heard since keeps its own watch (#4829).
+    fn pick_added(&mut self, id: String) {
+        let p = watches_view::Picked::watch(id);
+        match self.running() || self.bench.recording.live.is_some() {
+            true => self.watches_view.look_at(p),
+            false => self.pick_answered(p),
         }
     }
 

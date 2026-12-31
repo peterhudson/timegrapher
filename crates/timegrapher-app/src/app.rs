@@ -810,7 +810,7 @@ const WATCH_SIDE_MAX: f32 = 1100.0;
 /// The Watches view's width from which the list and the watch sit side by
 /// side; narrower, one shows at a time.
 const WATCHES_SIDE_BY_SIDE: f32 = 900.0;
-/// Why Keep in a Watch is greyed while a take is heard.
+/// Why Keep in a Watch is greyed while a recording is played.
 const KEEP_AFTER_STOP: &str = "Stop listening first, then keep the take in a watch.";
 /// The hover on a watch that a Quick Listen still heard can be kept in.
 const KEEP_HEARD_HINT: &str = "Keep this take in this watch: listening goes on, the readings \
