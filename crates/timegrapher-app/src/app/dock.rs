@@ -53,10 +53,6 @@ impl TimegrapherApp {
         let dropped = dropped && !e_stop::drag_let_go(ui.ctx());
         if let Some(l) = landing.filter(|_| dropped) {
             panes = l.tree;
-            // A line a pane joins shares its room out afresh.
-            if let Some(line) = l.line {
-                self.bench.panes_view.panes_dragged.remove(&line);
-            }
         }
         mend_tabs(&mut panes, dragged);
         self.bench.panes_view.panes = panes;

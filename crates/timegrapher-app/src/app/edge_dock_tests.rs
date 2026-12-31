@@ -168,7 +168,14 @@ fn past_the_band_a_drop_is_as_before() {
         r.bottom() < room.bottom() - 100.0,
         "beside the strip: {r:?}"
     );
-    assert!(band(pos2(room.center().x, room.top() + 1.0), room).is_none());
+    // Nor over the cards above the panes.
+    for p in [pos2(room.center().x, 1.0), pos2(5.0, 1.0), pos2(5.0, -5.0)] {
+        let p = pos2(room.left() + p.x, room.top() + p.y);
+        assert_eq!(
+            band(p, room).is_some(),
+            p.x < room.center().x && p.y > room.top()
+        );
+    }
 }
 
 /// A side taken already: the next pane goes outside it, and the panes there
@@ -284,6 +291,52 @@ fn esc_over_the_band_leaves_the_panes() {
     assert_eq!(w.places(), was);
 }
 
+/// Where a third would take the others under their least, it takes what
+/// they can spare.
+#[test]
+fn the_others_keep_their_least() {
+    let added = [Pane::Charts, Pane::Distributions, Pane::Isochronism];
+    let mut w = Window::showing((1060.0, 700.0), &added);
+    for pane in added {
+        let mark = w.dock(pane, along(w.room(), Edge::Right, 0.5, 5.0));
+        assert!(near(mark.unwrap(), w.row(pane).1), "{pane:?}");
+    }
+    for (pane, _) in w.places() {
+        let wide = w.row(pane).1.width();
+        assert!(wide > MIN_PANE_W - 1.0, "{pane:?}: {wide}");
+    }
+    assert!(w.row(Pane::Isochronism).1.width() < w.room().width() / 3.0 - 10.0);
+}
+
+/// A row that takes the place of the one a pane left is a line of its own:
+/// the pane joins it, and still lands on its mark.
+#[test]
+fn a_pane_that_leaves_one_row_joins_its_panes() {
+    let mut w = Window::showing((1000.0, 700.0), &[Pane::Charts]);
+    let r = w.row(Pane::Sound).1;
+    w.dock(Pane::Charts, pos2(r.right() - 60.0, r.center().y));
+    assert_eq!(w.row(Pane::Charts).1.top(), w.row(Pane::Sound).1.top());
+    let mark = w.dock(Pane::Strip, along(w.room(), Edge::Right, 0.5, 5.0));
+    let r = w.row(Pane::Strip).1;
+    assert!(near(mark.unwrap(), r), "{mark:?}, {r:?}");
+    assert!(w.is_whole());
+}
+
+/// The last pane on show out of a row that also holds hidden panes leaves
+/// no empty row behind, nor room for one in its mark.
+#[test]
+fn a_row_of_hidden_panes_leaves_no_gap() {
+    let mut w = Window::at_start();
+    w.app.show_pane(Pane::Scope, false);
+    w.rest(0.3);
+    assert_eq!(w.row(Pane::Sound).0, [Pane::Sound]);
+    let mark = w.dock(Pane::Sound, along(w.room(), Edge::Bottom, 0.5, 5.0));
+    let (strip, sound) = (w.row(Pane::Strip).1, w.row(Pane::Sound).1);
+    assert!(near(mark.unwrap(), sound), "{mark:?}, {sound:?}");
+    let gap = sound.top() - strip.bottom();
+    assert!((gap - 8.0).abs() < 1.0, "{strip:?}, {sound:?}");
+}
+
 /// A row of panes whose dividers were dragged shares its room out afresh
 /// for a pane that joins it at the side: none is left under its least.
 #[test]
@@ -310,7 +363,11 @@ fn a_dragged_row_makes_room_for_the_pane_that_joins() {
 fn a_whole_row_takes_a_side() {
     let mut w = Window::showing((1280.0, 820.0), &[Pane::Charts]);
     let (held, row) = w.row(Pane::Charts);
-    let from = pos2(row.right() - 60.0, row.top() + 12.0);
+    // Let go on its own bar, it stays.
+    let from = pos2(row.right() - 12.0, row.top() + 12.0);
+    w.drag_drop(from, from - Vec2::new(9.0, 0.0));
+    w.rest(0.3);
+    assert_eq!(w.row(Pane::Charts), (held.clone(), row));
     let to = along(w.room(), Edge::Left, 0.4, 5.0);
     w.drag(from, to);
     let mark = w.mark().unwrap();

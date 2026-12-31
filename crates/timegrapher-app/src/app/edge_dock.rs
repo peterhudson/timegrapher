@@ -21,8 +21,6 @@ pub(super) struct Landing {
     pub(super) tree: Tree<Pane>,
     /// The place to mark; none where nothing would change.
     pub(super) mark: Option<egui::Rect>,
-    /// The line of panes it joined at a side.
-    pub(super) line: Option<TileId>,
 }
 
 /// Where `dragged`, let go at `p`, lands among the panes in `room`; none
@@ -67,7 +65,6 @@ fn unchanged(tree: &Tree<Pane>) -> Landing {
     Landing {
         tree: tree.clone(),
         mark: None,
-        line: None,
     }
 }
 
@@ -97,7 +94,6 @@ fn into_row(
         tabs.children.insert(next.unwrap_or(drawn.len()), dragged);
         tabs.active = Some(dragged);
     }
-    sync_containers(&mut land.tree.tiles);
     let mut mark = bar;
     if let Some(r) = next.and_then(|i| drawn[i]) {
         mark = egui::Rect::from_center_size(r.left_center(), Vec2::new(BETWEEN, bar.height()));
@@ -170,7 +166,6 @@ fn at_side(
         share_out(&mut t.tiles, line, &in_room, &strip, least);
         land.mark = (in_room.size_of(&t.tiles, line, new)).map(|size| edge.out(room, size));
     }
-    land.line = Some(line);
     land
 }
 
