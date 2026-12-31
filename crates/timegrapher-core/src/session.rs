@@ -486,6 +486,10 @@ pub struct Measurement {
     pub clock_ppm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_source: Option<String>,
+    /// The correction the rate is read with, for a report to word
+    /// ([`crate::take::ReadClock::applied`]). Not written out.
+    #[serde(skip)]
+    pub clock_applied: Option<crate::take::ClockApplied>,
     pub rate_s_per_day: Option<f64>,
     /// Signed beat error from the drop (the fitted beat times), ms (even
     /// beats late is positive).
@@ -1507,6 +1511,7 @@ pub(crate) fn measure_reading_joined(
         calibrated: clock.is_some_and(ClockFit::corrects),
         clock_ppm: None,
         clock_source: None,
+        clock_applied: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
         beat_error_ms: log

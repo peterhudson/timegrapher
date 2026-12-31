@@ -412,17 +412,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let flat = readings.iter().any(|r| r.position.is_horizontal());
     let poise = readings.iter().any(|r| r.position.is_poise_only());
     let (mut text, mut csv) = (Vec::new(), Vec::new());
-    // A test not of the six is reported over the positions it was of
-    // (#3727); any other take over the six, as the JSON is, each typed
-    // angle a row under them (#3062, #4055).
-    let tested = s.report.test_positions.as_deref();
-    let list = tested.unwrap_or(&Position::ALL);
-    let mut rows = list.to_vec();
-    for r in readings.iter().filter(|r| r.position.is_typed()) {
-        if tested.is_none() && !rows.contains(&r.position) {
-            rows.push(r.position);
-        }
-    }
+    let (rows, list) = positions_over(s, &readings);
     if flat || rows != Position::ALL || !poise {
         let figures = text_report::figures(&readings);
         let over = (&rows[..], list);
@@ -473,12 +463,34 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     (text, csv)
 }
 
+/// The rows of a Positions Test's table of `readings`, and the positions its
+/// averages are over. A test not of the six is reported over the positions
+/// it was of (#3727); any other take over the six, as the JSON is, each
+/// typed angle a row under them (#3062, #4055).
+pub(crate) fn positions_over<'a>(
+    s: &'a Session,
+    readings: &[Reading],
+) -> (Vec<Position>, &'a [Position]) {
+    let tested = s.report.test_positions.as_deref();
+    let list = tested.unwrap_or(&Position::ALL);
+    let mut rows = list.to_vec();
+    for r in readings.iter().filter(|r| r.position.is_typed()) {
+        if tested.is_none() && !rows.contains(&r.position) {
+            rows.push(r.position);
+        }
+    }
+    (rows, list)
+}
+
 /// The text and CSV reports' line for each position left out, of those the
 /// report is `of`, with no reading in its state of wind (core [`text_report::left_out_line`],
 /// #4514), which it names where the take has more than one.
 ///
 /// [`text_report::left_out_line`]: crate::text_report::left_out_line
-fn unread_lines(s: &Session, of: impl Fn(crate::session::Position) -> bool) -> Vec<String> {
+pub(crate) fn unread_lines(
+    s: &Session,
+    of: impl Fn(crate::session::Position) -> bool,
+) -> Vec<String> {
     use crate::session::in_wind_state;
     let first = s.readings.first().and_then(|r| r.wind_h);
     let winds = (s.readings.iter().map(|r| r.wind_h)).chain(s.left_out.iter().map(|l| l.wind_h));

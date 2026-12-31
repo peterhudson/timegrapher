@@ -129,6 +129,7 @@ pub mod user_dirs;
 pub mod user_guide;
 pub mod waited;
 pub mod walk;
+pub mod watch_report;
 pub mod wheel_lines;
 pub mod whine;
 pub mod xml;

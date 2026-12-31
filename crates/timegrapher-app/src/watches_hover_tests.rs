@@ -1125,6 +1125,47 @@ fn one_take() -> WatchEntry {
     }
 }
 
+/// Save Watch Report… is offered on a Positions Test's take; on any other,
+/// and on one being recorded, it is greyed out and says why (#1866).
+#[test]
+fn a_watch_report_is_offered_on_a_positions_test() {
+    const ITEM: &str = "Save Watch Report…";
+    let base = std::env::temp_dir().join(format!("tg-menu-report-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut e = one_take();
+    e.dir = base.clone();
+    let dir = e.take_dir(&e.takes[0]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readings = TakeReadings::default();
+    let now = [Recording::on_show(&dir)];
+    let cx = |recording: bool| TakesContext {
+        others: &[],
+        writable: false,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: recording.then_some(dir.as_path()),
+        writing: &now[..usize::from(recording)],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+    };
+    let says = |recording, words: &str| {
+        let (_, texts) = menu_after(&e, &cx(recording), ITEM, false);
+        assert!(texts.iter().any(|t| t == words), "{texts:?}");
+        assert_eq!(menu_after(&e, &cx(recording), ITEM, true).0, None);
+    };
+    says(false, "A watch report is made from a Positions Test");
+    let results = timegrapher_core::library::POSITIONS_TEST_FILE;
+    std::fs::write(dir.join(results), "{}").unwrap();
+    says(true, crate::take_note::RECORDING);
+    let (act, _) = menu_after(&e, &cx(false), ITEM, true);
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!(act, Some(TakeAction::Report(dir)));
+}
+
 /// The menu of the take the Bench is recording into greys out Keep
 /// Analysis Only, Move To and Delete, saying to press Stop
 /// first, so nobody confirms what is then refused; stopped, each works

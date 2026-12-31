@@ -789,7 +789,10 @@ Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed 
 removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move To** (the other watches, then
+**Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
+#1866, on Letter or A4 by the computer's region; of the watch's own fields
+only Customer is on it; greyed on any other take and on one being
+recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,

@@ -27,6 +27,7 @@ mod hour_steps;
 mod icons;
 mod isochronism;
 mod marks;
+mod paper_region;
 mod photos;
 mod pick;
 mod position_lanes;

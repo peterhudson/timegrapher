@@ -141,6 +141,12 @@ Right-click a take, or press **…** over the table.
 - **Open**: read whole, in a tab of its own beside the stations' tabs.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
+- **Save Watch Report…**: a Positions Test as a PDF for the watch's
+  owner, one page unless the notes are long. It has the watch's name,
+  calibre and **Customer** field, the average rate, amplitude and beat
+  error, each position in a chart and a table, and the take's note. No
+  other field and no note of the watch's is on it. The page is Letter or
+  A4, as your computer's region uses. Greyed out on any other take.
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).
 - **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
@@ -184,6 +190,7 @@ the dimmed menu item, and nothing is changed:
 | "This take is being read for the Watches list. Wait for its figures, then try again." | Wait until its row has its figures. |
 | "This take is still being analysed. Wait for it to finish, or press Cancel." | The take is open in a tab that is still reading it. Wait, or press Cancel there. |
 | "This take is still being analysed. Wait for it to finish, then try again." | The take has just been stopped, and is being read whole. Wait. |
+| "This take is being read for its watch report. Wait for it to finish, then try again." | Wait until the status bar says the report is saved. |
 | "This take is being played. Press Stop first." | Press Stop on its tab. |
 | "This take's sound is already being removed. Wait for it to finish, or press Cancel." | Wait: the sound is deleted only once the analysis reads back. |
 | "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one, and this copy can change them within a few seconds. |

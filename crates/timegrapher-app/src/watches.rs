@@ -602,6 +602,8 @@ pub enum TakeAction {
     /// Open it in a tab of its own (#4685).
     Open(PathBuf),
     Show(PathBuf),
+    /// Save Watch Report… (#1866).
+    Report(PathBuf),
     KeepAnalysis(PathBuf),
     /// To the watch of this id.
     MoveTo(PathBuf, String),
@@ -1332,6 +1334,9 @@ fn being_removed(dir: &Path, cx: &TakesContext) -> Option<&'static str> {
         .then_some("This take's sound is being removed. Wait for it to finish, or press Cancel.")
 }
 
+/// Why Save Watch Report… is greyed out on a take of anything else.
+const REPORT_NEEDS: &str = "A watch report is made from a Positions Test";
+
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> Option<TakeAction> {
     let dir = e.take_dir(t);
@@ -1354,11 +1359,22 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
     {
         act = Some(TakeAction::Show(dir.clone()));
     }
+    let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
+    let refused = removing
+        .or(recording.then_some(crate::take_note::RECORDING))
+        .or((!timegrapher_core::library::is_positions_test(&dir)).then_some(REPORT_NEEDS));
+    if ui
+        .add_enabled(refused.is_none(), egui::Button::new("Save Watch Report…"))
+        .on_hover_text("Save this Positions Test as a PDF for the watch's owner")
+        .on_disabled_hover_text(refused.unwrap_or_default())
+        .clicked()
+    {
+        act = Some(TakeAction::Report(dir.clone()));
+    }
     ui.separator();
     // The take recorded on the bench on show refuses these up front, not
     // once confirmed (#2870); one recorded on another bench names the
     // station to stop when asked (Hugh 211 on #3441).
-    let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
     let refused = if recording {
         Some(crate::take_note::RECORDING.to_string())
     } else {
