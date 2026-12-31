@@ -55,6 +55,7 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
         cycles: Vec::new(),
         shape: None,
         reference: None,
+        temperature: None,
     }
 }
 

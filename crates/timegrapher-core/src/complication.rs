@@ -966,6 +966,7 @@ mod tests {
             reference: None,
             run: None,
             complication: Some(of),
+            temperature: None,
         }
     }
 

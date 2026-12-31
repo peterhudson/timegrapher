@@ -142,7 +142,8 @@ settings folder (null for a take a stand turned through positions, where
 to be retired; a take with `audio` false kept only its analysis, which
 its reading is read from. A take's `wind_h` is its hours from full wind
 to its start, null where the wind was not given, which is never taken as
-full wind (#1665); its `notes` is the person's own note on it, or null
+full wind (#1665); its `temperature` is the one it was made at, `source`
+`typed` where a person typed it in, or null (#739); its `notes` is the person's own note on it, or null
 (#2222); the watch's `full_wind` is when it was last fully wound, UTC,
 or null.
 

@@ -314,6 +314,8 @@ pub struct About {
     /// Why each position with no figures has none, as the pane's rows name
     /// them, where a test on the Bench doesn't say it itself.
     pub unread: Vec<String>,
+    /// The temperature of the take it is of, where one was given (#739).
+    pub temperature: timegrapher_core::temperature::Given,
 }
 
 impl About {
@@ -1678,6 +1680,7 @@ impl Test {
             cycles: Vec::new(),
             shape: None,
             reference: None,
+            temperature: None,
         })
     }
 }
@@ -2903,7 +2906,7 @@ pub fn pane(
     settle_s: f64,
     watch: bool,
     note: Option<&str>,
-    (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, (List, &str)),
+    (card, info, shown, ready, list, temperature): PaneLook<'_>,
 ) -> Option<Action> {
     let on = test.zip(phase).filter(|(t, ph)| shows_banner(t, *ph));
     // When the banner comes or goes (a test starts, stops or finishes),
@@ -2944,6 +2947,7 @@ pub fn pane(
         ready,
         list: list.0,
         first: list.1,
+        temperature,
     };
     let lines = crate::position_lanes::in_rows_order(body.lines(shown), &body.rows());
     let mut action = None;
@@ -2979,6 +2983,19 @@ pub fn pane(
     action
 }
 
+/// How [`pane`] is laid out: the position card's title, whether its info
+/// is open, which charts it shows, whether a test waits for Start Test,
+/// the list the next runs with its first stop's name, and core's line on
+/// the take's temperature.
+type PaneLook<'a> = (
+    &'a str,
+    bool,
+    [bool; 3],
+    bool,
+    (List, &'a str),
+    Option<&'a str>,
+);
+
 /// What the pane's body shows, as [`pane`] was given it.
 struct Body<'a> {
     test: Option<&'a Test>,
@@ -2998,6 +3015,8 @@ struct Body<'a> {
     list: List,
     /// Its first stop's name, where a test set up by New Test begins.
     first: &'a str,
+    /// Core's line on the take's temperature, where one was given (#739).
+    temperature: Option<&'a str>,
 }
 
 impl Body<'_> {
@@ -3134,6 +3153,10 @@ impl Body<'_> {
                 }
             }
             _ => {}
+        }
+        let table = self.test.is_some() || self.saved.is_some() || self.free.is_some();
+        if let Some(line) = self.temperature.filter(|_| table) {
+            ui.label(RichText::new(line).color(theme::pal(ui).text));
         }
     }
 
@@ -3909,6 +3932,7 @@ pub fn take_readings(
                     cycles: Vec::new(),
                     shape: None,
                     reference: None,
+                    temperature: None,
                 })
             })
             .collect(),
@@ -4184,6 +4208,7 @@ fn saved_about(s: &FullWind, about: &About) -> About {
         lift_angle_deg: s.lift_angle_deg.unwrap_or(about.lift_angle_deg),
         names: about.names,
         unread: about.unread.clone(),
+        temperature: about.temperature.clone(),
     }
 }
 
@@ -4213,6 +4238,7 @@ fn csv_head(about: &About) -> csv_report::Head {
         lift_angle_deg: Some(about.lift_angle_deg),
         names: about.names,
         unread: about.unread_in_names(Vec::new()),
+        temperature: about.temperature.clone(),
         ..Default::default()
     }
 }
