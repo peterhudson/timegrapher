@@ -3,7 +3,7 @@
 //! Elsewhere egui_tiles finds its place, and past the edge it is tucked
 //! ([`super::tucked`]).
 
-use super::pane_room::{child_leasts, share_out, strip_row, Line};
+use super::pane_room::{share_out, Line};
 use super::tucked::Edge;
 use super::*;
 use egui_tiles::{Container, Tile};
@@ -153,17 +153,16 @@ fn at_side(
         l.shares.set_share(new, 0.0);
     }
     if let Some(in_room) = Line::of(&t.tiles, line, room) {
-        let mut least = child_leasts(&t.tiles, &in_room.shown, in_room.vertical, &need);
+        let mut least = in_room.leasts(&t.tiles, &need);
         let i = in_room.shown.iter().position(|&c| c == new).unwrap_or(0);
         let whole = match in_room.vertical {
             true => room.height(),
             false => room.width(),
         };
-        let others = least.iter().sum::<f32>() - least[i];
+        let others = least.iter().map(|l| l.all).sum::<f32>() - least[i].all;
         // Its part, unless the others need more than that leaves them.
-        least[i] = least[i].max((whole * PART).min(in_room.room - others));
-        let strip = strip_row(&t.tiles);
-        share_out(&mut t.tiles, line, &in_room, &strip, least);
+        least[i].all = least[i].all.max((whole * PART).min(in_room.room - others));
+        share_out(&mut t.tiles, line, &in_room, least);
         land.mark = (in_room.size_of(&t.tiles, line, new)).map(|size| edge.out(room, size));
     }
     land

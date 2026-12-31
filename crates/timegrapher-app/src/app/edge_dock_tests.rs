@@ -352,6 +352,40 @@ fn the_others_keep_their_least() {
     assert!(w.row(Pane::Isochronism).1.width() < w.room().width() / 3.0 - 10.0);
 }
 
+/// A column of panes inside a row counts for all of its panes when another
+/// joins: along the bottom of a short window the Paper Strip keeps its
+/// least before the others, as it does with no row round it (Walter 305 on
+/// #4821).
+#[test]
+fn the_strip_keeps_its_least_inside_a_row() {
+    for (size, hide) in [
+        ((800.0, 600.0), true),
+        ((800.0, 600.0), false),
+        ((1000.0, 700.0), true),
+        ((1000.0, 900.0), false),
+    ] {
+        let mut app = synthetic(122.0, 5.0);
+        app.show_pane(Pane::Charts, true);
+        let mut w = Window::new(app, size);
+        w.dock(Pane::Scope, along(w.room(), Edge::Right, 0.5, 5.0));
+        w.app.show_pane(Pane::Scope, !hide);
+        w.rest(0.3);
+        let mark = w.dock(Pane::Charts, along(w.room(), Edge::Bottom, 0.4, 5.0));
+        assert!(near(mark.unwrap(), w.row(Pane::Charts).1));
+        let need = &w.app.bench.panes_view.pane_need;
+        let least = |p: Pane| need.get(&p).map_or(0.0, |h| h + TAB_BAR_H).max(MIN_PANE_H);
+        let tall = |p: Pane| w.row(p).1.height();
+        let case = format!("{size:?}, {hide}");
+        assert!(tall(Pane::Strip) > least(Pane::Strip) - 1.0, "{case}");
+        let all = [Pane::Strip, Pane::Sound, Pane::Charts];
+        if all.map(least).iter().sum::<f32>() + 16.0 <= w.room().height() {
+            for p in all {
+                assert!(tall(p) > least(p) - 1.0, "{case}: {p:?}, {}", tall(p));
+            }
+        }
+    }
+}
+
 /// A row that takes the place of the one a pane left is a line of its own:
 /// the pane joins it, and still lands on its mark.
 #[test]
