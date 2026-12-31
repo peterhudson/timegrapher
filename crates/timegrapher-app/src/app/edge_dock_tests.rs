@@ -258,6 +258,50 @@ fn a_tab_row_at_the_side_takes_the_tab() {
     }
 }
 
+/// A hidden tab of the row takes no room in the mark: past the last tab on
+/// show is where the pane lands.
+#[test]
+fn a_hidden_tab_leaves_no_gap_in_the_rows_mark() {
+    let mut w = Window::showing((1280.0, 820.0), &[Pane::Charts, Pane::Distributions]);
+    let end = |w: &Window| {
+        let r = w.row(Pane::Strip).1;
+        pos2(r.right() - 5.0, r.top() + TAB_BAR_H / 2.0)
+    };
+    w.dock(Pane::Distributions, end(&w));
+    assert_eq!(w.row(Pane::Strip).0, [Pane::Strip, Pane::Distributions]);
+    w.app.show_pane(Pane::Distributions, false);
+    w.rest(0.3);
+    let last = w.pane_tab(Pane::Strip).0;
+    let mark = w.dock(Pane::Charts, end(&w)).unwrap();
+    assert!(
+        (mark.left() - last.right()).abs() < 1.5,
+        "{mark:?}, {last:?}"
+    );
+    assert_eq!(w.row(Pane::Strip).0, [Pane::Strip, Pane::Charts]);
+}
+
+/// A whole row let go on another's bar at the side joins it, each of its
+/// panes a tab, in order: first at the left, last at the right.
+#[test]
+fn a_whole_row_joins_the_row_at_the_side() {
+    for right in [false, true] {
+        let mut w = Window::showing((1280.0, 820.0), &[Pane::Charts]);
+        let (mut all, row) = w.row(Pane::Charts);
+        let onto = w.row(Pane::Strip).1;
+        let x = if right {
+            onto.right() - 5.0
+        } else {
+            onto.left() + 5.0
+        };
+        let from = pos2(row.right() - 60.0, row.top() + 12.0);
+        w.drag_drop(from, pos2(x, onto.top() + 12.0));
+        w.rest(0.5);
+        all.insert(if right { 0 } else { all.len() }, Pane::Strip);
+        assert_eq!(w.row(Pane::Strip).0, all);
+        assert!(w.is_whole());
+    }
+}
+
 /// With tabs tucked at an edge, its band is inside them.
 #[test]
 fn the_band_is_inside_the_tucked_tabs() {

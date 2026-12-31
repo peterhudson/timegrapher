@@ -49,13 +49,13 @@ pub(super) fn band(p: egui::Pos2, room: egui::Rect) -> Option<Edge> {
     Edge::ALL.into_iter().find(near).filter(|_| inside)
 }
 
-/// The tab row on show under `p`, and its bar.
+/// The tab row on show under `p`, and its bar: one hidden has no place.
 fn row_under(tiles: &Tiles<Pane>, p: egui::Pos2) -> Option<(TileId, egui::Rect)> {
     tiles.iter().find_map(|(&id, tile)| {
         let Tile::Container(Container::Tabs(_)) = tile else {
             return None;
         };
-        let rect = tiles.rect(id).filter(|_| tiles.is_visible(id))?;
+        let rect = tiles.rect(id)?;
         let bar = rect.split_top_bottom_at_y(rect.top() + TAB_BAR_H).0;
         bar.contains(p).then_some((id, bar))
     })

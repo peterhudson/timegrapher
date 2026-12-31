@@ -29,7 +29,7 @@ impl TimegrapherApp {
         });
         let tuck = self.tuck_under(ui, pane, bench);
         let at = dragged.zip(ui.input(|i| i.pointer.interact_pos()));
-        let landing = at.filter(|_| tuck.is_none()).and_then(|(id, p)| {
+        let landing = at.and_then(|(id, p)| {
             let tab = |id| ui.ctx().data(|d| d.get_temp(tab_rect_id(id)));
             edge_dock::landing(&panes, id, p, room, tab, |p| need.get(&p).copied())
         });
