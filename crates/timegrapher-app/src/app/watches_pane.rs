@@ -1101,6 +1101,15 @@ impl TimegrapherApp {
         if self.saving_into(take) {
             return ends(SAVING_INTO.into());
         }
+        if self
+            .bench
+            .keeping
+            .positions_json
+            .as_ref()
+            .is_some_and(|save| save.holds_take(take))
+        {
+            return ends("This take is being read to save JSON. Wait for it to finish.".into());
+        }
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
         }

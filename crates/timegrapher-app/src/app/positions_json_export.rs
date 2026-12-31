@@ -7,7 +7,7 @@ use timegrapher_core::{
 };
 
 /// The destination must not be in the take, even via a symlink.
-fn outside_take(folder: &Path, output: &Path) -> Result<PathBuf, String> {
+pub(super) fn outside_take(folder: &Path, output: &Path) -> Result<PathBuf, String> {
     let canonical = |p: &Path| {
         p.canonicalize()
             .map_err(|e| format!("{}: {e}", p.display()))

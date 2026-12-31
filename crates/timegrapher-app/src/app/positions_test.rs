@@ -7,8 +7,17 @@ mod positions_json_export;
 
 /// A background read and export of the saved take.
 pub(super) struct PositionsJsonSave {
+    folder: PathBuf,
     path: PathBuf,
     work: crate::away::Away<Result<(), String>>,
+}
+impl PositionsJsonSave {
+    /// Either end of the save is held, including another name for its
+    /// folder (the picker may have reached it through a symlink).
+    pub(super) fn holds_take(&self, take: &Path) -> bool {
+        let holds = |p: &Path| self.folder.starts_with(p) || self.path.starts_with(p);
+        holds(take) || take.canonicalize().is_ok_and(|p| holds(&p))
+    }
 }
 use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::session::Position as CorePosition;
@@ -890,10 +899,6 @@ impl TimegrapherApp {
         Some(first.fold(measured, f64::min))
     }
 
-    /// The Positions Test settings' Save as CSV…, Save as Text…, Copy and
-    /// Save Results for 24 Hours…. The first three write the table the
-    /// pane shows: the test's, an opened 24 hour half's saved results
-    /// (#1706), or an opened take's This Take (#1660).
     /// Whether the pane has figures: the test's so far, kept or saved.
     fn positions_measured(&self, ctx: &egui::Context) -> bool {
         match self.positions_test() {
@@ -902,62 +907,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// Save Results and Copy: the files and table on show, except JSON,
+    /// which reads the saved take itself.
     fn positions_results(&mut self, ui: &mut egui::Ui) {
-        let kept = self.positions_kept(ui.ctx());
-        let saved = self.positions_saved().cloned();
         let measured = self.positions_measured(ui.ctx());
-        if saved.is_some() {
+        if self.positions_saved().is_some() {
             // Starts the read of its reasons, which the buttons wait for.
             let _ = self.free_table_shown(ui.ctx());
         }
         let nothing = self.no_export(measured);
         theme::bar_gap(ui);
-        let about = self.guided_about();
-        if theme::tool_button(
-            ui,
-            Icon::SaveTable,
-            "Save as CSV…",
-            "Save the watch, its calibre, the table, the means and the differences as a CSV \
-             file a spreadsheet opens",
-            nothing,
-        ) {
-            if let Some(file) = self.positions_csv_file(ui.ctx()) {
-                let kind = guided::Kind::Positions;
-                let take = self.test_take_name(kind);
-                let dir = self.guided_dir();
-                let d = guided::csv_dialog(kind, &about.watch, take.as_deref(), &dir);
-                self.save_text_as(d, "the Positions Test", file);
-            }
-        }
-        if theme::tool_word_button(
-            ui,
-            Icon::SaveTable,
-            "Save as JSON…",
-            "Save the measurements and session details in a machine-readable file for another \
-             program. It may include the watch's owner, notes and recording folder paths.",
-            false,
-            self.no_positions_json_export(measured),
-        ) {
-            self.positions_json_asked();
-        }
-        if self.bench.keeping.positions_json.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(150));
-        }
-        if theme::tool_button(
-            ui,
-            Icon::SaveTable,
-            "Save as Text…",
-            "Save the watch, how it was read, the table and the notes under it as a plain-text \
-             report to keep, print or send",
-            nothing,
-        ) {
-            self.save_test_text(
-                &self.about_shown(ui.ctx(), guided::Kind::Positions),
-                guided::Kind::Positions,
-                saved.as_ref(),
-                kept.as_deref(),
-            );
-        }
+        self.positions_save_menu(ui, measured, nothing);
         if theme::tool_word_button(
             ui,
             Icon::Copy,
@@ -972,25 +932,116 @@ impl TimegrapherApp {
                 self.info_msg("Copied the Positions Test table".to_string());
             }
         }
+    }
+
+    /// One compact control in the toolbar, or a submenu under its … menu.
+    fn positions_save_menu(&mut self, ui: &mut egui::Ui, measured: bool, nothing: Option<&str>) {
+        const LABEL: &str = "Save Results";
+        const HINT: &str =
+            "Save Results: Save the results to a file, for a spreadsheet, a report or another \
+             program";
+        theme::note_icon(ui, Icon::SaveTable, LABEL);
+        theme::bar_item(ui, LABEL, |ui| {
+            let disabled = nothing.map(|reason| format!("{LABEL}: {reason}"));
+            ui.add_enabled_ui(nothing.is_none(), |ui| {
+                if !theme::in_toolbar(ui) {
+                    ui.menu_button(LABEL, |ui| self.positions_save_items(ui, measured))
+                        .response
+                        .on_hover_text(HINT)
+                        .on_disabled_hover_text(disabled.as_deref().unwrap_or_default());
+                    return;
+                }
+                let pal = theme::pal(ui);
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(40.0, 26.0), egui::Sense::click());
+                let open =
+                    egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+                if resp.hovered() || open {
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(theme::CONTROL_RADIUS),
+                        pal.control_hover,
+                    );
+                }
+                let enabled = ui.is_enabled();
+                let ink = if enabled {
+                    pal.text_secondary
+                } else {
+                    pal.text_tertiary
+                };
+                let icon =
+                    egui::Rect::from_min_size(rect.min + Vec2::splat(4.0), Vec2::splat(18.0));
+                crate::icons::draw(ui.painter(), icon, Icon::SaveTable, ink);
+                theme::small_menu_arrow(ui, rect);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, LABEL)
+                });
+                let resp = resp
+                    .on_hover_text(HINT)
+                    .on_disabled_hover_text(disabled.as_deref().unwrap_or_default());
+                egui::Popup::menu(&resp).show(|ui| self.positions_save_items(ui, measured));
+            });
+        });
+    }
+
+    /// The same items in either form of Save Results. The empty test has
+    /// no 24-hour result, and the other items still have their own reasons.
+    pub(super) fn positions_save_items(&mut self, ui: &mut egui::Ui, measured: bool) {
+        let nothing = self.no_export(measured);
+        let about = self.guided_about();
+        let kind = guided::Kind::Positions;
+        if save_result_item(
+            ui,
+            "Save as CSV…",
+            "Save the watch, its calibre, the table, the means and the differences as a CSV \
+             file a spreadsheet opens",
+            nothing,
+        ) {
+            if let Some(file) = self.positions_csv_file(ui.ctx()) {
+                let take = self.test_take_name(kind);
+                let dir = self.guided_dir();
+                let d = guided::csv_dialog(kind, &about.watch, take.as_deref(), &dir);
+                self.save_text_as(d, "the Positions Test", file);
+            }
+        }
+        if save_result_item(
+            ui,
+            "Save as Text…",
+            "Save the watch, how it was read, the table and the notes under it as a plain-text \
+             report to keep, print or send",
+            nothing,
+        ) {
+            let kept = self.positions_kept(ui.ctx());
+            let saved = self.positions_saved().cloned();
+            self.save_test_text(
+                &self.about_shown(ui.ctx(), kind),
+                kind,
+                saved.as_ref(),
+                kept.as_deref(),
+            );
+        }
+        if save_result_item(
+            ui,
+            "Save as JSON…",
+            "Save the saved take's measurements and session details for another program to read. \
+             The file can hold the owner's name, your notes and folder paths on this computer.",
+            self.no_positions_json_export(measured),
+        ) {
+            self.positions_json_asked();
+        }
         // Only a full-wind test's results are for the 24 hour half, and
         // only when it read a position (#1911).
         let kept = measured
             .then(|| self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)))
             .flatten();
         if let Some(k) = kept.filter(|k| k.wind_h.is_none()) {
+            ui.separator();
             let hint = format!(
                 "Save these results to load when you run the test again 24 hours after winding. \
                  Saving the session keeps them too, as {} in its folder.",
                 guided::RESULTS_FILE
             );
-            if theme::tool_word_button(
-                ui,
-                Icon::Barrel24,
-                "Save Results for 24 Hours…",
-                &hint,
-                false,
-                nothing,
-            ) {
+            if save_result_item(ui, "Save Results for 24 Hours…", &hint, nothing) {
                 let d = guided::results_dialog(&k, &self.guided_dir());
                 self.save_text_as(d, "the Positions Test's results", k.to_json());
             }
@@ -1030,10 +1081,15 @@ impl TimegrapherApp {
         if let Some(why) = self.no_export(measured) {
             return Some(why);
         }
+        if self.running() {
+            return Some("Stop and save the take first: JSON is written from the saved take");
+        }
         let Some(folder) = self.positions_json_folder() else {
-            return Some("Save this take before exporting JSON");
+            return Some("Save the take first: JSON is written from the saved take");
         };
-        if self.moving_holds(&folder) {
+        // A JSON destination can be anywhere, including inside either
+        // name of a moving library. No JSON save starts during a move.
+        if self.library_moving.is_some() {
             return Some("Wait for the Watches folder to finish moving");
         }
         if self.bench.keeping.saving.is_some()
@@ -1042,14 +1098,45 @@ impl TimegrapherApp {
         {
             return Some("Wait for the take to finish saving");
         }
-        if self.running()
-            || self.unsaved_s() > 0.0
-            || self.metadata_unsaved()
-            || self.marks_unsaved()
-        {
-            return Some("Save the changes to this take before exporting JSON");
+        if self.unsaved_s() > 0.0 || self.metadata_unsaved() || self.marks_unsaved() {
+            return Some("Save the changes to the take first: JSON is written from the saved take");
+        }
+        if !self.positions_json_settings_match(&folder) {
+            return Some(
+                "The settings differ from the saved take's: JSON is written from the saved take",
+            );
         }
         None
+    }
+
+    /// The saved session's reading settings must still be those of the
+    /// pane. An opened take outside Watches does not save a setting pick.
+    fn positions_json_settings_match(&self, folder: &Path) -> bool {
+        use timegrapher_core::{set_rate, take};
+        let Ok(Some((saved, _))) = read_manifest(folder) else {
+            return false;
+        };
+        let now = self.settings_now();
+        let calibre = saved
+            .calibre
+            .as_deref()
+            .and_then(|n| take::calibre_named(n, &self.cal.user));
+        // The plain session command's own precedence, including a take
+        // recorded on Auto or kept as analysis alone.
+        let mut read = take::stream_settings(&saved, calibre.as_ref(), take::Given::default());
+        set_rate::read_as_recorded(folder, &mut read.analysis);
+        let named = saved
+            .calibre
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .map(|name| self.cal.current_name(name));
+        now.calibre == named
+            && now.bph == read.analysis.bph
+            && now.lift == Some(read.analysis.amplitude.lift_deg)
+            && now.lift_known == Some(read.analysis.lift_known)
+            && self.escapement() == read.analysis.amplitude.escapement
+            && now.usb_whine.unwrap_or_default() == read.analysis.usb_whine
+            && now.wheels == saved.wheels
     }
 
     fn positions_json_asked(&mut self) {
@@ -1067,13 +1154,11 @@ impl TimegrapherApp {
             self.test_take_name(kind).as_deref(),
             "json",
         );
-        let mut dialog = rfd::FileDialog::new()
+        let dialog = rfd::FileDialog::new()
             .set_title("Save the Positions Test as JSON")
             .set_file_name(name)
+            .set_directory(self.guided_dir())
             .add_filter("JSON", &["json"]);
-        if let Some(parent) = folder.parent() {
-            dialog = dialog.set_directory(parent);
-        }
         self.pick(Picker::one(dialog, Pick::Save, move |a, path| {
             if a.bench.recording.take_no != take_no
                 || a.positions_json_folder().as_ref() != Some(&folder)
@@ -1082,9 +1167,18 @@ impl TimegrapherApp {
                 a.info_msg("The take has changed. Save it and try exporting JSON again.".into());
                 return;
             }
+            let folder = match folder.canonicalize() {
+                Ok(folder) => folder,
+                Err(e) => return a.error(format!("The saved take could not be opened: {e}")),
+            };
+            let path = match positions_json_export::outside_take(&folder, &path) {
+                Ok(path) => path,
+                Err(why) => return a.error(why),
+            };
             let output = path.clone();
             let software = report::software();
             a.bench.keeping.positions_json = Some(PositionsJsonSave {
+                folder: folder.clone(),
                 path,
                 work: crate::away::Away::run("positions JSON", move || {
                     positions_json_export::write_saved_positions_json(&folder, &output, software)
@@ -1461,6 +1555,20 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
     }
 }
 
+/// A Save Results menu item, with the same enabled and disabled hints as
+/// the old toolbar controls.
+fn save_result_item(ui: &mut egui::Ui, label: &str, hint: &str, why: Option<&str>) -> bool {
+    let clicked = ui
+        .add_enabled(why.is_none(), egui::Button::new(label))
+        .on_hover_text(format!("{label}: {hint}"))
+        .on_disabled_hover_text(format!("{label}: {}", why.unwrap_or_default()))
+        .clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
 /// The Positions menu's button's padding beside its words, points.
 const MENU_PAD: f32 = 4.0;
 
@@ -1476,10 +1584,99 @@ mod json_export_tests {
     use super::*;
 
     #[test]
+    fn a_json_save_holds_its_take_until_it_finishes() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let folder = PathBuf::from("synthetic-library/watch/take");
+        let (done, work) = std::sync::mpsc::channel();
+        app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            folder: folder.clone(),
+            path: PathBuf::from("elsewhere/result.json"),
+            work: crate::away::Away::on(work),
+        });
+        for keep in [false, true] {
+            let held = app.take_refusal(&folder, keep).expect("the take is held");
+            assert!(held.ends, "the read ends by itself");
+            assert!(held.why.contains("JSON"));
+        }
+        assert!(app
+            .take_busy(Path::new("synthetic-library/watch/other"), false)
+            .is_none());
+        done.send(Ok(())).unwrap();
+        app.poll_positions_json();
+        assert!(app.take_busy(&folder, false).is_none());
+    }
+
+    #[test]
+    fn moving_the_library_waits_for_json_even_from_a_take_outside_it() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (done, work) = std::sync::mpsc::channel();
+        app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            folder: PathBuf::from("elsewhere/take"),
+            path: PathBuf::from("synthetic-library/result.json"),
+            work: crate::away::Away::on(work),
+        });
+        let root = Path::new("synthetic-library");
+        assert!(app.move_wait(root).expect("move waits").contains("JSON"));
+        done.send(Ok(())).unwrap();
+        app.poll_positions_json();
+        assert!(app.move_wait(root).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_json_save_holds_both_folders_through_an_alias() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("otg-json-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let source = base.join("source");
+        let other = base.join("other");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let source_alias = base.join("source-alias");
+        let other_alias = base.join("other-alias");
+        symlink(&source, &source_alias).unwrap();
+        symlink(&other, &other_alias).unwrap();
+        let output =
+            positions_json_export::outside_take(&source_alias, &other_alias.join("result.json"))
+                .unwrap();
+        assert_eq!(
+            output.parent(),
+            Some(other.canonicalize().unwrap().as_path())
+        );
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (_done, work) = std::sync::mpsc::channel();
+        app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            folder: source_alias.canonicalize().unwrap(),
+            path: output,
+            work: crate::away::Away::on(work),
+        });
+        for take in [&source_alias, &other_alias, &source, &other] {
+            assert!(app.take_refusal(take, false).expect("held").ends);
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_refused_json_close_clears_station_removal() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (_done, work) = std::sync::mpsc::channel();
+        app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            folder: PathBuf::from("synthetic-take"),
+            path: PathBuf::from("synthetic.json"),
+            work: crate::away::Away::on(work),
+        });
+        app.station_removing = Some(1);
+        app.close_bench_now(false);
+        assert!(app.station_removing.is_none());
+        assert!(app.bench.keeping.positions_json.is_some());
+    }
+
+    #[test]
     fn the_export_keeps_its_tab_and_repaints_even_when_hidden() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let (done, work) = std::sync::mpsc::channel();
         app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            folder: PathBuf::from("synthetic-take"),
             path: PathBuf::from("synthetic.json"),
             work: crate::away::Away::on(work),
         });

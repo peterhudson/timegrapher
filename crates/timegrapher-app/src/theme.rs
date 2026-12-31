@@ -2452,6 +2452,26 @@ fn hover(label: &str, hint: &str) -> String {
     }
 }
 
+/// The compact menu arrow beside a toolbar icon (Position Brush or Save
+/// Results), drawn the same way in either control.
+pub fn small_menu_arrow(ui: &Ui, rect: egui::Rect) {
+    let p = pal(ui);
+    let c = egui::Pos2::new(rect.right() - 9.0, rect.center().y + 1.0);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            c + Vec2::new(-3.5, -1.75),
+            c + Vec2::new(3.5, -1.75),
+            c + Vec2::new(0.0, 1.75),
+        ],
+        if ui.is_enabled() {
+            p.text
+        } else {
+            p.text_tertiary
+        },
+        Stroke::NONE,
+    ));
+}
+
 /// A switch in a toolbar: its icon, tinted in `color` while on; with
 /// words under "…" or in a settings list. True when flipped.
 pub fn tool_switch(

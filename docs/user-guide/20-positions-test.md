@@ -32,11 +32,11 @@ menu.
 | | **Load Full Wind…** | With no watch picked, loads the full-wind half from a file. | The same, without a watch. |
 | 1 | **Settle** | The seconds the watch settles after each turn before it is measured: 20 s unless set, 5 to 600 s. A field to type in, with a menu of 10, 20, 30 and 60 s. | A balance takes some seconds to steady after the watch is turned. This one setting is also used by every take in which you mark positions, so changing it with such a take open reads the take again and can change its figures. |
 | 2 | **Each Position** | The seconds each position is measured: 60 s unless set, 20 to 3600 s, with a menu from 30 s to 5 min. | Longer gives a smaller ± (M7). |
-| 3 | **Save as CSV…** (comma-separated values, which any spreadsheet opens) | Saves the watch, its calibre, beat rate and lift angle, when the test began, its settling and measuring times, and the tables. The Standard Error columns give each figure's ±: one standard error ([M7](m7-the-plus-minus.md)). | For a spreadsheet or a service record. In a spreadsheet set to a decimal comma (German, French), use **Copy** and paste instead. |
-| | **Save as JSON…** | Saves the saved take's machine-readable session document, as the plain `timegrapher session TAKE --json` command does. It reads the take in the background; it is unavailable until there are measurements in a saved take with no unsaved changes. The file may include the watch's owner, notes and recording folder paths. | To bring the measurements into another program. Choose a file outside the take's own folder. |
+| 3 | **Save Results** → **Save as CSV…** (comma-separated values, which any spreadsheet opens) | Saves the watch, its calibre, beat rate and lift angle, when the test began, its settling and measuring times, and the tables. The Standard Error columns give each figure's ±: one standard error ([M7](m7-the-plus-minus.md)). | For a spreadsheet or a service record. In a spreadsheet set to a decimal comma (German, French), use **Copy** and paste instead. |
 | | **Save as Text…** | A plain-text report, lined up to read: the watch and how it was read (its calibre, beat rate and lift angle, the lift left out where the calibre's name already gives it), the date from the take's name, the table and the notes under it. In the 24-hour half, the full-wind test beside it. | To keep, print or send. |
-| 4 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste elsewhere. |
+| | **Save as JSON…** | Saves the saved take's machine-readable session document, as the plain `timegrapher session TAKE --json` command does. It reads the take in the background; it is unavailable until there are measurements in a saved take with no unsaved changes and matching reading settings. The file may include the watch's owner, notes and recording folder paths. | To bring the measurements into another program. Choose a file outside the take's own folder. |
 | | **Save Results for 24 Hours…** | After a test at full wind: saves its results for the test 24 hours later. Saving the session keeps them too. | To compare later. |
+| 4 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste elsewhere. |
 | | **Export…** | Saves the pane as a picture, PNG or SVG. | For a service record or a report. |
 | | **Info** (the "i", at the right) | Opens a panel with how a take's table is read: what Duration leaves out, and when a position shows figures. | To check why a position's time or figures look short. |
 
@@ -67,9 +67,8 @@ didn't tick are skipped.
 first holds what was heard while listening. The app then reads the same
 positions again from the saved sound, with the line "Analysing the saved
 take: these figures may change." over the table, and those figures
-replace the first ones. That is normal. While that line shows, **Save as
-CSV…**, **Save as JSON…**, **Save as Text…**, **Copy** and **Save Results for 24 Hours…** are
-greyed. With no watch picked, all this starts only once you have answered
+replace the first ones. That is normal. While that line shows, **Save Results** (including CSV, Text, JSON and
+24-hour results) and **Copy** are greyed. With no watch picked, all this starts only once you have answered
 "Keep This Positions Test?".
 
 **Every rate can move together when the test stops,** usually by 1 to
@@ -244,7 +243,7 @@ Under the table come the same lines as under a test's table: the
 largest beat error, vertical less horizontal, and the note on any
 position the Beat Error figures leave out.
 
-**Save as CSV…**, **Save as Text…** and **Copy** save this table too, so
+**Save as CSV…** and **Save as Text…** in **Save Results**, and **Copy**, save this table too, so
 a take opened from the Watches view can be kept or sent as a test's
 results are. As the take had no guided test, they leave out when a test
 began and its settling and measuring times, and list the rows in the
@@ -259,8 +258,8 @@ you through the six positions."; the steps are in the pane's **?**.
 ## Full Wind against 24 Hours
 
 1. Run a test just after winding. A test kept in a watch keeps its
-   results with its take. With no watch picked, press **Save Results for
-   24 Hours…** to save them to a file.
+   results with its take. With no watch picked, choose **Save Results for
+   24 Hours…** from **Save Results** to save them to a file.
 2. Leave the watch unwound and off the wrist for 24 hours.
 3. Press **New Test**. Do this before you pick the full-wind test: New
    Test clears one picked or loaded earlier.
@@ -280,7 +279,7 @@ File…**. The times in that list and beside **Full Wind** are in UTC
 With a file loaded, the test set up is a 24-hour one. **Remove**, beside
 **Full Wind**, sets the results aside and makes it a full-wind test again.
 
-**Save Results for 24 Hours…** is there only after a full-wind Positions
+**Save Results for 24 Hours…** is in **Save Results** only after a full-wind Positions
 Test that measured something.
 
 The pane adds a **Full Wind Against N Hours** table, such as "Full
@@ -307,7 +306,7 @@ What a card shows in a figure's place while a test runs is in
 | "Reading…" or "Catching up…" in a position's row | The app is still working through sound already recorded, so the row lags the watch. No sound is lost. | Wait. |
 | "Waiting…" in a position's row | The stand won't move until you say it matches its drawing. | Answer the question on the screen ([chapter 3c](03c-motorised-stand.md#when-the-app-asks-if-the-stand-matches)). |
 | "Analysing the saved take: these figures may change." | The test has ended and its positions are being read again from the saved sound. | Wait before you copy the figures. |
-| "Analysing the saved take: wait for its figures" | Why **Save as CSV…**, **Save as Text…** and **Copy** are greyed just after a test. | Wait. |
+| "Analysing the saved take: wait for its figures" | Why **Save as CSV…**, **Save as Text…**, **Save as JSON…** (in **Save Results**) and **Copy** are greyed just after a test. | Wait. |
 | "These are the figures heard while listening: the saved take couldn't be analysed again (…). Opened again, the take may read differently." | The second reading failed; the brackets say why. The first figures stay. | Open the take again from Watches to read it afresh. |
 | "These figures are from before the beat rate or escapement was changed: the saved take couldn't be analysed again (…)." | You changed a setting, but the take couldn't be read with it. | Open the take again. |
 | "No regular beat was heard in any position." | The test ran to its end with no watch heard. | Check the microphone, its level and the beat rate, then run a new test. |

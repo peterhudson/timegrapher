@@ -1462,9 +1462,10 @@ settles after each turn and is then measured: 20 s and 60 s unless set
 otherwise, kept between runs, 5 to 600 s and 20 to 3600 s; each is a
 field to type in with a menu of common times beside it, 10, 20, 30 and
 60 s for Settle and 30 s to 5 min for Each Position, which only the
-guided test uses), and **Save
-as CSV…**, **Save as Text…**, **Copy** and, after a test just after winding, **Save
-Results for 24 Hours…**. The pane can be shown with nothing listened
+guided test uses), and **Save Results** (a table icon with a small arrow),
+containing **Save as CSV…**, **Save as Text…**, **Save as JSON…** and, after a
+full-wind test that measured something, **Save Results for 24 Hours…**.
+**Copy** remains beside the menu. The pane can be shown with nothing listened
 to yet.
 Start Test starts listening and brings the pane to the front. While it
 runs the status bar reads, for instance, "Positions Test · Dial Down
@@ -1646,7 +1647,7 @@ stretches. A position's row is read once live's beats are final to the end
 of its stretch (core `LiveAnalyzer::settled_s`), and every row read so far
 is read again once live's template built again from the first chunk takes
 over (`LiveAnalyzer::template_switch_s`), so Stop and the test's own end
-give the figures the rows already show (#2510). **Save as
+give the figures the rows already show (#2510). In **Save Results**, **Save as
 CSV…** saves the watch's name, its calibre, beat rate and lift angle,
 when the test began and its settling and measuring times, then the
 table, the averages, the largest differences and those lines, as a CSV file a
@@ -1689,8 +1690,15 @@ lift angle, start and times the results keep, the table, and the
 full-wind test against it. They are greyed with
 "Nothing measured yet" only while the pane's table has no readings.
 
+**Save as JSON…** in **Save Results** reads the saved take in the background
+and writes core `session_doc::Take::read` and `Session::json`'s document, as
+`timegrapher session TAKE --json` does. It requires a saved, stopped take with
+no unsaved changes and the same reading settings as those on show. The file
+can hold the owner's name, notes and folder paths on this computer; choose a
+file outside the take's folder.
+
 **Full wind against 24 hours.** After a test run just after winding,
-**Save Results for 24 Hours…** saves its results, and saving the session
+**Save Results for 24 Hours…** in **Save Results** saves its results, and saving the session
 keeps the same results as `positions-test.json` in its folder. 24 hours
 after winding, with the watch neither wound nor worn since, pick that
 test in Compare With (or, from a file, **From a File…** there, or **Load
@@ -1790,7 +1798,7 @@ while listening, as above, or, after another beat rate or escapement,
 the saved take couldn't be analysed again (why)."; the next save reads it
 again (#4196). A beat rate or
 escapement set before the take is saved counts once it is (#4188). While the
-saved take is read, the pane's Save and Copy buttons are greyed, saying
+saved take is read, the pane's Save Results menu (including JSON) and Copy are greyed, saying
 "Analysing the saved take: wait for its figures".
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped

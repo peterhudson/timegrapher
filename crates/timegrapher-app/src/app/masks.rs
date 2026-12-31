@@ -216,17 +216,7 @@ impl TimegrapherApp {
                 .rect_filled(swatch, 3.0, pal.positions.gamma_multiply(fade));
             ui.painter()
                 .galley(code_at, code, theme::ON_TEAL.gamma_multiply(fade));
-            // The ▾, drawn as the pop-ups' is.
-            let c = egui::Pos2::new(rect.right() - 9.0, rect.center().y + 1.0);
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    c + Vec2::new(-3.5, -1.75),
-                    c + Vec2::new(3.5, -1.75),
-                    c + Vec2::new(0.0, 1.75),
-                ],
-                if enabled { pal.text } else { pal.text_tertiary },
-                egui::Stroke::NONE,
-            ));
+            theme::small_menu_arrow(ui, rect);
             resp.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::Checkbox,

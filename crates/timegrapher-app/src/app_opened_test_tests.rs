@@ -1010,6 +1010,19 @@ fn an_opened_tests_files_are_named_by_its_take() {
     assert_eq!(name.as_deref(), saved.file_name().and_then(|n| n.to_str()));
 }
 
+/// Click an actual toolbar or menu hit target over three frames.
+fn click_positions_control(run: &impl Fn(Vec<egui::Event>) -> egui::FullOutput, pos: egui::Pos2) {
+    run(vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        run(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+}
+
 /// Save as CSV… and Save as Text… on an opened Positions Test offer the
 /// name with when its take began (#3908).
 #[test]
@@ -1034,33 +1047,37 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let mut app = app.lock().unwrap();
                 app.pane_tools(ui, Pane::PositionsTest);
                 app.positions_pane(ui);
             });
-        });
+        })
     };
     for (button, ext) in [
-        ("/Save as CSV…", "csv"),
-        ("/Save as Text…", "txt"),
-        ("/Save as JSON…", "json"),
+        ("Save as CSV…", "csv"),
+        ("Save as Text…", "txt"),
+        ("Save as JSON…", "json"),
     ] {
         run(vec![]);
         run(vec![]);
         let tools = theme::tools_drawn_at(&ctx);
-        let at = tools.iter().find(|(k, _)| k.ends_with(button));
-        let pos = at.expect(button).1.center();
-        run(vec![egui::Event::PointerMoved(pos)]);
-        for pressed in [true, false] {
-            run(vec![egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            }]);
-        }
+        let at = tools.iter().find(|(k, _)| k.ends_with("/Save Results"));
+        click_positions_control(&run, at.expect("Save Results").1.center());
+        run(vec![]);
+        let menu = run(vec![]);
+        let pos = menu
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == button => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {button} in Save Results"));
+        click_positions_control(&run, pos);
         let mut offered = String::new();
         assert!(crate::pick::answer(&app, |dialog, _| {
             offered = format!("{dialog:?}");
@@ -1096,7 +1113,7 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
         app.bench.take.masked.push((0.0, 1.0));
         assert_eq!(
             app.no_positions_json_export(true),
-            Some("Save the changes to this take before exporting JSON")
+            Some("Save the changes to the take first: JSON is written from the saved take")
         );
     }
     let _ = std::fs::remove_dir_all(&base);
@@ -1612,6 +1629,87 @@ fn unsaved_positions_json_has_a_reason() {
     );
     assert_eq!(
         app.no_positions_json_export(true),
-        Some("Save this take before exporting JSON")
+        Some("Save the take first: JSON is written from the saved take")
     );
+}
+
+/// A setting picked outside Watches changes what the table shows, not
+/// what the saved take contains. JSON must not promise those new figures.
+#[test]
+fn an_opened_take_with_a_different_lift_cannot_save_json() {
+    let dir = take("json-different-lift", &[("DU", 28800)], true);
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    assert_eq!(app.no_positions_json_export(true), None);
+    let before = std::fs::read(dir.join(MANIFEST)).unwrap();
+    app.set_lift(44.0);
+    app.free_table(&ctx).expect("a table at 44 degrees");
+    assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), before);
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("The settings differ from the saved take's: JSON is written from the saved take")
+    );
+    assert!(
+        app.no_export(true).is_none(),
+        "the shown table can still be saved"
+    );
+    app.set_lift(52.0);
+    app.free_table(&ctx).expect("a table at the saved lift");
+    assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The table's former names still name the same calibre, and a file
+/// without its own beat rate uses that calibre's. Neither is a changed pick.
+#[test]
+fn a_saved_calibre_former_name_and_inherited_rate_still_allow_json() {
+    let c = timegrapher_core::calibres::all()
+        .iter()
+        .find(|c| !c.former_names.is_empty() && c.bph == Some(28800) && c.escapement.is_none())
+        .expect("a renamed 28800 bph table calibre");
+    let dir = take("json-former-name", &[("DU", 28800)], true);
+    let manifest = dir.join(MANIFEST);
+    let kept = std::fs::read_to_string(&manifest).unwrap();
+    let text = kept.replace(
+        "bph = 28800\n",
+        &format!("calibre = {:?}\n", c.former_names[0]),
+    );
+    std::fs::write(&manifest, &text).unwrap();
+    let app = reopened(&dir);
+    app.free_table(&egui::Context::default()).expect("a table");
+    assert_eq!(app.bench.take.calibre, c.calibre);
+    assert_eq!(app.bench.take.bph, c.bph);
+    assert_eq!(app.no_positions_json_export(true), None);
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn save_results_and_copy_fit_a_976_point_positions_pane() {
+    let dir = take("json-toolbar-width", &[("DU", 28800)], true);
+    let mut app = reopened(&dir);
+    let ctx = themed();
+    app.free_table(&ctx).expect("a table");
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 820.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(976.0);
+                app.pane_tools(ui, Pane::PositionsTest);
+            });
+        });
+    }
+    let keys = theme::tools_drawn(&ctx);
+    for name in ["/Save Results", "/Copy"] {
+        assert!(keys.iter().any(|key| key.ends_with(name)), "{keys:?}");
+    }
+    assert!(!keys.iter().any(|key| key.ends_with("/…")), "{keys:?}");
+    let _ = std::fs::remove_dir_all(dir);
 }

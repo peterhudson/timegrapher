@@ -538,6 +538,12 @@ impl TimegrapherApp {
             || self.kept_saving_under(root)
             || self.test_read_under(root)
             || retry;
+        if self.bench.keeping.positions_json.is_some() {
+            return Some(
+                "The Watches folder can't move while JSON is being saved. Wait for it to finish, \
+                 then choose Move Watches… again.",
+            );
+        }
         if self.bench.keeping.take_add.is_some() || self.bench.keeping.take_keep.is_some() {
             return Some(COPYING_INSIDE);
         }
