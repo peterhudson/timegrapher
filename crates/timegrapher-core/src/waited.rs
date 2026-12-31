@@ -86,8 +86,24 @@ pub fn log_line(frames: u64, end: u64) -> String {
     format!("# waited,{frames},{end}")
 }
 
-/// The blocks a clock log says waited ([`log_line`]), its frames at
-/// `sample_rate`.
+/// Whether the input with id `id` ([`crate::capture::InputDevice::id`])
+/// hands its sound over at the computer's pace: any on Windows (#4769).
+/// That is known from one microphone (#4754). One that didn't would read the
+/// same rate, with too wide a ±.
+pub fn paced(id: Option<&str>) -> bool {
+    id.is_some_and(|id| id.starts_with("wasapi:"))
+}
+
+/// The line that begins the clock log of a [`paced`] input, whose blocks are
+/// of `frames`: a [`log_line`] at the take's start, before any block
+/// waited. Without it a log with no block that waited reads as if the card
+/// kept the computer's time (#4769).
+pub fn pace_line(frames: u64) -> String {
+    log_line(frames, 0)
+}
+
+/// The blocks a clock log says waited ([`log_line`]), and at 0 s that its
+/// sound comes so ([`pace_line`]), its frames at `sample_rate`.
 pub fn in_log(text: &str, sample_rate: u32) -> Vec<Waited> {
     let rate = f64::from(sample_rate.max(1));
     text.lines()

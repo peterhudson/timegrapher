@@ -450,3 +450,24 @@ fn keep_takes_the_trends_place_on_a_narrow_card() {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// On Windows a microphone's clock shows only as a block more now and then,
+/// so its timing says it needs 70 minutes, not 20 (#4769).
+#[test]
+fn a_windows_microphone_is_timed_for_longer() {
+    let base = folder("paced");
+    for (id, needed_s, short) in [
+        ("alsa:hw:CARD=Mic,DEV=0", 1200.0, "50%"),
+        ("wasapi:{0.0.1.00000000}.{a}", 4200.0, "14%"),
+    ] {
+        let mut app = synthetic(12.0, 5.0);
+        listens(&mut app, ("A Mic", &base), Some(NO_LINES), (600.0, None));
+        let t = app.bench.recording.clock_track.as_mut().unwrap();
+        t.id = Some(id.into());
+        t.restart(48_000);
+        t.push(600 * 48_000, std::time::UNIX_EPOCH);
+        assert_eq!(app.clock_timing().unwrap().needed_s, needed_s, "{id}");
+        assert_eq!(app.clock_note().unwrap().short(), short, "{id}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

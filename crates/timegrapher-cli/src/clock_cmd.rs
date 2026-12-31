@@ -231,6 +231,10 @@ fn report(
         if let Some(w) = fit.unsure() {
             return Err(refusal(d, &w));
         }
+        // Stored, it would lose its bound and pass for a measurement (#4769).
+        if fit.bound_ppm().is_some() {
+            return Err(too_rough(d));
+        }
         let ((), _, p) = ClockStore::update(|s| match keep {
             Keep::Input { twin } => {
                 s.keep(d.clone(), twin);
@@ -276,6 +280,18 @@ fn refusal(d: &DeviceClock, w: &clock::Withheld) -> String {
     )
 }
 
+/// Why a clock that a log only bounds ([`ClockFit::bound_ppm`]) isn't stored.
+fn too_rough(d: &DeviceClock) -> String {
+    format!(
+        "not stored: the computer hands over the sound of '{}' in blocks at its own pace, and {} \
+         min was too short to show how fast the microphone's clock runs; measure it for {} min \
+         or more, without a break",
+        d.device,
+        fixed_text(d.span_s / 60.0, 0),
+        fixed_text(clock::PACED_MEASURE_S / 60.0, 0)
+    )
+}
+
 /// Listen for `minutes`, comparing the audio that arrives against the
 /// system clock.
 #[cfg(feature = "live")]
@@ -298,7 +314,13 @@ fn measure(device: Option<&str>, minutes: f64, save: bool, json: bool) -> Result
         info.name,
         fixed_text(minutes, 0)
     );
-    let mut tr = clock::ClockTracker::new(rec.sample_rate);
+    let mut tr = clock::ClockTracker::new(rec.sample_rate).of_input(Some(&info.id));
+    if tr.needed_s() > clock::MEASURE_S.max(seconds) {
+        eprintln!(
+            "note: Windows hands the sound over at the computer's pace, so this may be too short to show how fast the microphone's clock runs; use --minutes {} or more",
+            fixed_text(tr.needed_s() / 60.0, 0)
+        );
+    }
     let mut next = 60.0;
     while tr.audio_s() < seconds {
         match cap.rx.recv_timeout(std::time::Duration::from_secs(5)) {

@@ -320,10 +320,12 @@ every rate by 1 to 4 s/d.
    sound card's clock against the computer's. Its card shows how much of
    the 20 minutes has been heard. A break in listening starts the 20
    minutes again. Listening for Settings alone times nothing.
+   On Windows it takes 70 minutes, not 20: Windows passes sound on at the
+   computer's own pace, so the microphone's clock takes longer to show.
    With no correction kept, and no USB lines that give one, a chip on the
    **Rate** card says **Measuring Quartz Correction** too. Click it for the
    time heard so far.
-2. After 20 minutes in one go, once the error is known to half a ppm,
+2. After that time in one go, once the error is known to half a ppm,
    the card offers it with a **Keep** button. The chip on the **Rate**
    card then says **Quartz Correction Ready**, and a click on it offers
    the same **Keep**. With a correction already kept, a new one is
@@ -333,7 +335,7 @@ every rate by 1 to 4 s/d.
 **Forget** removes a kept clock, after asking. Rates from that microphone
 are then uncorrected in the app, on the command line and in the MCP
 (Model Context Protocol) server, and getting it back takes another 20
-minutes.
+minutes (70 on Windows).
 
 Clocks kept for microphones no station has are under the cards: click
 **Kept clocks of 2 other microphones ›** (with their number) to list them.

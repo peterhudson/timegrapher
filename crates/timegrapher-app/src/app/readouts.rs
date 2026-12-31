@@ -1845,7 +1845,7 @@ impl TimegrapherApp {
         Some(settings_window::Timing {
             shown: t.shown.clone(),
             heard_s: t.tracker.audio_s(),
-            needed_s: CLOCK_MEASURE_S,
+            needed_s: t.tracker.needed_s(),
             timed: self
                 .clock_measured()
                 .map(|_| (format!("Runs {}", words.value), words.hint)),
@@ -1926,13 +1926,15 @@ impl TimegrapherApp {
                 ),
             };
         }
+        let track = self.bench.recording.clock_track.as_ref();
+        let needed_s = track.map_or(CLOCK_MEASURE_S, |t| t.tracker.needed_s());
         ClockWords {
             value: "Not Timed".into(),
             hint: format!(
                 "This input's clock hasn't been timed, so the rate includes the sound card's \
                  own clock error. After {} of listening it is timed against the computer's \
                  clock and offered here to keep.",
-                fields::duration(CLOCK_MEASURE_S)
+                fields::duration(needed_s)
             ),
         }
     }

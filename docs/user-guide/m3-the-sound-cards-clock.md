@@ -33,10 +33,12 @@ has, in this order:
 - **A short take's clock log** can't measure the card yet: it needs 10
   entries or more that agree to 20 ppm, about two minutes of recording. Until then
   the log gives the pauses only, and the rate goes on the USB lines or the
-  known correction.
+  known correction. On Windows it can take half an hour or more, as Windows
+  passes sound on at the computer's own pace.
 - **Quartz Correction** (on each card in Settings > Stations, chapter 3) times the card
   against the computer's clock while you listen, and offers to keep the
-  error once it is known to half a ppm, after 20 minutes or more. With no
+  error once it is known to half a ppm, after 20 minutes or more
+  (70 on Windows). With no
   correction known, a chip on the Rate card says it is being measured, then
   offers the same Keep.
 - **The correction:** a card `ppm` fast makes rates read slow by about

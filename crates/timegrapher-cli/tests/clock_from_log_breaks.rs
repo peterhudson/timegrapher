@@ -120,3 +120,32 @@ fn a_take_whose_breaks_are_unknown_stores_nothing() {
     t.session(json!({ "segments": ["a.wav"], "breaks": [] }));
     refused("other.wav", "not the whole of the take");
 }
+
+/// A log whose sound came at the computer's pace, with one block that waited
+/// or none, only bounds the microphone's clock: it is told, and not stored,
+/// though it is sure to 17 ppm (#4769). Two in one stretch measure it.
+#[test]
+fn a_clock_only_bounded_is_not_stored() {
+    for (steps, stored) in [(&[][..], false), (&[300.0], false), (&[100.0, 500.0], true)] {
+        let t = Take::new(&format!("paced-{}", steps.len()), &["a.wav"]);
+        let mut log = String::from("unix_s,frames\n# waited,80,0\n");
+        for i in 0..=60 {
+            let audio = i as f64 * 10.0;
+            for s in steps.iter().filter(|&&s| s == audio) {
+                log += &format!("# waited,80,{}\n", s * 8000.0);
+            }
+            let ahead = 0.01 * steps.iter().filter(|&&s| s <= audio).count() as f64;
+            log += &format!("{:.6},{}\n", 1.79e9 + audio - ahead, audio * 8000.0);
+        }
+        std::fs::write(t.0.join("clock.csv"), log).unwrap();
+        t.session(json!({ "segments": ["a.wav"], "breaks": [] }));
+        let out = t.measured_from("a.wav");
+        assert_eq!(out.status.success(), stored, "{steps:?}: {}", stderr(&out));
+        assert_eq!(t.0.join("config/clocks.json").exists(), stored, "{steps:?}");
+        assert!(
+            stored || stderr(&out).contains("70 min or more"),
+            "{}",
+            stderr(&out)
+        );
+    }
+}

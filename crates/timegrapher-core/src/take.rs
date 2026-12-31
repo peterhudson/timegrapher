@@ -1608,15 +1608,19 @@ pub fn read_clock(
             from = Some(ClockFrom::LogRatedByUsb);
         }
     }
-    let uncorrected = !fit.as_ref().is_some_and(ClockFit::corrects);
-    if let Some(ask) = ask.filter(|_| uncorrected) {
+    // A log that only bounds the clock may give way to it too (#4769).
+    let sure = |f: &ClockFit| f.corrects() && !(f.bound_ppm().is_some() && usb_applied.is_none());
+    if let Some(ask) = ask.filter(|_| !fit.as_ref().is_some_and(sure)) {
         correction_known = ask()?;
         if let Some((ppm, _)) = correction_known {
-            from = Some(match fit {
-                Some(_) => ClockFrom::LogRatedByCorrection,
-                None => ClockFrom::Correction,
+            let logged = fit.is_some();
+            let known = or_correction(fit, ppm, duration_s);
+            from = Some(match logged {
+                false => ClockFrom::Correction,
+                true if known.withheld.is_some() => ClockFrom::LogRatedByCorrection,
+                true => ClockFrom::Log,
             });
-            fit = Some(or_correction(fit, ppm, duration_s));
+            fit = Some(known);
         }
     }
     let ppm = from.and_then(|from| match from {

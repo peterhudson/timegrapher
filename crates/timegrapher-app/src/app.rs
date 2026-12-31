@@ -222,7 +222,8 @@ struct ClockTrack {
 impl ClockTrack {
     /// Start timing afresh, after a gap the clock can't be timed across.
     fn restart(&mut self, sample_rate: u32) {
-        self.tracker = timegrapher_core::clock::ClockTracker::new(sample_rate);
+        self.tracker =
+            timegrapher_core::clock::ClockTracker::new(sample_rate).of_input(self.id.as_deref());
         self.next_s = timegrapher_core::usbclock::TIMED_FROM_S;
         self.fit = None;
     }
