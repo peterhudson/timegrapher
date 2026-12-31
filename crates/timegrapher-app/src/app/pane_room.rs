@@ -15,19 +15,45 @@ pub(super) fn keep_room(
     need: impl Fn(Pane) -> Option<f32>,
     dragged: &std::collections::HashSet<TileId>,
 ) {
-    let strip_row = strip_row(tiles);
     let ids: Vec<TileId> = tiles.tile_ids().collect();
     for id in ids {
+        let Some(rect) = tiles.rect(id) else { continue };
+        let Some(line) = Line::of(tiles, id, rect) else {
+            continue;
+        };
+        let mut least = line.leasts(tiles, &need);
         // A divider the user dragged stands where they left it, short of
         // the Paper Strip's least, which no drag takes it under (#1976).
-        let by_hand = dragged.contains(&id);
-        if by_hand && !strip_row.contains(&id) {
-            continue;
+        if dragged.contains(&id) {
+            least.iter_mut().for_each(|l| l.all = l.strip);
         }
-        let Some(rect) = tiles.rect(id) else { continue };
+        share_out(tiles, id, &line, least);
+    }
+}
+
+/// The least room a pane needs, or a row or column of them, and the part
+/// of it that is the Paper Strip's, which is kept first.
+#[derive(Clone, Copy)]
+pub(super) struct Least {
+    pub(super) all: f32,
+    strip: f32,
+}
+
+/// A row or column of panes: those on show, which way it runs, and the
+/// room between them all.
+pub(super) struct Line {
+    pub(super) shown: Vec<TileId>,
+    pub(super) vertical: bool,
+    pub(super) room: f32,
+}
+
+impl Line {
+    /// The line `id` in `rect`; none where fewer than two of its panes show
+    /// or there is no room.
+    pub(super) fn of(tiles: &Tiles<Pane>, id: TileId, rect: egui::Rect) -> Option<Line> {
         let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) = tiles.get(id)
         else {
-            continue;
+            return None;
         };
         let shown: Vec<TileId> = l
             .children
@@ -42,106 +68,133 @@ pub(super) fn keep_room(
         } else {
             rect.width()
         };
-        let room = room - 8.0 * (n as f32 - 1.0);
-        if n < 2 || room <= 0.0 {
-            continue;
-        }
-        let mut least = child_leasts(tiles, &shown, vertical, &need);
-        if by_hand {
-            for (c, l) in shown.iter().zip(least.iter_mut()) {
-                if !strip_row.contains(c) {
-                    *l = 0.0;
-                }
-            }
-        }
-        squeeze_leasts(&mut least, &shown, &strip_row, room);
-        let least: Vec<f32> = least.iter().map(|l| l / room).collect();
-        let share: Vec<f32> = shown.iter().map(|&c| l.shares[c]).collect();
-        let total: f32 = share.iter().sum();
-        let Some(fracs) = raised_shares(&share, &least) else {
-            continue;
+        let room = room - gaps(n);
+        (n >= 2 && room > 0.0).then_some(Line {
+            shown,
+            vertical,
+            room,
+        })
+    }
+
+    /// The least each of its panes needs along it, points.
+    pub(super) fn leasts(
+        &self,
+        tiles: &Tiles<Pane>,
+        need: &impl Fn(Pane) -> Option<f32>,
+    ) -> Vec<Least> {
+        let least = |&c: &TileId| Least::of(tiles, c, self.vertical, need);
+        self.shown.iter().map(least).collect()
+    }
+
+    /// How long `child` of the line `id` is laid out, points.
+    pub(super) fn size_of(&self, tiles: &Tiles<Pane>, id: TileId, child: TileId) -> Option<f32> {
+        let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) = tiles.get(id)
+        else {
+            return None;
         };
-        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) =
-            tiles.get_mut(id)
-        {
-            for (&c, f) in shown.iter().zip(fracs) {
-                l.shares.set_share(c, f * total);
-            }
-        }
+        let sizes = l.shares.split(&self.shown, self.room);
+        let at = self.shown.iter().position(|&c| c == child)?;
+        Some(sizes[at])
     }
 }
 
-/// The Paper Strip's row, whose least is kept first: its tile and every
-/// container it sits in.
-fn strip_row(tiles: &Tiles<Pane>) -> Vec<TileId> {
-    tiles
-        .find_pane(&Pane::Strip)
-        .map(|mut id| {
-            let mut up = vec![id];
-            while let Some(p) = tiles.parent_of(id) {
-                up.push(p);
-                id = p;
-            }
-            up
-        })
-        .unwrap_or_default()
+/// Raise each pane of `line`, the tile `id`, to its `least` in points,
+/// from those with room to spare.
+pub(super) fn share_out(tiles: &mut Tiles<Pane>, id: TileId, line: &Line, mut least: Vec<Least>) {
+    let (shown, room) = (&line.shown, line.room);
+    squeeze_leasts(&mut least, room);
+    let least: Vec<f32> = least.iter().map(|l| l.all / room).collect();
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(l))) = tiles.get_mut(id)
+    else {
+        return;
+    };
+    let share: Vec<f32> = shown.iter().map(|&c| l.shares[c]).collect();
+    let total: f32 = share.iter().sum();
+    let Some(fracs) = raised_shares(&share, &least) else {
+        return;
+    };
+    for (&c, f) in shown.iter().zip(fracs) {
+        l.shares.set_share(c, f * total);
+    }
 }
 
-/// Each of `shown`'s least, in points: a tab bar's panes may need more
-/// than the usual height, under its tab bar. The most any of its tabs
-/// needs, not the one on show, so changing tabs never moves the divider.
-fn child_leasts(
-    tiles: &Tiles<Pane>,
-    shown: &[TileId],
-    vertical: bool,
-    need: &impl Fn(Pane) -> Option<f32>,
-) -> Vec<f32> {
-    shown
-        .iter()
-        .map(|&c| {
-            if !vertical {
-                return MIN_PANE_W;
-            }
-            let more = match tiles.get(c) {
-                Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(t))) => t
-                    .children
-                    .iter()
-                    .filter(|&&a| tiles.is_visible(a))
-                    .filter_map(|&a| match tiles.get(a) {
-                        Some(egui_tiles::Tile::Pane(p)) => need(*p),
-                        _ => None,
-                    })
-                    .reduce(f32::max)
-                    .map(|h| h + TAB_BAR_H),
-                _ => None,
+/// The room between `n` panes side by side, or one above another.
+fn gaps(n: usize) -> f32 {
+    8.0 * (n as f32 - 1.0)
+}
+
+impl Least {
+    /// The least of the tile `id`, its height if `vertical`, points. A line
+    /// of panes needs all of theirs along it, and the most any needs across
+    /// it.
+    fn of(
+        tiles: &Tiles<Pane>,
+        id: TileId,
+        vertical: bool,
+        need: &impl Fn(Pane) -> Option<f32>,
+    ) -> Least {
+        use egui_tiles::{Container, Tile};
+        let Some(Tile::Container(Container::Linear(l))) = tiles.get(id) else {
+            return Self::of_tabs(tiles, id, vertical, need);
+        };
+        let shown = l.children.iter().filter(|&&c| tiles.is_visible(c));
+        let each: Vec<Least> = shown.map(|&c| Self::of(tiles, c, vertical, need)).collect();
+        let (all, strip) = (each.iter().map(|l| l.all), each.iter().map(|l| l.strip));
+        if vertical != (l.dir == LinearDir::Vertical) {
+            return Least {
+                all: all.fold(0.0, f32::max),
+                strip: strip.fold(0.0, f32::max),
             };
-            more.unwrap_or(0.0).max(MIN_PANE_H)
-        })
-        .collect()
+        }
+        let gaps = gaps(each.len());
+        let strip: f32 = strip.sum();
+        Least {
+            all: all.sum::<f32>() + gaps,
+            // With the gaps, or its line couldn't give it its own.
+            strip: if strip > 0.0 { strip + gaps } else { 0.0 },
+        }
+    }
+
+    /// A tab row's: its panes may need more than the usual height, under its
+    /// tab bar. The most any of its tabs needs, not the one on show, so
+    /// changing tabs never moves the divider.
+    fn of_tabs(
+        tiles: &Tiles<Pane>,
+        id: TileId,
+        vertical: bool,
+        need: &impl Fn(Pane) -> Option<f32>,
+    ) -> Least {
+        let tabs = (tiles.get_container(id)).map_or(vec![id], |c| c.children_vec());
+        let shown = tabs.iter().filter(|&&c| tiles.is_visible(c));
+        let all = match vertical {
+            true => shown
+                .filter_map(|c| need(*tiles.get_pane(c)?))
+                .map(|h| h + TAB_BAR_H)
+                .fold(MIN_PANE_H, f32::max),
+            false => MIN_PANE_W,
+        };
+        let holds_strip = (tabs.iter()).any(|c| tiles.get_pane(c) == Some(&Pane::Strip));
+        Least {
+            all,
+            strip: if holds_strip { all } else { 0.0 },
+        }
+    }
 }
 
 /// A window too small for every `least` in `room` keeps the Paper
 /// Strip's least, and shares the rest out in proportion.
-fn squeeze_leasts(least: &mut [f32], shown: &[TileId], strip_row: &[TileId], room: f32) {
-    let sum: f32 = least.iter().sum();
+fn squeeze_leasts(least: &mut [Least], room: f32) {
+    let sum: f32 = least.iter().map(|l| l.all).sum();
     if sum <= room {
         return;
     }
-    let first: f32 = shown
-        .iter()
-        .zip(least.iter())
-        .filter(|(c, _)| strip_row.contains(c))
-        .map(|(_, l)| *l)
-        .sum();
-    let (keep, k) = if first < room && sum > first {
-        (first, (room - first) / (sum - first))
-    } else {
-        (0.0, room / sum)
-    };
-    for (c, l) in shown.iter().zip(least.iter_mut()) {
-        if keep == 0.0 || !strip_row.contains(c) {
-            *l *= k;
-        }
+    let first: f32 = least.iter().map(|l| l.strip).sum();
+    let fits = first < room && sum > first;
+    for l in least {
+        l.all = match fits {
+            true => l.strip + (l.all - l.strip) * (room - first) / (sum - first),
+            false => l.all * room / sum,
+        };
     }
 }
 

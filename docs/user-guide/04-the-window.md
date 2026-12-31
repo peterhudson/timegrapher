@@ -111,12 +111,15 @@ Every other pane starts hidden.
 | 11 | **?** | The pane's help: hover for a hint, click for more. | To learn what a pane shows without leaving the app. |
 
 - **Arranging panes:** drag a tab onto another pane's edge to put it
-  beside or under it, or onto its tab row to stack it as a tab. Drag a
-  divider to resize.
+  beside or under it, or onto its tab row to stack it as a tab. To give a
+  pane the whole left, right or bottom side, let go just inside that edge of
+  the panes, anywhere along it. The marked area shows where the pane will land.
+  Drag a divider to resize.
 - **The arrangement is kept** between sessions.
 - **Tucking a pane away:** the **–** beside a tab's ✕ turns the pane into
   a small tab on the nearest edge of the window: left, right or bottom. You can
-  also drag a pane's tab right to one of those edges, past the other panes. Rest the pointer on the
+  also drag a pane's tab right to one of those edges, past the other panes: a
+  thin strip is marked there, not a wide area. Rest the pointer on the
   small tab and the pane comes out over the others; move away and it goes
   back. Click the small tab to hold the pane out while you work elsewhere, and
   click it again to put it away. Drag the pane's inner edge to make it
