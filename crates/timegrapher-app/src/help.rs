@@ -809,9 +809,7 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
 pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::plan::words::{AFTER_RUN_DOWN, BEFORE_START};
     worded(vec![
-        "Runs several tests in turn on a stand, unattended, after one full wind: each step \
-     keeps its own take."
-            .into(),
+        "Runs several tests in turn, on a stand or by hand: each step keeps its own take.".into(),
         "## Steps".into(),
         "1. Choose a plan in the Plan menu; Edit Plans… there opens Settings › Test Plans, \
      where a card for each plan changes its name and its steps."
@@ -819,7 +817,12 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "2. New Test sets the plan up on a clear Bench.".into(),
         format!("3. {BEFORE_START}"),
         "## Notes".into(),
-        "- A plan turns the watch, so the station needs a stand set up.".into(),
+        "- A plan turns the watch, so the station needs a stand set up. With none, it runs \
+     where a Pause comes before each turn: you put the watch in each position."
+            .into(),
+        "- A Pause waits for you, recording nothing, and shows your message. Resume goes on; \
+     with Full Wind, the hours after winding start again then."
+            .into(),
         "- A 24 Hours After step is due 24 h after winding.".into(),
         format!("- {AFTER_RUN_DOWN}"),
         "- Each step keeps its own Settle and Each Position, the app's when the step was added."

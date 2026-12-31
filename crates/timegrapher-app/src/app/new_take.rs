@@ -85,9 +85,9 @@ pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 6] = [
     (
         NewTake::TestPlan,
         "Test Plan",
-        "A saved plan's steps one after another, the stand turning the watch for each, each \
-         step's take saved into the watch",
-        "Several tests, on a stand",
+        "A saved plan's steps one after another, on a stand or by hand, each step's take \
+         saved into the watch",
+        "Several tests in a row",
     ),
 ];
 

@@ -6,6 +6,7 @@
 
 use super::*;
 use timegrapher_core::plan::{until, Step};
+use timegrapher_core::power_reserve::Visit;
 use timegrapher_core::session::Position as CorePosition;
 
 /// The Cycle under way's reads: its step, the figures kept of its closed
@@ -19,7 +20,8 @@ pub(super) struct LiveReads {
 /// The Cycle step under way, as its visits are read.
 struct CycleStep {
     i: usize,
-    /// Its Each Position, seconds.
+    /// Its Settle and its Each Position, seconds.
+    settle_s: f64,
     each_s: f64,
     /// The positions a round visits.
     positions: Vec<CorePosition>,
@@ -43,6 +45,7 @@ impl TimegrapherApp {
     fn refresh_live_reads(&mut self, now: f64) {
         let Some(CycleStep {
             i,
+            settle_s,
             each_s,
             positions,
         }) = self.cycle_under_way()
@@ -52,14 +55,25 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_ref() else {
             return;
         };
-        let Some(c) = t.cycle.as_ref() else {
-            return;
-        };
         let k = positions.len();
-        // A visit is read as far as the stand was last read in place
-        // (#3415).
-        let end = c.read_to(t.now_s);
-        let spans = t.heard.spans(c.visits(), k, each_s, end);
+        let spans = match (t.cycle.as_ref(), &positions[..]) {
+            // A visit is read as far as the stand was last read in place
+            // (#3415).
+            (Some(c), _) => (t.heard).spans(c.visits(), k, each_s, c.read_to(t.now_s)),
+            // Put there by hand (#4789): one visit, from its Settle on.
+            (None, [p]) if self.plan_by_hand() => {
+                let held = Visit {
+                    position: p.common().to_string(),
+                    from_s: t.began_s,
+                    measure_from_s: t.began_s + settle_s,
+                    to_s: None,
+                    held: Vec::new(),
+                    left_out: None,
+                };
+                t.heard.spans(&[held], k, each_s, t.now_s)
+            }
+            _ => return,
+        };
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -117,7 +131,7 @@ impl TimegrapherApp {
 
     /// The Cycle step run as the Power Reserve Test now, where its visits
     /// are read: not one until the watch stops, whose Until reads none and
-    /// which no step follows (Norm 263 on #3469).
+    /// whose wind no later step is on (Norm 263 on #3469).
     fn cycle_under_way(&self) -> Option<CycleStep> {
         let r = self.bench.test.plan_run.as_ref()?;
         let i = r.run.under_way()?;
@@ -127,6 +141,7 @@ impl TimegrapherApp {
         };
         (*until != until::Until::Stops).then(|| CycleStep {
             i,
+            settle_s: step.timings().0,
             each_s: step.timings().1,
             positions: r.run.positions(i),
         })

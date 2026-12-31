@@ -274,14 +274,19 @@ fn a_cards_rows_move_take_out_and_add_steps() {
         kinds(&steps),
         ["Dynamic Poise", "Positions Test", "Positions Test", "Cycle"]
     );
-    // Add Step offers the three kinds, each as it starts, with the
-    // Settle and Each Position the app has when it is added.
+    // Add Step offers the four kinds, each as it starts, with the
+    // Settle and Each Position the app has when it is added; a Pause
+    // measures nothing.
     let offered: Vec<&str> = plan_cards::kinds((20.0, 60.0))
         .iter()
         .map(words::step_name)
         .collect();
-    assert_eq!(offered, ["Positions Test", "Dynamic Poise", "Cycle"]);
-    for k in plan_cards::kinds((35.0, 120.0)) {
+    assert_eq!(
+        offered,
+        ["Positions Test", "Dynamic Poise", "Cycle", "Pause"]
+    );
+    let timed = |k: &Step| !k.is_pause();
+    for k in plan_cards::kinds((35.0, 120.0)).into_iter().filter(timed) {
         assert_eq!(k.timings(), (35.0, 120.0), "{k:?}");
     }
     let names = position::Names::default();
@@ -294,7 +299,8 @@ fn a_cards_rows_move_take_out_and_add_steps() {
         [
             "Full Wind: 6 Positions",
             "8 Stops",
-            "6 Positions until it stops"
+            "6 Positions until it stops",
+            "Full Wind"
         ]
     );
 }

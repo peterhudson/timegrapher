@@ -163,9 +163,11 @@ impl Until {
 /// its rate at the run's test rate. `whole` when its Each Position ran to
 /// the end with the watch heard throughout ([`spans`]); a visit cut by a
 /// pause, a lost turn or Stop Plan isn't, and restarts Steady.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Read {
     pub step: usize,
+    #[serde(deserialize_with = "position_code")]
     pub position: Position,
     /// When the visit began, before its Settle: the instant a full-wind
     /// reference is timed by, as the editor's [`super::needs_reference`]
@@ -176,6 +178,13 @@ pub struct Read {
     pub amplitude_deg: Option<f64>,
     pub rate_s_per_day: Option<f64>,
     pub whole: bool,
+}
+
+/// A [`Read`]'s position as a paused run's file keeps it, by its code.
+fn position_code<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Position, D::Error> {
+    let code = String::deserialize(d)?;
+    Position::parse(&code)
+        .ok_or_else(|| serde::de::Error::custom(format!("\"{code}\" is not a position")))
 }
 
 /// One stretch of a cycled take a [`Read`] is made of: the visit's
