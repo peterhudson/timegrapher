@@ -172,6 +172,13 @@ fn a_silent_stations_message_stays_while_another_is_heard() {
     assert_eq!(turn(&mut app, 0, 5).as_deref(), Some(own), "0 silent too");
     let other = app.with_bench(1, |a| a.message_here().unwrap().0).unwrap();
     assert!(said.ends_with(&other), "its own on 1's tab: {other}");
+    // Anything else said, an error above all, still shows on a silent tab.
+    let stall = (app.message.clone(), app.message_from.clone());
+    app.with_bench(1, |a| a.error("Couldn't save".into()))
+        .unwrap();
+    let here = app.message_here().unwrap();
+    assert_eq!(here, ("Station 2: Couldn't save".to_string(), true));
+    (app.message, app.message_from) = stall;
     app.bench.test.reserve = None;
     assert_eq!(turn(&mut app, 0, 0).as_deref(), Some(said), "0 heard again");
     // The other station's stop leaves it; its own takes it off.

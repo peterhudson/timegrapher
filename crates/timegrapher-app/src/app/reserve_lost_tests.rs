@@ -193,6 +193,18 @@ fn read_as_heard(hours: &[core_reserve::Hour], when: &str) {
     assert!(!h.caveats.iter().any(wrong), "{when}: {h:?}");
 }
 
+/// The ended run's `hours` read so too, and read again at another lift angle
+/// before its take is opened.
+fn read_again_as_heard(b: &mut Bench, hours: &[core_reserve::Hour]) {
+    read_as_heard(hours, "ended");
+    b.app.set_lift(b.app.bench.take.lift_deg - 2.0);
+    let read = b.app.old_hours_reader().expect("its hours to read");
+    let again = read().unwrap().hours;
+    assert_ne!(again[0].amplitude_deg, hours[0].amplitude_deg);
+    read_as_heard(&again, "ended, at another lift angle");
+    b.app.set_lift(b.app.bench.take.lift_deg + 2.0);
+}
+
 /// The watch, 290 degrees in Dial Up, 250 in Crown Left and 200 between, is
 /// heard in its place in each while sound is lost in a visit, in a Settle
 /// and in a turn: running, in its take opened, in one kept before #3735,
@@ -285,7 +297,7 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
     assert!(kept.iter().all(|s| (19.0..=23.0).contains(s)), "{kept:?}");
     assert!(spans(&heard)[0] > 90.0, "heard on a clock that ran on");
     assert_eq!(results.hours[0].span_s, results.run_s);
-    read_as_heard(&results.hours, "ended");
+    read_again_as_heard(&mut b, &results.hours);
 
     let take = b.run().steps[0].take.clone().unwrap();
     let dir = b.watch_dir.join(library::TAKES).join(take);
