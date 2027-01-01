@@ -19,14 +19,17 @@
 use crate::beats::Beat;
 use crate::measure::{RATE_WINDOW_S, RATE_WINDOW_STEP_S};
 use crate::steadiness::SeriesKind;
+use crate::temperature::log::Log;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use warmth::with_temperature;
 
 pub mod cycle;
 mod in_time;
 mod ran_on;
 pub mod rounds;
 mod times;
+pub mod warmth;
 pub use times::Times;
 
 /// The results file's name, in the take's folder.
@@ -594,6 +597,8 @@ pub fn of_test(
         breaks,
         masked: &[],
         lost: &[],
+        // `timegrapher record`, whose tests these are, logs none.
+        temperature: &Log::default(),
     });
     r.of_a_watch()
 }
@@ -968,6 +973,10 @@ pub struct Hour {
     pub amplitude_se: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat_error_se: Option<f64>,
+    /// The mean temperature logged in it, °C to a tenth (#739); left out
+    /// where too little of it was logged ([`crate::temperature::log`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_c: Option<f64>,
     /// Factual conditions carried from the core measurement.
     #[serde(default)]
     pub caveats: Vec<crate::measure::Caveat>,
@@ -1725,6 +1734,7 @@ impl Results {
             breaks: &crate::breaks::with_jumps(ctx.breaks.clone(), &log.jumps),
             masked: &ctx.masked,
             lost: &[],
+            temperature: &ctx.temperature,
         });
     }
 }
@@ -1771,6 +1781,7 @@ pub fn hours_from(
         breaks,
         masked,
         lost: &[],
+        temperature: &Log::default(),
     };
     hours_on(&sound, (first_s, last_s), from)
 }
@@ -1783,7 +1794,7 @@ fn hours_on(sound: &Sound, (first_s, last_s): (f64, f64), from: u32) -> Vec<Hour
     let on_true = cuts.beats(&log.beats);
     let t_end = cuts.true_time(last_s);
     let grid = grid(&cuts, first_s, last_s, from);
-    crate::cores::on_every_core(&grid, |&(hour, ta, tb)| {
+    let hours = crate::cores::on_every_core(&grid, |&(hour, ta, tb)| {
         let a = if hour == 0 {
             first_s
         } else {
@@ -1816,11 +1827,13 @@ fn hours_on(sound: &Sound, (first_s, last_s): (f64, f64), from: u32) -> Vec<Hour
             rate_se: se(m.as_ref(), |c| c.rate.se),
             amplitude_se: se(m.as_ref(), |c| c.amplitude.se),
             beat_error_se: se(m.as_ref(), |c| c.beat_error.se),
+            temperature_c: None,
             caveats: m.as_ref().map(|m| m.caveats.clone()).unwrap_or_default(),
             read_s,
             bph: Some(log.bph),
         }
-    })
+    });
+    with_temperature(hours, sound, &cuts, (first_s, last_s))
 }
 
 /// The run's true hours from `from` on: each its number and its ends on
@@ -1838,8 +1851,8 @@ fn grid(cuts: &crate::clean::Cuts, first_s: f64, last_s: f64, from: u32) -> Vec<
 }
 
 /// What a run's hours are read from: its beats, its clock, its breaks, the
-/// stretches masked by hand, and those of its clock with no sound in them
-/// ([`Heard::lost`]).
+/// stretches masked by hand, those of its clock with no sound in them
+/// ([`Heard::lost`]), and the temperature logged over it.
 #[derive(Clone, Copy)]
 pub struct Sound<'a> {
     pub log: &'a crate::stream::BeatLog,
@@ -1847,6 +1860,7 @@ pub struct Sound<'a> {
     pub breaks: &'a [crate::breaks::Break],
     pub masked: &'a [(f64, f64)],
     pub lost: &'a [(f64, f64)],
+    pub temperature: &'a Log,
 }
 
 /// A test's hours from hour `from` on, its first and last beats at `run`:
@@ -2465,6 +2479,7 @@ mod chart_tests {
             rate_se: se,
             amplitude_se: None,
             beat_error_se: Some(0.6),
+            temperature_c: None,
             caveats: Vec::new(),
             read_s: 3500.0,
             bph: Some(28_800),
@@ -2705,6 +2720,7 @@ mod tests {
             breaks,
             masked: &[],
             lost: &[],
+            temperature: Log::NONE_LOGGED,
         }
     }
 
@@ -4722,6 +4738,7 @@ mod tests {
             rate_se: None,
             amplitude_se: None,
             beat_error_se: None,
+            temperature_c: None,
             caveats: Vec::new(),
             read_s: 0.0,
             bph: Some(28_800),
@@ -4750,6 +4767,7 @@ mod tests {
             rate_se: None,
             amplitude_se: None,
             beat_error_se: None,
+            temperature_c: None,
             caveats: Vec::new(),
             read_s,
             bph: Some(28_800),

@@ -1170,7 +1170,7 @@ fn opening_power_reserve_leaves_the_rows_as_they_were() {
         }
         let run = reserve::finished_run(3);
         let hours = &run.results.as_ref().unwrap().hours;
-        let need = reserve::run_h(hours, false, app.bench.panes_view.reserve_series);
+        let need = reserve::run_h(hours, false, app.bench.panes_view.reserve_shown());
         app.bench.test.reserve = Some(run);
         app.reveal_pane(Pane::PowerReserve);
         for _ in 0..3 {

@@ -193,8 +193,9 @@ fn check_to(ppm: f64, what: &str, freezes: &[Freeze], want: &[(f64, f64)]) {
         let fit = h.reopened();
         assert!(fit.withheld.is_none(), "{what}: {:?}", fit.withheld);
         assert!((fit.ppm - CARD_PPM).abs() < ppm, "{what}: {} ppm", fit.ppm);
-        // A line left out as late is counted as left out.
-        assert_eq!(fit.points + fit.rejected, h.log.len(), "{what}");
+        // A line left out as late is counted as left out. The three of the
+        // first 3 s and the last are neither (#4851).
+        assert_eq!(fit.points + fit.rejected + 4, h.log.len(), "{what}");
     }
 }
 

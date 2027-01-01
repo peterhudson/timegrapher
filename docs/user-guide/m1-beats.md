@@ -11,7 +11,7 @@ A **beat** is one tick or tock found in the sound. Each has:
 - **a time:** when its drop was heard, on the sound card's clock;
 - **a number:** counted from the take's start, with any missed beats
   counted too, so beat 1,000 is always 1,000 beats after beat 0;
-- **a quality:** how well its sound matches the take's typical beat.
+- **a quality:** how well its sound matches the typical beat about it.
   A typical beat scores about 1. Only beats scoring over 0.4, the **good
   beats**, are timed or measured.
 

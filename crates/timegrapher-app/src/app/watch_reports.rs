@@ -54,12 +54,16 @@ impl TimegrapherApp {
         }));
     }
 
-    /// The watch `take` is filed under; none for one in Unsorted Takes.
+    /// The watch `take` is filed under, with the fields its page shows: a
+    /// removed one's value has no box to be seen or cleared in. None for a
+    /// take in Unsorted Takes.
     fn watch_filed(&self, take: &Path) -> Option<library::WatchEntry> {
-        match &self.library {
-            Ok(Some(l)) => l.watch_of(take).cloned(),
-            _ => None,
-        }
+        let Ok(Some(l)) = &self.library else {
+            return None;
+        };
+        let mut e = l.watch_of(take)?.clone();
+        e.watch = l.with_listed_fields(&e.watch);
+        Some(e)
     }
 
     /// Make `report` on `take` and save it as `to`, once what the take lacks
@@ -276,6 +280,37 @@ mod tests {
         );
         assert!(taken.join("inside").is_dir());
         assert_eq!(app.reports.opened, [to], "the saved one alone");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A report has the fields of the watch's page, in their order there: one
+    /// removed from every watch is off it, and back once it is added again.
+    #[test]
+    fn a_report_has_the_fields_of_the_watchs_page() {
+        let base = std::env::temp_dir().join(format!("tg-report-fields-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut lib = library::Library::create(&base).unwrap();
+        let mut w = library::Watch::new("Explorer");
+        w.fill_field("Strap", "", "NATO").unwrap();
+        w.fill_field("customer", "", "A. Rossi").unwrap();
+        let take = lib.add(&w).unwrap().join(library::TAKES).join("1");
+        std::fs::create_dir_all(&take).unwrap();
+        drop(lib);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(base.clone()));
+        let (first, last) = (["Customer", "Strap"], ["Strap", "Customer"]);
+        for (listed, printed) in [(true, &first[..]), (false, &["Strap"]), (true, &last)] {
+            if let Ok(Some(l)) = &mut app.library {
+                let _ = match listed {
+                    true => l.add_field("Customer"),
+                    false => l.remove_field("Customer"),
+                };
+            }
+            let w = app.watch_filed(&take).unwrap().watch;
+            let labels: Vec<&str> = w.fields.iter().map(|f| f.label.as_str()).collect();
+            assert_eq!(labels, printed);
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

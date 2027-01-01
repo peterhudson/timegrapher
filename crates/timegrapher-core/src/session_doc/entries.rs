@@ -8,6 +8,7 @@ use crate::longterm::LongConfig;
 use crate::periodicity::Wheel;
 use crate::session::{self, Manifest, Position, Reading, RecordingEntry};
 use crate::stream::StreamConfig;
+use crate::temperature::log::Log;
 use crate::{analysis_take, audio, longrun, power_reserve, take};
 use std::path::{Path, PathBuf};
 
@@ -444,6 +445,7 @@ fn long_run_of(
             breaks: &read.reading_breaks(),
             masked: &read.masked,
             lost: &[],
+            temperature: &Log::of_entry(c.base, e),
         },
         &read.holes(),
         &positions_listed(c),
@@ -566,6 +568,7 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
             breaks: &breaks,
             masked: &ctx.masked,
             lost: &[],
+            temperature: &ctx.temperature,
         },
         // Its settlings left out of its hours as a mask is (#1233); the run
         // still starts at its first beat.

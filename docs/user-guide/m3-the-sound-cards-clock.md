@@ -119,7 +119,7 @@ In the Rate figure's hover:
   crystal. So a reading more than 100 ppm off, past most sound cards'
   crystals, is checked against the computer's clock, which takes
   4 minutes of listening or more, longer where the computer is busy. On
-  an opened take its clock log is used, from 3 minutes on.
+  an opened take its clock log is used, from about 3½ minutes on.
   Within 5 ppm of each other, the lines correct the rate, and the hover
   says that the computer's clock agrees. Further apart, they are not
   used. The Rate hover says so, and so does the click on **Measuring

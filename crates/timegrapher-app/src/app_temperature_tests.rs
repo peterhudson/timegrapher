@@ -1,5 +1,6 @@
 //! The temperature typed in on the Listen card and kept in its take (#739).
 
+use super::super::reserve_tests::long_log;
 use super::super::tests::{append_save_test_second, painted_text, save_failure_fixture, themed};
 use super::*;
 
@@ -787,4 +788,205 @@ fn a_menu_greyed_whole_has_one_hover() {
         assert!(drawn(&out, &logged).is_none(), "{row}");
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take of 40 s with a row of temperature each 10 s but the third.
+fn logged_take(tag: &str, rows: &str) -> TimegrapherApp {
+    let name = format!("otg-temperature-{tag}-{}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    if !rows.is_empty() {
+        let text = format!("take_s,temperature_c\n{rows}");
+        std::fs::write(dir.join("temperature.csv"), text).unwrap();
+    }
+    let app = super::super::tests::opened_recording(&dir, "audio-001.wav", 40.0);
+    let _ = std::fs::remove_dir_all(&dir);
+    app
+}
+
+/// What is logged in a take opened is a grey line of its own over the Paper
+/// Strip, with its axis, broken where nothing was logged, and its switch
+/// takes it off and brings it back (#739).
+#[test]
+fn the_logged_temperature_is_a_line_on_the_strip() {
+    let mut app = logged_take("line", "5,22.5\n15,22.6\n35,22.8\n");
+    let whole = (0.0, 40.0);
+    let (lines, _) = app.strip_lines(whole, 900.0, &theme::DARK);
+    let line = lines.last().unwrap();
+    assert_eq!((line.name, line.short), ("Temperature", "Temp."));
+    assert_eq!((line.unit, line.min_span), (" °C", 2.0));
+    assert_eq!(line.color, theme::DARK.text_secondary);
+    let near = |t: f64| {
+        let by = |p: &&[f64; 2]| (1e6 * (p[0] - t).abs()) as i64;
+        line.points.iter().min_by_key(by).unwrap()[1]
+    };
+    assert!((near(5.0) - 22.5).abs() < 0.05 && (near(35.0) - 22.8).abs() < 0.05);
+    assert!(near(25.0).is_nan(), "{:?}", line.points);
+    let ctx = themed();
+    for (w, h) in [(2560.0, 1440.0), (1000.0, 900.0), (800.0, 900.0)] {
+        let size = Vec2::new(w, h);
+        app.bench.panes_view.overlays = [true; 3];
+        let out = window(&mut app, &ctx, size, &[]);
+        let named = drawn(&out, "Temp.").or(drawn(&out, "Temperature"));
+        assert!(named.is_some(), "{w}: {}", painted_text(&out));
+    }
+    let size = Vec2::new(2560.0, 1440.0);
+    window(&mut app, &ctx, size, &[]);
+    let at = strip_switch(&ctx);
+    let out = window(&mut app, &ctx, size, &click(at));
+    assert!(!app.bench.panes_view.strip_temperature);
+    assert!(drawn(&out, "Temp.").is_none());
+    assert_eq!(app.strip_lines(whole, 900.0, &theme::DARK).0.len(), 3);
+    window(&mut app, &ctx, size, &click(at));
+    assert!(app.bench.panes_view.strip_temperature);
+}
+
+/// The rows of `s` seconds of a log, one each 10 s: what `at` gives for the
+/// row of that number, none for a row left out.
+fn rows_for(s: f64, at: impl Fn(i32) -> Option<f64>) -> String {
+    let rows = (0..(s / 10.0) as i32).filter_map(|i| at(i).map(|c| (10 * i + 5, c)));
+    rows.map(|(t, c)| format!("{t},{c}\n")).collect()
+}
+
+/// Days of temperature are thinned to what the strip can show where the
+/// watch's readings have a long hole too: drawn whole there, 65 hours of it
+/// took most of every frame (#4847). Its own gap still shows, and a row more
+/// is drawn.
+#[test]
+fn days_of_temperature_are_thinned_over_a_hole_in_the_readings() {
+    let days = 65.0 * 3600.0;
+    let but = |i| match i {
+        5000 => Some(30.0),
+        i => (!(9000..9360).contains(&i)).then_some(22.5),
+    };
+    let mut app = logged_take("days", &rows_for(days, but));
+    let like = *app.bench.results.trend.last().unwrap();
+    let run = |hole: std::ops::Range<f64>| {
+        let all = (0..46_800).map(|i| TrendPoint {
+            t: f64::from(i) * 5.0,
+            ..like
+        });
+        all.filter(|p| !hole.contains(&p.t)).collect()
+    };
+    let window = (-5.0, days);
+    for hole in [0.0..0.0, 100_000.0..110_000.0] {
+        app.put_trend(run(hole));
+        let (lines, thinned) = app.strip_lines(window, 900.0, &theme::DARK);
+        assert!(thinned);
+        let points = &lines.last().unwrap().points;
+        assert!(points.len() <= 900 * 8, "{}", points.len());
+        assert!(points.iter().any(|p| p[1] == 30.0));
+        assert!(points.iter().any(|p| p[1].is_nan()));
+    }
+    app.put_trend(run(0.0..0.0));
+    let (before, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    let more = logged_take("days-more", &rows_for(days + 10.0, but));
+    app.bench.take.take_temperature = more.bench.take.take_temperature.clone();
+    let (after, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    assert!(!std::sync::Arc::ptr_eq(&before, &after));
+}
+
+/// While a take is heard its rows are drawn on the session's clock, as the
+/// strip is: after a pause, where the sound went on.
+#[test]
+fn a_live_line_goes_on_after_a_pause() {
+    let (mut app, base) = heard_with("pause", &[22.0, 22.0]);
+    app.bench.session.pause(21.0).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    app.bench.session.resumed_at(81.0);
+    for i in 82..92_u32 {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(f64::from(i) - 0.5);
+        app.probe.sensor.take(at, 26.0);
+        append_save_test_second(&mut app, i.into());
+    }
+    let (lines, _) = app.strip_lines((0.0, 100.0), 900.0, &theme::DARK);
+    let warm = lines.last().unwrap().points.iter().filter(|p| p[1] == 26.0);
+    let at: Vec<f64> = warm.map(|p| p[0]).collect();
+    assert!(
+        !at.is_empty() && at.iter().all(|t| (81.0..=91.0).contains(t)),
+        "{at:?}"
+    );
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A long take opened that is no Power Reserve Test has its temperature in
+/// the hours read from it.
+#[test]
+fn a_long_takes_hours_have_its_temperature() {
+    let run = timegrapher_core::power_reserve::LONG_TAKE_S + 1800.0;
+    let mut app = logged_take("long", &rows_for(run, |_| Some(22.5)));
+    let logged = app.bench.take.take_temperature.clone();
+    app.show_log(long_log(run), "long".into(), vec![], vec![]);
+    app.bench.take.take_temperature = logged;
+    app.bench.test.reserve = None;
+    app.reserve_from_long_take();
+    let hours = &app.bench.test.reserve.as_ref().unwrap().results;
+    let hours = &hours.as_ref().unwrap().hours;
+    assert!(hours.len() > 5);
+    assert!(
+        hours.iter().all(|h| h.temperature_c == Some(22.5)),
+        "{hours:?}"
+    );
+}
+
+/// The middle of the strip's Temperature switch, the last of those its
+/// toolbar drew over the strip.
+fn strip_switch(ctx: &egui::Context) -> egui::Pos2 {
+    let tools = theme::tools_drawn_at(ctx);
+    let at = tools
+        .iter()
+        .find(|t| t.0 == "Paper Strip/Draw Over the Strip");
+    let at = at.unwrap_or_else(|| panic!("{tools:?}")).1;
+    egui::pos2(at.right() - 13.0, at.center().y)
+}
+
+/// A take with nothing logged has no line, no axis and a switch that does
+/// nothing (#739).
+#[test]
+fn with_no_temperature_logged_the_strip_keeps_its_room() {
+    let mut app = logged_take("none", "");
+    app.bench.panes_view.overlays = [true; 3];
+    let (lines, _) = app.strip_lines((0.0, 40.0), 900.0, &theme::DARK);
+    assert_eq!(lines.len(), 3);
+    let ctx = themed();
+    let size = Vec2::new(2560.0, 1440.0);
+    let out = window(&mut app, &ctx, size, &[]);
+    assert!(drawn(&out, "Temp.").is_none());
+    let at = strip_switch(&ctx);
+    window(&mut app, &ctx, size, &click(at));
+    assert!(app.bench.panes_view.strip_temperature, "greyed");
+}
+
+/// Settings kept before the temperature could be drawn bring back their own
+/// three switches, with the temperature's on; switched off, they stay so.
+#[test]
+fn older_settings_open_with_the_temperature_drawn() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let view = &mut app.bench.panes_view;
+    view.overlays = [false, true, true];
+    (view.strip_temperature, view.reserve_temperature) = (false, false);
+    let kept = serde_json::to_value(app.settings()).unwrap();
+    let back = |kept: serde_json::Value| {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.apply_settings(serde_json::from_value(kept).unwrap());
+        let view = &app.bench.panes_view;
+        let on = (view.strip_temperature, view.reserve_temperature);
+        (view.overlays, on)
+    };
+    assert_eq!(back(kept.clone()), ([false, true, true], (false, false)));
+    let mut older = kept;
+    let gone = without(&mut older, &["strip_temperature", "reserve_temperature"]);
+    assert_eq!(gone, 2, "{older}");
+    assert_eq!(back(older), ([false, true, true], (true, true)));
+}
+
+/// `v` with every key of `names` taken out, and how many there were.
+fn without(v: &mut serde_json::Value, names: &[&str]) -> usize {
+    let Some(map) = v.as_object_mut() else {
+        return 0;
+    };
+    let own = names.iter().filter(|n| map.remove(**n).is_some()).count();
+    own + map.values_mut().map(|v| without(v, names)).sum::<usize>()
 }

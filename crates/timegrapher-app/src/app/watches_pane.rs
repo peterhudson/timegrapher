@@ -51,6 +51,9 @@ impl TimegrapherApp {
     /// the ways in, so the microphone and the watch can be set first.
     pub(super) fn watch_pane(&mut self, ui: &mut egui::Ui) {
         let wide = ui.available_width() >= WATCHES_SIDE_BY_SIDE;
+        // Another watch opens on its takes, this one too once it is back.
+        let shown = self.watches_view.shown().watch;
+        (self.watches_view.details_of).take_if(|id| shown.as_ref() != Some(id));
         // The toolbar, drawn first, goes by this: drawn again at once when
         // it changes.
         if wide != self.watches_view.watches_wide {
@@ -69,6 +72,7 @@ impl TimegrapherApp {
                 });
         };
         if !wide {
+            self.watches_view.details_beside = false;
             // One at a time: the list, or the watch with ‹ All Watches.
             let one = !self.list_shown()
                 && (self.shown_watch().is_some() || self.watches_view.shown().unsorted);
@@ -81,26 +85,37 @@ impl TimegrapherApp {
             });
             return;
         }
-        // The list beside the watch; only the watch's side scrolls with
-        // it, and it stops at about 1100 pt wide.
+        // The list, the watch's details where they fit, and its takes, each
+        // scrolling by itself. The takes stop at about 1100 pt wide.
         let full = ui.available_rect_before_wrap();
-        let list = egui::Rect::from_min_size(full.min, Vec2::new(WATCH_LIST_W, full.height()));
-        let side = egui::Rect::from_min_max(
-            egui::pos2(list.right() + 17.0, full.top()),
-            egui::pos2(
-                (list.right() + 17.0 + WATCH_SIDE_MAX).min(full.right()),
-                full.bottom(),
-            ),
-        );
-        let pal = theme::pal(ui);
-        ui.painter().vline(
-            list.right() + 8.0,
-            full.y_range(),
-            egui::Stroke::new(1.0_f32, pal.separator),
-        );
+        let column = |x: f32, w: f32| {
+            egui::Rect::from_min_size(egui::pos2(x, full.top()), Vec2::new(w, full.height()))
+        };
+        let separator = egui::Stroke::new(1.0_f32, theme::pal(ui).separator);
+        let list = column(full.left(), WATCH_LIST_W);
+        ui.painter()
+            .vline(list.right() + 8.0, full.y_range(), separator);
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
             scroll(ui, "watch list", &mut |ui| self.watch_list_card(ui));
         });
+        let mut left = list.right() + 17.0;
+        let takes_left = left + WATCH_DETAILS_W + 25.0;
+        let shown = self.shown_watch().cloned();
+        let beside = shown.filter(|_| full.right() - takes_left >= WATCH_TAKES_LEAST);
+        self.watches_view.details_beside = beside.is_some();
+        if let Some(e) = beside {
+            let details = column(left, WATCH_DETAILS_W);
+            ui.painter()
+                .vline(details.right() + 12.0, full.y_range(), separator);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(details), |ui| {
+                scroll(ui, "watch details", &mut |ui| {
+                    self.watch_header(ui, &e);
+                    self.watch_details(ui, &e);
+                });
+            });
+            left = takes_left;
+        }
+        let side = column(left, (full.right() - left).min(WATCH_SIDE_MAX));
         ui.scope_builder(egui::UiBuilder::new().max_rect(side), |ui| {
             scroll(ui, "watch side", &mut |ui| self.watch_side(ui));
         });
@@ -113,25 +128,19 @@ impl TimegrapherApp {
             .then_some("Stop the take on the Bench first.")
     }
 
-    /// The picked watch, or Unsorted Takes: its header, New Take, its
-    /// takes, then its details and photos.
+    /// The picked watch, or Unsorted Takes: New Take and its takes. Where
+    /// its details have no column of their own, its header comes first, and
+    /// a choice of its details or its takes.
     pub(super) fn watch_side(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let why = self.new_take_why();
         let on = self.new_take_on_words();
         if let Some(e) = self.shown_watch().cloned() {
-            let writable = matches!(&self.library, Ok(Some(l)) if l.read_only.is_none());
-            let locked = (!writable).then_some("This copy of the app can only read your watches");
-            match watches::header(ui, &e, &self.cal, &mut self.watches_view.thumbs, locked) {
-                Some(watches::HeaderAction::Edit) => {
-                    self.watches_view.watch_form = Some(watches::Form {
-                        watch: e.watch.clone(),
-                        new: false,
-                        error: None,
-                    });
+            if !self.watches_view.details_beside {
+                self.watch_header(ui, &e);
+                if self.details_or_takes(ui, &e) {
+                    return self.watch_details(ui, &e);
                 }
-                Some(watches::HeaderAction::AddPhotos) => self.add_photos(),
-                None => {}
             }
             watches::title_row(ui, "New Take", None, |ui| {
                 // Why it's greyed; else, with several stations, where it
@@ -174,22 +183,6 @@ impl TimegrapherApp {
                 self.new_take_on(NEW_TAKES[i].0, None);
             }
             self.watch_takes_section(ui, &e);
-            watches::title_row(ui, "Details", None, |_| {});
-            watches::details_panel(ui, &e.watch);
-            watches::title_row(ui, "Photos", None, |_| {});
-            if e.photos.is_empty() {
-                watches::panel(ui, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "None yet. Add Photos… puts them here, as a strip of thumbnails.",
-                        )
-                        .small()
-                        .color(pal.text_secondary),
-                    );
-                });
-            } else {
-                self.watch_photos(ui, &e);
-            }
         } else if let Some(e) = self.open_group() {
             watches::unsorted_details(ui);
             self.watch_takes_section(ui, &e);
@@ -296,6 +289,7 @@ impl TimegrapherApp {
                     &shown,
                     marked,
                     &mut self.watches_view.thumbs,
+                    l.fields(),
                     shows.as_deref(),
                     &self.watches_view.watch_search,
                     &writing,
@@ -377,7 +371,7 @@ impl TimegrapherApp {
     }
 
     /// The picked watch's photos, as a strip.
-    fn watch_photos(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
+    pub(super) fn watch_photos(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
         let writable = matches!(&self.library, Ok(Some(l)) if l.read_only.is_none());
         let strip = watches::Strip {
             photos: &e.photos,
@@ -1962,34 +1956,25 @@ impl TimegrapherApp {
         });
         self.watches_view.watch_sort = sort;
         // What each row shows under the watch's name: the calibre, or one
-        // of the fields added to the watches.
+        // of the fields every watch has.
         let labels: Vec<String> = match &self.library {
-            Ok(Some(l)) => {
-                let mut v: Vec<String> = l
-                    .watches
-                    .iter()
-                    .flat_map(|e| e.watch.fields.iter().map(|f| f.label.clone()))
-                    .collect();
-                v.sort();
-                v.dedup();
-                v
-            }
+            Ok(Some(l)) if !l.watches.is_empty() => l.fields().to_vec(),
             _ => Vec::new(),
         };
-        // With no field added to any watch, Calibre is the only choice:
-        // no drop-down of one (#2342). The choice is kept for when one is.
+        // With every field removed, Calibre is the only choice: no
+        // drop-down of one (#2342). The choice is kept for when one is back.
         if labels.is_empty() {
             return;
         }
-        // A field no watch has any more shows as Calibre, the choice kept
-        // for when one has it again.
+        // A field removed shows as Calibre, the choice kept for when it is
+        // back.
         let mut shows = self.list_shows().map(str::to_string);
         let was = shows.clone();
         theme::tool_field(
             ui,
             "List Shows",
-            "What each watch's row shows under its name: its calibre, or a field added to \
-             the watches, such as Customer",
+            "What each watch's row shows under its name: its calibre, or one of its fields, \
+             such as Customer",
             |ui| {
                 egui::ComboBox::from_id_salt("watch list shows")
                     .selected_text(shows.as_deref().unwrap_or("Calibre"))
@@ -2006,16 +1991,14 @@ impl TimegrapherApp {
         }
     }
 
-    /// The field the list shows under each name, while some watch has it;
+    /// The field the list shows under each name, while every watch has it;
     /// `None` is the calibre.
     pub(super) fn list_shows(&self) -> Option<&str> {
         let label = self.watches_view.watch_list_shows.as_deref()?;
         match &self.library {
-            Ok(Some(l)) => l
-                .watches
-                .iter()
-                .any(|e| e.watch.fields.iter().any(|f| f.label == label))
-                .then_some(label),
+            Ok(Some(l)) => (l.fields().iter())
+                .find(|f| library::same_field(f, label))
+                .map(String::as_str),
             _ => None,
         }
     }
@@ -2026,7 +2009,6 @@ impl TimegrapherApp {
         self.bench.keeping.add_after_form = false;
         let mut w = library::Watch::new("");
         w.calibre = Some(String::new());
-        w.notes = Some(String::new());
         self.watches_view.watch_form = Some(watches::Form {
             watch: w,
             new: true,
@@ -2255,9 +2237,6 @@ impl TimegrapherApp {
         w.name = w.name.trim().to_string();
         // Empty is the same as not set.
         w.calibre = w.calibre.filter(|c| !c.trim().is_empty());
-        w.notes = w.notes.filter(|n| !n.trim().is_empty());
-        w.fields
-            .retain(|x| !(x.label.trim().is_empty() && x.value.trim().is_empty()));
         // The app keeps no Archived mark: one an older version set goes
         // when the watch is saved, so the command line lists it too.
         w.archived = false;
@@ -2270,6 +2249,8 @@ impl TimegrapherApp {
         if let Some(e) = now {
             w.full_wind = e.watch.full_wind.clone();
             w.balance_kept = e.watch.balance_kept.clone();
+            w.notes = e.watch.notes.clone();
+            w.fields = e.watch.fields.clone();
         }
         let done = match &mut self.library {
             Ok(Some(lib)) if f.new => lib.add(&w).map(|_| ()),
@@ -2304,7 +2285,9 @@ impl TimegrapherApp {
                     self.line_pick(Some(w.id.clone()), false);
                 } else if f.new {
                     // As a click on it in the list: picked, or only shown
-                    // while the Bench listens (#1981, #3489).
+                    // while the Bench listens (#1981, #3489). Its boxes
+                    // show first, ready to fill in.
+                    self.watches_view.details_of = Some(w.id.clone());
                     self.list_pick(w.id.clone());
                 } else {
                     self.watch_changed(&w);

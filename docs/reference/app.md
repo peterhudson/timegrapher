@@ -597,15 +597,17 @@ goes back to the list with that watch still marked and the search kept.
 The list has **Unsorted Takes**, always first, then one row per watch
 (see The Watches folder, below): its first photo (by name; a tile with
 its initial while it has none, or one that can't be read), its name, its
-calibre (or, with **List Shows** in the toolbar, one of the fields added
-to the watches, such as Customer; the choice is kept between runs, and
-shows the calibre while no watch has that field), how many takes it has and the date of the last, and the space
+calibre (or, with **List Shows** in the toolbar, one of the fields
+every watch has, such as Customer; the choice is kept between runs, and
+shows the calibre while the list of fields lacks it), how many takes it has and the date of the last, and the space
 they use once it is 1 MB or more; a "—" while the Bench records a take
 into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. Under the rows, a line with a warning mark names
 each watch or take whose folder can't be read (its `watch.toml` damaged or missing, say, or a take's `session.toml`; an empty folder is passed over, #4432): "Explorer II can't be read". A
 search leaves these lines. Its hover gives the file and what is wrong with it, and a click shows the folder, which is left as it is (#4038). While a search is typed, a line under the
 list says how many it shows of how many, "1 of 4 watches", and what it
-found in each row's name and the line under it is in the accent blue.
+found in each row's name and the line under it is in the accent blue. A
+watch found by a field alone shows that field there, "Customer: R.
+Hughes" (#4833).
 While the bench on show listens, a Quick Listen or a watch's take, a
 click on a watch or on Unsorted Takes only shows its page, as adding one
 with New Watch… here does: nothing is filed in it, and the bench goes on
@@ -636,7 +638,7 @@ and it has a microphone picked (the only station may listen to the System Defaul
 show's, then the stations with a tab in tab order, then the rest in
 station order (app `free_station`). Its toolbar has, left to right, **New Watch…**
 (a watch and a plus), a search (a loupe; in the name, calibre, notes and
-fields), **Sort** by Name, Last Take or Size, and **List Shows** (only while a watch has a field added: otherwise the calibre is its one choice). In a narrow window, Sort and List Shows fold
+fields), **Sort** by Name, Last Take or Size, and **List Shows** (only while there is a watch). In a narrow window, Sort and List Shows fold
 into the "…" menu first; New Watch… and the search always stay
 in the row. The Watches folder's location, and Show in Finder (Explorer on
 Windows, File Manager on Linux) for it, are in Settings. Clicking **Unsorted Takes** goes back to Quick Listen: no
@@ -648,8 +650,8 @@ takes Quick Listen kept. Those takes have the same menu as a watch's, with **Fil
 the watch picked from it) in place of Move To, so a take
 waits there until it is filed or deleted. No watch can be called
 Unsorted. **New Watch…** opens a form:
-only the **Name** is needed. Name, Calibre, Lift Angle, Beat Rate and
-Notes are always in the form, set or not. Lift Angle and Beat Rate are
+it has Name, Calibre, Lift Angle and Beat Rate, and
+only the **Name** is needed. Lift Angle and Beat Rate are
 either the calibre's or yours:
 
 - **With a calibre**, each figure the calibre table gives is shown ("50°
@@ -658,13 +660,45 @@ either the calibre's or yours:
   the form: the lift angle as a number (52° until set), the beat rate
   from a menu that starts at Auto.
 
-**Add Field** adds a suggested field or one of your own, and
-only those can be removed, with their ×. A watch is kept or deleted:
+A watch is kept or deleted:
 there is no hiding one (a watch an older version marked Archived is
 listed like any other, and saving it clears the mark). The first watch makes the Watches folder, where none was chosen in Settings.
-The watch shown has a header: its first photo or initial, its name, and
-under it its calibre, beat rate, lift angle and added fields, with
-**Edit…** and **Add Photos…** at the right. Then, in this order:
+
+**A watch's page** (#4833) stands in columns right of the list, each
+scrolling by itself: its **details**, 380 points wide, then its
+**takes**, from 650 to 1,100. Where the takes would have less than 650
+(a window narrower than about 1,390), one column holds both, with
+**Details | Takes 12** under the watch's name: a watch opens on its
+takes, and one just added with New Watch… on its details. The details
+column, or the one column, is headed by the watch's first photo or
+initial, its name, and under it its calibre, beat rate and lift angle,
+with **Edit…** at the right: the New Watch form, filled in.
+
+The **details**, in this order:
+
+- **The fields**: a box for each field every watch has, its name at the
+  left. Every watch has the same ones, in the order Settings lists them
+  (below). A watch an earlier version gave one field twice has a box for
+  each value, and a value it kept with no name is in a box called **No
+  Name**, on that watch only.
+- **Edit Fields…** opens Settings at that list.
+- **Notes on This Watch**: a box of as many lines as are typed.
+- **Photos**, with **Add Photos…** at the right of its title: a strip of
+  thumbnails (clicking one opens it in the
+  computer's own viewer; right-clicking offers **Open**, **Show in
+  Finder** (Show in Explorer on Windows, Show in File Manager on Linux)
+  and **Delete…**, asking first; one that can't be read shows
+  its name and "Can't be shown" instead).
+
+There is no Save: what is typed is written into the watch's file as its
+box is left, by Return (a new line in the notes), Tab, a click anywhere
+else, another watch or tab, or the app closing. A box emptied takes the
+value off the watch. What can't be written stays in its box, and the
+status bar says why; it is tried again once something else typed is
+written, and as the app closes. In a copy of the app that can only read
+the watches the boxes are greyed, their hover saying so.
+
+The **takes**, in this order:
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
   Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
@@ -806,12 +840,6 @@ under it its calibre, beat rate, lift angle and added fields, with
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
   watch, or added) is listed on its own.
-- **Details**: the fields added to the watch and its notes.
-- **Photos**: a strip of thumbnails (clicking one opens it in the
-  computer's own viewer; right-clicking offers **Open**, **Show in
-  Finder** (Show in Explorer on Windows, Show in File Manager on Linux)
-  and **Delete…**, asking first; one that can't be read shows
-  its name and "Can't be shown" instead).
 
 Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed while its sound is being
 removed),
@@ -2287,8 +2315,8 @@ is in tenths of an hour, "2–2.4 h", never 2.0 or the next whole hour (Hugh on
 the charts gain a point as each hour is whole and show from the first whole
 hour, ended or not; a run with none shows its table alone, the pane keeping
 room for its rows. A figure no hour has (no amplitude read) draws no chart
-(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude and
-Beat Error, on to begin with and kept in Settings, scales each chart to the
+(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude,
+Beat Error and Temperature, on to begin with and kept in Settings, scales each chart to the
 run (#4520, core `power_reserve::chart_scale`): its axis is that of the hours
 joined to the body of the run by the rule the Distributions pane uses (core
 `dsp::joined_range`), each measure on its own. Hours off that scale are
@@ -2317,7 +2345,7 @@ its whole 10 s readings cover (core `clean`). The table starts at the
 charts' plot edge, their value labels alone in the margin to its left, is
 no wider than the plots (scrolling sideways when it would be), and gives
 the units in its titles: Rate (s/d), Amplitude (°), Beat Error (ms),
-**BE Angle** (°) and Read (%), the figures right-aligned and written by
+**BE Angle** (°), Temp. (°C) where any was logged, and Read (%), the figures right-aligned and written by
 core `figure_text`. BE Angle (#1576) is the hour's beat error as an angle
 of the balance's swing, amplitude × π × bph/7200 × beat error (core
 `be_angle`, `Hour::be_angle`): it stays the same as the amplitude falls,
@@ -2331,9 +2359,22 @@ beat errors: from the drop, or source not recorded." in the Info panel
 (and in the Beat Error title's hover), and every beat error's hover names
 its source (core `session::beat_error_source_label`). Each title's hover
 shows over its whole cell, name and unit.
+**Temperature** (#739, core `power_reserve::warmth`) is the fourth chart,
+under the beat error, a step an hour in the secondary-text grey, and the
+table's Temp. column: the mean of the rows logged in the hour, each counting
+the same, given to a tenth where nine tenths of the hour's `span_s` was
+logged, one 10 s row allowed for its ends (`temperature::log::HOUR_SHARE`).
+Time the take was paused counts as not logged, and a mask takes nothing
+away. Otherwise the table has a dash and the chart a gap. Its axis covers at
+least 2 °C, and it is never scaled by Hide Outliers. Where no hour
+has a figure there is no chart and no column, and the toolbar's Temperature
+is greyed.
+Hours kept in `power-reserve.json` before it have none until they are read
+again.
 **Save as CSV…** and **Copy** give the watch, the run and the table, with
 a "Beat error from" column (unlock or drop; empty when not recorded, as
-for a figure not measured) and a "BE Angle (deg)" column. The take
+for a figure not measured), a "BE Angle (deg)" column and, where any was
+logged, a "Temperature (°C)" column. The take
 is kept in the picked watch's history, named by its local start time and
 "Power Reserve", with
 `power-reserve.json` beside the standard files; with Analysis Only its
@@ -2530,7 +2571,8 @@ through, time under noise that may have hidden it not counted), `times` (below) 
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. In a run turned through positions each also has `mean_of`
+when not read, and `temperature_c`, the mean logged in the hour (°C, to a
+tenth), left out where too little was logged (#739). In a run turned through positions each also has `mean_of`
 (`positions`, and `rounds`, how many whole rounds it is the mean of: 0 in a part
 round or an hour with none, where `read_s` says nothing). A run shown by round
 (#4637) has a row a round in `hours[]`: `start_s`, true seconds from the first
@@ -2687,7 +2729,7 @@ the Charts are all corrected for that take's own sound card, so one take
 has one rate and it is what the command line reads. A take just stopped
 is read on its log the same way (#2151, #3895). The Rate's hover
 says first that the figure is on the take's clock log, and by how many ppm. A log
-of under 10 entries, or one measuring the clock to a standard error over
+of under 10 entries (those of the first 3 s and the last one don't count, #4851), or one measuring the clock to a standard error over
 20 ppm, corrects nothing, nor does a short one made on Windows that can't
 rule that correction out (#4769): the take is read on the correction its session
 file gives, else the one kept for its input, as while listening (#3623),
@@ -2938,8 +2980,8 @@ recording, it shows the last beats, read from the recording. Only the few second
 the recording: a WAV seeks there and a FLAC is searched by its frame
 headers (`span.rs`). No crosshair, as on the other sound plots.
 
-**Paper Strip.** Its toolbar runs, left to right: Rate, Amplitude and Beat
-Error (Draw Over the Strip, below); Width and Length, each one field with
+**Paper Strip.** Its toolbar runs, left to right: Rate, Amplitude, Beat
+Error and Temperature (Draw Over the Strip, below); Width and Length, each one field with
 its presets under its ▾, then Fit; Centre and Auto-Centre; Rate Line and
 Parallel Guides; the Mask tool (scissors) and the Position Brush;
 Direction and Still Paper; and Export. One dot per beat, tick and tock in two colours. Across
@@ -2966,7 +3008,14 @@ that comes with a dip in amplitude shows at a glance. The lines use
 readings spaced a four-hundredth of the strip's length apart (about 4.5 s
 on a 30-minute strip, never closer than half a second), or the
 recording's own when those are no more than twice as far apart, and
-break only where the readings do.
+break only where the readings do. The fourth, **Temperature** (on by
+default, #739), is the temperature logged in the take (core
+`temperature::log::Log::line`), in the neutral secondary-text grey on an axis
+named "Temp." with "(°C)" under it, over at least 2 °C
+(`temperature::LEAST_SPAN_C`). It breaks where nothing was logged. With
+nothing logged the switch is greyed and the strip keeps the axis's room. The
+log is in seconds of the take's sound; on a take still on the Bench, whose
+strip counts its pauses too, it is put on the strip's time.
 Running **across** (the default), time goes left to right with the newest
 beats on the right, and early is up, with the strip above the charts.
 Running **down**, as on tg, the newest beats are at the top, a watch on
@@ -3597,10 +3646,12 @@ Positions** and **Differences Between Positions**, **Pages for Each Take**
 (**None** or **Results**), **Duplicate**, and
 **Delete Report…** (asking first; greyed on the last report). The reports it
 starts with are Summary, with no such pages, and Standard, with Results. Choose… lists
-every field filled in on any watch, then the watch's **Notes** and
+the fields every watch has, then the watch's **Notes** and
 **Photos**, then the take's **Note** and **Photos**; a new report starts with Customer and
 the take's Note ticked, and a field added to a watch later starts unticked.
-What is ticked prints where it is filled in. A caveat on the readings
+What is ticked prints where it is filled in. A field removed from every
+watch leaves the list, the card and the report, and has its tick again
+once it is added back. A caveat on the readings
 prints whatever is off: with the table off, the reason a position is
 missing goes under About the Readings. With Results the take has a page
 (core `watch_report/take_page.rs`) after the first: the averages, the rate of
@@ -3641,7 +3692,8 @@ app: only the station on show is heard, and switching tab moves the
 hearing to the station now shown; on Linux an output on a USB sound card is
 kept by its USB port, as a microphone is, #4170, and moved to another port
 is found by its card's name, unless another card was listed with it that can
-have that name); **Watches Folder** (below); **More**,
+have that name); **Watches Folder** (below); **Fields on Every Watch**
+(below); **More**,
 with Check for Updates at Start and **Run After Saving a Take** (a command
 of the user's own, empty unless set, run through the system's shell, `sh` or
 `cmd`, each time a save of a take is written with listening stopped: a
@@ -3957,7 +4009,8 @@ was done; the stands' settings file is written as each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one
 folder, `Timegrapher Data` in the home folder unless another is chosen:
-`library.toml` at the top, then a folder for each watch holding its
+`library.toml` at the top, with the list of the fields every watch has,
+then a folder for each watch holding its
 details (`watch.toml`), its `photos/` and its `takes/`, and `Unsorted/`,
 whose `takes/` holds the Quick Listen takes kept with Save in the File
 menu until each is filed;
@@ -4010,6 +4063,24 @@ first closes or turns to another folder and it takes them over, and the folder c
 another copy has it open. A take
 heard on a watch in that second copy isn't saved into it: the status bar
 says why as Listen starts, and so does the hover on "Not saved" (#3844). The Watches view adds watches to it and saves takes into them.
+
+**The fields every watch has** (#4833). Settings' **Fields on Every
+Watch** group, under Watches Folder, is the one list of them, kept in
+`library.toml` (`fields`, and `removed_fields`), so it goes with the
+watches (core `library::Library::fields`, `add_field`, `remove_field`).
+Each is a chip with a **×**, and **Add Field** offers Make, Model,
+Reference, Serial Number, Year, Purchased, Purchase Price, Owner,
+Customer, Job Number, Received, Returned and Service History, those in
+the list left out, then **Your Own…**, whose name is typed. No two have
+the same name, whatever their capitals: one already there is refused,
+and why is said under its box. Removing a field takes its box
+off every watch, and the field out of the search and List Shows; what was filled in for it stays in
+each watch's `watch.toml`, and comes back once a field of that name is
+added again. A folder with no list, an earlier version's, has Customer,
+Job Number and Serial Number, then every other field filled in on any of
+its watches; so has any field filled in later that is neither in the list
+nor removed, as from the command line's `--field`. Earlier versions open
+the folder as before.
 
 - **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file

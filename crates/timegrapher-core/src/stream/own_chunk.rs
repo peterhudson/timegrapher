@@ -1,11 +1,14 @@
 //! A chunk read once more with a template of its own, where the kept one
-//! loses beats (Norm 268 on #4616).
+//! loses beats (Norm 268 on #4616) or times one side on another sound
+//! (Norm 268 on #4655).
 //!
 //! A file is read from end to end with the template cut from the chunk the
 //! watch is first heard in. Hours into a run the watch's sound may no
 //! longer look like it: beats are missed, or found on another of the
 //! beat's sounds, and the rate comes out wrong. Such a chunk is read again
-//! as a first chunk is, and that read counts for the chunk alone. The kept
+//! as a first chunk is, and that read counts for the chunk alone. So is one
+//! whose beats are found, but with one side on a sound about 15 ms before
+//! its drop, which its own template doesn't take for the drop. The kept
 //! template never changes, so a chunk it reads well stays the same to the
 //! bit, and the next chunk starts from what it left.
 
@@ -18,7 +21,8 @@ use super::*;
 const READ_AGAIN: std::ops::Range<f64> = 0.10..0.95;
 
 /// How many more good beats the chunk's own template must find to be
-/// taken, of the beats due.
+/// taken, of the beats due; and how many fewer it may find where it puts
+/// right a side on another sound.
 const MORE_BEATS: f64 = 0.05;
 
 /// How far a side's beats may lie, in the median, from the kept read's
@@ -31,41 +35,89 @@ const SAME_SOUND_S: f64 = 0.001;
 /// a beat of any watch.
 const SAME_BEAT_S: f64 = 0.020;
 
+/// The good beats before a chunk that say how far its sides lie apart.
+const SIDES_BEFORE: usize = 100;
+
 impl State {
     /// The beats of a chunk with envelope `env`: `kept`, as the kept
     /// template finds them, or as one of the chunk's own does where `kept`
     /// loses beats that it finds, each side moved by its median distance
     /// from the kept read's good beats, so that no step comes in where
-    /// chunks read with different templates meet.
+    /// chunks read with different templates meet. Where `kept` has one side
+    /// on another sound ([`sides_apart`] steps from the beats before by
+    /// [`beats::SIDE_SOUND_GAP_S`], and the own read's doesn't), both sides
+    /// are moved by the distance of the side that isn't: the other's is the
+    /// way between the two sounds.
     pub(super) fn or_own_read(&self, env: &[f32], kept: Vec<Beat>) -> Vec<Beat> {
         let due = env.len() as f64 / self.fs * f64::from(self.bph) / 3600.0;
         let good = |beats: &[Beat]| beats.iter().filter(|b| b.is_good()).count() as f64 / due;
         let had = good(&kept);
-        if !READ_AGAIN.contains(&had) {
+        let before = sides_apart(beats::good_tail(&self.beats, SIDES_BEFORE));
+        let strayed = |beats: &[Beat]| {
+            (before.zip(sides_apart(beats)))
+                .is_some_and(|(was, is)| (is - was).abs() >= beats::SIDE_SOUND_GAP_S)
+        };
+        let one_strayed = had >= READ_AGAIN.start && strayed(&kept);
+        if !READ_AGAIN.contains(&had) && !one_strayed {
             return kept;
         }
         let Some(own) = first_beats_in(env, self.fs, Some(self.bph), &self.cfg.analysis) else {
             return kept;
         };
-        if own.template.is_none() || good(&own.beats) < had + MORE_BEATS {
-            return kept;
-        }
         let [Some(even), Some(odd)] = side_steps(&own.beats, &kept) else {
             return kept;
         };
-        if even.abs().max(odd.abs()) >= SAME_SOUND_S {
+        let (near, far) = if even.abs() < odd.abs() {
+            (even, odd)
+        } else {
+            (odd, even)
+        };
+        let more = good(&own.beats) - had;
+        // The rule for lost beats is asked of every chunk read again, the
+        // one for a side on another sound where that one doesn't take it.
+        let by = if far.abs() < SAME_SOUND_S && more >= MORE_BEATS {
+            [even, odd]
+        } else if near.abs() < SAME_SOUND_S
+            && one_strayed
+            && !strayed(&own.beats)
+            && more > -MORE_BEATS
+        {
+            // The side nearer the kept read's is the one on its own sound.
+            [near; 2]
+        } else {
+            return kept;
+        };
+        if own.template.is_none() {
             return kept;
         }
         let mut beats = own.beats;
         for b in &mut beats {
-            b.time -= if b.index.rem_euclid(2) == 0 {
-                even
-            } else {
-                odd
-            };
+            b.time -= by[b.index.rem_euclid(2) as usize];
         }
         beats
     }
+}
+
+/// How far the sides of `beats` lie apart, seconds: the median distance of
+/// a good beat from halfway between the good ones before and after it, as a
+/// size, so the rate doesn't enter it. None with too few such beats.
+fn sides_apart(beats: &[Beat]) -> Option<f64> {
+    let good: Vec<&Beat> = beats.iter().filter(|b| b.is_good()).collect();
+    let off: Vec<f64> = (good.windows(3))
+        .filter(|w| w[2].index - w[0].index == 2)
+        .map(|w| {
+            let off = w[1].time - (w[0].time + w[2].time) / 2.0;
+            if w[1].index.rem_euclid(2) == 0 {
+                off
+            } else {
+                -off
+            }
+        })
+        .collect();
+    if off.len() < crate::confidence::MIN_VALUES {
+        return None;
+    }
+    crate::dsp::median_of(off.into_iter()).map(f64::abs)
 }
 
 /// The median distance of the good beats of `own`, even then odd, from the
@@ -188,6 +240,54 @@ mod tests {
             assert!(!b.is_good());
         }
         assert!(same(&st.or_own_read(&env, k), &own));
+    }
+
+    /// A chunk with one side on a sound 15 ms before its drop comes back
+    /// right, whether nearly all its beats are found or a quarter, where
+    /// the beats before it have their sides as near as its own read does
+    /// (#4655). The watch's own beat error stays.
+    #[test]
+    fn a_chunk_with_one_side_on_another_sound_gets_its_own_read() {
+        let cfg = SynthConfig {
+            duration_s: CHUNK_SOUND_S,
+            seed: 1,
+            beat_error_ms: 0.5,
+            ..Default::default()
+        };
+        let (mut st, env, own) = chunk(&generate(&cfg, |_| 270.0, |_| 0.0).samples);
+        let apart = |beats: &[Beat]| sides_apart(beats).unwrap();
+        assert!((apart(&own) - 0.0005).abs() < 0.0001, "{}", apart(&own));
+        st.beats.clone_from(&own);
+        for by in [[-0.015, 0.0002], [0.0002, -0.015]] {
+            for of_ten in [10, 3] {
+                let read = st.or_own_read(&env, kept(&own, of_ten, by));
+                let want = kept(&own, 10, [0.0002; 2]);
+                assert_eq!(read.len(), want.len(), "{by:?} {of_ten}");
+                assert!((apart(&read) - apart(&own)).abs() < 1e-6, "{by:?}");
+                for (r, w) in read.iter().zip(&want) {
+                    assert!((r.time - w.time).abs() < 1e-6, "{by:?}: {r:?}, {w:?}");
+                }
+            }
+        }
+    }
+
+    /// It stays as read where no beats before it say where its sides lie,
+    /// where they lay that far apart before, where both sides or neither
+    /// are on another sound, and where a side moved by less than two sounds
+    /// lie apart.
+    #[test]
+    fn a_chunk_whose_sides_lie_as_before_stays_as_read() {
+        let (mut st, env, own) = chunk(&watch(1));
+        let one = [-0.015, 0.0];
+        let k = kept(&own, 10, one);
+        assert!(same(&st.or_own_read(&env, k.clone()), &k), "none before");
+        st.beats.clone_from(&k);
+        assert!(same(&st.or_own_read(&env, k.clone()), &k), "apart before");
+        st.beats.clone_from(&own);
+        for by in [[-0.015; 2], [0.0; 2], [-0.0025, 0.0]] {
+            let k = kept(&own, 10, by);
+            assert!(same(&st.or_own_read(&env, k.clone()), &k), "{by:?}");
+        }
     }
 
     /// Noise read again gives no watch, so however many beats are found in
