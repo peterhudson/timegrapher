@@ -355,7 +355,8 @@ fn names_over_narrow_stretches_stay_whole_and_apart() {
             .collect();
         let mut drawn: Vec<&str> = boxes.iter().flat_map(|b| b.0.split(' ')).collect();
         let mut all: Vec<&str> = NAMES[..count].iter().flat_map(|n| n.split(' ')).collect();
-        (drawn.sort_unstable(), all.sort_unstable());
+        drawn.sort_unstable();
+        all.sort_unstable();
         assert_eq!(drawn, all, "{wait_s}");
         for (i, (text, a)) in boxes.iter().enumerate() {
             assert!(
