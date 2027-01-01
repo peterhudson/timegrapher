@@ -1073,7 +1073,8 @@ shift as they change. A name or note in letters the app has no font for,
 such as Japanese, Chinese, Korean or Arabic, is drawn in one of the
 computer's own fonts, found the first time such a letter is shown. Where the
 computer has none, the letter shows as an empty box. Arabic letters are not
-joined, and run from left to right.
+joined, and run from left to right. A watch report is written the same way,
+and its file holds only the letters it uses, of fonts whose makers allow it.
 
 **A folder of segments.** A long take saved as segments (the recorder's
 hourly files, or an overnight run split into 10-minute FLACs) opens as one

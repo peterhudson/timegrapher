@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use fontdb::{Database, FaceInfo, Style};
-use ttf_parser::{Face, GlyphId, OutlineBuilder};
+use ttf_parser::{Face, GlyphId, OutlineBuilder, Permissions};
 
 /// A font found on this computer.
 #[derive(Clone, PartialEq, Eq)]
@@ -51,13 +51,29 @@ const KOREAN: &[&str] = &[
 /// first in front. Empty when no font has any of them. The first call reads
 /// the names of every font installed, so call it off the screen's thread.
 pub fn covering(chars: &BTreeSet<char>) -> Vec<SystemFont> {
+    covering_in(installed(), chars, |_| true)
+}
+
+/// [`covering`], of the fonts whose makers let a file carry their letters.
+pub(crate) fn covering_in_a_file(chars: &BTreeSet<char>) -> Vec<SystemFont> {
+    covering_in(installed(), chars, may_be_in_a_file)
+}
+
+fn may_be_in_a_file(face: &Face) -> bool {
+    face.tables().os2.is_none_or(|t| {
+        t.permissions() != Some(Permissions::Restricted)
+            && t.is_subsetting_allowed()
+            && t.is_outline_embedding_allowed()
+    })
+}
+
+fn installed() -> &'static Database {
     static INSTALLED: OnceLock<Database> = OnceLock::new();
-    let db = INSTALLED.get_or_init(|| {
+    INSTALLED.get_or_init(|| {
         let mut db = Database::new();
         db.load_system_fonts();
         db
-    });
-    covering_in(db, chars)
+    })
 }
 
 /// Whether face `index` of the font file `data` can draw `c`.
@@ -65,7 +81,11 @@ pub fn has(data: &[u8], index: u32, c: char) -> bool {
     Face::parse(data, index).is_ok_and(|face| draws(&face, c))
 }
 
-fn covering_in(db: &Database, chars: &BTreeSet<char>) -> Vec<SystemFont> {
+fn covering_in(
+    db: &Database,
+    chars: &BTreeSet<char>,
+    may: impl Fn(&Face) -> bool,
+) -> Vec<SystemFont> {
     let families: Vec<&str> = families_for(chars).collect();
     let listed: Vec<&FaceInfo> = families
         .iter()
@@ -80,7 +100,7 @@ fn covering_in(db: &Database, chars: &BTreeSet<char>) -> Vec<SystemFont> {
     let mut left = chars.clone();
     let mut found = Vec::new();
     for faces in [listed, rest] {
-        while let Some((face, has)) = most_of(db, &faces, &left) {
+        while let Some((face, has)) = most_of(db, &faces, &left, &may) {
             found.extend(db.with_face_data(face.id, |data, index| {
                 SystemFont {
                     family: face
@@ -126,11 +146,12 @@ fn off_regular(f: &FaceInfo) -> u16 {
 }
 
 /// The first of `faces` that has the most of `chars`, and those it has.
-/// `None` when none has any.
+/// Only a font that `may` be used counts. `None` when none has any.
 fn most_of<'a>(
     db: &Database,
     faces: &[&'a FaceInfo],
     chars: &BTreeSet<char>,
+    may: impl Fn(&Face) -> bool,
 ) -> Option<(&'a FaceInfo, BTreeSet<char>)> {
     let mut best: Option<(&FaceInfo, BTreeSet<char>)> = None;
     for face in faces {
@@ -140,7 +161,7 @@ fn most_of<'a>(
         }
         let has: BTreeSet<char> = db
             .with_face_data(face.id, |data, index| {
-                let face = Face::parse(data, index).ok()?;
+                let face = Face::parse(data, index).ok().filter(&may)?;
                 Some(chars.iter().copied().filter(|&c| draws(&face, c)).collect())
             })
             .flatten()
@@ -155,7 +176,7 @@ fn most_of<'a>(
 /// Whether `face` has an outline for `c`. A glyph kept only as a picture (an
 /// emoji), or in a form the parser can't read (Mac's newest PingFang), would
 /// be drawn as nothing.
-fn draws(face: &Face, c: char) -> bool {
+pub(crate) fn draws(face: &Face, c: char) -> bool {
     face.glyph_index(c)
         .is_some_and(|g| g != GlyphId(0) && (c.is_whitespace() || outlined(face, g)))
 }
@@ -202,7 +223,7 @@ mod tests {
     }
 
     fn found(db: &Database, chars: &str) -> Vec<String> {
-        covering_in(db, &chars.chars().collect())
+        covering_in(db, &chars.chars().collect(), |_| true)
             .into_iter()
             .map(|f| f.family)
             .collect()
@@ -229,7 +250,7 @@ mod tests {
             ("Yu Gothic", INTER, 400, Style::Italic),
             ("Yu Gothic", CJK, 300, Style::Normal),
         ]);
-        let fonts = covering_in(&db, &"日é".chars().collect());
+        let fonts = covering_in(&db, &"日é".chars().collect(), |_| true);
         assert!(fonts[0].data == CJK, "the light one is asked first");
     }
 
@@ -256,6 +277,32 @@ mod tests {
         assert!(found(&db, "日").is_empty());
         assert!(!has(INTER, 0, '日'));
         assert!(has(INTER, 0, 'é') && has(CJK, 0, '日'));
+    }
+
+    /// A font marked "restricted" is passed over for one that isn't.
+    #[test]
+    fn a_font_whose_maker_forbids_it_is_never_put_in_a_file() {
+        let mut face = Face::parse(CJK, 0).unwrap();
+        assert!(may_be_in_a_file(&face));
+        let at = face
+            .raw_face()
+            .table_records
+            .into_iter()
+            .find(|t| t.tag == ttf_parser::Tag::from_bytes(b"OS/2"))
+            .unwrap()
+            .offset as usize;
+        let mut data = CJK.to_vec();
+        data[at + 8..at + 10].copy_from_slice(&2u16.to_be_bytes());
+        let restricted: &'static [u8] = data.leak();
+        face = Face::parse(restricted, 0).unwrap();
+        assert!(!may_be_in_a_file(&face));
+        let db = computer(&[
+            ("Yu Gothic", restricted, 400, Style::Normal),
+            ("Someone's Chinese", CJK, 400, Style::Normal),
+        ]);
+        let fonts = covering_in(&db, &"日".chars().collect(), may_be_in_a_file);
+        assert_eq!(fonts.len(), 1);
+        assert_eq!(fonts[0].family, "Someone's Chinese");
     }
 
     /// Windows and macOS come with fonts for all three languages, under the
