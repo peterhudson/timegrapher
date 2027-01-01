@@ -26,7 +26,7 @@ pub(super) struct Typed {
     /// The box was drawn since the words were last looked at.
     drawn: bool,
     /// They couldn't be written: tried again once the box is typed in or
-    /// picked again.
+    /// picked again, other words are written, or the app ends.
     failed: bool,
 }
 
@@ -109,8 +109,14 @@ impl TimegrapherApp {
         };
         let mut edit_fields = false;
         watches::panel(ui, |ui| {
-            for (i, (name, was)) in boxes(&listed, &e.watch).iter().enumerate() {
-                ui.push_id(i, |ui| self.field_row(ui, &e.watch, name, was, locked));
+            let all = boxes(&listed, &e.watch);
+            for (i, (name, was)) in all.iter().enumerate() {
+                // By its name, so that it is the same box once a field above
+                // it is removed.
+                let nth = all[..i].iter().filter(|(n, _)| n == name).count();
+                ui.push_id((name, nth), |ui| {
+                    self.field_row(ui, &e.watch, name, was, locked)
+                });
             }
             edit_fields = inline_action(ui, "Edit Fields…")
                 .on_hover_text("Choose the fields every watch has, in Settings > General")
@@ -224,20 +230,43 @@ impl TimegrapherApp {
 
     /// Write what was typed in a watch's boxes into its file, once its box
     /// is left, in whatever way: `on` has the keyboard now. Words that
-    /// can't be written stay in their box, and the status bar says why.
-    /// Called once a frame, after the window is drawn, and as the app ends.
+    /// can't be written stay in their box, and the status bar says why;
+    /// once other words are written they are tried again.
+    /// Called once a frame, after the window is drawn.
     pub(super) fn keep_details(&mut self, on: Option<egui::Id>) {
+        let mut wrote = false;
         for mut t in std::mem::take(&mut self.watches_view.typed) {
             let in_hand = on == Some(t.id) && std::mem::take(&mut t.drawn);
             if !in_hand && !t.failed && t.text != t.was {
-                if let Err(e) = self.write_detail(&t) {
-                    self.error(format!("Couldn't save the watch's details: {e}"));
-                    t.failed = true;
+                match self.write_detail(&t) {
+                    Ok(()) => wrote = true,
+                    Err(e) => {
+                        self.error(format!("Couldn't save the watch's details: {e}"));
+                        t.failed = true;
+                    }
                 }
             }
             if in_hand || t.failed {
                 self.watches_view.typed.push(t);
             }
+        }
+        if wrote {
+            self.retry_details();
+        }
+    }
+
+    /// Every box's words are written as the app ends, those that couldn't
+    /// be before tried once more.
+    pub(super) fn keep_details_at_exit(&mut self) {
+        self.retry_details();
+        self.keep_details(None);
+    }
+
+    /// Words that couldn't be written are tried at the next
+    /// [`Self::keep_details`].
+    fn retry_details(&mut self) {
+        for t in &mut self.watches_view.typed {
+            t.failed = false;
         }
     }
 
@@ -260,6 +289,8 @@ impl TimegrapherApp {
         };
         let top = ui.cursor().min;
         let mut own = self.watches_view.own_field.take();
+        let before = own.clone();
+        let refused = self.watches_view.fields_refused.take();
         let act = theme::wide_group(ui, "Fields on Every Watch", None, |g| {
             g.whole(|ui| {
                 ui.label(
@@ -271,14 +302,22 @@ impl TimegrapherApp {
                     .color(theme::pal(ui).text_secondary),
                 );
                 ui.add_space(4.0);
-                ui.add_enabled_ui(locked.is_none(), |ui| field_chips(ui, lib, &mut own))
-                    .inner
+                let act = ui
+                    .add_enabled_ui(locked.is_none(), |ui| field_chips(ui, lib, &mut own))
+                    .inner;
+                if let Some(why) = &refused {
+                    ui.add_space(4.0);
+                    theme::alert_label(ui, theme::Alert::Bad, why, false);
+                }
+                act
             })
         });
         if std::mem::take(&mut self.watches_view.fields_asked) {
             let title = egui::Rect::from_min_size(top, Vec2::new(1.0, theme::CONTROL_H));
             ui.scroll_to_rect(title, Some(egui::Align::TOP));
         }
+        // It goes once the name is typed in, or another change is made.
+        self.watches_view.fields_refused = refused.filter(|_| own == before && act.is_none());
         self.watches_view.own_field = own;
         let Ok(Some(lib)) = &mut self.library else {
             return;
@@ -290,7 +329,7 @@ impl TimegrapherApp {
         };
         match done {
             Ok(()) => self.watches_view.own_field = None,
-            Err(e) => self.error(format!("Couldn't change the fields: {e}")),
+            Err(e) => self.watches_view.fields_refused = Some(e),
         }
     }
 }

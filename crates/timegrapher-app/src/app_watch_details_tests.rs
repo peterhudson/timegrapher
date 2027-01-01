@@ -139,6 +139,53 @@ fn words_that_cant_be_written_stay_in_their_box() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// Words that couldn't be written while the folder was away are, with no
+/// one going back to their box: once other words are written, or as the
+/// app ends. Until then they show in their box, also once a field above it
+/// is removed.
+#[test]
+fn words_that_couldnt_be_written_are_tried_again() {
+    type Then = fn(&mut Window);
+    let ways: [(&str, Then); 2] = [
+        ("other words written", |w| {
+            w.type_in(CUSTOMER, "Bea");
+            w.click_field(NOTES - 1);
+            w.settle();
+        }),
+        ("closing the app", |w| {
+            eframe::App::on_exit(&mut w.app, None)
+        }),
+    ];
+    for (how, then) in ways {
+        let base = two_watches("again");
+        let mut w = on_alpha(&base);
+        let dir = {
+            let Ok(Some(l)) = &w.app.library else {
+                panic!("no library")
+            };
+            let e = l.watches.iter().find(|e| e.watch.name == "Alpha");
+            e.unwrap().dir.clone()
+        };
+        let away = base.with_extension("away");
+        let _ = std::fs::remove_dir_all(&away);
+        std::fs::rename(&dir, &away).unwrap();
+        w.type_in(JOB + 1, "S-1");
+        w.click_field(CUSTOMER);
+        std::fs::rename(&away, &dir).unwrap();
+        w.settle();
+        assert!(kept(&base, "Alpha", "Serial Number").is_empty(), "{how}");
+        if let Ok(Some(l)) = &mut w.app.library {
+            l.remove_field("Job Number").unwrap();
+        }
+        w.settle();
+        assert_eq!(w.shows(JOB), "S-1", "{how}: its box, one up");
+        then(&mut w);
+        assert_eq!(kept(&base, "Alpha", "Serial Number"), ["S-1"], "{how}");
+        drop(w);
+        let _ = std::fs::remove_dir_all(base);
+    }
+}
+
 /// A copy of the app that can only read the watches takes nothing typed.
 #[test]
 fn a_copy_that_can_only_read_takes_nothing_typed() {
@@ -291,5 +338,19 @@ fn settings_changes_the_fields_of_every_watch() {
     w.frame(vec![egui::Event::Text("Strap".into())]);
     w.key(egui::Key::Enter, egui::Modifiers::NONE);
     assert_eq!(fields(&w)[3], "Strap");
+    // One already there is refused where it is typed, until it is changed.
+    w.click_words("Add Field ⏷");
+    w.click_words("Your Own…");
+    w.frame(vec![egui::Event::Text("strap".into())]);
+    w.key(egui::Key::Enter, egui::Modifiers::NONE);
+    let said = "There is already a field called \"Strap\"";
+    let says = |w: &mut Window| painted_text(&w.frame(vec![])).lines().any(|l| l == said);
+    assert!(says(&mut w), "under its box");
+    assert_eq!(fields(&w).len(), 4);
+    let typed = on_top(&mut w, "strap").center();
+    w.click(typed);
+    assert!(says(&mut w));
+    w.frame(vec![egui::Event::Text("2".into())]);
+    assert!(!says(&mut w), "the name was changed");
     let _ = std::fs::remove_dir_all(base);
 }

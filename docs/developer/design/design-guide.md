@@ -570,7 +570,7 @@ Watches is a view of its own, filling the window ([App Structure](app-structure.
 
 **The list and the watch sit side by side** whenever there is room: from about 600 pt, so at 2560 × 1440 and 1280 × 820. At 800 × 600 the view shows one at a time, with "‹ All Watches". Picking a watch no longer hides the others, so moving between watches is one click, not two.
 
-**List, details, takes** (#4833), from left to right, since each belongs to the one before it. The list is 280 pt, the details 380 and the takes 650 to 1,100, each scrolling by itself. They fold from the right: where the takes would have less than 650 (a window under about 1,385), one column holds both, with "Details | Takes 12" under the watch's name, opening on Takes, and on Details for a watch just added. This replaces the order in the mock-up, with Details and Photos under the takes.
+**List, details, takes** (#4833), from left to right, since each belongs to the one before it. The list is 280 pt, the details 380 and the takes 650 to 1,100, each scrolling by itself. They fold from the right: where the takes would have less than 650 (a window under about 1,390), one column holds both, with "Details | Takes 12" under the watch's name, opening on Takes, and on Details for a watch just added. This replaces the order in the mock-up, with Details and Photos under the takes.
 
 - **(31)** Unsorted Takes stays first, above a hairline, and the fold-away heading goes. Each row has a tile (first photo, or the initial), the name, and a caption: calibre, takes and size.
 - **(32)** Every row states its size in its caption, so there is no column that comes and goes (sections 4 and 12).

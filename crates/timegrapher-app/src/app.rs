@@ -3492,7 +3492,7 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
-        self.keep_details(None);
+        self.keep_details_at_exit();
         // What a bench not on show holds goes only by its own answer at Close
         // (#4091), else it is kept for the next start to offer back (#1862).
         let shown = self.shown_at;

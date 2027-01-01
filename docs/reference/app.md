@@ -644,7 +644,7 @@ listed like any other, and saving it clears the mark). The first watch makes the
 **A watch's page** (#4833) stands in columns right of the list, each
 scrolling by itself: its **details**, 380 points wide, then its
 **takes**, from 650 to 1,100. Where the takes would have less than 650
-(a window narrower than about 1,385), one column holds both, with
+(a window narrower than about 1,390), one column holds both, with
 **Details | Takes 12** under the watch's name: a watch opens on its
 takes, and one just added with New Watch… on its details. The details
 column, or the one column, is headed by the watch's first photo or
@@ -671,8 +671,9 @@ There is no Save: what is typed is written into the watch's file as its
 box is left, by Return (a new line in the notes), Tab, a click anywhere
 else, another watch or tab, or the app closing. A box emptied takes the
 value off the watch. What can't be written stays in its box, and the
-status bar says why. In a copy of the app that can only read the watches
-the boxes are greyed, their hover saying so.
+status bar says why; it is tried again once something else typed is
+written, and as the app closes. In a copy of the app that can only read
+the watches the boxes are greyed, their hover saying so.
 
 The **takes**, in this order:
 
@@ -3961,7 +3962,8 @@ Each is a chip with a **×**, and **Add Field** offers Make, Model,
 Reference, Serial Number, Year, Purchased, Purchase Price, Owner,
 Customer, Job Number, Received, Returned and Service History, those in
 the list left out, then **Your Own…**, whose name is typed. No two have
-the same name, whatever their capitals. Removing a field takes its box
+the same name, whatever their capitals: one already there is refused,
+and why is said under its box. Removing a field takes its box
 off every watch, and the field out of the search and List Shows; what was filled in for it stays in
 each watch's `watch.toml`, and comes back once a field of that name is
 added again. A folder with no list, an earlier version's, has Customer,

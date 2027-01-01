@@ -9,6 +9,7 @@ impl TimegrapherApp {
         self.kept_clocks = clockstore::ClockStore::load();
         self.read_library();
         self.library_move_failed = None;
+        self.watches_view.fields_refused = None;
         self.settings_tab = Some(tab);
     }
 

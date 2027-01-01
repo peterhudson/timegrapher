@@ -27,7 +27,7 @@ type in. The picture holds two watches and one unsorted take.
 | 5 | **Unsorted Takes** | Always first: the Quick Listen takes kept but not yet filed under a watch. Picking it goes back to Quick Listen (no watch, no calibre, 52°). | To file takes made before the watch was added. |
 | 6 | A watch's row | Its first photo or its initial (when any watch in the list has a photo), its name, its calibre, how many takes and the date of the last, and the space they use from 1 MB (megabyte), or "—" while a take is being recorded into it. The row picked is shaded. | Pick a watch to see its takes. |
 
-In a window narrower than about 1,385 points a watch's details and takes
+In a window narrower than about 1,390 points a watch's details and takes
 share one column: **Details** and **Takes**, under the watch's name, pick
 which one shows. A watch opens on its takes, and a new one on its details.
 With the view under 900 points wide the list and the watch take turns:

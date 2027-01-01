@@ -70,6 +70,8 @@ pub(super) struct WatchesView {
     pub(super) fields_asked: bool,
     /// The name being typed for a field of the user's own.
     pub(super) own_field: Option<String>,
+    /// Why the last change to the list of fields wasn't made.
+    pub(super) fields_refused: Option<String>,
     /// Watches view groups folded down to their caption.
     pub(super) folded: std::collections::BTreeSet<String>,
     /// The plan runs whose takes the Takes table shows under their row
@@ -105,6 +107,7 @@ impl Default for WatchesView {
             typed: Vec::new(),
             fields_asked: false,
             own_field: None,
+            fields_refused: None,
             folded: Default::default(),
             plans_open: Default::default(),
         }
