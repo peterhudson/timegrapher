@@ -665,11 +665,16 @@ there is no hiding one (a watch an older version marked Archived is
 listed like any other, and saving it clears the mark). The first watch makes the Watches folder, where none was chosen in Settings.
 
 **A watch's page** (#4833) stands in columns right of the list, each
-scrolling by itself: its **details**, 380 points wide, then its
-**takes**, from 650 to 1,100. Where the takes would have less than 650
-(a window narrower than about 1,390), one column holds both, with
-**Details | Takes 12** under the watch's name: a watch opens on its
-takes, and one just added with New Watch… on its details. The details
+scrolling by itself: its **details**, 380 points wide, its **takes**, from
+650 to 1,100, and the picked take's **note**, from 340 to 440. The note
+gives way first: in a window narrower than about 1,760, **Takes 12 | Note**
+stands at the top of the takes' column. Where the takes would have less than
+650 beside the details too (narrower than about 1,390), one column holds all
+three, with **Details | Takes 12 | Note** under the watch's name: a watch
+opens on its takes, and one just added with New Watch… on its details.
+Clicking a take there picks it and stays on the takes. Unsorted Takes has its
+takes and their note, with no details, side by side down to about 1,350.
+The details
 column, or the one column, is headed by the watch's first photo or
 initial, its name, and under it its calibre, beat rate and lift angle,
 with **Edit…** at the right: the New Watch form, filled in.
@@ -697,6 +702,13 @@ value off the watch. What can't be written stays in its box, and the
 status bar says why; it is tried again once something else typed is
 written, and as the app closes. In a copy of the app that can only read
 the watches the boxes are greyed, their hover saying so.
+
+The **note** of the take picked (#4832) is headed **Note on This Take** with
+the take's start, and has the same box, photos and **Add Photos…** as the
+Bench's Notes pane (below). It is one note: where a tab has the take, what is
+typed here shows there, and the other way round. It is written as the pane's
+is, with no Save, and at once when another take is picked. With none picked it
+says "Pick a take to see its note."
 
 The **takes**, in this order:
 
@@ -876,17 +888,10 @@ other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
 Keep in a Watch on a take kept in Unsorted Takes waits too, while the take
 is being read, saying "… moves to … once its figures are read." (#4300).
-**Note…** opens **Take Note**, on the same words as the Bench's Notes pane:
-one box of several lines, filled with the take's note, Return making a
-new line, then **Cancel** and **Save**; Save writes it as the top-level
-`notes` of the take's `session.toml` (core `take_note::set_take_notes`,
-the rest of the file kept), and saving it empty removes it. The take's
-row then shows the note under its figures, dim and wrapped in full,
-never cut short. It is greyed out on a read-only copy and on a take
-being recorded or having its sound removed; on a take being moved, read
-or played it says why in the status bar, and a write that fails says
-"Couldn't save the take's note: …". The take the Bench saved into keeps
-its note through its next save. A note never changes how the take is
+**Note…** picks the take and puts the cursor in its note, showing the note
+where it takes turns with the takes. It is greyed out only on a read-only
+copy. The take's row has the first line of its note under its figures, dim
+and cut short with "…". A note never changes how the take is
 read, and the take's kept reading stays kept. Moving the take on show, or
 filing it from Unsorted Takes, takes the Watches view to the watch it went
 to, and the Bench's card and the status line name that watch. A take
@@ -2866,7 +2871,8 @@ crash's Unsaved Take Found bring both along. Written before Listen, they wait
 in the window and go with the take that starts next; a new take's box is
 empty. While the take can't be written (it is being saved, read, copied, or
 having its sound removed) the words wait and are written after; a write that
-fails says "Couldn't save the take's note: …" and is tried again. The box is
+fails says "Couldn't save the take's note: …" and is tried again;
+quitting before it is written asks first. The box is
 greyed out, with the reason, on a recording that is no take (a sound file
 opened by itself) and on a read-only copy.
 

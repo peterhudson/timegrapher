@@ -4025,7 +4025,8 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     app.mask(10.0, 14.0);
     assert!(app.needs_save_confirmation(), "the mask isn't saved");
     // A note written on it in Watches since stays (Felix 89 on #4065).
-    assert!(app.save_take_note(&take, "New mainspring"));
+    timegrapher_core::take_note::set_take_notes(&take, "New mainspring").unwrap();
+    app.scan_library();
     app.save_again();
     assert!(!app.needs_save_confirmation(), "{:?}", app.message);
     let said = app.message.take().unwrap();

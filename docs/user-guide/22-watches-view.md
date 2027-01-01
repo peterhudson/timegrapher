@@ -1,10 +1,11 @@
 # 22. The Watches View
 
-![The Watches view with a watch picked and one of its takes, marks 1 to 16](images/watches-view.png)
+![The Watches view with a watch picked and one of its takes, marks 1 to 17](images/watches-view.png)
 
 **What it shows:** from left to right, your watches, the details and
-photos of the one picked, and every take made of it, newest first, with
-each take's rate, amplitude and beat error.
+photos of the one picked, every take made of it, newest first, with
+each take's rate, amplitude and beat error, and the note on the take
+picked.
 
 **Why you'd use it:** a watch's history in one place. Comparing a take
 from before a service with one from after, or this month's with last
@@ -27,9 +28,12 @@ type in. The picture holds two watches and one unsorted take.
 | 5 | **Unsorted Takes** | Always first: the Quick Listen takes kept but not yet filed under a watch. Picking it goes back to Quick Listen (no watch, no calibre, 52°). | To file takes made before the watch was added. |
 | 6 | A watch's row | Its first photo or its initial (when any watch in the list has a photo), its name, its calibre, how many takes and the date of the last, and the space they use from 1 MB (megabyte), or "—" while a take is being recorded into it. The row picked is shaded. | Pick a watch to see its takes. |
 
-In a window narrower than about 1,390 points a watch's details and takes
-share one column: **Details** and **Takes**, under the watch's name, pick
-which one shows. A watch opens on its takes, and a new one on its details.
+In a window narrower than about 1,760 points the takes and the note share
+one column: **Takes** and **Note** at its top pick which one shows. Under
+about 1,390 points the watch's details share it too, and **Details**,
+**Takes** and **Note** are under the watch's name. A watch opens on its
+takes, and a new one on its details. **Unsorted Takes** has no details, so
+its takes and note stand side by side down to about 1,350 points.
 With the view under 900 points wide the list and the watch take turns:
 picking a watch shows it, and **‹ All Watches** goes back. While the bench
 listens, picking a watch only shows its page: the bench goes on with its
@@ -54,9 +58,11 @@ stays with its own watch, and so does a test plan until it ends. To keep a Quick
 | 14 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open reads it whole, in a tab of its own. |
 | 15 | A take | Click to pick it; double-click to open it. **Stand Fault** (a reading the motorised stand flagged; hover for its note), **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one, Stand Fault first. In a narrow window the tags that don't fit are left out (hover the row for them), but Stand Fault always shows. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
 | 16 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
+| 17 | **Note on This Take** | Your own words and photos on the take picked, the same as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)). The first line also shows under the take's figures. Click a photo to open it; right-click to delete it. | The work done, what you saw, the room: what the figures can't say. |
 
 **There is no Save** for the fields and the notes. What you type is kept as
-you leave the box: press Return (in the notes, Return starts a new line)
+you leave the box (a take's note also a moment after you stop typing):
+press Return (in the notes, Return starts a new line)
 or Tab, or click anywhere else, another watch included. Empty a box to take the value off the
 watch. If it can't be kept, the words stay in the box and the status bar
 says why. Boxes are greyed where this copy of the app can only read your
@@ -171,11 +177,9 @@ Right-click a take, or press **…** over the table.
   given is never counted as full wind. Not on a take being
   recorded or saved on the Bench, whose next save would undo it: set
   that one in the Listen card's Wind box (chapter 5).
-- **Note…**: a note of your own on the take, such as work done on the
-  watch or the room it was in. Type it in **Take Note** (Return starts a
-  new line) and press **Save**. It shows under the take's figures, and
-  goes with the take when it is moved. Save it empty to remove it. It is the
-  same note as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)).
+- **Note…**: goes to the take's note, ready to type in: a note of your own,
+  such as work done on the watch or the room it was in. It goes with the
+  take when it is moved. Empty it to remove it.
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle

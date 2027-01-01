@@ -424,6 +424,8 @@ enum Confirm {
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
     Quit,
+    /// Quit, over a note no tab has, which couldn't be written into its take.
+    QuitNotes,
     /// Start listening to the microphone, over a recording whose masks changed.
     Microphone,
     /// Quick Listen: a new session on the microphone, with no watch.
@@ -831,6 +833,10 @@ const WATCH_DETAILS_W: f32 = 380.0;
 /// The least the takes have beside the details, pt: with less, the two
 /// take turns.
 const WATCH_TAKES_LEAST: f32 = 650.0;
+/// The least and the most the picked take's note has beside the takes, pt:
+/// with less, it takes turns with them.
+const TAKE_NOTE_LEAST: f32 = 340.0;
+const TAKE_NOTE_MAX: f32 = 440.0;
 /// The Watches view's width from which the list and the watch sit side by
 /// side; narrower, one shows at a time.
 const WATCHES_SIDE_BY_SIDE: f32 = 900.0;
@@ -3511,7 +3517,6 @@ impl eframe::App for TimegrapherApp {
         // After it: Return pressing OK here is not Done there.
         self.settings_unread_dialog(ctx);
         self.take_ask_dialog(ctx);
-        self.take_note_dialog(ctx);
         self.move_when_read();
         self.file_when_read(false);
         self.keep_when_saved();
