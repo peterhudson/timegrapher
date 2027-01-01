@@ -284,6 +284,8 @@ fn a_note_that_cant_be_written_says_so_and_stays() {
         "{said}"
     );
     assert!(bad);
+    // Long enough for it to be tried again.
+    std::thread::sleep(Duration::from_millis(1100));
     p.w.settle();
     assert_eq!(p.w.app.message, None, "said once");
     assert_eq!(p.shows(), "Serviced");
@@ -357,9 +359,12 @@ fn a_copy_that_can_only_read_shows_the_note() {
         l.read_only = Some("Another copy has them".into());
     }
     p.w.click_words(SECOND);
-    assert!(p.draws("Oiled"));
+    // In its row and in its box.
+    let shown = |p: &mut Pepsi| p.lines().iter().filter(|l| *l == "Oiled").count();
+    assert_eq!(shown(&mut p), 2);
     p.types("Changed");
     p.w.settle();
+    assert_eq!(shown(&mut p), 2);
     assert_eq!(
         take_note::read_take_notes(&p.second).as_deref(),
         Some("Oiled")
