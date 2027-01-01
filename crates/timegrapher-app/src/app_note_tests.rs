@@ -186,6 +186,10 @@ fn the_note_gives_way_first() {
     let turns = [true, true, false, false, true, true];
     assert_eq!(parts(app, least - 1.0), turns);
     let folded = [false, true, false, true, true, true];
+    // The room the details leave isn't given to the note.
+    let details = least - 25.0 - TAKE_NOTE_LEAST;
+    assert_eq!(parts(app, details), turns);
+    assert_eq!(parts(app, details - 1.0), folded);
     assert_eq!(parts(app, 1000.0), folded);
     assert_eq!(parts(app, 800.0), folded);
     app.watches_view.side = Some((app.watches_view.shown(), Side::Note));
@@ -292,6 +296,26 @@ fn a_note_that_cant_be_written_says_so_and_stays() {
     let _ = std::fs::remove_dir_all(&take);
     std::fs::rename(&away, &take).unwrap();
     p.until(&take, Some("Serviced"));
+}
+
+/// A take deleted with words just typed on it takes them with it: nothing
+/// says they couldn't be saved.
+#[test]
+fn a_take_deleted_takes_its_note() {
+    let mut p = Pepsi::new("deleted", 1900.0);
+    p.read();
+    p.w.click_words(FIRST);
+    p.types("Serviced");
+    let (take, bytes) = (p.first.clone(), 0);
+    p.w.app
+        .answer_take_ask(watches::Ask::Delete { take, bytes });
+    assert!(!p.first.exists());
+    // Long enough for the words to be due.
+    std::thread::sleep(Duration::from_millis(1100));
+    p.w.settle();
+    let (said, _) = p.w.app.message.clone().expect("said");
+    assert!(said.starts_with("Deleted "), "{said}");
+    assert!(!p.first.exists());
 }
 
 /// Words just typed are kept as the app closes, and go with the take as it

@@ -32,7 +32,8 @@ In a window narrower than about 1,760 points the takes and the note share
 one column: **Takes** and **Note** at its top pick which one shows. Under
 about 1,390 points the watch's details share it too, and **Details**,
 **Takes** and **Note** are under the watch's name. A watch opens on its
-takes, and a new one on its details.
+takes, and a new one on its details. **Unsorted Takes** has no details, so
+its takes and note stand side by side down to about 1,350 points.
 With the view under 900 points wide the list and the watch take turns:
 picking a watch shows it, and **‹ All Watches** goes back. While the bench
 listens, picking a watch only shows its page: the bench goes on with its

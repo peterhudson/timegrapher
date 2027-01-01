@@ -89,7 +89,7 @@ impl TimegrapherApp {
         }
         // The list, the watch's details and the picked take's note where
         // they fit, and the takes between them, each scrolling by itself.
-        // The note gives way first.
+        // The note gives way first, and stays away as the details do too.
         let full = ui.available_rect_before_wrap();
         let column = |x: f32, w: f32| {
             egui::Rect::from_min_size(egui::pos2(x, full.top()), Vec2::new(w, full.height()))
@@ -104,7 +104,9 @@ impl TimegrapherApp {
         let mut left = list.right() + 17.0;
         let takes_left = left + WATCH_DETAILS_W + 25.0;
         let shown = self.shown_watch().cloned();
-        let beside = shown.filter(|_| full.right() - takes_left >= WATCH_TAKES_LEAST);
+        let fits = full.right() - takes_left >= WATCH_TAKES_LEAST;
+        let folded = shown.is_some() && !fits;
+        let beside = shown.filter(|_| fits);
         self.watches_view.details_beside = beside.is_some();
         if let Some(e) = beside {
             let details = column(left, WATCH_DETAILS_W);
@@ -119,8 +121,8 @@ impl TimegrapherApp {
             left = takes_left;
         }
         let room = full.right() - left;
-        let beside =
-            (self.open_group()).filter(|_| room >= WATCH_TAKES_LEAST + 25.0 + TAKE_NOTE_LEAST);
+        let beside = (self.open_group())
+            .filter(|_| !folded && room >= WATCH_TAKES_LEAST + 25.0 + TAKE_NOTE_LEAST);
         self.watches_view.note_beside = beside.is_some();
         let room = match beside {
             Some(_) => room - 25.0 - TAKE_NOTE_LEAST,
@@ -1350,6 +1352,7 @@ impl TimegrapherApp {
                     {
                         self.take_setup();
                     }
+                    self.note_deleted(&take);
                     self.info_msg(format!("Deleted \"{}\".", file_name(&take)))
                 }
                 Err(e) => self.error(format!("The take couldn't be deleted: {e}")),

@@ -495,6 +495,13 @@ impl TimegrapherApp {
         }
     }
 
+    /// `take` was deleted, and its note in Watches with it.
+    pub(super) fn note_deleted(&mut self, take: &Path) {
+        if self.watches_view.note.home.as_deref() == Some(take) {
+            self.watches_view.note = Note::default();
+        }
+    }
+
     /// Each note here read again, as the watches are.
     pub(super) fn notes_look(&mut self) {
         for i in 0..self.bench_count() {

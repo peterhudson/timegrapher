@@ -673,7 +673,8 @@ stands at the top of the takes' column. Where the takes would have less than
 three, with **Details | Takes 12 | Note** under the watch's name: a watch
 opens on its takes, and one just added with New Watch… on its details.
 Clicking a take there picks it and stays on the takes. Unsorted Takes has its
-takes and their note, with no details. The details
+takes and their note, with no details, side by side down to about 1,350.
+The details
 column, or the one column, is headed by the watch's first photo or
 initial, its name, and under it its calibre, beat rate and lift angle,
 with **Edit…** at the right: the New Watch form, filled in.
