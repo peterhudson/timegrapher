@@ -1047,8 +1047,17 @@ pub(super) mod tests {
         };
         let row = |f: &guided::FullWind| Some(PoiseRow::Positions(watches::test_summary(f)));
         let lines = |app: &mut TimegrapherApp| {
-            let drawn = poise_tests::draw(app, Pane::PositionsTest);
-            let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+            // Its take's own table is read first, on a thread of its own.
+            let began = Instant::now();
+            let drawn = loop {
+                app.poll();
+                let drawn = poise_tests::draw(app, Pane::PositionsTest);
+                if drawn.contains("Full Wind Against") {
+                    break drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+                }
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
             use timegrapher_core::session::{TESTS_AS_KEPT, TWO_VERSIONS};
             [TESTS_AS_KEPT, TWO_VERSIONS].map(|l| drawn.contains(l))
         };
