@@ -460,7 +460,7 @@ fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<e
     })
 }
 
-/// The Stand icon sits after Scope in the bar's first group (#3336).
+/// The Stand icon sits after Scope and Notes in the bar's first group (#3336).
 /// With no servo stand on the station on show it is greyed, its hover
 /// "Only for a station with a servo stand", and a click opens nothing;
 /// with one it shows and hides the pane like the other icons. View >
@@ -469,7 +469,11 @@ fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<e
 #[test]
 fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     let core = crate::app::pane_groups()[0].2;
-    assert_eq!(core, [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand]);
+    let notes = Pane::Notes;
+    assert_eq!(
+        core,
+        [Pane::Strip, Pane::Sound, Pane::Scope, notes, Pane::Stand]
+    );
     let ctx = themed();
     ctx.style_mut(|s| {
         s.interaction.tooltip_delay = 0.0;

@@ -341,6 +341,9 @@ impl TimegrapherApp {
             Some("Wait for Set Up to close".into())
         } else if self.stands.find.running() {
             Some("Wait for Find to finish".into())
+        } else if self.probe.sensor.now().looking {
+            // Both looks open the same ports.
+            Some("Looking for a temperature sensor now".into())
         } else {
             None
         }

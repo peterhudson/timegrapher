@@ -74,6 +74,8 @@ const STAND_W_ID: &str = "stand icon room";
 const STAND_W: f32 = 28.0;
 /// Where this frame's [`TimegrapherApp::stand_on_bar`] is kept.
 const STAND_ON_ID: &str = "stand icon on the bar";
+/// Where this frame's [`TimegrapherApp::notes_on_bar`] is kept.
+const NOTES_ON_ID: &str = "notes icon on the bar";
 /// The "+" button's hover.
 pub(super) const PLUS_HINT: &str =
     "Add a station on a free microphone, or open a take in a tab of its own.";
@@ -328,11 +330,12 @@ impl TimegrapherApp {
 
     /// Remember the room the top row takes after the tab row with every
     /// pane group folded, from `from` (where the tab row ended) to the
-    /// row's end, less the Stand icon's `stand_w` (none when it wasn't
-    /// drawn), for later frames' [`Self::tab_fit`]: the icons fold before
+    /// row's end, less the Stand and the Notes icons' `room` (none for one
+    /// not drawn), for later frames' [`Self::tab_fit`]: the icons fold before
     /// any name is cut, whatever width the window had before.
-    pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32, stand_w: f32) {
-        let rest = ui.cursor().min.x - from - stand_w;
+    pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32, room: [f32; 2]) {
+        let [stand_w, notes_w] = room;
+        let rest = ui.cursor().min.x - from - stand_w - notes_w;
         ui.ctx().data_mut(|d| {
             d.insert_temp(egui::Id::new(REST_ID), rest);
             if stand_w > 0.0 {
@@ -348,6 +351,14 @@ impl TimegrapherApp {
     /// on show, so switching tabs never adds or takes it away.
     pub(super) fn stand_on_bar(ctx: &egui::Context) -> bool {
         ctx.data(|d| d.get_temp(egui::Id::new(STAND_ON_ID)))
+            .unwrap_or(true)
+    }
+
+    /// Whether the tab row leaves room for the Notes icon on the bar this
+    /// frame (#4832), by the Stand icon's rule. It goes first: the pane has
+    /// its tab on the window's edge, and View.
+    pub(super) fn notes_on_bar(ctx: &egui::Context) -> bool {
+        ctx.data(|d| d.get_temp(egui::Id::new(NOTES_ON_ID)))
             .unwrap_or(true)
     }
 
@@ -445,13 +456,22 @@ impl TimegrapherApp {
         // the row is as it is without it, so it never folds a tab into
         // "+" (#3354): by every tab's name and the width, never by the one
         // on show.
-        let stand = (0..n).all(|i| {
-            let beside = fit_in(room - stand_w, i).drawn;
-            beside == fit_in(room, i).drawn && beside.iter().any(|(d, t)| *d == i && *t == names[i])
+        let room_for = |icons: f32| {
+            (0..n).all(|i| {
+                let beside = fit_in(room - icons, i).drawn;
+                beside == fit_in(room, i).drawn
+                    && beside.iter().any(|(d, t)| *d == i && *t == names[i])
+            })
+        };
+        // Both icons have the one size.
+        let stand = room_for(stand_w);
+        let notes = stand && room_for(stand_w + stand_w);
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(STAND_ON_ID), stand);
+            d.insert_temp(egui::Id::new(NOTES_ON_ID), notes);
         });
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(STAND_ON_ID), stand));
-        fit_in(room - if stand { stand_w } else { 0.0 }, self.shown_at)
+        let icons = [stand, notes].iter().filter(|&&on| on).count();
+        fit_in(room - icons as f32 * stand_w, self.shown_at)
     }
 
     /// The Watches tab, a segment like the switch it replaces.
@@ -730,10 +750,16 @@ impl TimegrapherApp {
     /// desktop passes drops on (not yet on Wayland). While a question is
     /// open it does nothing: the question is about the tab on show.
     pub(super) fn open_dropped(&mut self, ctx: &egui::Context) {
-        let path = |i: &egui::InputState| i.raw.dropped_files.iter().find_map(|f| f.path.clone());
+        let paths = |i: &egui::InputState| -> Vec<PathBuf> {
+            (i.raw.dropped_files.iter().filter_map(|f| f.path.clone())).collect()
+        };
         let free = theme::takes_keys(ctx, egui::LayerId::background());
         let asking = !free || self.confirm.is_some();
-        if let Some(p) = ctx.input(path).filter(|_| !asking) {
+        let dropped = ctx.input(paths);
+        if asking || self.drop_photos(&dropped) {
+            return;
+        }
+        if let Some(p) = dropped.into_iter().next() {
             self.open_take_tab(p);
         }
     }
@@ -953,6 +979,7 @@ impl TimegrapherApp {
         self.show_bench(tab);
         self.look_at_saved_copy();
         self.station_removing = Some(i);
+        self.note_try();
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
             false => self.close_bench_now(false),
@@ -964,7 +991,7 @@ impl TimegrapherApp {
     /// tab goes with it, and removing a station says nothing of sound. Or a
     /// test plan runs on it, between its steps too (#3862).
     pub(super) fn close_asks(&self) -> bool {
-        self.running() || self.plan_running() || self.line_pick_asks()
+        self.running() || self.plan_running() || self.line_pick_asks() || self.note_alone()
     }
 
     /// The × on bench `i`'s tab, a take's own: it shows, then closes,
@@ -976,6 +1003,7 @@ impl TimegrapherApp {
         self.show_bench(i);
         self.watches_view.view = View::Bench;
         self.station_removing = None;
+        self.note_try();
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
             false => self.close_bench_now(false),
@@ -1014,6 +1042,7 @@ impl TimegrapherApp {
             return;
         }
         self.bench_exit(answered);
+        self.note_leaves();
         self.show_bench(if i > 0 { i - 1 } else { 1 });
         let h = self.hidden_index(i);
         let gone = self.hidden.remove(h);

@@ -1093,7 +1093,8 @@ fn stopped_listened_moved(
     app.poll_stop_read();
     assert!(
         app.stopped_take().is_some(),
-        "the take stopped is read whole"
+        "the take stopped is read whole: {:?}",
+        app.message
     );
     (app, locked)
 }

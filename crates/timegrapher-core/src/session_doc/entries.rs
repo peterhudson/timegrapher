@@ -26,6 +26,8 @@ pub struct Ctx<'a> {
     pub card_clock: bool,
     /// This take's entries as they are opened.
     pub opened: take::OpenedOnce<'a>,
+    /// The temperature of each of its readings (#739).
+    pub temperature: crate::temperature::Given,
 }
 
 impl<'a> Ctx<'a> {
@@ -48,6 +50,7 @@ impl<'a> Ctx<'a> {
             quiet,
             card_clock: false,
             opened: take::OpenedOnce::of(base, m),
+            temperature: crate::temperature::Given::listed(base, m),
         }
     }
 }
@@ -408,7 +411,7 @@ fn read_one_inner(
             reference: e.reference.clone(),
             run: None,
             complication: Stretch::from_saved(e.complication.as_deref()),
-            temperature: crate::temperature::of_entry(c.base, &e.file),
+            temperature: c.temperature.of(e),
         },
         context,
         (run, heard_s),

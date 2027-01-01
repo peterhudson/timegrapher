@@ -92,6 +92,7 @@ mod menus;
 mod new_take;
 mod no_beat_stop;
 mod not_known;
+mod notes_pane;
 mod pane_export;
 mod pane_room;
 mod pane_view;
@@ -534,11 +535,13 @@ pub enum Pane {
     TestPlan,
     /// The station's servo stand, as the app believes it is (#3286).
     Stand,
+    /// The words and photos on the take (#4832).
+    Notes,
 }
 
 impl Pane {
     /// Every pane, in the order the Panes list shows them.
-    const ALL: [Pane; 21] = [
+    const ALL: [Pane; 22] = [
         Pane::TestPlan,
         Pane::PositionsTest,
         Pane::DynamicPoise,
@@ -547,6 +550,7 @@ impl Pane {
         Pane::Strip,
         Pane::Sound,
         Pane::Scope,
+        Pane::Notes,
         Pane::Stand,
         Pane::Isochronism,
         Pane::Charts,
@@ -575,7 +579,13 @@ impl Pane {
     ];
     /// The core panes, first in the icon bar and never folded. The Stand
     /// is greyed on a station with no servo stand (#3336).
-    const CORE: [Pane; 4] = [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand];
+    const CORE: [Pane; 5] = [
+        Pane::Strip,
+        Pane::Sound,
+        Pane::Scope,
+        Pane::Notes,
+        Pane::Stand,
+    ];
     /// The analysis views: the charts, the distributions, the Steadiness
     /// views and Isochronism.
     const ANALYSIS: [Pane; 12] = [
@@ -624,6 +634,7 @@ impl Pane {
             Pane::PowerReserve => "Power Reserve",
             Pane::TestPlan => timegrapher_core::plan::words::TEST_PLAN,
             Pane::Stand => stand_pane::TITLE,
+            Pane::Notes => "Notes",
         }
     }
 
@@ -690,6 +701,7 @@ impl Pane {
                 "Several tests run in turn, on a stand or by hand: each step keeps its own take"
             }
             Pane::Stand => stand_pane::HINT,
+            Pane::Notes => "Your own words and photos, kept with this take",
         }
     }
 }
@@ -738,6 +750,7 @@ fn pane_icon(pane: Pane) -> theme::Icon {
         Pane::PowerReserve => Icon::Reserve,
         Pane::TestPlan => Icon::Plan,
         Pane::Stand => Icon::ServoStand,
+        Pane::Notes => Icon::TakeNotes,
         Pane::Charts => Icon::Charts,
         Pane::Distributions => Icon::Distributions,
     }
@@ -793,7 +806,8 @@ const SAVE_MARKS_HINT: &str = "Save the masked stretches and the positions to th
      recording.";
 const QUICK_LISTEN_HINT: &str = "Listen: the watch on the microphone, with no watch picked \
      first. Each Listen is a new take. It isn't kept unless Save keeps it, in one of your \
-     watches or in a folder: listening again or quitting lets it go without asking.";
+     watches or in a folder: listening again or quitting lets it go without asking, unless it has a \
+     note or photos.";
 const STOP_HINT: &str = "Stop listening and let go of the microphone. Everything so far stays \
      on show, and the strip can be dragged back through it. A take of a watch is saved into it.";
 const POSITION_HINT: &str = "The position the watch is in. Changing it while listening marks a \
@@ -834,7 +848,8 @@ const RATE_KEPT: &str =
 const RATE_READ: &str = "This take was kept without its sound, so its beat rate can't be changed.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
-     sound is asked about first, except a Quick Listen's, which goes without a question.";
+     sound is asked about first, except a Quick Listen's, which goes without a question \
+     unless it has a note or photos.";
 const SAVE_HINT: &str = "Save the sound of this session so far, with its clock log and \
      settings, to analyse again later. With a watch picked in the Watches view, the take is \
      saved into that watch, named for when it started; after Quick Listen, into Unsorted. \
@@ -845,7 +860,7 @@ const SAVE_HINT: &str = "Save the sound of this session so far, with its clock l
      carries on, and so does the window: the copy is written in the background, with \
      Saving… in the status bar until it is done, and the take saved before stays as it was \
      until then. New Session and quitting ask before unsaved sound is thrown away, except a \
-     Quick Listen's, which goes without a question; a quit \
+     Quick Listen's, which goes without a question unless it has a note or photos; a quit \
      that can't ask (on macOS, Cmd+Q, the app menu or the Dock) keeps it when there is \
      more than 5 s of it, to offer back at the next start.";
 
@@ -890,6 +905,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
     let reserve = tiles.insert_pane(Pane::PowerReserve);
     let plan = tiles.insert_pane(Pane::TestPlan);
     let stand = tiles.insert_pane(Pane::Stand);
+    let notes = tiles.insert_pane(Pane::Notes);
     if let Some(egui_tiles::Tile::Container(c)) = tiles.get_mut(sound) {
         c.add_child(scope);
         c.add_child(charts);
@@ -904,6 +920,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
         c.add_child(reserve);
         c.add_child(plan);
         c.add_child(stand);
+        c.add_child(notes);
     }
     // The strip across the middle and the profile across the bottom, with
     // the panes hidden until wanted as tabs behind the profile.
@@ -1271,6 +1288,10 @@ fn upgraded_layout(mut p: Tree<Pane>) -> Tree<Pane> {
     if p.tiles.find_pane(&Pane::Stand).is_none() {
         add_missing(&mut p, Pane::Stand);
         set_pane_visible(&mut p.tiles, Pane::Stand, false);
+    }
+    if p.tiles.find_pane(&Pane::Notes).is_none() {
+        add_missing(&mut p, Pane::Notes);
+        set_pane_visible(&mut p.tiles, Pane::Notes, false);
     }
     p
 }
@@ -1733,6 +1754,8 @@ pub struct TimegrapherApp {
     /// The stands found for Settings › Stations, and the look or wiggle
     /// running (#3030).
     stands: stand_row::Stands,
+    /// The computer's temperature sensor (#739).
+    probe: temperature::Probe,
     /// The E-STOP holding stands until All Clear (#3285).
     e_stop: Option<e_stop::EStop>,
     /// Esc pressed this frame, caught before egui read the input.
@@ -1790,6 +1813,10 @@ pub struct TimegrapherApp {
     take_tabs: u64,
     /// The Watches view's own state.
     watches_view: watches_view::WatchesView,
+    /// Notes on takes no longer on a bench, not written yet.
+    notes_owed: Vec<notes_pane::Note>,
+    /// The Notes pane was drawn in the last frame.
+    notes_drawn: bool,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
     bench: bench::Bench,
     /// The other benches, each its own station's, in tab order with the
@@ -2084,6 +2111,7 @@ impl TimegrapherApp {
             position_names: Default::default(),
             stations: vec![Station::default()],
             stands: Default::default(),
+            probe: Default::default(),
             e_stop: None,
             esc_pressed: false,
             esc_let_go: Default::default(),
@@ -2100,6 +2128,8 @@ impl TimegrapherApp {
             library_dir: None,
             library: Ok(None),
             watches_view: watches_view::WatchesView::default(),
+            notes_owed: Vec::new(),
+            notes_drawn: false,
             confirm: None,
             station_removing: None,
             may_close: false,
@@ -2395,6 +2425,7 @@ impl TimegrapherApp {
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
             Pane::TestPlan => self.plan_tools(ui, title),
             Pane::Stand => self.stand_tools(ui, title),
+            Pane::Notes => self.notes_tools(ui, title),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);
@@ -2418,8 +2449,8 @@ impl TimegrapherApp {
     /// Settings gear. With `shown` false (the Watches view) the pane icons
     /// and names hide but keep their room, so the gear never moves.
     /// Returns whether every group that can fold is folded, and the Stand
-    /// icon's room (none where it isn't on the bar).
-    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) -> (bool, f32) {
+    /// and the Notes icons' room (none where one isn't on the bar).
+    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) -> (bool, [f32; 2]) {
         ui.spacing_mut().item_spacing.x = 2.0;
         let all_folded = ui
             .scope(|ui| {
@@ -2435,7 +2466,7 @@ impl TimegrapherApp {
         all_folded
     }
 
-    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) -> (bool, f32) {
+    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) -> (bool, [f32; 2]) {
         ui.spacing_mut().item_spacing.x = 2.0;
         let pal = theme::pal(ui);
         // The readings' cards, which are no pane, then the core panes,
@@ -2458,11 +2489,18 @@ impl TimegrapherApp {
         let mut groups = pane_groups();
         // Off the bar where it would cut a tab's name (Hugh 211 on #3345):
         // View > Stand still opens the pane.
-        if !Self::stand_on_bar(ui.ctx()) {
-            groups[0].2 = &[Pane::Strip, Pane::Sound, Pane::Scope];
-        }
+        let with_notes = groups;
+        groups[0].2 = match Self::stand_on_bar(ui.ctx()) {
+            true => &[Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand],
+            false => &[Pane::Strip, Pane::Sound, Pane::Scope],
+        };
         let folded = folded_groups(ui, &groups);
-        let mut stand_w = 0.0;
+        // Notes is on it only where that folds no group either: it has its
+        // tab on the window's edge, and View > Notes (#4832).
+        if Self::notes_on_bar(ui.ctx()) && folded_groups(ui, &with_notes) == folded {
+            groups = with_notes;
+        }
+        let mut room = [0.0; 2];
         for (g, (name, hint, panes)) in groups.into_iter().enumerate() {
             if !name.is_empty() {
                 ui.add_space(6.0);
@@ -2471,10 +2509,11 @@ impl TimegrapherApp {
             if folded[g] {
                 self.folded_group(ui, name, hint, panes);
             } else {
-                stand_w += self.group_icons(ui, name, hint, panes);
+                let of = self.group_icons(ui, name, hint, panes);
+                room = [room[0] + of[0], room[1] + of[1]];
             }
         }
-        (folded[1..groups.len()].iter().all(|&f| f), stand_w)
+        (folded[1..groups.len()].iter().all(|&f| f), room)
     }
 
     /// A group of pane icons folded into a menu under its `name`, its
@@ -2509,9 +2548,16 @@ impl TimegrapherApp {
     }
 
     /// A group of pane icons under its `name`, each showing or hiding its
-    /// pane. Returns the Stand icon's room, none where it has none.
-    fn group_icons(&mut self, ui: &mut egui::Ui, name: &str, hint: &str, panes: &[Pane]) -> f32 {
-        let mut stand_w = 0.0;
+    /// pane. Returns the Stand and the Notes icons' room, none for one it
+    /// doesn't have.
+    fn group_icons(
+        &mut self,
+        ui: &mut egui::Ui,
+        name: &str,
+        hint: &str,
+        panes: &[Pane],
+    ) -> [f32; 2] {
+        let mut room = [0.0; 2];
         let pal = theme::pal(ui);
         if !name.is_empty() {
             ui.label(RichText::new(name).small().color(pal.text_tertiary))
@@ -2533,14 +2579,16 @@ impl TimegrapherApp {
                         .clicked()
                 })
                 .inner;
-            if pane == Pane::Stand {
-                stand_w = ui.cursor().min.x - from;
+            for (w, of) in room.iter_mut().zip([Pane::Stand, Pane::Notes]) {
+                if pane == of {
+                    *w = ui.cursor().min.x - from;
+                }
             }
             if clicked {
                 self.show_pane(pane, !on);
             }
         }
-        stand_w
+        room
     }
 
     // Each part the readings rest on is set here, and only here, so every
@@ -2657,7 +2705,8 @@ impl TimegrapherApp {
             | Pane::DynamicPoise
             | Pane::Complication
             | Pane::PowerReserve
-            | Pane::TestPlan => return false,
+            | Pane::TestPlan
+            | Pane::Notes => return false,
             // A map's key sits under its picture.
             Pane::SteadyStft | Pane::SteadyWavelet => crate::tfmap::KEY_H,
             _ => 0.0,
@@ -3278,6 +3327,7 @@ impl TimegrapherApp {
         crate::pump::timed("charts' readings", || self.take_reads_shown(ctx));
         self.compare_with_each_frame(ctx);
         self.read_temperature();
+        self.sensor_faults();
         let pal = theme::palette(ctx.style().visuals.dark_mode);
         let bar = egui::Frame::new().fill(pal.window);
         egui::TopBottomPanel::top("menus")
@@ -3496,6 +3546,7 @@ impl eframe::App for TimegrapherApp {
             });
         }
         self.bench_exit(self.may_close);
+        self.notes_at_exit();
         self.file_when_read(true);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
     }

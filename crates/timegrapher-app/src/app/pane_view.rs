@@ -181,7 +181,7 @@ impl Default for PaneView {
             panes_short: std::collections::HashSet::new(),
             pane_top: 0.0,
             panes: default_layout(true),
-            tucks: tucked::Tucks::default(),
+            tucks: tucked::Tucks::starting(),
             export: None,
             export_dir: None,
             sound_opts: profiles::Options::default(),
@@ -318,10 +318,15 @@ impl PaneView {
         (self.complication_info, self.show_readings) = (complication_info, show_readings);
         // A layout from before the panes moved starts afresh.
         let panes = panes.filter(|_| layout >= LAYOUT);
-        self.tucks = tucked::Tucks::default();
+        self.tucks = tucked::Tucks::starting();
+        // One that never had the Notes pane has it tucked, as at the start.
+        let new = (panes.as_ref()).is_some_and(|p| p.tiles.find_pane(&Pane::Notes).is_none());
         self.panes = match panes.map(upgraded_layout) {
             Some(mut p) if layout_is_whole(&p) => {
                 self.tucks = tucked::Tucks::from_kept(panes_tucked, &mut p.tiles);
+                if new {
+                    self.tucks.tuck_notes();
+                }
                 self.panes_dragged = panes_dragged.into_iter().collect();
                 p
             }

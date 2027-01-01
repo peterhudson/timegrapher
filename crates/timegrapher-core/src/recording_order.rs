@@ -66,11 +66,34 @@ pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, Str
     if !path.is_dir() {
         return in_folder(path, listed, Vec::new());
     }
-    let seen = std::fs::read_dir(path)
+    in_folder(path, listed, names_seen(path)?)
+}
+
+/// The names in the folder `path`, no hour of a take missed while it is
+/// kept as FLAC ([`seen_in`]).
+pub(crate) fn names_seen(path: &Path) -> Result<Vec<PathBuf>, String> {
+    seen_in(|| names_in(path))
+}
+
+/// What the folder `path` lists now, read once.
+fn names_in(path: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(std::fs::read_dir(path)
         .map_err(|e| format!("Can't read the folder {}: {e}", path.display()))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .collect();
-    in_folder(path, listed, seen)
+        .collect())
+}
+
+/// The names a folder lists, by `list` asked twice, each name once. One
+/// listing can miss an hour kept as FLAC while it runs: past the FLAC's
+/// name before it is taken, and at the WAV's after that is deleted, as
+/// happened on Windows (#2945). That FLAC is in place by the listing's
+/// end, so the next one names it.
+fn seen_in(mut list: impl FnMut() -> Result<Vec<PathBuf>, String>) -> Result<Vec<PathBuf>, String> {
+    let mut seen = list()?;
+    seen.extend(list()?);
+    seen.sort();
+    seen.dedup();
+    Ok(seen)
 }
 
 /// The file an hour is read from: its FLAC once it is kept as FLAC
@@ -110,11 +133,11 @@ fn twin_listed(p: &Path, seen: &[PathBuf]) -> bool {
         })
 }
 
-/// [`recordings_in`], the folder `path` holding `seen` as its listing
-/// read it. A WAV the listing saw that is kept as FLAC by the time it is
-/// looked at ([`kept_file`]) is read as that FLAC, never left out with
-/// the FLAC not yet listed (#2945); one whose FLAC the listing names too
-/// is left out ([`twin_listed`]), so each hour is read once.
+/// [`recordings_in`], the folder `path` holding `seen` as its listings
+/// read it ([`seen_in`]). A WAV a listing saw that is kept as FLAC by the
+/// time it is looked at ([`kept_file`]) is read as that FLAC, never left
+/// out with the FLAC not yet listed (#2945); one whose FLAC a listing
+/// names too is left out ([`twin_listed`]), so each hour is read once.
 fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
         // A WAV named that is there is the one read, as every reader of
@@ -354,6 +377,41 @@ mod tests {
             as_kept(&f.0.join("audio-002.wav")),
             f.0.join("audio-002.wav")
         );
+    }
+
+    /// The folder's two listings as each could see an hour being kept as
+    /// FLAC (#2945). An hour the first missed whole is read from the
+    /// second: the only one of a short take, which said there were no
+    /// files, and one of several, which was left out with nothing said.
+    /// A WAV the first named, gone by the second, is its FLAC, once.
+    #[test]
+    fn an_hour_one_listing_missed_is_read_from_the_other() {
+        let read = |there: &[&str], first: &[&str], second: &[&str]| {
+            let f = Folder::new();
+            there.iter().for_each(|n| f.file(n));
+            let mut listings = [first, second].into_iter();
+            let seen = seen_in(|| {
+                let names = listings.next().expect("two listings");
+                Ok(names.iter().map(|n| f.0.join(n)).collect())
+            });
+            let files = in_folder(&f.0, &[], seen.unwrap()).unwrap();
+            files.iter().map(|p| file_name(p)).collect::<Vec<_>>()
+        };
+        let one = ["audio-001.flac"];
+        assert_eq!(read(&one, &["audio-001.flac.part"], &one), one);
+        let hours = ["audio-001.flac", "audio-002.flac", "audio-003.flac"];
+        for missed in 0..hours.len() {
+            let mut first = hours.to_vec();
+            first.remove(missed);
+            assert_eq!(read(&hours, &first, &hours), hours, "hour {missed} missed");
+        }
+        assert_eq!(read(&hours, &hours[1..], &hours[..2]), hours, "one each");
+        let wav = ["audio-001.flac", "audio-002.flac", "audio-003.wav"];
+        assert_eq!(read(&hours, &wav, &hours), hours, "gone by the second");
+        assert_eq!(read(&hours, &wav, &wav), hours, "gone after both");
+        assert_eq!(read(&wav, &wav, &wav), wav, "there, listed twice");
+        let gone = ["audio-001.flac", "audio-002.flac", "audio-004.wav"];
+        assert_eq!(read(&hours[..2], &gone, &hours[..2]), hours[..2]);
     }
 
     /// A WAV named on its own is the one read, whatever a FLAC of its name

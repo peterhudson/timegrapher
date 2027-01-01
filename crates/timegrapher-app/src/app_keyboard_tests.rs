@@ -379,7 +379,7 @@ fn a_click_on_a_cut_field_scrolls_nothing() {
 /// Tab to the Listen card's Listen or Stop.
 fn to_listen(keys: &mut Keys) {
     let card = keys.at("Listen");
-    for _ in 0..80 {
+    for _ in 0..100 {
         keys.press(egui::Key::Tab);
         let at = on(keys).map_or(egui::Rect::NOTHING, |(at, _)| at);
         if at.size() == Vec2::splat(LISTEN_BUTTON) && (at.left() - card.x).abs() < LISTEN_BUTTON {
@@ -592,7 +592,7 @@ fn a_cards_note_leaves_the_keyboard_on_its_control() {
         // Every control on the cards, by a lap of Tab.
         let lap = |keys: &mut Keys| {
             let mut ids = std::collections::BTreeMap::new();
-            for _ in 0..80 {
+            for _ in 0..100 {
                 keys.press(egui::Key::Tab);
                 let Some(id) = keys.ctx.memory(|m| m.focused()) else {
                     continue;

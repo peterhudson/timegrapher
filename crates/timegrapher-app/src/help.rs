@@ -806,6 +806,15 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
     ])
 }
 
+pub static NOTES: &[&str] = &[
+    "Your own words and photos on this take: the work done, what you saw, the room.",
+    "## Kept With the Take",
+    "- They are kept as you write; there is nothing to save. Written before \
+     Listen, they go with the take that starts next.",
+    "- A Quick Listen's go with its sound: Save or Keep in a Watch keeps them.",
+    "- Click a photo to open it. Right-click it to delete it.",
+];
+
 pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::plan::words::{AFTER_RUN_DOWN, BEFORE_START};
     worded(vec![
@@ -1136,6 +1145,7 @@ mod tests {
             ("BEAT_ERROR", own(BEAT_ERROR)),
             ("POSITION", own(&POSITION)),
             ("LISTEN", own(LISTEN)),
+            ("NOTES", own(NOTES)),
             ("CALIBRE", own(&CALIBRE)),
             ("STRIP", own(STRIP)),
             ("PROFILE", own(PROFILE)),
