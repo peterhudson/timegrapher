@@ -39,6 +39,8 @@ fn halves() -> FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     FullWind {
@@ -54,6 +56,8 @@ fn halves() -> FullWind {
         wind_h: Some(24.1),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         ..full
     }
 }

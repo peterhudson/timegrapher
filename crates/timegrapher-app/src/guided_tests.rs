@@ -33,6 +33,8 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
             wind_h,
             against: None,
             listened: false,
+            engine: crate::guided::engine(),
+            full_wind_unread: false,
             format: RESULTS_FORMAT.into(),
             began_utc: String::new(),
             began_unix: now - hours * 3600.0,
@@ -90,6 +92,8 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         format: RESULTS_FORMAT.into(),
         began_utc: "2026-10-27T18:58:04.120Z".into(),
         began_unix: 0.0,
@@ -1378,6 +1382,8 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     let later = FullWind {
@@ -1386,6 +1392,8 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         wind_h: Some(24.5),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         ..full.clone()
     };
     let c = saved_comparison(&later).unwrap();
@@ -1434,12 +1442,16 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     let later = FullWind {
         wind_h: Some(24.5),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         ..full
     };
     let texts: Vec<String> = drawn_with(None, None, Some(&later), None)
@@ -1669,6 +1681,30 @@ fn the_text_report_is_cores() {
     half.readings = Some(readings);
     let text = report_text(&half, &about, true, None).unwrap();
     assert!(text.contains("Against the Full-Wind Test"), "{text}");
+}
+
+/// A test's results name the build that read them, and a half set against
+/// another build's says the two versions can differ (#4859).
+#[test]
+fn a_half_set_against_another_builds_results_says_so() {
+    let mut t = Test::new();
+    t.readings = Some(six_readings());
+    let full = t.kept(&About::default()).unwrap();
+    assert!(full.engine.is_some());
+    assert_eq!(full.engine, engine(), "as its file says");
+    for (by, said) in [(engine(), false), (None, true)] {
+        let mut half = Test::after(FullWind {
+            engine: by,
+            ..full.clone()
+        });
+        half.readings = Some(six_readings());
+        let texts = drawn(&half, Phase::Finished, None);
+        assert!(texts
+            .iter()
+            .any(|(t, _)| t.starts_with("Full Wind Against")));
+        let drawn = texts.iter().any(|(t, _)| t == session::TWO_VERSIONS);
+        assert_eq!(drawn, said);
+    }
 }
 
 /// An opened 24 hour half's saved results are saved and copied as the
@@ -2624,6 +2660,8 @@ fn wound(wind_h: f64) -> Option<(FullWind, f64)> {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         format: RESULTS_FORMAT.into(),
         began_utc: String::new(),
         began_unix: 0.0,

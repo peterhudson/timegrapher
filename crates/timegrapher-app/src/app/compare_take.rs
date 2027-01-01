@@ -148,6 +148,8 @@ pub(super) fn full_wind_of_take(
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         // A plain take keeps no list: its positions as its table reads
         // them.
         stops: Vec::new(),
@@ -594,6 +596,8 @@ mod stand_tests {
             .map(|r| (r.position.as_str(), r.stand_notes.len()))
             .collect();
         assert_eq!(notes, [("DU", 0), ("DD", 1)]);
+        // Read just now, so never said to be another version's (#4859).
+        assert_eq!(full.engine, guided::engine());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

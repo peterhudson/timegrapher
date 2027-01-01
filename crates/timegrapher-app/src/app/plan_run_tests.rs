@@ -505,6 +505,8 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     }
 }

@@ -353,6 +353,8 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
             wind_h: None,
             against: None,
             listened: false,
+            engine: crate::guided::engine(),
+            full_wind_unread: false,
             stops: Vec::new(),
         };
         let dir = base.join(name);

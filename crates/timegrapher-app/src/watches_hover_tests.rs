@@ -255,6 +255,8 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             wind_h: None,
             against: None,
             listened: false,
+            engine: crate::guided::engine(),
+            full_wind_unread: false,
             format: RESULTS_FORMAT.into(),
             began_utc: String::new(),
             began_unix: 0.0,
@@ -354,6 +356,8 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             wind_h: None,
             against: None,
             listened: false,
+            engine: crate::guided::engine(),
+            full_wind_unread: false,
             format: RESULTS_FORMAT.into(),
             began_utc: String::new(),
             began_unix: 0.0,
@@ -1504,6 +1508,8 @@ fn positions_hover(
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: (order.iter().filter(|_| mine))
             .map(|p| session::Position::parse(p).unwrap().into())
             .collect(),

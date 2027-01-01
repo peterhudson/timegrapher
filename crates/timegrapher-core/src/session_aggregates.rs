@@ -888,6 +888,17 @@ impl LiftGap {
     }
 }
 
+/// Said of a 24 hour half and its full-wind test shown as they were kept
+/// by another build, the half's own sound still there: why its rate can
+/// differ from the Rate card's (Norm 268 on #4859).
+pub const TESTS_AS_KEPT: &str = "These figures are as the test kept them: \
+    the full-wind test's take can't be read again.";
+
+/// Said of two tests set against each other whose figures were read by
+/// different builds (Norm 268 on #4859).
+pub const TWO_VERSIONS: &str = "The two tests were read by different versions \
+    of the app, so part of a change can be the app's.";
+
 impl Comparison {
     /// [`LiftGap::note`], where the amplitude change is not given.
     pub fn amplitude_note(&self, later_h: crate::reading_text::WindHours) -> Option<String> {
