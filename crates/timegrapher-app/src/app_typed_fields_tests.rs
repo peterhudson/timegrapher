@@ -16,6 +16,22 @@ pub(super) struct Window {
     pub(super) wide: f32,
 }
 
+/// `photo` picked in the dialog asked for, once `meanwhile` is done with it
+/// open.
+pub(super) fn picked(
+    app: &mut TimegrapherApp,
+    photo: PathBuf,
+    meanwhile: impl FnOnce(&mut TimegrapherApp),
+) {
+    let none = TimegrapherApp::with_devices(Vec::new(), None);
+    let held = std::sync::Mutex::new(std::mem::replace(app, none));
+    assert!(crate::pick::answer(&held, |_, _| {
+        meanwhile(&mut held.lock().unwrap());
+        vec![photo]
+    }));
+    *app = held.into_inner().unwrap();
+}
+
 impl Window {
     pub(super) fn new(app: TimegrapherApp) -> Self {
         let mut w = Self {

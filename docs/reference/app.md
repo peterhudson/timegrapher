@@ -2878,7 +2878,9 @@ in a layout from an older version too. Its toolbar has **Add Photos…** and
 the **?**. Photos (the formats a watch's take) can be dropped on the
 window too while the pane is drawn; a click opens one, and a right click has
 Open, Show in Finder and Delete… (Remove for one not copied yet, which leaves
-the person's file).
+the person's file). Photos picked go to the take **Add Photos…** was pressed
+for, where it is by then if it was saved or moved while the dialog was open;
+if it was deleted, the status bar says they weren't added (#4863).
 
 There is no Save. The words are written a second after typing stops, and at once
 when the box loses the keys, at Stop, as another tab shows and as the app

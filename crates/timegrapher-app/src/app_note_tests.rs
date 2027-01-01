@@ -5,7 +5,7 @@
 use super::*;
 use crate::app::plus_menu_tests::a_take;
 use crate::app::tests::painted_text;
-use crate::app::typed_fields_tests::Window;
+use crate::app::typed_fields_tests::{picked, Window};
 use crate::app::watch_details_tests::drawn;
 use crate::watches::{takes_table, TakeAction, TakeReadings, TakesContext};
 use timegrapher_core::library::{Take, WatchEntry};
@@ -78,6 +78,24 @@ impl Pepsi {
     fn types(&mut self, words: &str) {
         let i = self.note_box();
         self.w.type_in(i, words);
+    }
+
+    /// Add Photos… pressed under the note, and one picked once `meanwhile` is
+    /// done with the dialog open.
+    fn adds_a_photo(&mut self, meanwhile: impl FnOnce(&mut TimegrapherApp)) {
+        let photo = self.base.join("Dial.jpg");
+        std::fs::write(&photo, "a photo").unwrap();
+        let out = self.w.frame(Vec::new());
+        let buttons = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Add Photos…" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        // The watch's own has one too, left of it.
+        let at = buttons.max_by(|a, b| a.x.total_cmp(&b.x));
+        self.w.click(at.expect("Add Photos…"));
+        picked(&mut self.w.app, photo, meanwhile);
     }
 
     fn lines(&mut self) -> Vec<String> {
@@ -614,4 +632,39 @@ fn a_takes_row_has_the_first_line_of_its_note() {
     let texts = painted(&plain, 1000.0);
     let rows: Vec<_> = texts.iter().filter(|t| t.0 == "DU").map(|t| t.1).collect();
     assert!(rows[1].top() - rows[0].top() < 24.0 + 8.0, "{rows:?}");
+}
+
+/// Photos picked go to the take where it is by then, if it moved while the
+/// dialog was open, and of one deleted meanwhile it is said that they don't
+/// (#4863).
+#[test]
+fn photos_picked_follow_a_take_that_moves() {
+    let mut p = Pepsi::new("photos-move", 1900.0);
+    p.read();
+    let (first, second) = (p.first.clone(), p.second.clone());
+    p.w.click_words(FIRST);
+    p.adds_a_photo(|app| app.move_take(&first, ""));
+    assert!(!first.exists());
+    let Ok(Some(l)) = &p.w.app.library else {
+        panic!("no library")
+    };
+    let to = l.unsorted_dir().unwrap().join(first.file_name().unwrap());
+    let began = Instant::now();
+    while take_note::photos(&to).is_empty() {
+        assert!(began.elapsed().as_secs() < 30, "{:?}", p.w.app.message);
+        p.w.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(take_note::photos(&second).is_empty());
+
+    p.w.click_words(SECOND);
+    p.adds_a_photo(|app| {
+        app.answer_take_ask(watches::Ask::Delete {
+            take: second.clone(),
+            bytes: 0,
+        })
+    });
+    let said = p.w.app.message.as_ref().unwrap().0.clone();
+    assert!(said.contains("weren't added"), "{said}");
+    assert!(!second.exists());
 }
