@@ -725,9 +725,10 @@ pub fn is_sound(p: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac"))
 }
 
-/// Whether the folder `dir` holds a sound file.
+/// Whether the folder `dir` holds a sound file, one being kept as FLAC
+/// just now too ([`crate::recording_order::names_seen`]).
 pub fn has_sound(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|d| d.filter_map(|e| e.ok()).any(|e| is_sound(&e.path())))
+    crate::recording_order::names_seen(dir).is_ok_and(|names| names.iter().any(|p| is_sound(p)))
 }
 
 /// The sound files `paths` name, in order: a file as it is, a folder as

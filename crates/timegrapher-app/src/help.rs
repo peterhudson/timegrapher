@@ -806,6 +806,15 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
     ])
 }
 
+pub static NOTES: &[&str] = &[
+    "Your own words and photos on this take: the work done, what you saw, the room.",
+    "## Kept With the Take",
+    "- They are kept as you write; there is nothing to save. Written before \
+     Listen, they go with the take that starts next.",
+    "- A Quick Listen's go with its sound: Save or Keep in a Watch keeps them.",
+    "- Click a photo to open it. Right-click it to delete it.",
+];
+
 pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::plan::words::{AFTER_RUN_DOWN, BEFORE_START};
     worded(vec![
@@ -829,6 +838,19 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             .into(),
     ])
 });
+
+pub const REPORTS: &[&str] = &[
+    "Each card is a watch report, which a Positions Test's take is saved as: right-click the \
+     take, then Save Watch Report.",
+    "## Your Shop",
+    "- Its details are at the top of every page of every report, and Footer Text at the foot.",
+    "- Paper starts as the one your region uses.",
+    "## A Report",
+    "- Choose… lists the watch's fields, notes and photos, and the take's note. What you tick is \
+     printed where it is filled in.",
+    "- The switches add the table of positions and the differences between them.",
+    "- The small page shows what the report prints, for an example watch.",
+];
 
 pub static COMPLICATION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::complication::DIFFERENCE_NAME;
@@ -1136,6 +1158,7 @@ mod tests {
             ("BEAT_ERROR", own(BEAT_ERROR)),
             ("POSITION", own(&POSITION)),
             ("LISTEN", own(LISTEN)),
+            ("NOTES", own(NOTES)),
             ("CALIBRE", own(&CALIBRE)),
             ("STRIP", own(STRIP)),
             ("PROFILE", own(PROFILE)),
@@ -1163,6 +1186,7 @@ mod tests {
                 own(&steadiness(steady::View::Wavelet)),
             ),
             ("TEST_PLAN", own(&TEST_PLAN)),
+            ("REPORTS", own(REPORTS)),
             ("POSITIONS_TEST", own(&POSITIONS_TEST)),
             ("dynamic_poise(Crown)", own(dynamic_poise(Names::Crown))),
             ("dynamic_poise(HourUp)", own(dynamic_poise(Names::HourUp))),

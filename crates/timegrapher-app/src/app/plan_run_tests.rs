@@ -6345,6 +6345,7 @@ fn a_take_a_waiting_plan_needs_cant_be_moved_or_deleted() {
             readings: &readings,
             plans_open: &watches::NO_PLANS_OPEN,
             plans_running: &running,
+            reports: &[],
             now_unix: T0 + 13.0 * H,
         };
         for item in ["Move To", "Delete…"] {

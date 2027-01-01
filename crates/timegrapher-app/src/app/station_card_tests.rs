@@ -1399,7 +1399,7 @@ fn the_sheet_is_the_same_size_on_every_tab() {
         app.bench.recording.meter.gain_state.as_mut().unwrap().text = LONG.into();
         for (w, h) in [(2560.0, 1383.0), (1000.0, 700.0), (800.0, 600.0)] {
             let mut sheets = Vec::new();
-            for tab in [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans] {
+            for tab in settings_window::TABS.map(|t| t.0) {
                 app.settings_tab = Some(tab);
                 let out = settled(&mut app, &ctx, w, h);
                 let sheet = sheet_rect(&ctx);
@@ -1454,9 +1454,9 @@ fn the_level_slider_ends_in_one_place_for_short_values() {
 fn the_tab_names_keep_still_as_the_pick_moves() {
     let ctx = themed();
     let mut app = three();
-    let names = ["General", "Stations", "Calibres", "Test Plans"];
+    let names = settings_window::TABS.map(|t| t.2);
     let mut seen = Vec::new();
-    for tab in [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans] {
+    for tab in settings_window::TABS.map(|t| t.0) {
         app.settings_tab = Some(tab);
         let out = settled(&mut app, &ctx, 1920.0, 1080.0);
         let lefts: Vec<f32> = (names.iter())
