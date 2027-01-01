@@ -1154,7 +1154,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
 
 /// A take of `run_s` of beats at 3,600 bph (few, so the test is quick),
 /// then a minute of silence.
-fn long_log(run_s: f64) -> BeatLog {
+pub(super) fn long_log(run_s: f64) -> BeatLog {
     let n = run_s as i64;
     BeatLog {
         lock_template_kept: false,
@@ -2203,6 +2203,38 @@ fn analysis_only_ready(
     assert!(!app.bench.test.reserve.as_ref().unwrap().keep_sound);
     assert!(!app.streams(), "no sound goes into the take's folder");
     (app, base, recording, tx)
+}
+
+/// A Power Reserve Test's hours have the temperature logged while it runs,
+/// and in the results made at Stop (#739).
+#[test]
+fn a_power_reserve_tests_hours_have_the_temperature_logged() {
+    let (mut app, base, _recording, tx) = analysis_only_ready("warm", |_| {});
+    let sensor = &app.probe.sensor;
+    sensor.set(|now| now.status = timegrapher_core::temperature::sensor::Status::Connected);
+    for i in 0..30 {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(2500 + 1000 * i);
+        sensor.take(at, 22.5);
+    }
+    app.note_settings();
+    let cfg = SynthConfig {
+        duration_s: 28.0,
+        ..Default::default()
+    };
+    hear(
+        &mut app,
+        &tx,
+        &generate(&cfg, |_| 280.0, |_| 0.0).samples,
+        None,
+    );
+    let (hours, _) = app.reserve_hours_reader((1.0, 27.0), 0).unwrap()();
+    assert_eq!(hours[0].temperature_c, Some(22.5), "running");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let results = power_reserve::read_in(&take).unwrap().unwrap();
+    assert_eq!(results.hours[0].temperature_c, Some(22.5), "at Stop");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// `heard` sent to `app` from the microphone `tx`, in the 20 ms blocks a

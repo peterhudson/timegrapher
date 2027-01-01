@@ -1,5 +1,6 @@
 //! The temperature typed in on the Listen card and kept in its take (#739).
 
+use super::super::reserve_tests::long_log;
 use super::super::tests::{append_save_test_second, painted_text, save_failure_fixture, themed};
 use super::*;
 
@@ -839,6 +840,95 @@ fn the_logged_temperature_is_a_line_on_the_strip() {
     assert_eq!(app.strip_lines(whole, 900.0, &theme::DARK).0.len(), 3);
     window(&mut app, &ctx, size, &click(at));
     assert!(app.bench.panes_view.strip_temperature);
+}
+
+/// The rows of `s` seconds of a log, one each 10 s: what `at` gives for the
+/// row of that number, none for a row left out.
+fn rows_for(s: f64, at: impl Fn(i32) -> Option<f64>) -> String {
+    let rows = (0..(s / 10.0) as i32).filter_map(|i| at(i).map(|c| (10 * i + 5, c)));
+    rows.map(|(t, c)| format!("{t},{c}\n")).collect()
+}
+
+/// Days of temperature are thinned to what the strip can show where the
+/// watch's readings have a long hole too: drawn whole there, 65 hours of it
+/// took most of every frame (#4847). Its own gap still shows, and a row more
+/// is drawn.
+#[test]
+fn days_of_temperature_are_thinned_over_a_hole_in_the_readings() {
+    let days = 65.0 * 3600.0;
+    let but = |i| match i {
+        5000 => Some(30.0),
+        i => (!(9000..9360).contains(&i)).then_some(22.5),
+    };
+    let mut app = logged_take("days", &rows_for(days, but));
+    let like = *app.bench.results.trend.last().unwrap();
+    let run = |hole: std::ops::Range<f64>| {
+        let all = (0..46_800).map(|i| TrendPoint {
+            t: f64::from(i) * 5.0,
+            ..like
+        });
+        all.filter(|p| !hole.contains(&p.t)).collect()
+    };
+    let window = (-5.0, days);
+    for hole in [0.0..0.0, 100_000.0..110_000.0] {
+        app.put_trend(run(hole));
+        let (lines, thinned) = app.strip_lines(window, 900.0, &theme::DARK);
+        assert!(thinned);
+        let points = &lines.last().unwrap().points;
+        assert!(points.len() <= 900 * 8, "{}", points.len());
+        assert!(points.iter().any(|p| p[1] == 30.0));
+        assert!(points.iter().any(|p| p[1].is_nan()));
+    }
+    app.put_trend(run(0.0..0.0));
+    let (before, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    let more = logged_take("days-more", &rows_for(days + 10.0, but));
+    app.bench.take.take_temperature = more.bench.take.take_temperature.clone();
+    let (after, _) = app.strip_lines(window, 900.0, &theme::DARK);
+    assert!(!std::sync::Arc::ptr_eq(&before, &after));
+}
+
+/// While a take is heard its rows are drawn on the session's clock, as the
+/// strip is: after a pause, where the sound went on.
+#[test]
+fn a_live_line_goes_on_after_a_pause() {
+    let (mut app, base) = heard_with("pause", &[22.0, 22.0]);
+    app.bench.session.pause(21.0).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    app.bench.session.resumed_at(81.0);
+    for i in 82..92_u32 {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(f64::from(i) - 0.5);
+        app.probe.sensor.take(at, 26.0);
+        append_save_test_second(&mut app, i.into());
+    }
+    let (lines, _) = app.strip_lines((0.0, 100.0), 900.0, &theme::DARK);
+    let warm = lines.last().unwrap().points.iter().filter(|p| p[1] == 26.0);
+    let at: Vec<f64> = warm.map(|p| p[0]).collect();
+    assert!(
+        !at.is_empty() && at.iter().all(|t| (81.0..=91.0).contains(t)),
+        "{at:?}"
+    );
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A long take opened that is no Power Reserve Test has its temperature in
+/// the hours read from it.
+#[test]
+fn a_long_takes_hours_have_its_temperature() {
+    let run = timegrapher_core::power_reserve::LONG_TAKE_S + 1800.0;
+    let mut app = logged_take("long", &rows_for(run, |_| Some(22.5)));
+    let logged = app.bench.take.take_temperature.clone();
+    app.show_log(long_log(run), "long".into(), vec![], vec![]);
+    app.bench.take.take_temperature = logged;
+    app.bench.test.reserve = None;
+    app.reserve_from_long_take();
+    let hours = &app.bench.test.reserve.as_ref().unwrap().results;
+    let hours = &hours.as_ref().unwrap().hours;
+    assert!(hours.len() > 5);
+    assert!(
+        hours.iter().all(|h| h.temperature_c == Some(22.5)),
+        "{hours:?}"
+    );
 }
 
 /// The middle of the strip's Temperature switch, the last of those its

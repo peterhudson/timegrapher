@@ -341,7 +341,7 @@ impl TimegrapherApp {
     /// The strip settings' Draw Over the Strip switches: Rate, Amplitude,
     /// Beat Error, and the temperature, greyed where none was logged.
     fn strip_overlays(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
-        let warm = !self.temperature_log().is_empty();
+        let warm = self.has_temperature_log();
         let view = &mut self.bench.panes_view;
         let (overlays, temperature) = (&mut view.overlays, &mut view.strip_temperature);
         for (icon, name) in [
@@ -761,7 +761,15 @@ impl TimegrapherApp {
         let on = self.bench.panes_view.overlays;
         let mut lines = strip_overlays_drawn(on, &trend, from, end, pal);
         lines.extend(warm);
-        (Arc::new(lines), false)
+        // Few readings where the watch stood, but days of temperature.
+        let long = |l: &strip::Overlay| l.points.len() as f64 > strip::lines::most_whole(along);
+        let thinned = lines.iter().any(long);
+        if thinned {
+            for l in &mut lines {
+                l.points = strip::lines::thinned(&l.points, column);
+            }
+        }
+        (Arc::new(lines), thinned)
     }
 
     /// The readings averaged over `seconds` for the strip's window from

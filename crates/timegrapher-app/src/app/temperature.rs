@@ -153,6 +153,15 @@ impl TimegrapherApp {
         }))
     }
 
+    /// Whether [`Self::temperature_log`] has anything, asked on every frame.
+    pub(super) fn has_temperature_log(&self) -> bool {
+        match self.take_on_show() {
+            Some(_) => !self.bench.take.take_temperature.is_empty(),
+            None => (self.bench.session.recorder.as_ref())
+                .is_some_and(|r| !r.temperature_log().is_empty()),
+        }
+    }
+
     /// The sensor as it is now, where the field shows its live figure:
     /// before a take and while one is heard. A take stopped or opened
     /// shows its own.
