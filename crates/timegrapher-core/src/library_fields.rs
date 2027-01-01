@@ -109,17 +109,21 @@ impl Library {
         (SUGGESTED_FIELDS.into_iter()).filter(move |s| !holds(listed, s))
     }
 
-    /// `w` with the fields in the list alone, called as they are there, for
-    /// what is made to be given away: a removed one's value has no box to be
-    /// seen or cleared in.
+    /// `w` with the fields in the list alone, in its order and called as
+    /// they are there, for what is made to be given away: a removed one's
+    /// value has no box to be seen or cleared in.
     pub fn with_listed_fields(&self, w: &Watch) -> Watch {
-        let mut w = w.clone();
-        w.fields.retain_mut(|f| {
-            let name = self.fields().iter().find(|n| same_field(n, &f.label));
-            f.label = name.cloned().unwrap_or_default();
-            name.is_some()
-        });
-        w
+        let mut listed = Watch {
+            fields: Vec::new(),
+            ..w.clone()
+        };
+        for name in self.fields() {
+            for f in w.fields.iter().filter(|f| same_field(&f.label, name)) {
+                let label = name.clone();
+                listed.fields.push(Field { label, ..f.clone() });
+            }
+        }
+        listed
     }
 
     /// Give every watch the field `name`, at the end of the list. One

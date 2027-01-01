@@ -194,10 +194,9 @@ fn choose_ticks_what_the_report_prints() {
 
     // Off every watch, it is on neither the card, its page nor the list,
     // and its tick waits for it, whatever else is changed on the card.
-    let fields = |app: &mut TimegrapherApp| match &mut app.library {
-        Ok(Some(l)) => l,
-        _ => panic!("no library"),
-    };
+    fn fields(app: &mut TimegrapherApp) -> &mut library::Library {
+        app.library.as_mut().unwrap().as_mut().unwrap()
+    }
     fields(&mut app).remove_field("Lug Width").unwrap();
     let out = frames(&mut app, &ctx, WIDE, 2, vec![]);
     let text = painted_text(&out);

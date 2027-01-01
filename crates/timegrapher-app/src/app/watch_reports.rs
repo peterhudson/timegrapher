@@ -283,21 +283,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A field removed from every watch is off its report too, and back on
-    /// it once it is added again.
+    /// A report has the fields of the watch's page, in their order there: one
+    /// removed from every watch is off it, and back once it is added again.
     #[test]
     fn a_report_has_the_fields_of_the_watchs_page() {
         let base = std::env::temp_dir().join(format!("tg-report-fields-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let mut lib = library::Library::create(&base).unwrap();
         let mut w = library::Watch::new("Explorer");
+        w.fill_field("Strap", "", "NATO").unwrap();
         w.fill_field("customer", "", "A. Rossi").unwrap();
         let take = lib.add(&w).unwrap().join(library::TAKES).join("1");
         std::fs::create_dir_all(&take).unwrap();
         drop(lib);
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(base.clone()));
-        for (listed, printed) in [(true, 1), (false, 0), (true, 1)] {
+        let (first, last) = (["Customer", "Strap"], ["Strap", "Customer"]);
+        for (listed, printed) in [(true, &first[..]), (false, &["Strap"]), (true, &last)] {
             if let Ok(Some(l)) = &mut app.library {
                 let _ = match listed {
                     true => l.add_field("Customer"),
@@ -306,7 +308,7 @@ mod tests {
             }
             let w = app.watch_filed(&take).unwrap().watch;
             let labels: Vec<&str> = w.fields.iter().map(|f| f.label.as_str()).collect();
-            assert_eq!(labels, &["Customer"][..printed], "called as the page does");
+            assert_eq!(labels, printed);
         }
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
