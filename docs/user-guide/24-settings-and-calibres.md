@@ -119,7 +119,7 @@ can save; the first card is your shop. Every change is kept at once.
 | 2 | **Paper** | **Letter** or **A4**. It starts as the one your region uses. | When you print on the other. |
 | 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu once you have two reports. |
 | 4 | The small page | What the report prints, for an example watch. It changes as you change the card. | To see a report without saving one. |
-| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists the fields every watch has (**General**, above), the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in, but not once you have removed the field from every watch. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
+| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists the fields every watch has (**General**, above), the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
 | 6 | **Table of Positions**, **Differences Between Positions** | Adds that part. | Off for a customer who wants only the averages and the chart. |
 
 Photos go two across on pages after the report. One that can't be read is

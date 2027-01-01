@@ -115,12 +115,20 @@ impl Template {
         }
     }
 
+    /// The report as it prints: its ticks among the fields every watch has
+    /// (`listed`, [`library::Library::fields`]), in their order. One removed
+    /// from every watch keeps its tick for when it is added again.
+    pub fn printing(&self, listed: &[String]) -> Template {
+        let fields = listed.iter().filter(|f| self.ticks(f)).cloned();
+        Template {
+            fields: fields.collect(),
+            ..self.clone()
+        }
+    }
+
     /// What is ticked, as the report's card lists it: "Customer, Take Note".
-    /// The fields are in the order of its list ([`fields_offered`]).
-    pub fn ticked_words(&self, listed: &[String]) -> String {
-        let offered = fields_offered(listed, self);
-        let fields = offered.iter().filter(|f| self.ticks(f));
-        let mut all: Vec<&str> = fields.map(String::as_str).collect();
+    pub fn ticked_words(&self) -> String {
+        let mut all: Vec<&str> = self.fields.iter().map(String::as_str).collect();
         let rest = [
             (self.watch_notes, "Watch Notes"),
             (self.watch_photos, "Watch Photos"),
@@ -140,18 +148,6 @@ impl Template {
             false => "1 page",
         }
     }
-}
-
-/// The fields `report`'s list offers: those every watch has (`listed`, the
-/// library's, [`library::Library::fields`]), then any others ticked.
-pub fn fields_offered(listed: &[String], report: &Template) -> Vec<String> {
-    let mut offered = listed.to_vec();
-    for label in report.fields.iter().filter(|l| !l.trim().is_empty()) {
-        if !offered.iter().any(|f| same_field(f, label)) {
-            offered.push(label.trim().to_string());
-        }
-    }
-    offered
 }
 
 impl Named for Template {

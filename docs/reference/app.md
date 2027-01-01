@@ -3622,11 +3622,12 @@ drawn from (`watch_report::example`, of an example watch), **Fields, Notes
 and Photos** with what is ticked and **Choose…**, the switches **Table of
 Positions** and **Differences Between Positions**, **Duplicate**, and
 **Delete Report…** (asking first; greyed on the last report). Choose… lists
-the fields every watch has, then any other still ticked, then the watch's **Notes** and
+the fields every watch has, then the watch's **Notes** and
 **Photos**, then the take's **Note**; a new report starts with Customer and
 the take's Note ticked, and a field added to a watch later starts unticked.
-What is ticked prints where it is filled in, unless the field has been
-removed from every watch. A caveat on the readings
+What is ticked prints where it is filled in. A field removed from every
+watch leaves the list, the card and the report, and has its tick again
+once it is added back. A caveat on the readings
 prints whatever is off: with the table off, the reason a position is
 missing goes under About the Readings. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;

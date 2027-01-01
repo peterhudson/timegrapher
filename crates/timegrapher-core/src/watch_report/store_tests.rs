@@ -108,23 +108,25 @@ fn the_logo_is_a_copy_and_the_one_before_it_goes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A report's list offers the fields every watch has, in their order, and
-/// what is ticked though it isn't one of them; one added later is offered
-/// unticked.
+/// A report prints its ticks among the fields every watch has, in their
+/// order. One added to them later isn't ticked; one taken off them isn't
+/// printed, and is once it is back.
 #[test]
 fn a_field_filled_in_later_is_offered_and_not_ticked() {
     let mut report = Template::new("Summary");
     report.tick("Strap", true);
-    let listed = ["Job Number", "customer", "Lug Width"].map(String::from);
-    let offered = fields_offered(&listed, &report);
-    assert_eq!(offered, ["Job Number", "customer", "Lug Width", "Strap"]);
-    let ticked: Vec<&String> = offered.iter().filter(|f| report.ticks(f)).collect();
-    assert_eq!(ticked, ["customer", "Strap"]);
-    assert_eq!(report.ticked_words(&listed), "customer, Strap, Take Note");
+    let words = |report: &Template, listed: &[&str]| {
+        let listed: Vec<String> = listed.iter().map(|f| f.to_string()).collect();
+        report.printing(&listed).ticked_words()
+    };
+    let all = ["Strap", "Job Number", "customer", "Lug Width"];
+    assert_eq!(words(&report, &all), "Strap, customer, Take Note");
+    assert_eq!(words(&report, &all[1..]), "customer, Take Note");
+    assert!(report.ticks("strap"), "for when it is back");
     report.tick("customer", false);
     report.tick("strap", false);
     report.take_note = false;
-    assert_eq!(report.ticked_words(&listed), "None");
+    assert_eq!(words(&report, &all), "None");
 }
 
 /// Two copies of the app open: a change made in one is the only thing it

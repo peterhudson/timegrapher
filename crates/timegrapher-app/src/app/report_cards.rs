@@ -9,7 +9,7 @@ use super::report_page::{Logo, Page};
 use super::settings_cards::{self, CARD_GAP, CARD_PAD};
 use super::*;
 use timegrapher_core::watch_report::store::{
-    self, fields_offered, ReportStore, Template, KEEP_ONE, NEW_REPORT_NAME,
+    self, ReportStore, Template, KEEP_ONE, NEW_REPORT_NAME,
 };
 use timegrapher_core::watch_report::Paper;
 
@@ -215,13 +215,14 @@ impl TimegrapherApp {
             let read = logo.as_ref().and_then(|l| l.as_ref().ok());
             let region = self.reports.region;
             let page = &mut self.reports.pages[c - 1];
-            page.follow(report, (&store.shop, read, region), self.position_names);
+            let prints = report.printing(&listed(&self.library));
+            page.follow(&prints, (&store.shop, read, region), self.position_names);
             let card = CardIn {
                 page: &self.reports.pages[c - 1],
                 logo: read,
                 error: self.reports.error_on(&Card::Report(report.name.clone())),
                 last: reports.len() == 1,
-                listed: &listed(&self.library),
+                ticked: prints.ticked_words(),
             };
             if let Some(a) = report_card(ui, c - 1, report, w, &card) {
                 asked = Some((c - 1, a));
@@ -310,7 +311,7 @@ impl TimegrapherApp {
             return;
         };
         let was = report.clone();
-        let offered = fields_offered(&listed(&self.library), &report);
+        let offered = listed(&self.library);
         let error = self.reports.error_on(&Card::Report(name.clone()));
         let mut done = false;
         let modal = theme::sheet(egui::Id::new("choose printed")).show(ctx, |ui| {
@@ -384,8 +385,8 @@ struct CardIn<'a> {
     error: Option<&'a str>,
     /// The only report, which can't be deleted.
     last: bool,
-    /// The fields every watch has.
-    listed: &'a [String],
+    /// What it prints of what is ticked with Choose….
+    ticked: String,
 }
 
 /// What the name of report `c`, `name` as kept, is typed as.
@@ -415,7 +416,7 @@ fn report_card(
                 ui.spacing_mut().item_spacing.x = PAGE_GAP;
                 card.page.show(ui, page_w(w + 2.0 * CARD_PAD), card.logo);
                 ui.vertical(|ui| {
-                    if let Some(a) = theme::rows(ui, |g| report_rows(g, report, card.listed)) {
+                    if let Some(a) = theme::rows(ui, |g| report_rows(g, report, &card.ticked)) {
                         asked = Some(a);
                     }
                 });
@@ -431,15 +432,10 @@ fn report_card(
 
 /// The rows beside a report's page: what is ticked with Choose…, and its
 /// switches.
-fn report_rows(
-    g: &mut theme::Group<'_>,
-    report: &Template,
-    listed: &[String],
-) -> Option<ReportAsk> {
+fn report_rows(g: &mut theme::Group<'_>, report: &Template, ticked: &str) -> Option<ReportAsk> {
     let mut asked = None;
-    let ticked = report.ticked_words(listed);
     let hint = "What this report prints of the watch and the take, where it is filled in";
-    g.row(PRINTED, theme::Caption::Text(&ticked), hint, |ui| {
+    g.row(PRINTED, theme::Caption::Text(ticked), hint, |ui| {
         if ui.button("Choose…").on_hover_text(hint).clicked() {
             asked = Some(ReportAsk::Choose);
         }
