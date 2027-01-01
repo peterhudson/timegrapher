@@ -15,9 +15,7 @@ use std::path::{Path, PathBuf};
 use timegrapher_core::complication::Saved;
 use timegrapher_core::figure_text::true_minus;
 use timegrapher_core::library::{length_text, size_text, Reading, TakeTest};
-use timegrapher_core::library::{
-    Field, FieldKind, FromCalibre, Library, Take, Unread, Watch, WatchEntry,
-};
+use timegrapher_core::library::{FromCalibre, Library, Take, Unread, Watch, WatchEntry};
 use timegrapher_core::plan::takes::TakesRow;
 use timegrapher_core::plan::words;
 use timegrapher_core::session::Position;
@@ -34,6 +32,8 @@ pub const HELP: &[&str] = &[
     "- Pick a watch to see its takes and to start a new one. Save then saves the take into \
      that watch, named by when it started.",
     "- New Watch… adds a watch: only its name is needed.",
+    "- Type in the boxes of its Details: each is kept as you leave it. Every watch has the same \
+     ones: Edit Fields… chooses them.",
     "- Its calibre, lift angle and beat rate set up each new take of it, and can be changed \
      for one take without changing the watch.",
     "- Pick a watch, then Listen, Positions Test, Dynamic Poise Test, Power Reserve Test or \
@@ -108,7 +108,7 @@ pub fn local_minute(utc: &str) -> Option<String> {
 }
 
 /// The watches to list: those matching `search` (in the name, the calibre,
-/// the notes or a field's value, ignoring case), in `sort`'s order. A
+/// the notes or one of the library's fields, ignoring case), in `sort`'s order. A
 /// watch an older version marked Archived is listed like any other.
 pub fn shown<'a>(lib: &'a Library, search: &str, sort: Sort) -> Vec<&'a WatchEntry> {
     let key = search.trim().to_lowercase();
@@ -121,7 +121,9 @@ pub fn shown<'a>(lib: &'a Library, search: &str, sort: Sort) -> Vec<&'a WatchEnt
                 || std::iter::once(w.name.as_str())
                     .chain(w.calibre.as_deref())
                     .chain(w.notes.as_deref())
-                    .chain(w.fields.iter().map(|f| f.value.as_str()))
+                    .chain(lib.fields().iter().flat_map(|f| w.field_values(f)))
+                    // One an earlier version kept with no name.
+                    .chain(w.field_values(""))
                     .any(|s| s.to_lowercase().contains(&key))
         })
         .collect();
@@ -355,14 +357,40 @@ fn list_size(bytes: u64) -> String {
     }
 }
 
+/// The field of `listed` that the search `key` found `w` by, as
+/// "Customer: R. Hughes": none where its name or calibre has the words.
+fn found_by(w: &Watch, listed: &[String], key: &str) -> Option<String> {
+    let key = key.trim().to_lowercase();
+    let has = |s: &str| s.to_lowercase().contains(&key);
+    if key.is_empty() || has(&w.name) || w.calibre.as_deref().is_some_and(has) {
+        return None;
+    }
+    (listed.iter().map(String::as_str).chain([""])).find_map(|label| {
+        let value = w.field_values(label).find(|v| has(v))?;
+        Some(format!("{}: {value}", field_name(label)))
+    })
+}
+
+/// What the field `label` is called. Only an earlier version could keep a
+/// value with no label.
+pub fn field_name(label: &str) -> &str {
+    if label.is_empty() {
+        "No Name"
+    } else {
+        label
+    }
+}
+
 /// The list: one row per watch, led by its first photo when any watch
-/// listed has one. The id of the watch clicked, if any. `writing` is
-/// the takes being recorded.
+/// listed has one. The id of the watch clicked, if any. `listed` is the
+/// fields every watch has, and `writing` the takes being recorded.
+#[allow(clippy::too_many_arguments)]
 pub fn list(
     ui: &mut egui::Ui,
     watches: &[&WatchEntry],
     marked: Option<&str>,
     thumbs: &mut Thumbs,
+    listed: &[String],
     shows: Option<&str>,
     search: &str,
     writing: &[Recording],
@@ -385,14 +413,10 @@ pub fn list(
             Lead::None
         };
         let mut below = Vec::new();
-        let shown = match shows {
-            Some(label) => w
-                .fields
-                .iter()
-                .find(|f| f.label == label && !f.value.trim().is_empty())
-                .map(|f| format!("{label}: {}", f.value)),
+        let shown = found_by(w, listed, key).or_else(|| match shows {
+            Some(label) => (w.field_values(label).next()).map(|v| format!("{label}: {v}")),
             None => w.calibre.clone().filter(|c| !c.is_empty()),
-        };
+        });
         if let Some(c) = shown {
             below.push(c);
         }
@@ -743,8 +767,7 @@ pub fn take_line(
 }
 
 /// The words under a watch's name in its header: its calibre, beat rate
-/// and lift angle, then its added fields, each named. The beat rate and
-/// lift angle are the ones its takes start with: the calibre's where the
+/// and lift angle, the ones its takes start with: the calibre's where the
 /// table gives them, else the watch's own ([`Calibres::watch_bph`]).
 pub fn subline(w: &Watch, cal: &Calibres) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -758,29 +781,19 @@ pub fn subline(w: &Watch, cal: &Calibres) -> String {
     if let Some(l) = cal.watch_lift(w) {
         parts.push(format!("lift {}°", fields::plain(l)));
     }
-    for f in w.fields.iter().filter(|f| !f.value.trim().is_empty()) {
-        parts.push(format!("{}: {}", f.label, f.value));
-    }
     parts.join(" · ")
 }
 
-/// What was asked in a watch's header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HeaderAction {
-    Edit,
-    AddPhotos,
-}
-
 /// A watch's header: its first photo (or its initial), its name and
-/// [`subline`], and Edit… and Add Photos… at the right, greyed out with
-/// `locked`'s reason when the library can't be changed.
+/// [`subline`], and Edit… at the right, greyed out with `locked`'s reason
+/// when the library can't be changed. Whether Edit… was pressed.
 pub fn header(
     ui: &mut egui::Ui,
     e: &WatchEntry,
     cal: &Calibres,
     thumbs: &mut Thumbs,
     locked: Option<&str>,
-) -> Option<HeaderAction> {
+) -> bool {
     let pal = theme::pal(ui);
     let w = &e.watch;
     let tex = e
@@ -790,33 +803,17 @@ pub fn header(
             Thumb::Ready(t) => Some(t.clone()),
             _ => None,
         });
-    let mut act = None;
+    let mut edit = false;
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
         tile(ui, rect, tex.as_ref(), &w.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ok = locked.is_none();
-            let why = locked.unwrap_or_default();
-            if ui
-                .add_enabled(ok, theme::secondary(ui, "Add Photos…"))
-                .on_hover_text(
-                    "Copy photos of this watch into its folder (JPEG, PNG, HEIC from an \
-                     iPhone, or TIFF). The first by name leads its row in the list.",
-                )
-                .on_disabled_hover_text(why)
-                .clicked()
-            {
-                act = Some(HeaderAction::AddPhotos);
-            }
-            if ui
-                .add_enabled(ok, theme::secondary(ui, "Edit…"))
-                .on_hover_text("Change this watch's details")
-                .on_disabled_hover_text(why)
-                .clicked()
-            {
-                act = Some(HeaderAction::Edit);
-            }
-            // In what the buttons leave.
+            edit = ui
+                .add_enabled(locked.is_none(), theme::secondary(ui, "Edit…"))
+                .on_hover_text("Change this watch's name, calibre, lift angle or beat rate")
+                .on_disabled_hover_text(locked.unwrap_or_default())
+                .clicked();
+            // In what the button leaves.
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new(&w.name).font(theme::semibold(16.0)));
@@ -831,7 +828,7 @@ pub fn header(
             });
         });
     });
-    act
+    edit
 }
 
 /// A section's title row, always one control tall so nothing moves when
@@ -2040,40 +2037,6 @@ fn keeping_bar(ui: &mut egui::Ui, e: &WatchEntry, cx: &TakesContext) -> Option<T
     act
 }
 
-/// A watch's added fields and notes, as rows in a panel.
-pub fn details_panel(ui: &mut egui::Ui, w: &Watch) {
-    let pal = theme::pal(ui);
-    let mut rows: Vec<(String, String)> = w
-        .fields
-        .iter()
-        .map(|f| (f.label.clone(), f.value.clone()))
-        .collect();
-    if let Some(n) = w.notes.as_deref().filter(|n| !n.trim().is_empty()) {
-        rows.push(("Notes".into(), n.to_string()));
-    }
-    panel(ui, |ui| {
-        if rows.is_empty() {
-            ui.label(
-                RichText::new(
-                    "None yet. Edit… adds notes, a customer, a serial number or any field.",
-                )
-                .small()
-                .color(pal.text_secondary),
-            );
-        }
-        for (label, value) in rows {
-            ui.horizontal_top(|ui| {
-                ui.set_min_height(ui.spacing().interact_size.y);
-                ui.label(label);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    let value = RichText::new(value).color(pal.text_secondary);
-                    ui.add(egui::Label::new(value).wrap().halign(egui::Align::Min));
-                });
-            });
-        }
-    });
-}
-
 /// A question about a take, in a window of its own.
 #[derive(Debug, Clone)]
 pub enum Ask {
@@ -2277,32 +2240,6 @@ pub enum FormAction {
     Cancel,
 }
 
-/// What a suggested field holds.
-pub fn suggested_kind(label: &str) -> FieldKind {
-    match label {
-        "Year" => FieldKind::Number,
-        "Purchased" | "Received" | "Returned" => FieldKind::Date,
-        "Purchase Price" => FieldKind::Money,
-        _ => FieldKind::Text,
-    }
-}
-
-fn kind_words(k: FieldKind) -> &'static str {
-    match k {
-        FieldKind::Text => "Text",
-        FieldKind::Date => "Date",
-        FieldKind::Number => "Number",
-        FieldKind::Money => "Money",
-    }
-}
-
-/// A small "×" that removes a field.
-fn remove_button(ui: &mut egui::Ui, what: &str) -> bool {
-    ui.small_button("×")
-        .on_hover_text(format!("Remove {what} from this watch"))
-        .clicked()
-}
-
 /// The form for a watch's details, in a window of its own.
 pub fn form(ctx: &egui::Context, f: &mut Form, cal: &mut Calibres) -> Option<FormAction> {
     let mut act = None;
@@ -2366,7 +2303,6 @@ const FROM_CALIBRE: &str =
 /// The form's fields; where a beat rate was typed or picked, the words
 /// that refused it, or None where it was taken ([`bph_row`]).
 fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) -> Option<Option<String>> {
-    let pal = theme::pal(ui);
     theme::row(
         ui,
         "Name",
@@ -2379,9 +2315,6 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) -> Option<Option
             );
         },
     );
-    // Name, Calibre, Lift Angle, Beat Rate and Notes are always kept:
-    // a watch in a collection has them, set or not. Only the fields the
-    // user adds can be removed.
     let current = w.calibre.clone().unwrap_or_default();
     let picked = theme::row(
         ui,
@@ -2401,27 +2334,7 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) -> Option<Option
     let given = given(w.calibre.as_deref().unwrap_or_default());
     w.hold_calibre(given);
     lift_row(ui, w, given);
-    let refused = bph_row(ui, w, given);
-    own_fields(ui, w);
-    let mut notes = w.notes.clone().unwrap_or_default();
-    ui.label("Notes");
-    ui.add(
-        egui::TextEdit::multiline(&mut notes)
-            .desired_rows(3)
-            .desired_width(f32::INFINITY),
-    )
-    .on_hover_text("Anything about the watch, kept as typed");
-    w.notes = (!notes.is_empty()).then_some(notes);
-    add_field(ui, w);
-    ui.label(
-        RichText::new(
-            "Only the name is needed. Name, Calibre, Lift Angle, Beat Rate and Notes are always \
-             kept; the fields you add can be removed.",
-        )
-        .small()
-        .color(pal.text_secondary),
-    );
-    refused
+    bph_row(ui, w, given)
 }
 
 /// The watch's lift angle: the calibre's (`given`) where it gives one,
@@ -2504,104 +2417,6 @@ fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) -> Option<Optio
 /// rate it takes, and its ▾.
 pub(crate) const FORM_BPH_W: f32 = 140.0;
 
-/// The fields the user added, each with its label, value and kind, to
-/// remove or move up.
-fn own_fields(ui: &mut egui::Ui, w: &mut Watch) {
-    let mut remove = None;
-    let mut up = None;
-    for (i, f) in w.fields.iter_mut().enumerate() {
-        ui.push_id(("field", i), |ui| {
-            ui.horizontal(|ui| {
-                if remove_button(ui, "this field") {
-                    remove = Some(i);
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut f.label)
-                        .hint_text("Label")
-                        .desired_width(110.0),
-                )
-                .on_hover_text("The field's name");
-                ui.add(
-                    egui::TextEdit::singleline(&mut f.value)
-                        .hint_text(match f.kind {
-                            FieldKind::Text => "Value",
-                            FieldKind::Date => "2026-10-21",
-                            FieldKind::Number => "Number",
-                            FieldKind::Money => "Amount and currency",
-                        })
-                        .desired_width(160.0),
-                )
-                .on_hover_text("Kept as typed");
-                egui::ComboBox::from_id_salt("kind")
-                    .width(70.0)
-                    .selected_text(kind_words(f.kind))
-                    .show_ui(ui, |ui| {
-                        for k in [
-                            FieldKind::Text,
-                            FieldKind::Date,
-                            FieldKind::Number,
-                            FieldKind::Money,
-                        ] {
-                            ui.selectable_value(&mut f.kind, k, kind_words(k));
-                        }
-                    })
-                    .response
-                    .on_hover_text("What the field holds");
-                if i > 0
-                    && ui
-                        .small_button("↑")
-                        .on_hover_text("Move this field up")
-                        .clicked()
-                {
-                    up = Some(i);
-                }
-            });
-        });
-    }
-    if let Some(i) = remove {
-        w.fields.remove(i);
-    }
-    if let Some(i) = up {
-        w.fields.swap(i - 1, i);
-    }
-}
-
-/// "Add Field": a suggested field, or one of the user's own.
-fn add_field(ui: &mut egui::Ui, w: &mut Watch) {
-    ui.horizontal(|ui| {
-        ui.menu_button("Add Field", |ui| {
-            for label in timegrapher_core::library::SUGGESTED_FIELDS {
-                if w.fields.iter().any(|f| f.label == label) {
-                    continue;
-                }
-                if ui.button(label).clicked() {
-                    w.fields.push(Field {
-                        label: label.into(),
-                        kind: suggested_kind(label),
-                        value: String::new(),
-                    });
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui
-                .button("Your Own…")
-                .on_hover_text("A blank field to name yourself")
-                .clicked()
-            {
-                w.fields.push(Field {
-                    label: String::new(),
-                    kind: FieldKind::Text,
-                    value: String::new(),
-                });
-                ui.close();
-            }
-        })
-        .response
-        .on_hover_text("Add a field: a suggested one, or one of your own");
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2660,41 +2475,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A watch's Calibre, Lift Angle, Beat Rate and Notes are always in its
-    /// form, set or not; only a field the user added has a × to remove it.
+    /// New Watch and Edit Watch ask for what the watch is, and nothing of
+    /// its details: those are typed on its page (#4833).
     #[test]
-    fn a_watchs_standard_fields_are_fixed_and_added_ones_removable() {
+    fn the_watch_form_has_its_name_and_movement_alone() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        let mut cal = Calibres::in_memory();
-        let draw = |w: &mut Watch, cal: &mut Calibres| {
-            let out = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| fields(ui, w, cal));
-            });
-            let mut texts = Vec::new();
-            for c in &out.shapes {
-                if let egui::Shape::Text(t) = &c.shape {
-                    texts.push(t.galley.text().to_string());
-                }
-            }
-            texts
-        };
-        let mut w = Watch::new("Pepsi");
-        let bare = draw(&mut w, &mut cal);
-        for row in ["Calibre", "Lift Angle", "Beat Rate", "Notes"] {
-            assert!(bare.iter().any(|t| t == row), "{row}: {bare:?}");
-        }
-        assert!(
-            !bare.iter().any(|t| t == "×"),
-            "nothing to remove: {bare:?}"
-        );
-        w.fields.push(Field {
+        let (mut w, mut cal) = (Watch::new("Pepsi"), Calibres::in_memory());
+        w.notes = Some("Oiled".into());
+        w.fields.push(timegrapher_core::library::Field {
             label: "Serial".into(),
-            kind: FieldKind::Text,
-            value: String::new(),
+            kind: timegrapher_core::library::FieldKind::Text,
+            value: "K1".into(),
         });
-        let added = draw(&mut w, &mut cal);
-        assert_eq!(added.iter().filter(|t| *t == "×").count(), 1, "{added:?}");
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| fields(ui, &mut w, &mut cal));
+        });
+        let drawn = format!("{:?}", out.shapes);
+        for row in ["Name", "Calibre", "Lift Angle", "Beat Rate"] {
+            assert!(drawn.contains(&format!("{row:?}")), "{row}: {drawn}");
+        }
+        for gone in ["Notes", "Oiled", "Serial", "K1", "Add Field", "×"] {
+            assert!(!drawn.contains(gone), "{gone}: {drawn}");
+        }
     }
 
     /// A beat rate typed into the watch form and refused, then Return:
@@ -3364,7 +3167,7 @@ mod tests {
         let mut c = timegrapher_core::library::Watch::new("Charlie");
         c.fields.push(timegrapher_core::library::Field {
             label: "Customer".into(),
-            kind: FieldKind::Text,
+            kind: timegrapher_core::library::FieldKind::Text,
             value: "Mrs Ng".into(),
         });
         for w in [&c, &a, &b] {
@@ -3411,6 +3214,14 @@ mod tests {
         assert_eq!(names("  eta 2824 ", Sort::Name), ["Alpha"]);
         assert_eq!(names("MARCH", Sort::Name), ["Bravo"]);
         assert_eq!(names("ng", Sort::Name), ["Charlie"]);
+        // Its row says where the words are, unless its name or calibre
+        // has them (#4833).
+        let by = |i: usize, key| found_by(&lib.watches[i].watch, lib.fields(), key);
+        assert_eq!(by(ic, " NG").as_deref(), Some("Customer: Mrs Ng"));
+        assert_eq!(
+            (by(ic, "charlie"), by(ia, "eta"), by(ic, "")),
+            (None, None, None)
+        );
         assert_eq!(names("brav", Sort::Name), ["Bravo"]);
         assert!(names("Omega", Sort::Name).is_empty());
         assert_eq!(names("", Sort::LastTake), ["Bravo", "Alpha", "Charlie"]);
@@ -3429,26 +3240,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A watch's page keeps to its width: a long name wraps and the line
-    /// under it is cut before the buttons, and a long note, even one word,
-    /// wraps beside its label, on the page whole. A short one stays at the
-    /// right, on its label's line (#4430).
+    /// A watch's header keeps to its width: a long name wraps and the line
+    /// under it is cut before the button (#4430).
     #[test]
     fn long_words_keep_to_the_watchs_page() {
-        let (long, note) = ("A long name of a watch ".repeat(6), "Oiled. ".repeat(60));
-        for (w, note) in [500.0, 660.0, 1100.0]
-            .map(|w| [(w, note.clone()), (w, "a".repeat(400))])
-            .concat()
-        {
+        let long = "A long name of a watch ".repeat(6);
+        for w in [380.0, 660.0, 1100.0] {
             let mut watch = Watch::new(&long);
-            watch.notes = Some(note.clone());
-            watch.fields = vec![timegrapher_core::library::Field {
-                label: "Serial Number".into(),
-                kind: timegrapher_core::library::FieldKind::Text,
-                value: "AB-1234567-".repeat(12),
-            }];
-            let mut short = Watch::new("Short");
-            short.notes = Some("Bought".into());
+            watch.calibre = Some("AB-1234567-".repeat(12));
             let e = WatchEntry {
                 dir: "/nowhere/Long".into(),
                 watch,
@@ -3463,8 +3262,6 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                         header(ui, &e, &Calibres::in_memory(), &mut Thumbs::default(), None);
-                        details_panel(ui, &e.watch);
-                        details_panel(ui, &short);
                     });
                 });
             };
@@ -3491,14 +3288,10 @@ mod tests {
                     assert!(!at.intersects(*on), "{w}: {words} over {other}");
                 }
             }
-            let at = |words: &str| drawn.iter().rfind(|d| d.0 == words).map(|d| d.1);
-            assert!(at(&note).unwrap().height() > 20.0, "{w}: wrapped");
-            let (label, value) = (at("Notes").unwrap(), at("Bought").unwrap());
             assert!(
-                (label.bottom() - value.bottom()).abs() < 3.0,
-                "{label:?} {value:?}"
+                drawn.iter().any(|d| d.0 == long.trim_end()),
+                "{w}: {drawn:?}"
             );
-            assert!(value.right() > page.right() - 12.0, "{value:?}");
         }
     }
 }

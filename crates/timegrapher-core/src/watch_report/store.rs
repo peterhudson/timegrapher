@@ -5,7 +5,7 @@
 //! never what a watch has in them.
 
 use super::Paper;
-use crate::library::{self, Watch};
+use crate::library::{self, same_field};
 use crate::named_store::{self, Named};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -104,23 +104,31 @@ impl Template {
     }
 
     pub fn ticks(&self, label: &str) -> bool {
-        self.fields.iter().any(|f| same_label(f, label))
+        self.fields.iter().any(|f| same_field(f, label))
     }
 
     /// Tick or untick the field `label`.
     pub fn tick(&mut self, label: &str, on: bool) {
-        self.fields.retain(|f| !same_label(f, label));
+        self.fields.retain(|f| !same_field(f, label));
         if on {
             self.fields.push(label.to_string());
         }
     }
 
+    /// The report as it prints: its ticks among the fields every watch has
+    /// (`listed`, [`library::Library::fields`]), in their order. One removed
+    /// from every watch keeps its tick for when it is added again.
+    pub fn printing(&self, listed: &[String]) -> Template {
+        let fields = listed.iter().filter(|f| self.ticks(f)).cloned();
+        Template {
+            fields: fields.collect(),
+            ..self.clone()
+        }
+    }
+
     /// What is ticked, as the report's card lists it: "Customer, Take Note".
-    /// The fields are in the order of its list ([`fields_offered`]).
     pub fn ticked_words(&self) -> String {
-        let offered = fields_offered([], self);
-        let fields = offered.iter().filter(|f| self.ticks(f));
-        let mut all: Vec<&str> = fields.map(String::as_str).collect();
+        let mut all: Vec<&str> = self.fields.iter().map(String::as_str).collect();
         let rest = [
             (self.watch_notes, "Watch Notes"),
             (self.watch_photos, "Watch Photos"),
@@ -140,34 +148,6 @@ impl Template {
             false => "1 page",
         }
     }
-}
-
-/// The same field, as a watch's own are told apart
-/// ([`Watch::set_field`]).
-fn same_label(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
-}
-
-/// The fields `report`'s list offers: Customer, those filled in on any of
-/// `watches`, then any others already ticked. The ones Add Field suggests
-/// come first, in its order.
-pub fn fields_offered<'a>(
-    watches: impl IntoIterator<Item = &'a Watch>,
-    report: &Template,
-) -> Vec<String> {
-    let mut found = vec![CUSTOMER.to_string()];
-    let filled = (watches.into_iter().flat_map(|w| &w.fields))
-        .filter(|f| !f.value.trim().is_empty())
-        .map(|f| f.label.trim());
-    for label in filled.chain(report.fields.iter().map(|f| f.trim())) {
-        if !label.is_empty() && !found.iter().any(|f| same_label(f, label)) {
-            found.push(label.to_string());
-        }
-    }
-    let suggested = library::SUGGESTED_FIELDS;
-    let place = |f: &String| suggested.iter().position(|s| same_label(s, f));
-    found.sort_by_key(|f| place(f).unwrap_or(suggested.len()));
-    found
 }
 
 impl Named for Template {

@@ -1196,15 +1196,18 @@ fn the_edit_watch_form_leaves_a_wind_let_go_meanwhile() {
     assert!(watch.full_wind.is_some());
     app.watches_view.watch_form = Some(crate::watches::Form {
         watch: library::Watch {
-            notes: Some("Serviced".into()),
+            lift: Some(51.5),
             ..watch
         },
         new: false,
         error: None,
     });
     app.wind_let_down();
-    // Its balance kept meanwhile, as Dynamic Poise keeps one.
+    // Its balance kept meanwhile, as Dynamic Poise keeps one, and its
+    // notes and a field, typed on its page.
     let mut now = app.open_watch().unwrap().watch.clone();
+    now.notes = Some("Serviced".into());
+    now.fill_field("Customer", "", "Ada").unwrap();
     let balance = toml::Table::from_iter([("screws".to_string(), toml::Value::Integer(8))]);
     now.balance_kept = Some(balance.clone());
     let Ok(Some(lib)) = &mut app.library else {
@@ -1213,7 +1216,9 @@ fn the_edit_watch_form_leaves_a_wind_let_go_meanwhile() {
     lib.update(&now).unwrap();
     app.save_watch_form();
     let watch = &app.open_watch().unwrap().watch;
+    assert_eq!(watch.lift, Some(51.5));
     assert_eq!(watch.notes.as_deref(), Some("Serviced"));
+    assert_eq!(watch.fields.len(), 1);
     assert_eq!(watch.full_wind, None);
     assert_eq!(watch.balance_kept, Some(balance));
     drop(app);

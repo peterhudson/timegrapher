@@ -167,9 +167,11 @@ fn choose_ticks_what_the_report_prints() {
     let out = frames(&mut app, &ctx, WIDE, 3, vec![]);
     let text = painted_text(&out);
     let list = text.rsplit_once("On the Watch\n").unwrap().1;
-    let lines: Vec<&str> = list.lines().take(7).collect();
+    let lines: Vec<&str> = list.lines().take(9).collect();
     let all = [
         "Customer",
+        "Job Number",
+        "Serial Number",
         "Lug Width",
         "Notes",
         "Photos",
@@ -189,6 +191,32 @@ fn choose_ticks_what_the_report_prints() {
     let text = painted_text(&frames(&mut app, &ctx, WIDE, 2, vec![]));
     assert!(text.contains("Customer, Lug Width, Take Note"), "{text}");
     assert!(text.contains("Lug Width: Example"), "the page: {text}");
+
+    // Off every watch, it is on neither the card, its page nor the list,
+    // and its tick waits for it, whatever else is changed on the card.
+    fn fields(app: &mut TimegrapherApp) -> &mut library::Library {
+        app.library.as_mut().unwrap().as_mut().unwrap()
+    }
+    fields(&mut app).remove_field("Lug Width").unwrap();
+    let out = frames(&mut app, &ctx, WIDE, 2, vec![]);
+    let text = painted_text(&out);
+    assert!(text.contains("Customer, Take Note"), "{text}");
+    assert!(!text.contains("Lug Width"), "{text}");
+    let right = placed(&out, "Choose…").last().unwrap().right();
+    let row = placed(&out, "Table of Positions")
+        .last()
+        .unwrap()
+        .center()
+        .y;
+    click(&mut app, &ctx, WIDE, egui::pos2(right - 12.0, row));
+    assert!(!kept(&app).reports[0].table, "switched off");
+    app.report_asked("Summary", ReportAsk::Choose);
+    let text = painted_text(&frames(&mut app, &ctx, WIDE, 3, vec![]));
+    assert!(!text.contains("Lug Width"), "{text}");
+    app.reports.choosing = None;
+    fields(&mut app).add_field("Lug Width").unwrap();
+    let text = painted_text(&frames(&mut app, &ctx, WIDE, 2, vec![]));
+    assert!(text.contains("Customer, Lug Width, Take Note"), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

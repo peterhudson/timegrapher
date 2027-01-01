@@ -571,9 +571,11 @@ Watches is a view of its own, filling the window ([App Structure](app-structure.
 
 **The list and the watch sit side by side** whenever there is room: from about 600 pt, so at 2560 × 1440 and 1280 × 820. At 800 × 600 the view shows one at a time, with "‹ All Watches". Picking a watch no longer hides the others, so moving between watches is one click, not two.
 
+**List, details, takes** (#4833), from left to right, since each belongs to the one before it. The list is 280 pt, the details 380 and the takes 650 to 1,100, each scrolling by itself. They fold from the right: where the takes would have less than 650 (a window under about 1,390), one column holds both, with "Details | Takes 12" under the watch's name, opening on Takes, and on Details for a watch just added. This replaces the order in the mock-up, with Details and Photos under the takes.
+
 - **(31)** Unsorted Takes stays first, above a hairline, and the fold-away heading goes. Each row has a tile (first photo, or the initial), the name, and a caption: calibre, takes and size.
 - **(32)** Every row states its size in its caption, so there is no column that comes and goes (sections 4 and 12).
-- **(33)** Edit… and Add Photos… are word buttons on the watch's header (section 8: labels are words). The header carries the watch's figures once: calibre, beat rate and lift. Nothing else in the view repeats them.
+- **(33)** Edit… is a word button on the watch's header (section 8: labels are words), and Add Photos… one at the Photos title (#4833). The header carries the watch's figures once: calibre, beat rate and lift. Nothing else in the view repeats them.
 - **(34)** **New Take** is a group of three equal choices, each with a one-line caption of what it does. Listen is the default command (section 8), so it is the one blue button, as Done is on a sheet. The three are drawn as separate buttons in separate boxes, each with its caption, so they no longer read as tabs, and blue means "Return does this", not "this page is showing". Starting any of them works as today: it asks first only about unsaved sound, and it saves into the watch on Stop. Stop is on the Bench: starting a take switches there, and while a watch's take or a test runs, the New Take buttons stay in place, disabled, with the hint "Stop the take on the Bench first." ([App Structure](app-structure.md), section 3).
 - **(35)** **Takes are a table** (section 12): Started, Position, Length, Rate (s/d), Amplitude (°), Beat Error (ms), Size (MB). Numbers are right-aligned in tabular figures, with units in the titles. Clicking a title sorts by it, so the best or worst rate, or the newest, is one click away. Started is written in full and ISO, as every date on screen is, "2026-10-22 09:10", so takes from different years can't be confused (Hugh on #1981). A take copied in without its `session.json` takes its start from its folder's name when that is named as the app names a take, and shows a dash under Started when it isn't (the row's hover says the start wasn't recorded), never the name itself; its Length is its sound's.
 - **(36)** **Open** and a "⋯" menu sit at the right of the Takes title and act on the picked take. Nothing is inserted between rows. Double-click and Return still open a take. The "⋯" menu, also the right-click menu, keeps today's items in today's order:
@@ -584,17 +586,19 @@ Watches is a view of its own, filling the window ([App Structure](app-structure.
   5. Delete…
 - **(37)** A take's state is a small tag after its date, and each tag is a plain fact. **Showing** marks the take open on the Bench now (today's wording is "On Show"). The Bench holds one take, so at most one take in the library is Showing, and none while a Quick Listen take is live. **Analysis Only** marks a take kept without its sound. **Files Missing** marks a take whose sound or analysis files aren't in its folder, for example after a half-finished copy or sync (today's wording is "Incomplete"). While Keep Analysis Only… runs, its progress and Cancel take that take's tag slot, so the row keeps its height.
 
-Details and Photos are their own groups, as in Settings (section 10). They come after Takes, so a watch's history is never below the fold ([App Structure](app-structure.md), section 7, mark 11). Details lists the watch's added fields, then its Notes. The photo strip behaves as today: clicking opens a photo in the viewer, and right-click offers Open, Show in Finder and Delete…. With no photos, the group says how to add them.
+The details are boxes typed into where they stand (#4833): one for each field, its label at the left, then Edit Fields…, then Notes on This Watch, then Photos. There is no Save and no form for them: a box is kept as it is left, in any way, and words that can't be written stay in it with the reason in the status bar. The photo strip behaves as today: clicking opens a photo in the viewer, and right-click offers Open, Show in Finder and Delete…. With no photos, the group says how to add them.
 
-### Making added fields earn their place
+### Making fields earn their place
 
-Added fields (Customer, Serial, Purchased and so on) only get used if they pay back. A watchmaker with many customers' watches should be able to find one by the customer's name, and see who it belongs to without opening it. The design gives fields three jobs:
+**Every watch has the same fields** (#4833). The one list of them is in Settings › General, Fields on Every Watch, as chips with a × and Add Field ▾. No field is added to a single watch, so a box is always in the same place, and Edit Watch keeps to the name, calibre, lift angle and beat rate. Removing a field hides it everywhere and deletes nothing.
+
+Fields (Customer, Serial, Purchased and so on) only get used if they pay back. A watchmaker with many customers' watches should be able to find one by the customer's name, and see who it belongs to without opening it. The design gives fields three jobs:
 
 ![Added fields in the list and in Details, marks 38 to 40 (the top of the picture above)](watches/mock-fields.png)
 
 - **(38)** **List Shows ▾** in the toolbar picks which added fields appear in the list, for every watch at once. Each watch shows the ones it has, on a third caption line. One choice for the whole list keeps rows alike. When any field is shown, every row keeps room for the third line, so heights match: a watch with none of the shown fields (Seiko here, and Unsorted Takes) has the line reserved and empty.
 - **(39)** The list row shows those fields as "Name: value", separated by dots, and cut with "…" when long.
-- **(40)** The watch's **Details** group lists all its added fields, then Notes, so they're readable without opening Edit….
+- **(40)** The watch's details have a box for every field, filled in or not, then its notes, so they're read and changed without opening Edit….
 - **Sort ▾** also offers each added field by name (Sort by Customer, for example), after Name, Last Take and Size.
 
 ![Searching by customer, mark 41](watches/mock-search.png)
@@ -605,7 +609,7 @@ Added fields (Customer, Serial, Purchased and so on) only get used if they pay b
 
 - **(42)** Buttons at the bottom right: Cancel, then Save as the default. Return saves.
 - **(43)** **Calibre or figures, never both.** With a calibre picked, Lift Angle and Beat Rate show the calibre's figures, read-only, with the caption "Set by the calibre". With No Calibre, both are fields the user types. This is the same rule as the Calibre card ([App Structure](app-structure.md), section 5). One gap remains: when the calibre table lacks a figure (many rows say "Not Given" for beat rate), that one figure stays a field, and Beat Rate offers Auto. "Clear" goes.
-- **(44)** Fields a user adds sit in their own group, **More Fields**, each with a remove button, and Add Field ▾ is the group's last row, an inline action (section 8). Name, Calibre, Lift Angle, Beat Rate and Notes are always there and can't be removed, so the long rule shrinks to "Only the name is needed."
+- **(44)** Superseded by #4833: the fields and Notes left this form for the watch's page, and Name, Calibre, Lift Angle and Beat Rate are all it has.
 
 ### Everything Watches does today, and where it goes
 
@@ -615,7 +619,7 @@ Added fields (Customer, Serial, Purchased and so on) only get used if they pay b
 | Unsorted Takes: back to Quick Listen, and its takes | Same, first in the list. Its takes use the same table. |
 | Pick a watch: Listen and the tests take it | Changes. Picking a row only selects it and shows its details. The watch on the mic is set only by New Take here, or by the Watch line on the Bench (App Structure, section 6), so browsing never changes a running take's watch. Starting a take from New Take switches to the Bench (App Structure, section 3). |
 | ‹ All Watches | Only at 800 × 600, where list and watch can't sit side by side. |
-| Edit…, Add Photos… | Word buttons on the watch's header. |
+| Edit…, Add Photos… | Word buttons, on the watch's header and at the Photos title. |
 | Listen, Positions Test, Power Reserve Test, and Stop while one runs | The New Take group starts a take. Stop moves to the Bench; while a take runs, the group is disabled with a hint (App Structure, section 3). |
 | Photos strip and its menu | The Photos group, unchanged. |
 | Takes: Open, double-click, and the right-click menu | The Takes table, with Open and "⋯" at its title. |

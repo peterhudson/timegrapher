@@ -758,7 +758,7 @@ fn opens_at(button: &str, at: egui::Rect) -> egui::Pos2 {
 /// the E-STOP alone, #3285: it never reaches the dialog or its menus.)
 #[test]
 fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
-    use timegrapher_core::library::{Field, FieldKind, Watch};
+    use timegrapher_core::library::Watch;
     let mut c = Calibres::in_memory();
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
@@ -769,20 +769,10 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
         ..Default::default()
     };
     // (the button that opens it, words seen only while it is open)
-    let menus = [
-        ("Text", "Money"),
-        ("Auto", "18000 bph"),
-        ("Add Field", "Your Own…"),
-        ("Not Set", "Search every calibre"),
-    ];
+    let menus = [("Auto", "18000 bph"), ("Not Set", "Search every calibre")];
     for (button, inside) in menus {
         let mut watch = Watch::new("Scratch");
-        watch.notes = Some("Timing".into());
-        watch.fields.push(Field {
-            label: "Reference".into(),
-            kind: FieldKind::Text,
-            value: "R1".into(),
-        });
+        watch.lift = Some(51.5);
         let mut f = crate::watches::Form {
             watch,
             new: false,
@@ -795,8 +785,7 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
                 act = crate::watches::form(ctx, &mut f, &mut c);
                 crate::theme::popups_above_dialogs(ctx);
             });
-            let kept = (f.watch.notes.clone(), f.watch.fields.len());
-            (act, out, kept)
+            (act, out, (f.watch.name.clone(), f.watch.lift))
         };
         run(vec![]);
         let (_, out, _) = run(vec![]);
@@ -808,13 +797,13 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
         // Hugh's HOLD: Return with the menu open never saves the dialog.
         let (act, _, _) = run(key(egui::Key::Enter));
         assert!(act.is_none(), "{button}: Return saved the dialog");
-        let (act, out, (notes, _)) = run(vec![]);
+        let (act, out, kept) = run(vec![]);
         assert!(act.is_none(), "{button}: the dialog saved after Return");
         assert!(
             drawn_at(&out, "Edit Watch").is_some(),
             "{button}: Return shut it"
         );
-        assert_eq!(notes.as_deref(), Some("Timing"), "{button}");
+        assert_eq!(kept, ("Scratch".into(), Some(51.5)), "{button}");
         // The Calibre search takes Return itself and closes: open it again.
         if drawn_at(&out, inside).is_none() {
             run(click(opens_at(button, at)));
@@ -822,14 +811,13 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
             let (_, out, _) = run(vec![]);
             assert!(drawn_at(&out, inside).is_some(), "{button}: open again");
         }
-        let (act, out, (notes, fields)) = run(vec![]);
+        let (act, out, kept) = run(vec![]);
         assert!(act.is_none(), "{button}: the dialog closed after");
         assert!(
             drawn_at(&out, "Edit Watch").is_some(),
             "{button}: dialog gone"
         );
-        assert_eq!(notes.as_deref(), Some("Timing"), "{button}");
-        assert_eq!(fields, 1, "{button}");
+        assert_eq!(kept, ("Scratch".into(), Some(51.5)), "{button}");
         for _ in 0..2 {
             let _ = ctx.run(input(vec![]), |ctx| {
                 egui::CentralPanel::default().show(ctx, |_ui| {});
