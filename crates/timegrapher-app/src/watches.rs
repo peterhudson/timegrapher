@@ -70,8 +70,8 @@ pub const HELP: &[&str] = &[
     "## Quick Listen",
     "- Quick Listen (the Listen button on the Listen card, with no watch picked) keeps \
      nothing until you Save it: into a watch, or into a folder.",
-    "- Its sound goes without a question when you quit or start another take, unless it has a \
-     note or photos.",
+    "- Its sound goes without a question when you quit or start another take, unless it is \
+     longer than 5 min or has a note or photos.",
     "- A take saved into Unsorted is listed at the top of the watches until you file it under \
      a watch (right-click it, then File Under a Watch) or delete it.",
     "- Keep in a Watch works while Quick Listen still listens: the take is that watch's from \

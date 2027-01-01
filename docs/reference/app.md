@@ -582,7 +582,7 @@ back at the next start after a crash. A guided test's finished positions are
 kept beside that sound as each ends, in a `session.toml` as a take's, so
 they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording (one with a note or photos asks, and once
+take or open a recording (one longer than 5 min, or with a note or photos, asks, #4788, and once
 Unsorted Takes is clicked, so does opening one), and is not kept for the next start to offer back. Starting a take
 of a watch ends Quick Listen.
 
@@ -4528,7 +4528,7 @@ the same take there, unless that take is open in a tab of its own or was changed
 saved in it there, say): then that take stays as it is and a new one is made beside it (#4494). Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session,
 starting a take of a watch, closing the window and File > Quit
-ask whether to save it first, while unsaved Quick Listen sound goes
+ask whether to save it first, while unsaved Quick Listen sound of 5 min or less goes
 without a question, unless it has a note or photos, a watch is picked, a New Test set up over it
 or its station removed, and the hover on its "Not saved" says so. Closing
 the window and File > Quit ask by the same rule on every tab, about changes
@@ -4554,7 +4554,7 @@ Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
 the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
 the Dock, which can't be held back; on any system, a logout or a
 shutdown) with more than 5 s of unsaved sound other than a Quick Listen
-take's, unless a save of that failed (#4749), or is stopped by a crash,
+take's of 5 min or less, unless a save of that failed (#4749), or is stopped by a crash,
 the sound stays there, and so does any its take's last save couldn't add,
 all of it where the take's folder is gone (Remove Station keeps it the same
 way, its question saying so, and so does whatever starts a new session with

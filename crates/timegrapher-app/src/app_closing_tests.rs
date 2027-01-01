@@ -247,6 +247,31 @@ fn a_quick_listen_whose_save_fails_is_asked_about() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// An unsaved Quick Listen longer than 5 min is asked about before
+/// listening again or quitting throws it away, and one of 5 min isn't
+/// (#4788). A quit that can't ask keeps it for the next start.
+#[test]
+fn a_quick_listen_over_five_minutes_is_asked_about() {
+    for (more_s, asks) in [(297, false), (298, true)] {
+        let (mut app, base, _capture) = listening(&format!("close-quick-long-{more_s}"));
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(more_s, 3)).unwrap();
+        let dir = r.dir().to_path_buf();
+        app.stop_listening();
+        assert!((app.unsaved_s() - 3.0 - more_s as f64).abs() < 1e-6);
+        assert_eq!(app.quit_loses(), asks, "{more_s}");
+        assert_eq!(app.exit_keeps(false), asks, "{more_s}");
+        assert_eq!(app.quick_listen_ready(false), !asks, "{more_s}");
+        assert_eq!(app.confirm == Some(Confirm::QuickListen), asks, "{more_s}");
+        assert_eq!(dir.exists(), asks, "{more_s}");
+        if asks {
+            let (_, said) = app.confirm_says(&Confirm::QuickListen, None, false, false);
+            assert!(said.contains("This Quick Listen's 5:01 of sound"), "{said}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A quit that can't ask (the Mac's Dock, a logout) keeps a Quick Listen
 /// whose save failed, before it or during it, for the next start to offer
 /// back (#4749). One nobody tried to save goes, as ever.
