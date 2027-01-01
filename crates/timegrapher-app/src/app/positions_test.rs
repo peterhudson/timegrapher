@@ -9,6 +9,7 @@ mod positions_json_export;
 pub(super) struct PositionsJsonSave {
     folder: PathBuf,
     path: PathBuf,
+    chosen_path: PathBuf,
     work: crate::away::Away<Result<(), String>>,
 }
 impl PositionsJsonSave {
@@ -1137,7 +1138,6 @@ impl TimegrapherApp {
             && now.lift_known == Some(read.analysis.lift_known)
             && self.escapement() == read.analysis.amplitude.escapement
             && now.usb_whine.unwrap_or_default() == read.analysis.usb_whine
-            && now.wheels == saved.wheels
     }
 
     fn positions_json_asked(&mut self) {
@@ -1172,7 +1172,8 @@ impl TimegrapherApp {
                 Ok(folder) => folder,
                 Err(e) => return a.error(format!("The saved take could not be opened: {e}")),
             };
-            let path = match positions_json_export::outside_take(&folder, &path) {
+            let chosen_path = path;
+            let path = match positions_json_export::outside_take(&folder, &chosen_path) {
                 Ok(path) => path,
                 Err(why) => return a.error(why),
             };
@@ -1181,6 +1182,7 @@ impl TimegrapherApp {
             a.bench.keeping.positions_json = Some(PositionsJsonSave {
                 folder: folder.clone(),
                 path,
+                chosen_path,
                 work: crate::away::Away::run("positions JSON", move || {
                     positions_json_export::write_saved_positions_json(&folder, &output, software)
                 }),
@@ -1196,7 +1198,7 @@ impl TimegrapherApp {
         let Some(answer) = saved.work.answer() else {
             return;
         };
-        let path = saved.path.display().to_string();
+        let path = saved.chosen_path.display().to_string();
         self.bench.keeping.positions_json = None;
         match answer.and_then(|result| result) {
             Ok(()) => self.info_msg(format!("Saved the Positions Test as JSON to {path}")),
@@ -1594,6 +1596,7 @@ mod json_export_tests {
         app.bench.keeping.positions_json = Some(PositionsJsonSave {
             folder: folder.clone(),
             path: PathBuf::from("elsewhere/result.json"),
+            chosen_path: PathBuf::from("elsewhere/result.json"),
             work: crate::away::Away::on(work),
         });
         for keep in [false, true] {
@@ -1616,6 +1619,7 @@ mod json_export_tests {
         app.bench.keeping.positions_json = Some(PositionsJsonSave {
             folder: PathBuf::from("elsewhere/take"),
             path: PathBuf::from("synthetic-library/result.json"),
+            chosen_path: PathBuf::from("synthetic-library/result.json"),
             work: crate::away::Away::on(work),
         });
         let root = Path::new("synthetic-library");
@@ -1651,6 +1655,7 @@ mod json_export_tests {
         app.bench.keeping.positions_json = Some(PositionsJsonSave {
             folder: source_alias.canonicalize().unwrap(),
             path: output,
+            chosen_path: other_alias.join("result.json"),
             work: crate::away::Away::on(work),
         });
         for take in [&source_alias, &other_alias, &source, &other] {
@@ -1666,6 +1671,7 @@ mod json_export_tests {
         app.bench.keeping.positions_json = Some(PositionsJsonSave {
             folder: PathBuf::from("synthetic-take"),
             path: PathBuf::from("synthetic.json"),
+            chosen_path: PathBuf::from("synthetic.json"),
             work: crate::away::Away::on(work),
         });
         app.station_removing = Some(1);
@@ -1681,6 +1687,7 @@ mod json_export_tests {
         app.bench.keeping.positions_json = Some(PositionsJsonSave {
             folder: PathBuf::from("synthetic-take"),
             path: PathBuf::from("synthetic.json"),
+            chosen_path: PathBuf::from("synthetic.json"),
             work: crate::away::Away::on(work),
         });
         app.bench.take_only = true;

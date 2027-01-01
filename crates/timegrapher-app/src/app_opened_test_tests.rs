@@ -1033,6 +1033,7 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
     let take = saved.with_file_name("2026-01-02 03.04 Dial Up");
     // As the app renames: Windows may hold files just written for a moment.
     timegrapher_core::recorder::rename_settled(&saved, &take).unwrap();
+    let chosen = base.join(".").join("export.json");
     let app = reopened(&take);
     // Read before it is drawn: the window reads it in the background.
     app.free_table(&egui::Context::default()).expect("a table");
@@ -1082,7 +1083,7 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
         assert!(crate::pick::answer(&app, |dialog, _| {
             offered = format!("{dialog:?}");
             if ext == "json" {
-                vec![base.join("export.json")]
+                vec![chosen.clone()]
             } else {
                 Vec::new()
             }
@@ -1108,6 +1109,13 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
         let document: serde_json::Value =
             serde_json::from_slice(&std::fs::read(base.join("export.json")).unwrap()).unwrap();
         assert!(document["readings"].is_array());
+        assert_eq!(
+            app.message_here(),
+            Some((
+                format!("Saved the Positions Test as JSON to {}", chosen.display()),
+                false
+            ))
+        );
         assert_eq!(app.no_positions_json_export(true), None);
         app.bench.take.opened_masks = Some(Vec::new());
         app.bench.take.masked.push((0.0, 1.0));
@@ -1683,6 +1691,31 @@ fn a_saved_calibre_former_name_and_inherited_rate_still_allow_json() {
     assert_eq!(app.no_positions_json_export(true), None);
     assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Wheels in a saved take name cycles in its document, not the table on
+/// show. The app only keeps the wheel settings for a user's own calibre.
+#[test]
+fn saved_wheels_with_a_table_calibre_or_no_calibre_still_allow_json() {
+    for (name, calibre) in [("table", "calibre = \"2824-2\"\n"), ("none", "")] {
+        let dir = take(
+            &format!("json-saved-wheels-{name}"),
+            &[("DU", 28_800)],
+            true,
+        );
+        let manifest = dir.join(MANIFEST);
+        let kept = std::fs::read_to_string(&manifest).unwrap();
+        let text = format!("{calibre}wheels = {{ \"escape wheel (20 teeth)\" = 5.0 }}\n{kept}");
+        std::fs::write(&manifest, &text).unwrap();
+        let (saved, _) = read_manifest(&dir).unwrap().unwrap();
+        assert!(!saved.wheels.is_empty());
+        let app = reopened(&dir);
+        app.free_table(&egui::Context::default()).expect("a table");
+        assert!(app.settings_now().wheels.is_empty());
+        assert_eq!(app.no_positions_json_export(true), None);
+        assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[test]
