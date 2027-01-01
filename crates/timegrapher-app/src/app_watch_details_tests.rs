@@ -245,7 +245,8 @@ fn words_that_couldnt_be_written_are_tried_again() {
         }
         w.settle();
         assert_eq!(w.shows(JOB), "S-1", "{how}: its box, one up");
-        w.app.watches_view.details_of = Some(watch(&w.app, "Alpha").id);
+        let page = watches_view::Picked::watch(watch(&w.app, "Alpha").id);
+        w.app.watches_view.side = Some((page, watches_view::Side::Details));
         w.wide = 1000.0;
         w.settle();
         assert!(!w.app.watches_view.details_beside);
@@ -273,7 +274,7 @@ fn a_copy_that_can_only_read_takes_nothing_typed() {
 }
 
 /// The Watches view drawn `wide` across, the last of a few frames' words.
-fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, wide: f32) -> egui::FullOutput {
+pub(super) fn drawn(app: &mut TimegrapherApp, ctx: &egui::Context, wide: f32) -> egui::FullOutput {
     let draw = |app: &mut TimegrapherApp| {
         let size = Vec2::new(wide, 900.0);
         let input = egui::RawInput {
@@ -305,14 +306,16 @@ fn the_details_give_way_to_the_takes_where_both_dont_fit() {
         ["Bravo", "Customer", "New Take", "Takes 0"].map(|t| words.lines().any(|l| l == t))
     };
     assert_eq!(parts(&mut app, 2560.0), [true, true, true, false]);
-    assert_eq!(parts(&mut app, least), [true, true, true, false]);
+    // The takes take turns with a take's note here, not with the details.
+    assert_eq!(parts(&mut app, least), [true, true, true, true]);
     assert_eq!(parts(&mut app, least - 1.0), [true, false, true, true]);
     assert_eq!(parts(&mut app, 1000.0), [true, false, true, true]);
     let alpha = watch(&app, "Alpha").id;
-    app.watches_view.details_of = Some(alpha.clone());
+    let page = watches_view::Picked::watch(alpha.clone());
+    app.watches_view.side = Some((page, watches_view::Side::Details));
     assert_eq!(parts(&mut app, 1000.0), [true, true, false, true]);
     // Wide enough again, both are there.
-    assert_eq!(parts(&mut app, least), [true, true, true, false]);
+    assert_eq!(parts(&mut app, least), [true, true, true, true]);
     let bravo = watch(&app, "Bravo").id;
     app.pick_watch(&bravo);
     assert_eq!(parts(&mut app, 1000.0), [true, false, true, true]);

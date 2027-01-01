@@ -58,8 +58,11 @@ pub const HELP: &[&str] = &[
      it in a tab of its own, or goes to the tab that already has it.",
     "- Right-clicking it, or …, offers Keep Analysis Only… (keeping what was measured and \
      deleting the sound, to save space), Move To, Set Wind, Note… and Delete….",
-    "- Note… keeps a note of your own with the take, such as work done on the watch. It shows \
-     under the take's figures; saving it empty removes it.",
+    "## Note on This Take",
+    "- The picked take's own note and photos, such as the work done on the watch: the same as in \
+     the Bench's Notes pane. They are kept as you write.",
+    "- Its first line shows under the take's figures. Note… in the take's menu goes to it.",
+    "- In a narrower window, Takes and Note, above the takes, pick which one shows.",
     "## Adding a Recording",
     "- Open Recording… and Open Folder… in the File menu ask whether to add a recording from \
      outside your watches to one of them, or just to open it.",
@@ -663,7 +666,7 @@ pub enum TakeAction {
     /// Stop keeping a take as its analysis.
     CancelKeep(PathBuf),
     SetWind(PathBuf, Option<f64>),
-    /// Note…: open the Take Note window on this take (#2222).
+    /// Note…: pick this take and go to its note (#2222, #4832).
     Note(PathBuf),
     /// Pick a plan run's row (`pick`, the run's file) and show its takes
     /// under it (A8, #3437); with no pick, hide them and drop the pick.
@@ -1396,7 +1399,7 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
     let mut act = None;
     let removing = being_removed(&dir, cx);
     let changes = cx.writable && removing.is_none();
-    let why = removing.unwrap_or("This copy of the app can only read your watches");
+    let why = removing.unwrap_or(ONLY_READS);
     if ui
         .add_enabled(removing.is_none(), egui::Button::new("Open"))
         .on_hover_text(buttons::OPEN_HINT)
@@ -1439,11 +1442,13 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
     {
         act = Some(TakeAction::KeepAnalysis(dir.clone()));
     }
-    let fixed = crate::take_note::note_refused((changes, recording), why)
+    let fixed = (!changes)
+        .then_some(why)
+        .or(recording.then_some(crate::take_note::RECORDING))
         .or_else(|| plan_needs(e, t, cx).then_some(PLAN_NEEDS));
     act = move_menu(ui, &dir, cx, fixed).or(act);
     let wind = crate::take_wind::set_wind_menu(ui, t, &dir, (changes, cx.held));
-    let note = crate::take_note::note_menu_item(ui, &dir, (changes, recording), why);
+    let note = crate::take_note::note_menu_item(ui, &dir, (!cx.writable).then_some(ONLY_READS));
     let delete = ui
         .add_enabled(fixed.is_none(), theme::destructive(ui, "Delete…"))
         .on_hover_text("Delete the take and its sound. It asks first.")

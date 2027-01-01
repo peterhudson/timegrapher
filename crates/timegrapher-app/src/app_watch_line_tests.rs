@@ -98,11 +98,11 @@ fn the_watches_view_puts_the_list_beside_the_watch_when_wide() {
     let page = wide.iter().filter(|(_, at)| at.top() > y("Edit…") - 30.0);
     let right = page.map(|(_, at)| at.right()).fold(0.0, f32::max);
     assert!(
-        right <= WATCH_LIST_W + WATCH_DETAILS_W + 42.0 + WATCH_SIDE_MAX + 20.0,
+        right <= WATCH_LIST_W + WATCH_DETAILS_W + 42.0 + WATCH_SIDE_MAX + 25.0 + TAKE_NOTE_MAX,
         "the watch's side reaches {right}"
     );
     // Added long ago, not just now, which opens it on its details.
-    app.watches_view.details_of = None;
+    app.watches_view.side = None;
     let narrow = tops(&mut app, 800.0);
     assert!(
         find(&narrow, "Rolex").is_none(),
@@ -256,7 +256,7 @@ fn line_app(tag: &str, names: &[&str], calibre: Option<&str>) -> (TimegrapherApp
     }
     // Saving a new watch picks it, on its details: start from No Watch.
     app.pick_unsorted();
-    app.watches_view.details_of = None;
+    app.watches_view.side = None;
     (app, base)
 }
 

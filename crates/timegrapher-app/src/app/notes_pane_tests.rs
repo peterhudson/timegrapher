@@ -500,6 +500,10 @@ fn undo_stays_in_its_own_note() {
     b.hears("live-1", 20);
     b.stops();
     let first = b.saved();
+    // Left long enough to be a step Undo goes back to.
+    for _ in 0..90 {
+        frame(&ctx, &mut b.app, vec![]);
+    }
     b.app.new_session();
     b.app.note_tick();
     click_in_box(&ctx, &mut b.app);
@@ -558,17 +562,41 @@ fn a_take_that_cant_be_read_keeps_its_note() {
     );
 }
 
-/// Take Note opens with the words kept beside a take's sound, as its row
-/// shows them.
+/// The picked take's note in Watches and the Bench's are one note: words not
+/// written yet go with the take into the tab it is opened in, and what is
+/// typed there or in Watches is the same.
 #[test]
-fn take_note_shows_words_kept_beside_the_sound() {
-    let mut b = Bench::new("beside");
+fn watches_and_the_bench_have_one_note() {
+    let mut b = Bench::new("one");
     let take = b.base.join("take");
-    std::fs::create_dir(&take).unwrap();
-    take_note::set_words(&take, "Oiled", true).unwrap();
-    b.app.open_take_note(take);
-    let form = b.app.watches_view.take_note.as_ref();
-    assert_eq!(form.map(|f| f.text.as_str()), Some("Oiled"));
+    crate::take_readings::clock_take(&take, 8000);
+    let type_in_watches = |b: &mut Bench, words: &str| {
+        b.app.with_note_of(&take, |a| {
+            let n = &mut a.bench.note;
+            n.words = words.into();
+            (n.dirty, n.typed) = (true, Some(Instant::now()));
+        });
+    };
+    type_in_watches(&mut b, "Oiled");
+    b.app.note_tick();
+    assert_eq!(b.app.watches_view.note.words, "Oiled");
+    assert_eq!(in_file(&take), None, "still typing");
+    b.app.open_recording(&take, false);
+    b.app.note_tick();
+    assert_eq!(b.app.bench.note.words, "Oiled");
+    assert!(b.app.watches_view.note.home.is_none());
+    type_in_watches(&mut b, "Oiled, then wound");
+    assert_eq!(b.app.bench.note.words, "Oiled, then wound");
+    assert!(b.app.watches_view.note.home.is_none(), "no second note");
+    crate::app::take_tab_tests::read_whole(&mut b.app);
+    b.later(2);
+    assert_eq!(in_file(&take).as_deref(), Some("Oiled, then wound"));
+    // On a tab behind the one on show too.
+    let i = b.app.add_take_bench(&b.base.join("other"));
+    b.app.show_bench(i);
+    type_in_watches(&mut b, "Oiled");
+    assert_eq!(b.app.bench_at(0).note.words, "Oiled");
+    assert!(b.app.bench.note.words.is_empty());
 }
 
 /// A photo gone since it was picked is said and let go of, and the next

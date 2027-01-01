@@ -3,6 +3,7 @@
 use super::*;
 use crate::take_readings::poise_rows::{PoiseKey, PoiseMeans, PoiseRow, Reader};
 use crate::watches::Recording;
+use watches_view::Side;
 
 /// Why a take can't be moved now while the Watches list reads it: its
 /// sound is open (Windows refuses to move it).
@@ -51,9 +52,9 @@ impl TimegrapherApp {
     /// the ways in, so the microphone and the watch can be set first.
     pub(super) fn watch_pane(&mut self, ui: &mut egui::Ui) {
         let wide = ui.available_width() >= WATCHES_SIDE_BY_SIDE;
-        // Another watch opens on its takes, this one too once it is back.
-        let shown = self.watches_view.shown().watch;
-        (self.watches_view.details_of).take_if(|id| shown.as_ref() != Some(id));
+        // Another page opens on its takes, this one too once it is back.
+        let shown = self.watches_view.shown();
+        self.watches_view.side.take_if(|(of, _)| *of != shown);
         // The toolbar, drawn first, goes by this: drawn again at once when
         // it changes.
         if wide != self.watches_view.watches_wide {
@@ -73,6 +74,7 @@ impl TimegrapherApp {
         };
         if !wide {
             self.watches_view.details_beside = false;
+            self.watches_view.note_beside = false;
             // One at a time: the list, or the watch with ‹ All Watches.
             let one = !self.list_shown()
                 && (self.shown_watch().is_some() || self.watches_view.shown().unsorted);
@@ -85,8 +87,9 @@ impl TimegrapherApp {
             });
             return;
         }
-        // The list, the watch's details where they fit, and its takes, each
-        // scrolling by itself. The takes stop at about 1100 pt wide.
+        // The list, the watch's details and the picked take's note where
+        // they fit, and the takes between them, each scrolling by itself.
+        // The note gives way first.
         let full = ui.available_rect_before_wrap();
         let column = |x: f32, w: f32| {
             egui::Rect::from_min_size(egui::pos2(x, full.top()), Vec2::new(w, full.height()))
@@ -115,10 +118,29 @@ impl TimegrapherApp {
             });
             left = takes_left;
         }
-        let side = column(left, (full.right() - left).min(WATCH_SIDE_MAX));
+        let room = full.right() - left;
+        let beside =
+            (self.open_group()).filter(|_| room >= WATCH_TAKES_LEAST + 25.0 + TAKE_NOTE_LEAST);
+        self.watches_view.note_beside = beside.is_some();
+        let room = match beside {
+            Some(_) => room - 25.0 - TAKE_NOTE_LEAST,
+            None => room,
+        };
+        let side = column(left, room.min(WATCH_SIDE_MAX));
         ui.scope_builder(egui::UiBuilder::new().max_rect(side), |ui| {
             scroll(ui, "watch side", &mut |ui| self.watch_side(ui));
         });
+        if let Some(e) = beside {
+            ui.painter()
+                .vline(side.right() + 12.0, full.y_range(), separator);
+            let left = side.right() + 25.0;
+            let note = column(left, (full.right() - left).min(TAKE_NOTE_MAX));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(note), |ui| {
+                scroll(ui, "picked take's note", &mut |ui| {
+                    self.take_note_column(ui, &e);
+                });
+            });
+        }
         ui.allocate_rect(full, egui::Sense::hover());
     }
 
@@ -129,8 +151,9 @@ impl TimegrapherApp {
     }
 
     /// The picked watch, or Unsorted Takes: New Take and its takes. Where
-    /// its details have no column of their own, its header comes first, and
-    /// a choice of its details or its takes.
+    /// its details have no column of their own, its header comes first. Where
+    /// they or the picked take's note have none, a choice of those and its
+    /// takes does.
     pub(super) fn watch_side(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let why = self.new_take_why();
@@ -138,9 +161,11 @@ impl TimegrapherApp {
         if let Some(e) = self.shown_watch().cloned() {
             if !self.watches_view.details_beside {
                 self.watch_header(ui, &e);
-                if self.details_or_takes(ui, &e) {
-                    return self.watch_details(ui, &e);
-                }
+            }
+            match self.side_choice(ui, &e) {
+                Side::Details => return self.watch_details(ui, &e),
+                Side::Note => return self.take_note_column(ui, &e),
+                Side::Takes => {}
             }
             watches::title_row(ui, "New Take", None, |ui| {
                 // Why it's greyed; else, with several stations, where it
@@ -184,6 +209,9 @@ impl TimegrapherApp {
             }
             self.watch_takes_section(ui, &e);
         } else if let Some(e) = self.open_group() {
+            if self.side_choice(ui, &e) == Side::Note {
+                return self.take_note_column(ui, &e);
+            }
             watches::unsorted_details(ui);
             self.watch_takes_section(ui, &e);
         } else {
@@ -530,7 +558,12 @@ impl TimegrapherApp {
                 self.ask_watch_report(take, &report);
             }
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
-            Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
+            Some(watches::TakeAction::Note(take)) => {
+                self.bench.keeping.take_picked = Some(take);
+                let v = &mut self.watches_view;
+                v.side = Some((v.shown(), Side::Note));
+                v.note_asked = true;
+            }
             Some(watches::TakeAction::Delete(take)) => {
                 if self.refused_before_asking(&take, false) {
                     return;
@@ -573,64 +606,6 @@ impl TimegrapherApp {
             }
             _ => false,
         }
-    }
-
-    /// Note… on a take: the Take Note window, filled with its note; or
-    /// why it can't be written now, in the status bar.
-    pub(super) fn open_take_note(&mut self, take: PathBuf) {
-        if let Some(why) = self.take_busy(&take, true) {
-            return self.error(why);
-        }
-        self.notes_try();
-        match timegrapher_core::take_note::read_words(&take) {
-            Ok(words) => {
-                self.watches_view.take_note =
-                    Some(crate::take_note::NoteForm::new(take, Some(&words)));
-            }
-            Err(e) => self.error(format!("The note can't be read: {e}")),
-        }
-    }
-
-    /// The Take Note window, while it is open, and its Save.
-    pub(super) fn take_note_dialog(&mut self, ctx: &egui::Context) {
-        let Some(f) = self.watches_view.take_note.as_mut() else {
-            return;
-        };
-        match crate::take_note::note_dialog(ctx, f) {
-            Some(true) => self.save_note_form(),
-            Some(false) => self.watches_view.take_note = None,
-            None => {}
-        }
-    }
-
-    /// Save in the Take Note window, which stays, its text with it, where
-    /// the note can't be written now (#3663).
-    fn save_note_form(&mut self) {
-        let Some(f) = self.watches_view.take_note.take() else {
-            return;
-        };
-        if !self.save_take_note(&f.take, &f.text) {
-            self.watches_view.take_note = Some(f);
-        }
-    }
-
-    /// The note `text` written on the take `take` through core, and its
-    /// row read again; or false, and why in the status bar. Not refused on
-    /// the take the Bench holds: its next save keeps the note.
-    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) -> bool {
-        if let Some(why) = self.take_busy(take, true) {
-            self.error(why);
-            return false;
-        }
-        if self.moving_refuses(take) {
-            return false;
-        }
-        if let Err(e) = timegrapher_core::take_note::set_take_notes(take, text) {
-            self.error(crate::take_note::failed(&e));
-            return false;
-        }
-        self.scan_library();
-        true
     }
 
     /// Move a take into another watch (by its id), or back to Unsorted
@@ -2287,7 +2262,8 @@ impl TimegrapherApp {
                     // As a click on it in the list: picked, or only shown
                     // while the Bench listens (#1981, #3489). Its boxes
                     // show first, ready to fill in.
-                    self.watches_view.details_of = Some(w.id.clone());
+                    let page = watches_view::Picked::watch(w.id.clone());
+                    self.watches_view.side = Some((page, Side::Details));
                     self.list_pick(w.id.clone());
                 } else {
                     self.watch_changed(&w);
