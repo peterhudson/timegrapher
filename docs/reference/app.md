@@ -4133,7 +4133,9 @@ the folder as before.
   connects, is opened again the same way, at once: the two send the same
   error. The status bar says "This microphone was unplugged, or the
   computer took it away. The take carries on, and ends if it isn't back in
-  10 min." (#4788). With two stations waiting at once, each one's own tab
+  10 min." (#4788). However soon the sound is back, the time lost is a
+  break, and the log says so: "Station 1: sound is coming from the input
+  again". With two stations waiting at once, each one's own tab
   gives its own message (#4791). Only the same input is opened again, so no other watch
   comes into the take: on Linux, System default only while the sound server
   says it is still the same one. The status bar shows the

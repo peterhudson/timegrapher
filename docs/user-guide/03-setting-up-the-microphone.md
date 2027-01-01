@@ -381,7 +381,8 @@ delivers sound less evenly, so the offer can come later.
   On Linux, System Default is opened again only while the computer's
   default is still the same input.
 - If a microphone is unplugged, or Windows takes it away as you connect
-  with Remote Desktop, the same happens, starting at once. The status bar
+  with Remote Desktop, the same happens, starting at once, and even a
+  moment lost is left out as a break. The status bar
   says "This microphone was unplugged, or the computer took it away. The
   take carries on, and ends if it isn't back in 10 min." Plug it back into
   the same port. The take never goes on with another microphone.
