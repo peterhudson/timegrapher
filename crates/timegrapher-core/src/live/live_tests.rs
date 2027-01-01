@@ -1201,9 +1201,10 @@ fn live_reads_its_latest_run_as_a_saved_reading_of_it() {
             .collect();
         let whole = timing::fit(&run, log.bph).unwrap();
         assert_eq!(r.rate_s_per_day, Some(whole.rate_s_per_day));
+        let sliced = timing::fit_pieces(&run, log.bph, &[]).unwrap();
         assert_eq!(
             r.beat_error_ms.map(f64::abs),
-            whole.beat_error_ms.map(f64::abs)
+            sliced.beat_error_ms.map(f64::abs)
         );
     }
 }

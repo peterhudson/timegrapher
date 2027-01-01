@@ -40,9 +40,9 @@ There are two figures, timed from two sounds.
 - The rate fit (M2) puts a line through every beat, with Ticks offset
   `+e/2` and Tocks `−e/2`. `e` is the beat error. A beat's time sits near
   its drop, so this is the beat error timed from the drop.
-- A reading that hears 35 min or more is cut into short slices, with a
-  line through each. `e` is their mean, weighted by the beats each used,
-  so a rate that changes over hours isn't read as beat error.
+- A reading longer than 20 s is cut into short slices, with a line
+  through each. `e` is their mean, weighted by the beats each used, so a
+  changing rate isn't read as beat error.
 
 **Which is shown:** the unlock's, where the unlock was found; else the
 drop's, with the chip **Beat Error From the Drop**. The drop's is also
