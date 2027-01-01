@@ -361,10 +361,11 @@ fn report_ends(b: &mut Bench, take: &Path) {
 
 /// A watch report asked for as the last words are typed waits for them, and
 /// for what holds the take, before it reads the take (#1866): whether the
-/// take is still on its bench, or its note is the Watches view's.
+/// take is still on its bench, its note is the Watches view's, or neither
+/// has it any more.
 #[test]
 fn a_report_has_the_last_words_typed() {
-    for in_watches in [false, true] {
+    for (off_bench, picked) in [(false, false), (true, true), (true, false)] {
         let (mut b, take) = with_a_take("report");
         let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
         let held = AnalysisSave {
@@ -373,7 +374,7 @@ fn a_report_has_the_last_words_typed() {
             cancel: Default::default(),
             total_s: 1.0,
         };
-        if in_watches {
+        if off_bench {
             b.app.new_session();
             b.app.note_tick();
         }
@@ -383,7 +384,12 @@ fn a_report_has_the_last_words_typed() {
             n.words = "New mainspring".into();
             (n.dirty, n.typed) = (true, Some(Instant::now()));
         });
-        assert_eq!(b.app.watches_view.note.waits(), in_watches);
+        if off_bench && !picked {
+            let other = b.base.join("other");
+            b.app.with_note_of(&other, |_| {});
+        }
+        assert_eq!(b.app.watches_view.note.waits(), picked);
+        assert_eq!(b.app.notes_owed.len(), usize::from(off_bench && !picked));
         asks_for_a_report(&mut b, &take);
         assert_eq!(in_file(&take), None);
         b.app.bench.keeping.take_keep = None;
