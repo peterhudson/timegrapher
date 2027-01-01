@@ -2156,7 +2156,7 @@ pub use session_aggregates::{
     settled_s, six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison,
     FigureSes, LargestBeatError, LiftGap, Own, PositionGroup, PositionRow, PositionsTable,
     Recording, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
-    SIX_ONLY_NOTE,
+    SIX_ONLY_NOTE, TESTS_AS_KEPT, TWO_VERSIONS,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {

@@ -299,6 +299,9 @@ Saving the session keeps the 24-hour test's results with the full-wind
 results it was set against. Opened again later, the take shows its own
 table and the Full Wind Against N Hours table as the run did, from those
 saved figures, and Watches lists it as a Positions Test.
+After an update of the app, both tests are read again from their sound,
+so that they agree with the Rate card. Where the full-wind test's take
+can't be read, both stay as saved.
 
 ## What the App Says
 
@@ -327,6 +330,8 @@ What a card shows in a figure's place while a test runs is in
 | "24 Hours After measures the positions of the full-wind test it is set against." | Why **Positions** is greyed, once a full-wind test is picked or loaded. | Set **Wind** to Full Wind to pick positions. |
 | "Seamaster has no Full Wind Positions Test from 12 to 36 hours ago." | Why **Start Test** is greyed with **24 Hours After**. | Load the test with **From a File…**, or set **Wind** to Full Wind. |
 | "Pick the full-wind test to compare with, in Compare With." | Why **Start Test** is greyed: none is picked, or one was picked before **New Test**, which clears it. The app never picks for you, even when the list holds only one. | Pick one now. |
+| "These figures are as the test kept them: the full-wind test's take can't be read again." | The app was updated since, and the full-wind test's take is gone or can't be read, so neither test was read again. The Rate card reads this take with the new version and can differ. | Put the full-wind test's take back among this watch's takes if you still have it, then open this take again. |
+| "The two tests were read by different versions of the app, so part of a change can be the app's." | The two sets of figures come from two versions, which can read the same sound differently, now and then by a lot. | Don't judge the watch by this change alone. |
 | "This test has typed angles, which are no longer measured" | The full-wind test was made by an earlier version that allowed typed angles, so it can't be run again. | Run a new full-wind test. |
 
 ## What to Look For

@@ -792,7 +792,7 @@ The **takes**, in this order:
   worked out again from the take, blank meanwhile, where the take is read
   at another lift angle, beat rate or escapement now than the test's results
   were, with other masks (#4223), or with a change of position dragged since (#4273), or where they
-  say `listened: true` (#4490), as
+  say `listened: true` (#4490), or were read by another build's engine (#4859), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -1820,7 +1820,23 @@ a change of position dragged (#4273), or closed before its saved take was
 analysed again (`listened: true`, #4490), its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696), a
 position with under 10 s left having none; the
-full-wind test's stay as they were. Compare With
+full-wind test's stay as they were, unless another build's engine read them.
+
+**After an update.** Results another build's engine read (`engine`, below)
+are read again by this one when the take is opened, listed in Watches or
+set against a new test, so they agree with the Rate card, the report and
+`session` (#4859). `positions-test.json` stays as the test wrote it. A half
+and its full-wind test are read again together: that test is found by when
+it began, among the takes beside the half's, and read as its own take is
+read now. Where it can't be, both stay as kept, and a line under Full Wind
+Against N Hours says "These figures are as the test kept them: the full-wind
+test's take can't be read again." Results also stay as kept where their
+sound can't be read or a file the take lists is gone. Where the two tests on
+show were read by different builds, as with results loaded from a file on its
+own, a line there says "The two tests were read by different versions of the
+app, so part of a change can be the app's."
+
+Compare With
 never offers such a file, and Load Full Wind… refuses one. A full-wind test
 picked in Compare With, loaded from its take's folder, or paired by a
 plan's 24 Hours After step is likewise read again first where its take is
@@ -1842,6 +1858,8 @@ only on a reading a motorised stand flagged (#3053): the faults, as
 them show under the saved table and under the Full Wind table of a test
 set against it. `masked` holds the masks the reading was made with, as
 `session.toml` lists them, only where there were any (#4223).
+`engine` is the version and core source hash of the build that read the
+figures (`1.3.0+3fa2b9c1`); a file from before #4859 has none.
 Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the

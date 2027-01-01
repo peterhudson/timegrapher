@@ -326,6 +326,14 @@ pub fn hours_gone(dir: &Path, about: &serde_json::Value) -> bool {
     listed_segments(about).iter().any(|s| !segment_here(dir, s))
 }
 
+/// Whether some of the sound of the take in `dir` is gone: a file its
+/// `session.json` lists, the last ones too, where others are there. One with
+/// none of them goes by other names now, as in [`gone_before_s`].
+pub fn some_sound_gone(dir: &Path) -> bool {
+    let about = read_record(dir).unwrap_or_default();
+    hours_gone(dir, &about) && listed_segments(&about).iter().any(|s| segment_here(dir, s))
+}
+
 /// Whether the hour `name` is in `dir`, as itself or as the FLAC it was
 /// kept as.
 fn segment_here(dir: &Path, name: &str) -> bool {
