@@ -95,12 +95,22 @@ impl From<Vec<f32>> for Template {
 }
 
 impl Template {
-    /// This template with each side's own, cut from the `beats` it was cut
-    /// from ([`side_templates`]). Live keeps them whatever it reads for, so
+    /// This template with each side's own ([`side_templates`]), cut from
+    /// the sound it was cut from, `env` at `bph`, as [`detect_for`] cuts
+    /// them: from a pass that grades no quiet stretch by its own sound
+    /// ([`ReadOn::for_template`]). Live keeps them whatever it reads for, so
     /// that a co-axial picked while listening is timed as one picked before
     /// it was.
-    pub(crate) fn with_sides(mut self, env: &[f32], fs: f64, beats: &[Beat]) -> Template {
-        self.sides = self.sides.or_else(|| side_templates(env, fs, beats));
+    pub(crate) fn with_sides(mut self, env: &[f32], fs: f64, bph: u32) -> Template {
+        if self.sides.is_none() {
+            let env = &env[crate::beats::sound_onset(env, fs).unwrap_or(0)..];
+            let on = ReadOn {
+                for_template: true,
+                ..Default::default()
+            };
+            let (beats, ..) = detect_carried(env, fs, bph, &self, on);
+            self.sides = side_templates(env, fs, &beats);
+        }
         self
     }
 
@@ -142,7 +152,7 @@ impl Template {
             off,
             level,
             carried,
-            locked: false,
+            ..Default::default()
         };
         detect_carried(env, fs, bph, self, on)
     }
@@ -243,7 +253,15 @@ fn detect_looking_back(
         late,
         track,
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, ReadOn::default());
+    let read = |template: &Template, carried, for_template| {
+        let on = ReadOn {
+            carried,
+            for_template,
+            ..Default::default()
+        };
+        detect_carried(env, fs, bph, template, on)
+    };
+    let (beats, level, line) = read(&template, None, true);
     // Pass 2 lines the beats up more closely than the maxima did, so a
     // template rebuilt from its beats is sharper for the final pass. It is
     // the watch's sound, so it is cut from every beat the track took as
@@ -267,22 +285,20 @@ fn detect_looking_back(
         track,
         ..template
     };
-    let on = |carried| ReadOn {
-        carried,
-        ..Default::default()
-    };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, on(line));
-    let sides = escapement
-        .is_co_axial()
-        .then(|| side_templates(env, fs, &beats));
-    let Some(sides) = sides.flatten() else {
-        return done(beats, template, level, line);
-    };
-    let template = Template {
-        sides: Some(sides),
-        ..template
-    };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, on(line));
+    // The sides are cut from a pass of their own; without enough beats for
+    // them a co-axial is read on the shared template, as a lever is.
+    if escapement.is_co_axial() {
+        let (beats, _, line) = read(&template, line, true);
+        if let Some(sides) = side_templates(env, fs, &beats) {
+            let template = Template {
+                sides: Some(sides),
+                ..template
+            };
+            let (beats, level, line) = read(&template, line, false);
+            return done(beats, template, level, line);
+        }
+    }
+    let (beats, level, line) = read(&template, line, false);
     done(beats, template, level, line)
 }
 
@@ -529,6 +545,54 @@ mod tests {
         assert_eq!(good(&turns(1.0, 0.35)), [all.clone(), loud]);
         assert_eq!(good(&turns(0.35, 1.0)), [all.clone(), all]);
         assert_eq!(good(&[1.0]), [vec![true], vec![true]]);
+    }
+
+    /// A quieter position of another sound after a loud one is found, and
+    /// its beats are good, but no template is cut from them: the loud one's
+    /// beats are timed on its own sound, on a lever's shared template and
+    /// on a co-axial's sides, as live cuts them too (Norm 268 on #2921).
+    #[test]
+    fn a_quieter_position_changes_no_template() {
+        let fs = 8000.0;
+        let bump = |env: &mut [f32], at: f64, h: f32| {
+            let c = at * fs;
+            for (i, v) in env.iter_mut().enumerate().skip(c as usize - 10).take(21) {
+                let x = ((i as f64 - c) / (0.0002 * fs)) as f32;
+                *v += h * (-0.5 * x * x).exp();
+            }
+        };
+        // 20 s of beats of one sound, then `quiet_s` of beats at a quarter of
+        // their height, without the sound before the drop.
+        let env = |quiet_s: f64| {
+            let mut env = vec![0f32; ((20.5 + quiet_s) * fs) as usize];
+            for k in 0..((20.0 + quiet_s) * 8.0) as usize {
+                let (drop, loud) = (0.25 + k as f64 * 0.125, k < 160);
+                // The loud beats' first sound varies from beat to beat.
+                let first = [0.2, 0.3, 0.4, 0.5, 0.6][k / 2 % 5];
+                bump(&mut env, drop, if loud { 1.0 } else { 0.25 });
+                bump(&mut env, drop - 0.005, if loud { first } else { 0.0 });
+            }
+            env
+        };
+        let [alone, both] = [env(0.0), env(15.0)];
+        let read = |env: &[f32], kind| detect_for(env, fs, 28_800, kind).template;
+        let sides = |t: Template| t.sides.expect("enough beats").concat();
+        let lever = |env: &[f32]| read(env, Escapement::SwissLever);
+        let co_axial = |env: &[f32]| sides(read(env, Escapement::CoAxial));
+        let live = |env: &[f32]| sides(lever(env).with_sides(env, fs, 28_800));
+        for (name, a, b) in [
+            ("lever", lever(&alone).shared, lever(&both).shared),
+            ("co-axial", co_axial(&alone), co_axial(&both)),
+            ("live", live(&alone), live(&both)),
+        ] {
+            assert_eq!(a.len(), b.len(), "{name}");
+            let top = a.iter().copied().fold(0.0, f32::max);
+            let off = (a.iter().zip(&b)).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+            assert!(off < 0.05 * top, "{name}: {} of its height", off / top);
+        }
+        let beats = detect_for(&both, fs, 28_800, Escapement::SwissLever).beats;
+        let good = beats.iter().filter(|b| b.time > 21.0 && b.is_good());
+        assert!(good.count() >= 110);
     }
 
     /// A co-axial side's drop is its last sound where the sound before it
