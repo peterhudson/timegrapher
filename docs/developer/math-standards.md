@@ -41,6 +41,8 @@ Its peers are the [Architecture Guide](architecture.md) (where a rule lives) and
 - **Every figure says what it rests on.** Thin data is shown with a caveat, not hidden and not padded.
 - **One noise model.** Every ± comes from `confidence::standard_error`, with lag-one correlated readings counted as fewer. The CUSUM, change finder, isochronism and cross-correlation read ρ through the same core function (decided, R4, #647, #651): a mean's σ through `confidence::long_run_sd`, a slope's ± through Bartlett's factor (1 + ρx·ρres)/(1 − ρx·ρres) with ρx·ρres (corrected for noise in x as under Isochronism); only what is taken out before ρ is read differs.
 - **True time.** Readings, windows and hours are on the take's one clock (Architecture Guide section 5).
+- **One table, one engine.** Figures that are averaged, or set against each other, come from the same build; where they can't, a line says so (#4859).
+- **A new engine replaces a kept figure only by one read from the same sound,** so an update never makes a table show less than the test measured (#4859).
 - **Round once, at the end.** Core keeps full precision. Only the words layer rounds.
 
 ---

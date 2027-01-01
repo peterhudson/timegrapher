@@ -993,6 +993,8 @@ fn full_over(positions: &[Position]) -> guided::FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         format: guided::RESULTS_FORMAT.to_string(),
         began_utc: "2026-10-25T09:00:00.000Z".into(),
         began_unix: 1_792_918_800.0,
