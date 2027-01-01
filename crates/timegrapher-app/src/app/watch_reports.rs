@@ -226,6 +226,6 @@ mod tests {
     fn the_status_bar_names_the_letters_the_page_lacks() {
         let to = Path::new("a.pdf");
         assert_eq!(saved_words(to, ""), "Saved the watch report to a.pdf.");
-        assert!(saved_words(to, "腕時").ends_with("lacks: 腕 時"));
+        assert!(saved_words(to, "腕時").ends_with("found no font for: 腕 時"));
     }
 }
