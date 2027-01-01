@@ -108,7 +108,7 @@ into the watch picked or Unsorted with no question) or Save Again (Ctrl+S), Save
 (Ctrl+Shift+S), Save Analysis Only…, New Session and Quit (Ctrl+Q).
 **Edit**: Remove All Masks… (asks first), Settings… (Ctrl+, or Cmd+, on a Mac). **View**: **Bench** (Ctrl+1)
 and **Watches** (Ctrl+2); then ticks for **Readings**, **Compact
-Readings** (below), the Paper Strip, the Tick Tock Profile, the Scope and the Stand,
+Readings** (below), the Paper Strip, the Tick Tock Profile, the Scope, Notes and the Stand,
 an **Analysis** submenu with a tick for each Analysis pane, ticks for
 **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**, and Reset Panes. All but
 Bench and Watches are dimmed in Watches, as the panes are the Bench's.
@@ -126,12 +126,13 @@ on an icon names its pane), and a gear at the end that opens Settings.
 In Watches the pane icons hide and leave their room, so the gear stays
 exactly where it is on the Bench.
 The icons come in groups: the core panes first (the Paper
-Strip, the Tick Tock Profile, the Scope and the Stand, its icon greyed
+Strip, the Tick Tock Profile, the Scope, Notes and the Stand, its icon greyed
 with "Only for a station with a servo stand" on a station with none,
 #3336; left off the bar at a window width where, with it there, any
 tab on show would read less than its whole name or a tab would move
 into **+** (#3354), decided the same
-whichever tab is on show, and then reached from View),
+whichever tab is on show, and then reached from View; Notes is left off by the
+same rule before the Stand, and where it would fold a group, #4832),
 which never fold, then **Analysis** (Charts,
 Distributions, the Steadiness views and Isochronism) and **Tests** (the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test), each
 under its name. The window is never smaller than 800 by 600 points, so
@@ -581,8 +582,8 @@ back at the next start after a crash. A guided test's finished positions are
 kept beside that sound as each ends, in a `session.toml` as a take's, so
 they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording (once Unsorted Takes is clicked, opening one
-asks), and is not kept for the next start to offer back. Starting a take
+take or open a recording (one with a note or photos asks, and once
+Unsorted Takes is clicked, so does opening one), and is not kept for the next start to offer back. Starting a take
 of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
@@ -845,7 +846,7 @@ other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
 Keep in a Watch on a take kept in Unsorted Takes waits too, while the take
 is being read, saying "… moves to … once its figures are read." (#4300).
-**Note…** opens **Take Note**:
+**Note…** opens **Take Note**, on the same words as the Bench's Notes pane:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level
 `notes` of the take's `session.toml` (core `take_note::set_take_notes`,
@@ -967,7 +968,8 @@ a take's **Open** in the Watches view, or the command line, analyses it whole
 in a tab of its own, all at once, which is how a watchmaker looks back through a take.
 Dropping a file or folder on the window does as Open… does where the desktop
 passes drops to the app (Windows, macOS and X11; not Wayland), and nothing
-while a question is open. A file that isn't WAV or FLAC, or a folder with
+while a question is open. Photos dropped while the Notes pane is drawn go on
+the take instead (above). A file that isn't WAV or FLAC, or a folder with
 neither sound nor a kept analysis, is refused without asking where it goes.
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
@@ -2799,8 +2801,34 @@ drawn, and so worked out, only while it is out; a test goes on
 without it. Start Test, New Test and a test's take opened hold a tucked pane out where
 they would bring it to the front; a plan going on to its next step
 leaves it tucked. Each station keeps its own tucked panes and their
-sizes with its layout (`panes_tucked`), Reset Panes clears them, and an
-older build finds the panes hidden.
+sizes with its layout (`panes_tucked`), Reset Panes leaves Notes alone tucked,
+on the right as at the first start, and an older build finds the panes hidden.
+
+**Notes** (#4832, `app/notes_pane.rs`). The note on the take: one box for the
+words, and its photos in a row under it. It starts tucked on the right edge,
+in a layout from an older version too. Its toolbar has **Add Photos…** and
+the **?**. Photos (the formats a watch's take) can be dropped on the
+window too while the pane is drawn; a click opens one, and a right click has
+Open, Show in Finder and Delete… (Remove for one not copied yet, which leaves
+the person's file).
+
+There is no Save. The words are written a second after typing stops, and at once
+when the box loses the keys, at Stop, as another tab shows and as the app
+closes. They are the `notes` of the take's `session.toml`; the photos are
+copied into `photos/` in its folder (core `take_note`). Beside sound not
+saved yet the words are in `note/note.txt`, and Save, Keep in a Watch and a
+crash's Unsaved Take Found bring both along. Written before Listen, they wait
+in the window and go with the take that starts next; a new take's box is
+empty. While the take can't be written (it is being saved, read, copied, or
+having its sound removed) the words wait and are written after; a write that
+fails says "Couldn't save the take's note: …" and is tried again. The box is
+greyed out, with the reason, on a recording that is no take (a sound file
+opened by itself) and on a read-only copy.
+
+The questions before unsaved sound goes name the note and photos with it, and
+a Quick Listen that has either asks as any other take does. A note with no
+take at all is asked about at Quit, at closing its tab and at opening a
+recording over it. A note never changes how the take is read.
 
 **Tick Tock Profile.** The typical sound of the ticks (blue) and of
 the tocks (deep orange) over the averaging time (Average Over, up to 60 s, so
@@ -4367,7 +4395,7 @@ saved in it there, say): then that take stays as it is and a new one is made bes
 without asking, except a Quick Listen take's: New Session,
 starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
-without a question, unless a watch is picked, a New Test set up over it
+without a question, unless it has a note or photos, a watch is picked, a New Test set up over it
 or its station removed, and the hover on its "Not saved" says so. Closing
 the window and File > Quit ask by the same rule on every tab, about changes
 not saved (masks, positions, and a saved take's settings, such as its lift

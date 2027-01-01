@@ -70,6 +70,7 @@ impl TimegrapherApp {
         if self.bench.keeping.take_add.is_some() {
             return self.info_msg(self.adding_already());
         }
+        self.notes_try();
         let picked = self.watches_view.picked();
         let lib = match self.library_to_add_to() {
             Ok(l) => l,

@@ -2895,6 +2895,8 @@ pub enum Icon {
     OnDrawing,
     /// Leave outlying hours off the Power Reserve charts' scale (#4520).
     HideOutliers,
+    /// The Notes pane (#4832).
+    TakeNotes,
 }
 
 /// What an alert says about itself: a warning (a triangle in the text

@@ -126,3 +126,77 @@ fn a_save_over_a_session_file_it_cant_read_is_refused() {
     assert!(out.contains("notes = \"Serviced\""), "{out}");
     let _ = std::fs::remove_dir_all(&dest);
 }
+
+/// Photos go in the take's own folder and leave its session file as it was;
+/// only a photo of the take is deleted (#4832).
+#[test]
+fn photos_are_kept_with_the_take() {
+    let dir = scratch("photos");
+    let file = dir.join(take::MANIFEST);
+    std::fs::write(&file, FILE).unwrap();
+    let photo = dir.with_extension("jpg");
+    std::fs::write(&photo, b"photo").unwrap();
+    let both = [photo.clone(), photo.clone()];
+    let mut added = add_photos(&dir, &both).unwrap();
+    added.sort();
+    assert_eq!(added.len(), 2);
+    assert_eq!(photos(&dir), added);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), FILE);
+    assert!(delete_photo(&dir, &photo).is_err() && photo.exists());
+    delete_photo(&dir, &added[0]).unwrap();
+    assert_eq!(photos(&dir), added[1..]);
+    let _ = std::fs::remove_file(&photo);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A note there that can't be read is an error, never taken for none.
+#[test]
+fn a_note_that_cant_be_read_is_an_error() {
+    let dir = scratch("unread");
+    std::fs::create_dir_all(dir.join("note/note.txt")).unwrap();
+    assert!(read_words(&dir).is_err());
+    std::fs::write(dir.join(take::MANIFEST), "bph = [").unwrap();
+    assert!(read_words(&dir).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Words on sound not saved yet are kept beside it, a test's session file
+/// so far left alone, and go into its session file once that is a take's.
+#[test]
+fn words_beside_unsaved_sound_go_into_its_session_file() {
+    let dir = scratch("beside");
+    let file = dir.join(take::MANIFEST);
+    set_words(&dir, "Before the service", false).unwrap();
+    assert_eq!(read_words(&dir).unwrap(), "Before the service");
+    assert!(!file.exists());
+    std::fs::write(&file, FILE).unwrap();
+    set_words(&dir, "After the service", true).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), FILE);
+    assert_eq!(read_words(&dir).unwrap(), "After the service");
+    put_in_file(&dir).unwrap();
+    assert_eq!(read_take_notes(&dir).as_deref(), Some("After the service"));
+    assert_eq!(kept_beside(&dir), None);
+    // The note in the file is the note: other words beside it don't win, and
+    // stay, as they were never shown.
+    set_words(&dir, "old", true).unwrap();
+    put_in_file(&dir).unwrap();
+    assert_eq!(read_words(&dir).unwrap(), "After the service");
+    assert_eq!(kept_beside(&dir).as_deref(), Some("old"));
+    // The same words don't come back once v1.3.0, which doesn't know them,
+    // removes the note.
+    set_words(&dir, "After the service", true).unwrap();
+    put_in_file(&dir).unwrap();
+    std::fs::write(&file, FILE).unwrap();
+    assert_eq!(read_words(&dir).unwrap(), "");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Words and photos are never written into a folder that isn't there: no
+/// take is made by a note.
+#[test]
+fn a_note_makes_no_take_folder() {
+    let dir = scratch("gone").join("gone");
+    assert!(set_words(&dir, "x", false).is_err());
+    assert!(add_photos(&dir, &[]).is_err());
+    assert!(!dir.exists());
+}

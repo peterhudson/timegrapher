@@ -634,6 +634,7 @@ impl TimegrapherApp {
         if let Ok(Some(l)) = &mut self.library {
             l.scan();
         }
+        self.notes_look();
     }
 
     /// The move's outcome, once it is done.

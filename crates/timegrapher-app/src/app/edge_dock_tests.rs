@@ -10,7 +10,7 @@ const SIZES: [(f32, f32); 3] = [(2560.0, 1440.0), (1000.0, 700.0), (800.0, 600.0
 
 impl Window {
     fn showing(size: (f32, f32), panes: &[Pane]) -> Window {
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let mut app = none_tucked();
         for &p in panes {
             app.show_pane(p, true);
         }

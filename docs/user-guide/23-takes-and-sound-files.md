@@ -162,7 +162,8 @@ renamed. A recording added as a take has its one position in its name
 | `clock.csv` | The computer's time against the sound card's samples, every 10 s, for the true clock (M3). |
 | `temperature.csv` | Only with a [temperature sensor](05-the-readings-cards.md#temperature): the temperature every 10 s of the take. |
 | `session.json` | The watch the take was begun on, position, lift angle, beat rate, input, the temperature typed in if any, start and end, position changes, and any break, such as the computer sleeping. |
-| `session.toml` | What `timegrapher session` reads: the watch, calibre, lift angle, beat rate, and each stretch in one position with its start and end. |
+| `session.toml` | What `timegrapher session` reads: the watch, calibre, lift angle, beat rate, and each stretch in one position with its start and end. Your note on the take is its `notes`. |
+| `photos/` | Only with photos on the take: those you added in the Notes pane. |
 | `poise-test.json` | Only after a Dynamic Poise Test: marks the take as one, so the Watches list names the test. |
 | `poise-trial.json` | Only where you recorded a trial correction after a Dynamic Poise Test: what was changed, and where ([chapter 20b](20b-dynamic-poise-test.md)). |
 | `power-reserve.json` | Only after a Power Reserve Test: how long the watch ran and how the run ended ([chapter 21](21-power-reserve-test.md)). |
