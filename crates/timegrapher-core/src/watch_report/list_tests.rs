@@ -381,6 +381,17 @@ fn no_folder_of_this_computer_is_printed() {
             assert!(!text.contains(folder), "{to}: {folder} in {text}");
         }
     }
+    // Nor the settings', whose file of the sound cards' clocks is read too.
+    let clocks = crate::clockstore::path().unwrap();
+    let why = list::unread(&format!("{}: key must be", clocks.display()), &test);
+    assert_eq!(why, "clocks.json: key must be");
+    // The app's own takes name their folder, and not a file in it.
+    let gone = beside(&test, "2026-12-09 10.00 Gone", &SIX[..1], None);
+    edit(&gone, |t| t.replace("take.wav", "."));
+    std::fs::remove_file(gone.join("take.wav")).unwrap();
+    let text = pages(&[test.clone(), gone], &about).concat().join(" ");
+    let why = "There are no WAV or FLAC files in this take.";
+    assert!(text.contains(why), "{text}");
     let _ = std::fs::remove_dir_all(test.parent().unwrap());
 }
 

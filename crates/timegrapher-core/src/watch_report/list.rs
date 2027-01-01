@@ -123,12 +123,17 @@ fn listed(take: &Take, dir: &Path, about: &About) -> Listed {
 /// `why` the take in `dir` can't be read, for the watch's owner: its first
 /// line, each file of the take's in it by its name alone, without the folders
 /// of this computer before it, also where its session file names it outside
-/// `dir`.
-fn unread(why: &str, dir: &Path) -> String {
+/// `dir`. So too a file of the settings, as the sound cards' clocks.
+pub(super) fn unread(why: &str, dir: &Path) -> String {
     let mut why = why.lines().next().unwrap_or_default().to_string();
     let m = crate::library::manifest_of(dir).unwrap_or_default();
     let named = (m.recordings.iter()).flat_map(|r| r.clock.iter().chain([&r.file]));
+    // A take's sound can be named as its folder, "."; the sentence ends after.
+    if let Some(text) = why.strip_suffix(&format!("{}.", dir.join(".").display())) {
+        why = format!("{text}this take.");
+    }
     let mut folders = vec![dir.to_path_buf()];
+    folders.extend(crate::clockstore::config_dir());
     for file in named.map(|f| dir.join(f)) {
         folders.extend(file.parent().map(Path::to_path_buf));
         // One that is a folder is read file by file.
