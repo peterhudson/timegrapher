@@ -1037,6 +1037,8 @@ pub(super) mod tests {
         // Its lift put right since.
         let manifest = first.join(timegrapher_core::take::MANIFEST);
         std::fs::write(manifest, session(53.0, &["DU", "DD"])).unwrap();
+        let halfs = second.join(timegrapher_core::take::MANIFEST);
+        let as_tested = std::fs::read(&halfs).unwrap();
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root.clone()));
         let full_now = read_own(&first, None).unwrap();
@@ -1092,6 +1094,10 @@ pub(super) mod tests {
             (guided::engine(), old.against.clone())
         );
 
+        // At the test's own lift again, with its sound gone.
+        drop(app);
+        assert_ne!(std::fs::read(&halfs).unwrap(), as_tested, "the pick's");
+        std::fs::write(&halfs, as_tested).unwrap();
         std::fs::rename(base.join("elsewhere"), &first).unwrap();
         std::fs::remove_file(second.join("take_part01-001.wav")).unwrap();
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
