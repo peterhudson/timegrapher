@@ -81,17 +81,8 @@ pub(super) fn parts(report: &Template, names: PositionNames) -> Vec<Part> {
             text(f[2], base_digits::BEAT_ERROR, false),
         ]
     };
-    let average = |a: [&str; 3]| a.map(String::from);
     let mut parts = vec![
-        Part::Averages(Box::new(Averages {
-            figures: [
-                average(["Average Rate", "−1.6", "± 0.2 s/d"]),
-                average(["Average Amplitude", "223°", "± 4°"]),
-                average(["Average Beat Error", "0.20", "± 0.01 ms"]),
-            ],
-            beside_rate: None,
-            under: vec![format!("Each average is {}.", mean_of_words(6, 6, true))],
-        })),
+        Part::Averages(Box::new(averages())),
         Part::Chart(FIGURES.iter().map(bar).collect()),
     ];
     if report.table {
@@ -116,5 +107,23 @@ pub(super) fn parts(report: &Template, names: PositionNames) -> Vec<Part> {
         let note = "Example note: cleaned, oiled and regulated. New mainspring and gaskets.";
         parts.push(Part::Notes(note.into()));
     }
+    if report.take_pages != TakePages::None {
+        // Only counted, in the foot of the first.
+        let page = take_page::TakePage::new(&title(report), averages());
+        parts.push(Part::Take(Box::new(page)));
+    }
     parts
+}
+
+fn averages() -> Averages {
+    let average = |a: [&str; 3]| a.map(String::from);
+    Averages {
+        figures: [
+            average(["Average Rate", "−1.6", "± 0.2 s/d"]),
+            average(["Average Amplitude", "223°", "± 4°"]),
+            average(["Average Beat Error", "0.20", "± 0.01 ms"]),
+        ],
+        beside_rate: None,
+        under: vec![format!("Each average is {}.", mean_of_words(6, 6, true))],
+    }
 }

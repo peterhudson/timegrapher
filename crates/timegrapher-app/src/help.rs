@@ -846,9 +846,11 @@ pub const REPORTS: &[&str] = &[
     "- Its details are at the top of every page of every report, and Footer Text at the foot.",
     "- Paper starts as the one your region uses.",
     "## A Report",
-    "- Choose… lists the watch's fields, notes and photos, and the take's note. What you tick is \
-     printed where it is filled in.",
+    "- Choose… lists the watch's fields, notes and photos, and the take's note and photos. What \
+     you tick is printed where it is filled in.",
     "- The switches add the table of positions and the differences between them.",
+    "- Pages for Each Take: Results adds a page with the take's rate and amplitude over its \
+     whole length, and the results that aren't on the first page.",
     "- The small page shows what the report prints, for an example watch.",
 ];
 

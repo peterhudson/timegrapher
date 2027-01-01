@@ -7,12 +7,14 @@
 mod cycled;
 mod entries;
 mod opening;
+mod over_time;
 mod trial;
 
 pub use entries::{read_entries, read_one, read_one_with_evidence, Ctx, Evidence, LeftOut};
 pub use opening::{
     load_manifest, load_manifest_file, position_of, rel, scan, Options, SessionCalibre,
 };
+pub use over_time::{over_time, OverTime, WindowValue};
 pub use trial::PoiseTrial;
 
 use crate::session::{self, Manifest, Position, Reading, SessionReport};
@@ -201,12 +203,28 @@ impl Take {
         software: serde_json::Value,
         say: Say,
     ) -> Result<Session<'_>, String> {
+        self.read_in(&self.ctx(o, say), software)
+    }
+
+    /// What [`Self::read_in`] reads the take in: its sound is held there for
+    /// another reading of it ([`over_time`]).
+    pub(crate) fn ctx<'a>(&'a self, o: &'a Options, say: Say<'a>) -> Ctx<'a> {
+        Ctx::of(&self.manifest, &self.calibre, &self.base, o, say, false)
+    }
+
+    /// [`Self::read`] in `ctx`, which [`Self::ctx`] made.
+    pub(crate) fn read_in(
+        &self,
+        ctx: &Ctx,
+        software: serde_json::Value,
+    ) -> Result<Session<'_>, String> {
         let Take {
             manifest: m,
             base,
             calibre: selection,
             folder,
         } = self;
+        let (o, say) = (ctx.o, ctx.say);
         // The files its entries read, in the order they are joined in: never
         // others that lie in the same folder (#3881), and one gone back to
         // only once.
@@ -219,13 +237,12 @@ impl Take {
             }
         }
         let cal = selection.calibre.as_ref();
-        let ctx = Ctx::of(m, selection, base, o, say, false);
-        let read_with = stream_config(&ctx)?.0;
+        let read_with = stream_config(ctx)?.0;
         let calibre_notes = o.calibre_notes(m, selection, &read_with.analysis);
         for n in &calibre_notes {
             say(Said::Note(n.clone()));
         }
-        let (readings, left_out, long_run) = read_all(m, &ctx)?;
+        let (readings, left_out, long_run) = read_all(m, ctx)?;
         if readings.is_empty() {
             // The first reason with it: the MCP server passes on this line alone.
             let why = left_out.first().map(|l| l.why.as_str());
@@ -262,7 +279,7 @@ impl Take {
             notes: m.notes.as_deref(),
             bph,
             lift_deg: o.lift(m, cal),
-            lift_known: lift_known(&ctx, cal),
+            lift_known: lift_known(ctx, cal),
             names: o.position_names,
             poise: crate::poise::by_state(&readings),
             poise_compare: crate::poise_compare::compare_states(&readings, None),

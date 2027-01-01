@@ -66,6 +66,7 @@ fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> 
     About {
         watch,
         photos: &[],
+        take_photos: &[],
         report,
         shop,
         logo: None,
@@ -73,6 +74,15 @@ fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> 
         names: PositionNames::Crown,
         read: &|_, _| Err("no picture is asked for".into()),
     }
+}
+
+/// `make` of the take in `dir`, as its report reads it.
+fn with_session<T>(
+    dir: &Path,
+    names: PositionNames,
+    make: impl FnOnce(&Session) -> T,
+) -> Result<T, String> {
+    with_take(dir, names, |s, _| Ok(make(s)))
 }
 
 /// The page of the take in `dir`, one text a line, and the text report's
@@ -689,3 +699,6 @@ fn six_positions_and_a_shop_are_one_page() {
         assert!((rows(&short) - ROW).abs() < 0.1, "{paper:?}");
     }
 }
+
+#[path = "watch_report/take_page_tests.rs"]
+mod take_page_tests;

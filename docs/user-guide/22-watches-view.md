@@ -142,13 +142,14 @@ Right-click a take, or press **…** over the table.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Save Watch Report…**: a Positions Test as a PDF for the watch's
-  owner, on one page unless there is a lot to say. It has the watch's
+  owner. Its first page has the watch's
   name, calibre, beat rate and lift angle, the average rate, amplitude
   and beat error, and each position in a chart, then what you choose for
   that report in **Settings › Reports**
   ([chapter 24](24-settings-and-calibres.md#reports)), where your shop's
-  name and logo are too. With two or more reports there, pick one from the
-  list that opens. The report opens in your PDF viewer once it is saved.
+  name and logo are too, and whether the take has a page of its own after
+  it. Pick the report from the list that opens; with only one kept there is
+  no list. The report opens in your PDF viewer once it is saved.
   Greyed out on any other take.
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).

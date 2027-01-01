@@ -97,11 +97,16 @@ fn the_page_fits_at_every_width() {
         assert!(one("Your Shop").right() < size.0);
         let (caption, choose) = (one("Customer, Take Note"), one("Choose…"));
         let beside = placed(&out, "Choose…");
-        assert!(beside.len() == 2, "the logo's and the report's: {choose:?}");
+        assert!(beside.len() == 3, "the logo's and the reports': {choose:?}");
         assert!(caption.right() < beside[1].left(), "{size:?}: {caption:?}");
         one("Table of Positions");
         one("Differences Between Positions");
         one("1 page");
+        one("1 page, then 1 for each take");
+        let (caption, none) = (one("Pages for Each Take"), one("None"));
+        let results = one("Results");
+        assert!(caption.right() < none.left(), "{size:?}: {caption:?}");
+        assert!(none.right() < results.left(), "{size:?}: {results:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -113,6 +118,8 @@ fn the_page_fits_at_every_width() {
 fn a_new_report_is_named_by_typing_and_deleted_once_asked() {
     let ctx = themed();
     let (mut app, dir) = with_reports("new");
+    let start = app.reports.change(Card::New, |s| s.remove("Standard"));
+    assert!(start.is_some());
     let out = frames(&mut app, &ctx, WIDE, 4, vec![]);
     let at = placed(&out, "Delete Report…")[0].center();
     click(&mut app, &ctx, WIDE, at);
@@ -150,8 +157,7 @@ fn a_new_report_is_named_by_typing_and_deleted_once_asked() {
 }
 
 /// Choose… lists what the watches have filled in, then their notes and
-/// photos, then the take's note: with no photos of a take until takes have
-/// them. A tick is kept at once, shows on the card and on its small page.
+/// photos, then the take's. A tick is kept at once, shows on the card and on its small page.
 #[test]
 fn choose_ticks_what_the_report_prints() {
     let ctx = themed();
@@ -167,7 +173,7 @@ fn choose_ticks_what_the_report_prints() {
     let out = frames(&mut app, &ctx, WIDE, 3, vec![]);
     let text = painted_text(&out);
     let list = text.rsplit_once("On the Watch\n").unwrap().1;
-    let lines: Vec<&str> = list.lines().take(7).collect();
+    let lines: Vec<&str> = list.lines().take(8).collect();
     let all = [
         "Customer",
         "Lug Width",
@@ -175,6 +181,7 @@ fn choose_ticks_what_the_report_prints() {
         "Photos",
         "On Each Take",
         "Note",
+        "Photos",
         "Done",
     ];
     assert_eq!(lines, all, "{text}");
@@ -209,8 +216,8 @@ fn each_change_is_kept_and_a_name_in_use_refused() {
     let drawn = placed(&out, "Example Repair");
     assert_eq!(
         drawn.len(),
-        2,
-        "its field and the page: {}",
+        3,
+        "its field and the two pages: {}",
         painted_text(&out)
     );
     let whole = |c: &egui::epaint::ClippedShape| match &c.shape {

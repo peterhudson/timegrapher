@@ -154,6 +154,7 @@ impl TimegrapherApp {
             let about = About {
                 watch: filed.as_ref().map(|e| &e.watch),
                 photos: filed.as_ref().map_or(&[], |e| &e.photos),
+                take_photos: &timegrapher_core::take_note::photos(&take),
                 report: &report,
                 shop: &shop,
                 logo,
@@ -280,7 +281,7 @@ mod tests {
     }
 
     /// The report picked in the menu is the one made, with the shop, its
-    /// logo and paper, and the watch's fields and photos.
+    /// logo and paper, the watch's fields and photos, and the take's.
     #[test]
     fn the_report_picked_is_made_with_the_shop_and_the_watch() {
         let base = std::env::temp_dir().join(format!("tg-app-picked-{}", std::process::id()));
@@ -289,6 +290,9 @@ mod tests {
         let photo = image::RgbImage::from_pixel(60, 20, image::Rgb([9, 99, 9]));
         std::fs::create_dir_all(entry.join(library::PHOTOS)).unwrap();
         (photo.save(entry.join(library::PHOTOS).join("dial.png"))).unwrap();
+        let movement = base.join("movement.png");
+        image::RgbImage::new(30, 50).save(&movement).unwrap();
+        timegrapher_core::take_note::add_photos(&take, &[movement]).unwrap();
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root));
         app.reports = report_cards::Reports::at(Some(base.join("reports.json")));
@@ -298,7 +302,7 @@ mod tests {
         app.logo_picked(&logo);
         let mut full = Template::new("Full");
         full.tick("Purchase Price", true);
-        full.watch_photos = true;
+        (full.watch_photos, full.take_photos) = (true, true);
         let made_up = full.clone();
         (app.reports).change(report_cards::Card::New, |s| {
             s.shop.name = "Example Repair".into();
@@ -320,6 +324,7 @@ mod tests {
         let about = About {
             watch: Some(&filed.watch),
             photos: &filed.photos,
+            take_photos: &timegrapher_core::take_note::photos(&take),
             report: &full,
             shop: &shop,
             logo: app.reports.logo_path(),
@@ -333,7 +338,11 @@ mod tests {
         assert!(pdf == core.pdf, "not what was picked");
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/MediaBox [0 0 595."), "not A4");
-        for size in [("/Width 40", "/Height 30"), ("/Width 60", "/Height 20")] {
+        for size in [
+            ("/Width 40", "/Height 30"),
+            ("/Width 60", "/Height 20"),
+            ("/Width 30", "/Height 50"),
+        ] {
             assert!(text.contains(size.0) && text.contains(size.1), "{size:?}");
         }
         drop(app);
