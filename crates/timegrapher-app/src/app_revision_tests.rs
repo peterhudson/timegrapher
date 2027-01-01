@@ -106,8 +106,8 @@ fn a_loose_clock_log_corrects_nothing_and_says_why() {
         |_| 0.0,
     );
     timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &audio).unwrap();
-    // Five entries, the card 50 ppm off: under the ten a correction
-    // needs.
+    // Five entries, the card 50 ppm off: three that measure it (#4851),
+    // under the ten a correction needs.
     let mut log = String::from("unix_s,frames\n");
     for k in 0..5 {
         let audio_s = 25.0 * k as f64;
@@ -146,7 +146,7 @@ fn a_loose_clock_log_corrects_nothing_and_says_why() {
     assert_eq!(app.take_rate_ppm(), None);
     assert!((rate - heard).abs() < 1e-9, "{rate} {heard}");
     let words = app.true_clock_words(rate).expect("said");
-    assert!(words.starts_with("The clock log's 5 entries"), "{words}");
+    assert!(words.starts_with("The clock log's 3 entries"), "{words}");
     assert!(words.contains("not applied"), "{words}");
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -193,7 +193,7 @@ fn a_loose_clock_log_leaves_the_rate_to_a_known_correction() {
     let words = app.true_clock_words(rate).expect("said");
     for part in [
         "20.0 ppm slow, card_ppm_fast -20 in session.toml; clock log clock.csv for its breaks",
-        "The clock log's 5 entries",
+        "The clock log's 3 entries",
         "not applied, as too few entries",
     ] {
         assert!(words.contains(part), "{part}: {words}");
@@ -370,7 +370,7 @@ fn a_takes_usb_lines_set_its_rate() {
     // The figure the lines measured, as the hover prints it, and the source.
     let said = format!("clock, {:.1} ppm slow, {source},", ppm.abs());
     assert!(words.contains(&said), "{words} {said}");
-    assert!(words.contains("The clock log's 5 entries"), "{words}");
+    assert!(words.contains("The clock log's 3 entries"), "{words}");
     let _ = std::fs::remove_dir_all(&base);
 }
 /// The steadiness tests' answer on what the readings rest on now, as

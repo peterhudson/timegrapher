@@ -247,6 +247,7 @@ fn hours_are_placed_at_their_hours_since_the_wind() {
         rate_se: None,
         amplitude_se: None,
         beat_error_se: None,
+        temperature_c: None,
         caveats: Vec::new(),
         read_s: span_s,
         bph: None,

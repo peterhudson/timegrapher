@@ -20,7 +20,7 @@ use timegrapher_core::confidence::Figure;
 use timegrapher_core::figure_text::{base_digits, figure, fixed_text, true_minus};
 use timegrapher_core::library::length_text;
 use timegrapher_core::position_names::PositionNames;
-use timegrapher_core::power_reserve::{self, Ending, Heard, Results};
+use timegrapher_core::power_reserve::{self, warmth, Ending, Heard, Results};
 use timegrapher_core::recorder::STORED_BITS;
 use timegrapher_core::session::beat_error_source_label;
 use timegrapher_core::steadiness::SeriesKind;
@@ -425,7 +425,7 @@ pub fn pane(
     free: Option<(u64, u64)>,
     (card, watch): (&str, &str),
     ready: bool,
-    (info, shown): (bool, [bool; 3]),
+    (info, shown): (bool, Shown),
 ) {
     let set_up = set_up_words(card, None);
     pane_first(ui, test, free, watch, (ready, &set_up), (info, shown, true));
@@ -440,7 +440,7 @@ pub fn pane_first(
     free: Option<(u64, u64)>,
     watch: &str,
     (ready, set_up): (bool, &str),
-    (info, shown, hide): (bool, [bool; 3], bool),
+    (info, shown, hide): (bool, Shown, bool),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let Some(t) = test else {
@@ -501,7 +501,7 @@ pub fn run_down_pane(
     unread: &[String],
     hours: &[power_reserve::Hour],
     placed: Option<&Placed>,
-    charts: ([bool; 3], bool),
+    charts: (Shown, bool),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let pal = theme::pal(ui);
@@ -775,7 +775,7 @@ fn hour_area(
     ui: &mut egui::Ui,
     hours: &[power_reserve::Hour],
     so_far: bool,
-    (shown, hide): ([bool; 3], bool),
+    (shown, hide): (Shown, bool),
     placed: Option<&Placed>,
 ) {
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
@@ -919,9 +919,13 @@ fn charted_hours(hours: &[power_reserve::Hour], so_far: bool) -> usize {
     }
 }
 
+/// The pane's charts switched on: rate, amplitude, beat error and the
+/// temperature.
+pub type Shown = [bool; 4];
+
 /// The kinds charted of those `shown`: each with a figure in some hour,
 /// so no chart stands empty on a made-up scale (#1961).
-fn charted_kinds(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<SeriesKind> {
+fn charted_kinds(hours: &[power_reserve::Hour], shown: Shown) -> Vec<SeriesKind> {
     [
         SeriesKind::Rate,
         SeriesKind::Amplitude,
@@ -934,14 +938,45 @@ fn charted_kinds(hours: &[power_reserve::Hour], shown: [bool; 3]) -> Vec<SeriesK
     .collect()
 }
 
-/// The Power Reserve charts `shown` of rate, amplitude and beat error,
-/// each hour's figure and ± as its table row gives it, grey where its cell
-/// is (#1729); a kind with no figure has none ([`charted_kinds`]). With
+/// How many charts are drawn of `hours`, of those `shown`: the
+/// [`charted_kinds`], and the temperature where any was logged (#739).
+fn charted(hours: &[power_reserve::Hour], shown: Shown) -> usize {
+    let warm = shown[3] && warmth::logged(hours);
+    charted_kinds(hours, shown).len() + usize::from(warm)
+}
+
+/// The chart of the temperature, each hour's figure as its table row gives
+/// it, in the grey of words: it is no reading of the watch. None where none
+/// was logged.
+fn temperature_chart(hours: &[power_reserve::Hour]) -> Option<hour_steps::Chart> {
+    let axis = warmth::axis(hours)?;
+    let step = |h: &power_reserve::Hour| {
+        Some(hour_steps::Step {
+            v: h.temperature_c?,
+            hover: h.temperature_hover()?,
+            band: None,
+            grey: false,
+            off: None,
+        })
+    };
+    Some(hour_steps::Chart {
+        kind: None,
+        steps: hours.iter().map(step).collect(),
+        unit: warmth::CHART.1,
+        signed: false,
+        axis: Some(axis),
+        off_words: None,
+    })
+}
+
+/// The Power Reserve charts `shown` of rate, amplitude, beat error and the
+/// temperature ([`temperature_chart`]), each hour's figure and ± as its table
+/// row gives it, grey where its cell is (#1729); a kind with no figure has none ([`charted_kinds`]). With
 /// `hide`, outlying hours are left off the scale (core
 /// [`power_reserve::chart_scale`], #4520).
 fn reserve_charts(
     hours: &[power_reserve::Hour],
-    shown: [bool; 3],
+    shown: Shown,
     hide: bool,
 ) -> Vec<hour_steps::Chart> {
     use hour_steps::{Chart, Step};
@@ -960,7 +995,7 @@ fn reserve_charts(
             let scale = power_reserve::chart_scale(hours, kind, hide)?;
             let steps = hours.iter().zip(&scale.off);
             Some(Chart {
-                kind,
+                kind: Some(kind),
                 steps: steps.map(|(h, &off)| step(kind, h, off)).collect(),
                 unit: timegrapher_core::position_line::unit_of(kind),
                 signed: kind == SeriesKind::Rate,
@@ -968,13 +1003,14 @@ fn reserve_charts(
                 axis: Some(scale.axis),
             })
         })
+        .chain(temperature_chart(hours).filter(|_| shown[3]))
         .collect()
 }
 
 /// Whether any chart drawn of `hours`, of those `shown`, has an hour far
 /// off the rest, for Hide Outliers to act on
 /// ([`power_reserve::has_outliers`]).
-pub fn has_outliers(hours: &[power_reserve::Hour], so_far: bool, shown: [bool; 3]) -> bool {
+pub fn has_outliers(hours: &[power_reserve::Hour], so_far: bool, shown: Shown) -> bool {
     let charted = &hours[..charted_hours(hours, so_far)];
     charted_kinds(charted, shown)
         .into_iter()
@@ -987,7 +1023,7 @@ pub fn has_outliers(hours: &[power_reserve::Hour], so_far: bool, shown: [bool; 3
 /// none with a figure, or all off, #1852), its line and the table's
 /// titles and first row whole (#1962); none before an hour. The Paper
 /// Strip above gives room for it, down to its own least.
-pub fn least_h(test: Option<&Test>, shown: [bool; 3]) -> Option<f32> {
+pub fn least_h(test: Option<&Test>, shown: Shown) -> Option<f32> {
     let t = test?;
     let (hours, so_far) = match t.results.as_ref() {
         Some(r) => (&r.hours[..], false),
@@ -996,8 +1032,7 @@ pub fn least_h(test: Option<&Test>, shown: [bool; 3]) -> Option<f32> {
     if hours.is_empty() {
         return None;
     }
-    let charted = &hours[..charted_hours(hours, so_far)];
-    let n = charted_kinds(charted, shown).len();
+    let n = charted(&hours[..charted_hours(hours, so_far)], shown);
     // The line 22 over it, 12 under it.
     if n > 0 {
         return Some(22.0 + hour_steps::read_h(n) + 12.0);
@@ -1035,6 +1070,7 @@ pub fn finished_run(hours: u32) -> Test {
                 rate_se: None,
                 amplitude_se: None,
                 beat_error_se: None,
+                temperature_c: None,
                 caveats: Vec::new(),
                 read_s: 3500.0,
                 bph: Some(28_800),
@@ -1046,13 +1082,12 @@ pub fn finished_run(hours: u32) -> Test {
 
 /// The height a run of `hours` reads well in: the toolbar and the run's
 /// line, two charts of a readable height when it draws any of those
-/// `shown` ([`charted_hours`], [`charted_kinds`]), and the table; with no
+/// `shown` ([`charted_hours`], [`charted`]), and the table; with no
 /// chart, the line and the table alone, so no room stands empty under it
 /// (#1962). `so_far` while the run goes on.
-pub fn run_h(hours: &[power_reserve::Hour], so_far: bool, shown: [bool; 3]) -> f32 {
+pub fn run_h(hours: &[power_reserve::Hour], so_far: bool, shown: Shown) -> f32 {
     let row_h = 22.0;
-    let charted = &hours[..charted_hours(hours, so_far)];
-    let charts = if charted_kinds(charted, shown).is_empty() {
+    let charts = if charted(&hours[..charted_hours(hours, so_far)], shown) == 0 {
         0.0
     } else {
         2.0 * 160.0
@@ -1219,6 +1254,16 @@ pub(crate) const HOUR_COLUMNS: [(&str, &str, &str); 6] = [
     power_reserve::READ_COLUMN,
 ];
 
+/// The titles of the table of `hours`: [`HOUR_COLUMNS`], with the
+/// temperature before the last where any was logged (#739).
+fn hour_columns(hours: &[power_reserve::Hour]) -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut columns = HOUR_COLUMNS.to_vec();
+    if warmth::logged(hours) {
+        columns.insert(columns.len() - 1, warmth::COLUMN);
+    }
+    columns
+}
+
 /// A title as drawn: its words, its hover, the cell, and where its name
 /// and its unit lie.
 struct Title {
@@ -1249,7 +1294,8 @@ type Cell = (String, Option<(String, bool)>);
 fn hour_grid(ui: &mut egui::Ui, hours: Labelled, hover: Option<usize>) -> Option<usize> {
     let pal = theme::pal(ui);
     let rows = labelled_rows(hours);
-    let widths = column_widths(ui, &rows);
+    let columns = hour_columns(hours.0);
+    let widths = column_widths(ui, &columns, &rows);
     let row_h = ui.spacing().interact_size.y;
     let put = |ui: &mut egui::Ui, c: usize, text: RichText| {
         if c == 0 {
@@ -1272,7 +1318,7 @@ fn hour_grid(ui: &mut egui::Ui, hours: Labelled, hover: Option<usize>) -> Option
         .striped(true)
         .spacing([COLUMN_GAP, GRID_GAP])
         .show(ui, |ui| {
-            for (c, (name, unit, hint)) in HOUR_COLUMNS.into_iter().enumerate() {
+            for (c, (name, unit, hint)) in columns.into_iter().enumerate() {
                 titles.push(title(ui, (name, unit, hint), widths[c], c > 0));
             }
             ui.end_row();
@@ -1331,9 +1377,20 @@ pub struct Placed {
     pub labels: Vec<String>,
 }
 
-/// [`hour_rows`], each named by its label where it has one.
-fn labelled_rows((hours, labels): Labelled) -> Vec<[Cell; 6]> {
-    let mut rows = hour_rows(hours);
+/// [`hour_rows`], each named by its label where it has one, a cell for each
+/// of the [`hour_columns`].
+fn labelled_rows((hours, labels): Labelled) -> Vec<Vec<Cell>> {
+    let mut rows: Vec<Vec<Cell>> = hour_rows(hours).into_iter().map(Vec::from).collect();
+    if warmth::logged(hours) {
+        for (row, h) in rows.iter_mut().zip(hours) {
+            let why = || Some((warmth::TOO_LITTLE.to_string(), false));
+            let cell = match h.temperature_text() {
+                Some(t) => (t, None),
+                None => ("–".to_string(), why()),
+            };
+            row.insert(row.len() - 1, cell);
+        }
+    }
     if let Some(labels) = labels {
         for ((row, h), label) in rows.iter_mut().zip(hours).zip(labels) {
             let why = h.start_s.and_then(|_| part_hour_hover(h));
@@ -1435,13 +1492,13 @@ const UNREAD_HOUR: &str =
 
 /// The width of the table of `hours`, its stripes' edges included.
 fn table_width(ui: &egui::Ui, hours: &[power_reserve::Hour], labels: Option<&[String]>) -> f32 {
-    let widths = column_widths(ui, &labelled_rows((hours, labels)));
+    let widths = column_widths(ui, &hour_columns(hours), &labelled_rows((hours, labels)));
     widths.iter().sum::<f32>() + COLUMN_GAP * (widths.len() - 1) as f32 + 4.0
 }
 
 /// Each column as wide as its title or its widest figure, a point to
 /// spare for the bold title.
-fn column_widths(ui: &egui::Ui, rows: &[[Cell; 6]]) -> Vec<f32> {
+fn column_widths(ui: &egui::Ui, columns: &[(&str, &str, &str)], rows: &[Vec<Cell>]) -> Vec<f32> {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let wide = |t: &str| {
         ui.fonts_mut(|f| {
@@ -1450,7 +1507,7 @@ fn column_widths(ui: &egui::Ui, rows: &[[Cell; 6]]) -> Vec<f32> {
                 .x
         })
     };
-    HOUR_COLUMNS
+    columns
         .iter()
         .enumerate()
         .map(|(c, (head, unit, _))| {

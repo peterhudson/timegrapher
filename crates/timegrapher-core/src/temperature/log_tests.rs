@@ -410,3 +410,78 @@ fn an_hour_listed_alone_has_its_own_rows() {
     assert_eq!(has(Position::CB), figures("23.0"));
     let _ = fs::remove_dir_all(d);
 }
+
+/// An hour has the plain mean of its own rows, its end out, to a tenth,
+/// where they and one more are 90% of it; else, or with no row, none. A
+/// part hour is held to its own length, and time paused in it counts.
+#[test]
+fn an_hour_needs_nine_tenths_of_its_rows() {
+    let whole = Log::of_rows((0..720).map(|i| if i < 360 { 22.0 } else { 30.0 }));
+    assert_eq!(whole.mean((0.0, 3600.0), 3600.0), Some(22.0));
+    assert_eq!(whole.mean((3600.0, 7200.0), 3600.0), Some(30.0));
+    let halves = Log::of_rows((0..360).map(|i| if i < 90 { 22.0 } else { 22.4 }));
+    assert_eq!(halves.mean((0.0, 3600.0), 3600.0), Some(22.3));
+    // 323 rows and one more are 3240 s.
+    let rows = |n: usize| Log::of_rows(vec![22.0; n]);
+    assert_eq!(rows(323).mean((0.0, 3600.0), 3600.0), Some(22.0));
+    assert_eq!(rows(322).mean((0.0, 3600.0), 3600.0), None);
+    // 10 minutes, then the same sound with 2 minutes paused in it.
+    assert_eq!(rows(53).mean((0.0, 600.0), 600.0), Some(22.0));
+    assert_eq!(rows(52).mean((0.0, 600.0), 600.0), None);
+    assert_eq!(rows(53).mean((0.0, 600.0), 720.0), None);
+    // No row falls in it, however short it is.
+    assert_eq!(rows(60).mean((6.0, 14.0), 8.0), None);
+}
+
+/// The strip's line goes from row to row, holds a row's figure to the ends
+/// of its own 10 s, and breaks where none was logged and over a pause.
+#[test]
+fn the_line_breaks_where_nothing_was_logged() {
+    let log = Log::of_rows([22.0, 23.0, f64::NAN, 25.0]);
+    let at = |log: &Log, from, to| -> Vec<Option<f64>> {
+        let line = log.line(from, to, 2.5);
+        let value = |p: &[f64; 2]| Some(p[1]).filter(|v| v.is_finite());
+        line.iter().map(value).collect()
+    };
+    let (a, b) = (Some(22.0), Some(23.0));
+    let rise = [Some(22.25), Some(22.5), Some(22.75)];
+    assert_eq!(at(&log, 0.0, 5.0), [a, a, a]);
+    assert_eq!(at(&log, 7.5, 12.5), rise);
+    assert_eq!(at(&log, 15.0, 20.0), [b, b, b]);
+    assert_eq!(at(&log, 22.5, 27.5), [None; 3]);
+    assert_eq!(at(&log, 30.0, 45.0)[..5], [Some(25.0); 5]);
+    assert_eq!(at(&log, 42.5, 45.0), [None; 2]);
+    // Steps wider than a row are made smaller, so the gap still shows.
+    let gap = |l: Vec<[f64; 2]>| l.iter().any(|p| p[1].is_nan());
+    assert!(gap(log.line(0.0, 40.0, 720.0)));
+    // The second row 3 s later, as after a pause begun part way in a row.
+    let paused = log.on_clock(|s| if s > 10.0 { s + 3.0 } else { s });
+    assert_eq!(at(&paused, 10.0, 15.0), [a, None, b]);
+}
+
+/// The log of an entry is in the seconds of the sound it names: one of a
+/// take's hours from that hour's start, several from the first's.
+#[test]
+fn an_entrys_log_is_in_its_own_sound() {
+    let hours = ["audio-001.wav", "audio-002.wav", "audio-003.wav"];
+    let about = serde_json::json!({ "sample_rate": 1, "segments": hours }).to_string();
+    let c: Vec<f64> = (0..1080).map(|i| 20.0 + f64::from(i / 360)).collect();
+    let d = logged("log-entry", &about, "", &c);
+    for f in hours {
+        fs::write(d.join(f), b"").unwrap();
+    }
+    let of = |file: &str| {
+        let file = file.to_string();
+        let e = RecordingEntry {
+            file,
+            ..Default::default()
+        };
+        Log::of_entry(&d, &e).rows
+    };
+    let whole = of(".");
+    assert_eq!((whole.len(), whole[0]), (1080, (5.0, 20.0)));
+    let second = of(hours[1]);
+    assert_eq!((second.len(), second[0]), (360, (5.0, 21.0)));
+    assert_eq!(second[359], (3595.0, 21.0));
+    let _ = fs::remove_dir_all(d);
+}

@@ -81,9 +81,10 @@ toml_edit = "0.22"
 # Stored and deflated entries only: what a report bundle is written as, or
 # becomes when someone unpacks it and zips it again.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
-# A watch report's PDF (`watch_report`): the file's objects. ttf-parser,
-# below, gives the letters and widths of the fonts put in it.
+# A watch report's PDF (`watch_report`): the file's objects, and the letters
+# used of each font put in it. ttf-parser, below, gives their widths.
 pdf-writer = "0.16"
+subsetter = "0.2.6"
 # A stand controller's USB serial port (`stand::port`). Without its
 # default libudev feature: on Linux it lists ports and their USB serial
 # numbers from sysfs, so no system library is needed to build.

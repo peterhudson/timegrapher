@@ -11,6 +11,7 @@ use crate::power_reserve::{hours, hours_of_run, Ending, Heard, LeftOut, Results}
 use crate::scenarios::{beat_log, Scenario};
 use crate::session::Position;
 use crate::synth::Rng;
+use crate::temperature::log::Log;
 
 const H: f64 = 3600.0;
 const SIX: [&str; 6] = ["DU", "DD", "CD", "CL", "CU", "CR"];
@@ -127,6 +128,7 @@ impl Run {
             breaks: &[],
             masked: &[],
             lost: &[],
+            temperature: Log::NONE_LOGGED,
         }
     }
 
@@ -893,4 +895,32 @@ fn an_hours_plus_minus_covers_the_true_mean() {
         shares.iter().all(|s| (0.90..=0.99).contains(s)),
         "amplitude, rate, beat error: {shares:?}"
     );
+}
+
+/// A row by round has the mean of what was logged in it, from its own
+/// start, as an hour does.
+#[test]
+fn a_round_has_its_own_temperature() {
+    let run = made(slow_run(900.0, 4.0 * H));
+    let rows = run.hours();
+    assert!(rows.len() >= 2 && rows[1].start_s.is_some());
+    let turn_s = rows[1].start_s.unwrap();
+    let c = Log::of_rows((0..1440).map(|i| {
+        let middle = f64::from(10 * i + 5);
+        if middle < turn_s {
+            22.0
+        } else {
+            24.0
+        }
+    }));
+    let rounds = run.cycle.rounds(&run.pauses).unwrap();
+    let sound = Sound {
+        temperature: &c,
+        ..run.sound()
+    };
+    let visits = run.cycle.visits();
+    let with = hours_of_run(&sound, (0.0, run.end_s), 0, visits, Some(&rounds));
+    let t: Vec<_> = with.iter().map(|h| h.temperature_c).collect();
+    assert_eq!(t[..2], [Some(22.0), Some(24.0)]);
+    assert_eq!(rows[0].temperature_c, None);
 }

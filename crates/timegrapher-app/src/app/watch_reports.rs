@@ -179,8 +179,8 @@ fn saved_words(to: &Path, made: &Report) -> String {
     let mut said = format!("Saved the watch report to {}.", to.display());
     if !made.missing.is_empty() {
         let each: Vec<String> = made.missing.chars().map(String::from).collect();
-        let lacks = " It shows an empty box for each letter its font lacks: ";
-        said += &format!("{lacks}{}.", each.join(" "));
+        let boxes = " It shows an empty box for each letter it found no font for: ";
+        said += &format!("{boxes}{}.", each.join(" "));
     }
     if !made.unread.is_empty() {
         said += &format!(" It is without {}.", made.unread.join(", or "));
@@ -388,7 +388,7 @@ mod tests {
             saved_words(Path::new("a.pdf"), &made)
         };
         assert_eq!(words("", &[]), "Saved the watch report to a.pdf.");
-        assert!(words("腕時", &[]).ends_with("lacks: 腕 時."));
+        assert!(words("腕時", &[]).ends_with("found no font for: 腕 時."));
         let dial = "dial.jpg: it is damaged";
         assert!(words("", &[dial]).ends_with("a.pdf. It is without dial.jpg: it is damaged."));
     }

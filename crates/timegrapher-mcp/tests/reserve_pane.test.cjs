@@ -185,3 +185,17 @@ test("a run by round has each row at its own start, in core's words", () => {
   const line = markup.match(/<path d="([^"]*)" fill="none"/)[1];
   assert.match(line, /^M52\.0 [\d.]+ H229\.4 M288\.6 [\d.]+ H466\.0$/);
 });
+
+test("a logged temperature has its chart, column and toggle, broken where an hour has none (#739)", () => {
+  const toggles = (m) => [...m.matchAll(/data-series="([a-z_]+)"/g)].map((x) => x[1]);
+  assert.deepEqual(toggles(context.reservePane(reserve, "r")), ["rate", "amplitude", "beat_error"]);
+  const warm = { series: "temperature", title: "Temperature", unit: "°C", axis: [21, 24, 1],
+    steps: [step(22.5, "22.5 °C"), step(null, null), step(22.7, "22.7 °C"), step(22.8, "22.8 °C")] };
+  const markup = context.reservePane({ ...reserve, series: [...reserve.series, warm] }, "r");
+  assert.deepEqual(toggles(markup), ["rate", "amplitude", "beat_error", "temperature"]);
+  assert.ok(/<th>Temperature<span class="unit">°C<\/span><\/th><th>Read/.test(markup), markup);
+  const chart = context.stepChart(warm, reserve.hours, "r-temperature");
+  const line = chart.match(/<path d="([^"]*)"[^>]*stroke="([^"]*)"/);
+  assert.equal(line[1].match(/M/g).length, 2, "the line breaks at hour 1");
+  assert.equal(line[2], "var(--text2)");
+});

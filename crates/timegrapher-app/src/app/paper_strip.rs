@@ -5,6 +5,7 @@ use std::sync::Arc;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::live::{in_spans, unheard_spans};
 use timegrapher_core::steady_views;
+use timegrapher_core::temperature::log::Log;
 
 /// The Length field's width: holds the longest length whole, Fit's 80
 /// hours to its latest beat as 79:59:59, its last digit clear of the ⏷
@@ -338,13 +339,16 @@ impl TimegrapherApp {
     }
 
     /// The strip settings' Draw Over the Strip switches: Rate, Amplitude,
-    /// Beat Error.
+    /// Beat Error, and the temperature, greyed where none was logged.
     fn strip_overlays(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
-        let overlays = &mut self.bench.panes_view.overlays;
+        let warm = self.has_temperature_log();
+        let view = &mut self.bench.panes_view;
+        let (overlays, temperature) = (&mut view.overlays, &mut view.strip_temperature);
         for (icon, name) in [
             (Icon::Rate, "Rate"),
             (Icon::Amplitude, "Amplitude"),
             (Icon::BeatError, "Beat Error"),
+            (Icon::Temperature, TEMPERATURE),
         ] {
             theme::note_icon(ui, icon, &format!("Draw Over the Strip: {name}"));
         }
@@ -389,12 +393,27 @@ impl TimegrapherApp {
                         overlays[i] = !overlays[i];
                     }
                 }
+                let over = |hint| format!("Draw Over the Strip: {TEMPERATURE}: {hint}");
+                let clicked = ui
+                    .add_enabled_ui(warm, |ui| {
+                        let (icon, grey) = (Icon::Temperature, pal.text_secondary);
+                        theme::icon_toggle(ui, icon, *temperature, grey)
+                            .on_hover_text(over(TEMPERATURE_HINT))
+                            .on_disabled_hover_text(over(NOT_LOGGED))
+                            .clicked()
+                    })
+                    .inner;
+                *temperature ^= clicked;
             } else {
                 ui.label(RichText::new("Draw Over the Strip").strong())
                     .on_hover_text(over);
                 for (i, _, _, name, hint) in lines {
                     theme::switch_row(ui, name, &mut overlays[i], hint);
                 }
+                let hint = if warm { TEMPERATURE_HINT } else { NOT_LOGGED };
+                ui.add_enabled_ui(warm, |ui| {
+                    theme::switch_row(ui, TEMPERATURE, temperature, hint)
+                });
             }
         });
     }
@@ -699,7 +718,11 @@ impl TimegrapherApp {
         pal: &theme::Palette,
     ) -> (Arc<Vec<strip::Overlay>>, bool) {
         let column = strip::lines::column_s(end - from, along);
+        let log = self.temperature_log();
+        let on = self.bench.panes_view.strip_temperature;
+        let log = Some(log).filter(|l| on && !l.is_empty());
         let key = LinesKey {
+            rows: log.as_ref().map(|l| l.len()),
             run: self.bench.results.trend_run,
             on: self.bench.panes_view.overlays,
             color: pal.trace_rate,
@@ -715,9 +738,12 @@ impl TimegrapherApp {
                 return (k.lines.clone(), true);
             }
         }
+        let warm = log.map(|log| temperature_drawn(&log, from, end, pal));
         let (kept, _, serves) = self.kept_trend(from, end);
-        if serves && kept.len() as f64 > strip::lines::most_whole(along) {
+        let most = warm.as_ref().map_or(0, |w| w.points.len()).max(kept.len());
+        if serves && most as f64 > strip::lines::most_whole(along) {
             let mut lines = strip_overlays_drawn(key.on, kept, from, end, pal);
+            lines.extend(warm);
             for l in &mut lines {
                 l.points = strip::lines::thinned(&l.points, column);
             }
@@ -732,8 +758,18 @@ impl TimegrapherApp {
         }
         self.bench.results.strip_lines = None;
         let (trend, _) = self.strip_trend(from, end, self.bench.take.average_s);
-        let lines = strip_overlays_drawn(self.bench.panes_view.overlays, &trend, from, end, pal);
-        (Arc::new(lines), false)
+        let on = self.bench.panes_view.overlays;
+        let mut lines = strip_overlays_drawn(on, &trend, from, end, pal);
+        lines.extend(warm);
+        // Few readings where the watch stood, but days of temperature.
+        let long = |l: &strip::Overlay| l.points.len() as f64 > strip::lines::most_whole(along);
+        let thinned = lines.iter().any(long);
+        if thinned {
+            for l in &mut lines {
+                l.points = strip::lines::thinned(&l.points, column);
+            }
+        }
+        (Arc::new(lines), thinned)
     }
 
     /// The readings averaged over `seconds` for the strip's window from
@@ -1258,6 +1294,8 @@ pub(super) struct LinesKey {
     /// [`super::results::Results::trend_run`].
     run: u64,
     on: [bool; 3],
+    /// How many rows the temperature drawn has, none where it isn't.
+    rows: Option<usize>,
     color: egui::Color32,
     column: u64,
 }
@@ -1268,6 +1306,29 @@ pub(super) struct StripLines {
     from: f64,
     end: f64,
     lines: Arc<Vec<strip::Overlay>>,
+}
+
+/// The temperature's line over the strip: its name, as its chart's.
+const TEMPERATURE: &str = timegrapher_core::power_reserve::warmth::CHART.0;
+
+/// What its switch does.
+const TEMPERATURE_HINT: &str =
+    "The temperature logged with the take as a grey line against the same time, on its own scale";
+
+/// Why its switch is greyed.
+const NOT_LOGGED: &str = "No temperature was logged with this take";
+
+/// The temperature in `log` drawn over the strip, after the readings, in
+/// the grey of words: it is no reading of the watch.
+fn temperature_drawn(log: &Log, from: f64, end: f64, pal: &theme::Palette) -> strip::Overlay {
+    strip::Overlay {
+        name: TEMPERATURE,
+        short: timegrapher_core::power_reserve::warmth::COLUMN.0,
+        unit: " °C",
+        color: pal.text_secondary,
+        min_span: timegrapher_core::temperature::LEAST_SPAN_C,
+        points: log.line(from, end, strip_step(end - from)),
+    }
 }
 
 /// The readings drawn over the strip, in the toolbar's order: Rate,

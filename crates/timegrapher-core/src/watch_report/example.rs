@@ -38,6 +38,7 @@ pub fn example(
         &[],
         (shop, logo),
         paper,
+        &[],
     );
     Example {
         size: sheet.size(),

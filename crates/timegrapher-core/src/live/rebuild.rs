@@ -293,8 +293,7 @@ impl LiveAnalyzer {
         let a = &self.cfg.analysis;
         let env = envelope(&g[..chunk], self.fs, &a.envelope);
         let first = crate::stream::first_beats_in(&env, self.fs, Some(bph), a);
-        let Some(t) = first.and_then(|f| Some(f.template?.with_sides(&env, self.fs, &f.beats)))
-        else {
+        let Some(t) = first.and_then(|f| Some(f.template?.with_sides(&env, self.fs, f.bph))) else {
             self.rebuild.given_up = Some("no watch heard in the first chunk");
             return;
         };

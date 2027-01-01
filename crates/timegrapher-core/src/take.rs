@@ -3354,10 +3354,10 @@ mod tests {
             };
             crate::audio::write_wav(&dir.join(name), &a).unwrap();
         }
-        // A line every 4 s, the card 20 ppm slow.
+        // A line every 3 s, the card 20 ppm slow.
         let mut text = String::from("unix_s,frames\n");
-        for k in 0..=10 {
-            let audio_s = k as f64 * 4.0;
+        for k in 0..=13 {
+            let audio_s = k as f64 * 3.0;
             let frames = (audio_s * f64::from(audio.sample_rate)) as u64;
             text.push_str(&format!("{},{frames}\n", 1.7e9 + audio_s * (1.0 + 20e-6)));
         }
