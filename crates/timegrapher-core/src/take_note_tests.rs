@@ -176,11 +176,16 @@ fn words_beside_unsaved_sound_go_into_its_session_file() {
     put_in_file(&dir).unwrap();
     assert_eq!(read_take_notes(&dir).as_deref(), Some("After the service"));
     assert_eq!(kept_beside(&dir), None);
-    // The note in the file is the note: words left beside it don't win, and
-    // don't come back once v1.3.0, which doesn't know them, removes it.
+    // The note in the file is the note: other words beside it don't win, and
+    // stay, as they were never shown.
     set_words(&dir, "old", true).unwrap();
     put_in_file(&dir).unwrap();
     assert_eq!(read_words(&dir).unwrap(), "After the service");
+    assert_eq!(kept_beside(&dir).as_deref(), Some("old"));
+    // The same words don't come back once v1.3.0, which doesn't know them,
+    // removes the note.
+    set_words(&dir, "After the service", true).unwrap();
+    put_in_file(&dir).unwrap();
     std::fs::write(&file, FILE).unwrap();
     assert_eq!(read_words(&dir).unwrap(), "");
     let _ = std::fs::remove_dir_all(&dir);

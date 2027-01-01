@@ -78,12 +78,13 @@ pub fn kept_beside(take: &Path) -> Option<String> {
 }
 
 /// The words kept beside the sound in `take` put into its session file,
-/// where it has one that gives no note. With its own note, they go: left,
-/// they would come back once an app that doesn't know them removes that.
+/// where it has one that gives no note. Where it gives the same words, they
+/// go: left, they would come back once an app that doesn't know them removes
+/// that note. Other words stay, as nobody has been shown them.
 pub fn put_in_file(take: &Path) -> Result<(), String> {
     match (kept_beside(take), read_take_notes(take)) {
         (Some(words), None) if take.join(take::MANIFEST).is_file() => set_take_notes(take, &words),
-        (Some(_), Some(_)) => write_beside(take, ""),
+        (Some(words), Some(note)) if words == note => write_beside(take, ""),
         _ => Ok(()),
     }
 }

@@ -154,11 +154,15 @@ impl Note {
     /// more than one thing.
     fn named(&self) -> (&'static str, bool) {
         let photos = !self.photos.is_empty() || !self.adding.is_empty();
-        match (self.words.trim().is_empty(), photos) {
-            (false, false) => ("note", false),
-            (true, _) => ("photos", true),
-            (false, true) => ("note and photos", true),
-        }
+        named(!self.words.trim().is_empty(), photos)
+    }
+}
+
+fn named(words: bool, photos: bool) -> (&'static str, bool) {
+    match (words, photos) {
+        (true, false) => ("note", false),
+        (false, _) => ("photos", true),
+        (true, true) => ("note and photos", true),
     }
 }
 
@@ -416,7 +420,10 @@ impl TimegrapherApp {
             self.with_bench(i, |a| {
                 let n = &mut a.bench.note;
                 if n.home.is_some() && !n.unsaved() && !n.waits() {
+                    // The same note, so the box keeps the keyboard.
+                    let nth = std::mem::take(&mut n.nth);
                     *n = Note::read(n.live.take(), n.home.take());
+                    n.nth = nth;
                 }
             });
         }
@@ -454,7 +461,12 @@ impl TimegrapherApp {
     /// What a question before throwing the take away says of its note:
     /// nothing where it is saved, or there is none.
     pub(super) fn note_lost_text(&self) -> Option<String> {
-        let (what, many) = self.bench.note.named();
+        let n = &self.bench.note;
+        let (what, many) = match self.note_failed() {
+            // Only what isn't in the take yet.
+            true => named(n.dirty, !n.adding.is_empty()),
+            false => n.named(),
+        };
         let they = if many { "they" } else { "it" };
         if self.note_alone() {
             Some(format!(

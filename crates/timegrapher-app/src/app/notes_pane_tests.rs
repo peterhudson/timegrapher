@@ -439,6 +439,31 @@ fn undo_stays_in_its_own_note() {
     assert_eq!(in_file(&first).as_deref(), Some("Oiled"));
 }
 
+/// The box keeps the keyboard while the take is saved and the watches are
+/// read again: what is typed next goes on after it.
+#[test]
+fn typing_goes_on_as_the_watches_are_read_again() {
+    let mut b = Bench::new("typing");
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.app.bench.panes_view.tucks = Default::default();
+    b.app.show_pane(Pane::Notes, true);
+    let ctx = themed();
+    b.hears("live", 20);
+    click_in_box(&ctx, &mut b.app);
+    b.app.stop_listening();
+    frame(&ctx, &mut b.app, vec![Event::Text("Oiled".into())]);
+    b.app.wait_for_save();
+    b.later(2);
+    assert_eq!(in_file(&b.saved()).as_deref(), Some("Oiled"));
+    b.app.scan_library();
+    frame(&ctx, &mut b.app, vec![Event::Text(", then wound".into())]);
+    frame(&ctx, &mut b.app, vec![]);
+    assert_eq!(b.app.bench.note.words, "Oiled, then wound");
+    b.later(2);
+    assert_eq!(in_file(&b.saved()).as_deref(), Some("Oiled, then wound"));
+}
+
 /// A take whose read failed (#4061) shows its note and takes words, kept
 /// as the next beat rate reads it.
 #[test]
@@ -500,6 +525,13 @@ fn a_photo_that_cant_be_copied_is_said() {
     assert!(app.quit_loses());
     let (_, text) = app.confirm_says(&Confirm::Quit, None, false, false);
     let want = "The photos couldn't be written to the take and will be thrown away.";
+    assert_eq!(text, want);
+    // Words already in the take aren't named.
+    app.bench.note.words = "Oiled".into();
+    app.bench.note.dirty = true;
+    assert!(app.quit_loses());
+    assert_eq!(take_note::read_words(&take).unwrap(), "Oiled");
+    let (_, text) = app.confirm_says(&Confirm::Quit, None, false, false);
     assert_eq!(text, want);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
