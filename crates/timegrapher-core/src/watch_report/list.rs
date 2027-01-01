@@ -141,7 +141,11 @@ fn unread(why: &str, dir: &Path) -> String {
             why = why.replace(&format!("{}{slash}", folder.display()), "");
         }
     }
-    capital(&why)
+    // A file's name is as it is on the disk.
+    match why.split(' ').next() {
+        Some(file) if file.contains('.') => why,
+        _ => capital(&why),
+    }
 }
 
 /// `listed` with what the take's session `s`, read in `ctx`, gives.

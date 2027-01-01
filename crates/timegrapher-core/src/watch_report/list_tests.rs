@@ -416,7 +416,7 @@ fn a_take_with_nothing_to_read_says_why_and_has_no_page() {
     let why = "The sound is under the 10 s needed";
     assert_eq!(text.matches(why).count(), 2, "{text}");
     assert!(text.contains("3 Dec 2026, 10:00 am"), "{text}");
-    assert!(text.contains("Session.toml: "), "{text}");
+    assert!(text.contains("session.toml: "), "{text}");
     // A test of one position has its page, and no average.
     let one = "One position measured is too few for a mean";
     assert_eq!(after(&all[0], "Positions Test", 1).concat(), one);
