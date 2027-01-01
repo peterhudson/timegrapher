@@ -59,6 +59,7 @@ mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
+pub(crate) use on_disk::hour_in_take;
 pub use on_disk::{
     gone_before_s, hours_gone, is_another_take, keep_placed, mend_positions, mend_stopped,
     of_sound_left, placed_to_s, sound_gone_at_s, sound_not_in, sound_on_disk_s, NotIn,
@@ -182,6 +183,9 @@ struct SessionFile<'a> {
     /// See [`Recorder::set_wind_h_from_watch`].
     #[serde(skip_serializing_if = "Option::is_none")]
     wind_h_from_watch: Option<f64>,
+    /// See [`Recorder::set_typed_temperature_c`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    typed_temperature_c: Option<f64>,
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -352,6 +356,10 @@ pub struct Recorder {
     settle_s: Option<f64>,
     /// See [`Recorder::set_wind_h_from_watch`].
     wind_h_from_watch: Option<f64>,
+    /// See [`Recorder::set_typed_temperature_c`].
+    typed_temperature_c: Option<f64>,
+    /// See [`Recorder::log_temperature`].
+    warmth: crate::temperature::log::Logger,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -462,7 +470,7 @@ fn io_err(e: hound::Error) -> io::Error {
 }
 
 /// When `b`'s first frame was heard: a block arrives with its last.
-fn first_at(b: &Block, fs: f64) -> SystemTime {
+pub(crate) fn first_at(b: &Block, fs: f64) -> SystemTime {
     let long = std::time::Duration::from_secs_f64(b.samples.len() as f64 / fs);
     b.at.checked_sub(long).unwrap_or(b.at)
 }
@@ -527,6 +535,8 @@ impl Recorder {
             stand_notes: Vec::new(),
             settle_s: None,
             wind_h_from_watch: None,
+            typed_temperature_c: None,
+            warmth: Default::default(),
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -741,6 +751,8 @@ impl Recorder {
                 (at, lost) => lost.or(at),
             };
         }
+        let from_s = self.duration_s();
+        let broke = self.paused_at.is_some();
         if let Some(before) = self.paused_at.take() {
             let device = self
                 .resumed_on
@@ -758,7 +770,13 @@ impl Recorder {
             w.write_sample(stored_sample(s)).map_err(io_err)?;
             self.seg_frames += 1;
         }
+        if self.frames == 0 && waited::paced(self.device_id.as_deref()) {
+            let line = waited::pace_line(b.samples.len() as u64);
+            writeln!(self.clock, "{line}")?;
+        }
         self.frames += b.samples.len() as u64;
+        let heard = (from_s, self.duration_s());
+        self.warmth.sound(&self.dir, heard, b.at, broke);
         let ahead_s = -crate::breaks::offset_s(b.at, self.duration_s());
         if self.arrivals.push(b.samples.len() as u64, ahead_s) {
             let line = waited::log_line(b.samples.len() as u64, self.frames);
@@ -908,6 +926,24 @@ impl Recorder {
         self.wind_h_from_watch = wind_h;
     }
 
+    /// The temperature typed in for the take, °C, none for none, as every
+    /// `session.json` written from now on says, a copy's too
+    /// ([`crate::temperature`]).
+    pub fn set_typed_temperature_c(&mut self, c: Option<f64>) {
+        self.typed_temperature_c = c;
+    }
+
+    /// Log what `sensor` reads beside the sound from the next sound on
+    /// ([`crate::temperature::log`]), or nothing from here on.
+    pub fn log_temperature(&mut self, sensor: Option<crate::temperature::sensor::Sensor>) {
+        self.warmth.set(sensor);
+    }
+
+    /// The temperature logged so far.
+    pub fn temperature_log(&self) -> &crate::temperature::log::Log {
+        self.warmth.log()
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre). What the take had before it was given a watch
     /// stays what its copies say it was recorded with
@@ -1007,6 +1043,7 @@ impl Recorder {
             stand_notes: &self.stand_notes,
             settle_s: self.settle_s,
             wind_h_from_watch: self.wind_h_from_watch,
+            typed_temperature_c: self.typed_temperature_c,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)

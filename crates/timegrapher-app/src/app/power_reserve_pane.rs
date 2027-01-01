@@ -394,7 +394,7 @@ impl TimegrapherApp {
                 "keeping the analysis only"
             }
         ));
-        self.reveal_pane(Pane::PowerReserve);
+        self.reveal_begun(Pane::PowerReserve);
     }
 
     /// The bench's work whether it is drawn or not, behind another tab or
@@ -547,6 +547,7 @@ impl TimegrapherApp {
             return power_reserve::beat_s(None);
         };
         if let Some(live) = self.bench.recording.live.as_ref() {
+            t.over(live.floors());
             t.hold_bph(live.beats(), live.bph());
         }
         t.run_beat_s()
@@ -572,6 +573,13 @@ impl TimegrapherApp {
         Some((log, fit, breaks))
     }
 
+    /// The stretches of the bench's clock with no sound in them
+    /// ([`LiveAnalyzer::lost`]).
+    fn sound_lost(&self) -> Vec<(f64, f64)> {
+        let live = self.bench.recording.live.as_ref();
+        live.map_or_else(Vec::new, |l| l.lost().to_vec())
+    }
+
     /// The clock measured while listening, where the run is read on it.
     pub(super) fn reserve_heard_clock(&self) -> Option<&timegrapher_core::clock::ClockFit> {
         (self.bench.recording.clock_track.as_ref())
@@ -591,15 +599,17 @@ impl TimegrapherApp {
     ) -> Option<impl FnOnce() -> HoursSoFar + Send + 'static> {
         let (log, fit, breaks) = self.reserve_inputs()?;
         let masked = self.bench.take.masked.clone();
+        let lost = self.sound_lost();
         let visits = self.reserve_visits().unwrap_or_default().to_vec();
         let t = self.bench.test.reserve.as_ref()?;
-        let (cycle, pauses) = (t.cycle.clone(), t.heard.pauses.clone());
+        let (cycle, pauses) = (t.cycle.clone(), t.heard.silences());
         Some(move || {
             let sound = power_reserve::Sound {
                 log: &log,
                 clock: fit.as_ref(),
                 breaks: &breaks,
                 masked: &masked,
+                lost: &lost,
             };
             let rounds = cycle.as_ref().and_then(|c| c.rounds(&pauses));
             let hours = power_reserve::hours_of_run(&sound, run, from, &visits, rounds.as_ref());
@@ -700,12 +710,12 @@ impl TimegrapherApp {
                 clock: fit.as_ref(),
                 breaks: &breaks,
                 masked: &by_hand,
+                lost: live.lost(),
             };
             let r = match take.as_deref() {
                 None => power_reserve::from_long_take_so_far(
                     &heard,
                     &settlings,
-                    live.lost(),
                     &codes,
                     before.as_ref(),
                 ),
@@ -743,13 +753,14 @@ impl TimegrapherApp {
                 return Some(Box::new(move || Some(r)));
             }
             let (log, fit, breaks) = self.reserve_inputs()?;
-            let masked = self.bench.take.masked.clone();
+            let (masked, lost) = (self.bench.take.masked.clone(), self.sound_lost());
             return Some(Box::new(move || {
                 r.read_hours(&power_reserve::Sound {
                     log: &log,
                     clock: fit.as_ref(),
                     breaks: &breaks,
                     masked: &masked,
+                    lost: &lost,
                 });
                 Some(r)
             }));
@@ -773,6 +784,7 @@ impl TimegrapherApp {
                 clock: fit.as_ref(),
                 breaks: &breaks,
                 masked: &masked,
+                lost: live.lost(),
             });
             Some(r)
         }))
@@ -826,7 +838,7 @@ impl TimegrapherApp {
         // The watch ran down: its wind no longer holds (#2001).
         let t = self.bench.test.reserve.as_ref();
         let endings = t.map(|t| [t.results.as_ref().map(|r| r.ending), t.ending]);
-        if endings.is_some_and(|e| e.contains(&Some(power_reserve::Ending::Stopped))) {
+        if (endings.into_iter().flatten().flatten()).any(power_reserve::Ending::found_stopped) {
             self.wind_let_down();
         }
     }
@@ -849,6 +861,7 @@ impl TimegrapherApp {
                     clock: fit.as_ref(),
                     breaks: &breaks,
                     masked: &self.bench.take.masked,
+                    lost: &self.sound_lost(),
                 });
             }
             r.wind_s = wind_s;
@@ -894,9 +907,9 @@ impl TimegrapherApp {
         (r.audio_at.unwrap_or(r.opened_at).elapsed()).as_secs_f64()
     }
 
-    /// Whether the input has sent nothing for over 3 s.
+    /// Whether the input has sent nothing for over 3 s, or is gone.
     pub(super) fn input_quiet(&self) -> bool {
-        self.input_quiet_s() > 3.0
+        self.bench.recording.gone.is_some() || self.input_quiet_s() > 3.0
     }
 
     /// Whether the live microphone has sent nothing for over 3 s and so has
@@ -905,12 +918,6 @@ impl TimegrapherApp {
     /// stall's message goes, as core gives no break for a late backlog
     /// with nothing lost (Felix on #2018).
     pub(super) fn mic_stalled(&mut self) -> bool {
-        let mic = self
-            .bench
-            .recording
-            .capture
-            .as_ref()
-            .is_some_and(|c| !c.is_file);
         if !self.input_quiet() {
             if self.says_stall() {
                 self.message = None;
@@ -918,7 +925,7 @@ impl TimegrapherApp {
             self.bench.recording.again = None;
             return false;
         }
-        mic && !self.waits_out(self.input_quiet_s())
+        self.on_mic() && !self.waits_out(self.input_quiet_s())
     }
 
     /// Whether the message on show is a stall this bench said: another
@@ -930,7 +937,22 @@ impl TimegrapherApp {
     /// Whether the message on show is a stall's, whichever bench said it.
     fn stall_said(&self) -> bool {
         let said = self.message.as_ref().map(|m| m.0.as_str());
-        said.is_some_and(|m| [true, false].iter().any(|&test| m == stall_words(test)))
+        let kinds = [(true, true), (true, false), (false, true), (false, false)];
+        said.is_some_and(|m| kinds.iter().any(|&(t, gone)| m == stall_words(t, gone)))
+    }
+
+    /// What the status line says on this bench's own tab in place of
+    /// another's stall: its own, where it waits one out too (#4791).
+    pub(super) fn own_stall(&self) -> Option<String> {
+        let own = self.stall_said() && !self.says_stall();
+        (own && self.on_mic() && self.input_quiet())
+            .then(|| self.waits_out_words(self.input_quiet_s()))?
+    }
+
+    /// Whether the bench's input is a microphone, no recording replayed.
+    fn on_mic(&self) -> bool {
+        let capture = self.bench.recording.capture.as_ref();
+        capture.is_some_and(|c| !c.is_file)
     }
 
     /// Whether a take waits out an input that has sent nothing for
@@ -943,12 +965,9 @@ impl TimegrapherApp {
     /// late backlog is read as it is. The input has failed only past that
     /// (#2004).
     pub(super) fn waits_out(&mut self, quiet_s: f64) -> bool {
-        let test = self.reserve_running();
-        let heard = self.bench.recording.audio_at.is_some();
-        if !(test || heard) || quiet_s > power_reserve::STOP_AFTER_S {
+        let Some(words) = self.waits_out_words(quiet_s) else {
             return false;
-        }
-        let words = stall_words(test);
+        };
         // Once a stall, however many times the message is put back.
         if self.bench.recording.again.is_none() {
             applog::warn(&format!("Station {}: {words}", self.bench.station + 1));
@@ -959,6 +978,14 @@ impl TimegrapherApp {
             self.say(words, false);
         }
         true
+    }
+
+    /// [`Self::waits_out`] in words; none where the input isn't waited for.
+    fn waits_out_words(&self, quiet_s: f64) -> Option<String> {
+        let test = self.reserve_running();
+        let r = &self.bench.recording;
+        let waited = (test || r.audio_at.is_some()) && quiet_s <= power_reserve::STOP_AFTER_S;
+        waited.then(|| stall_words(test, r.gone.is_some()))
     }
 
     /// The live input ended while a Power Reserve Test ran (a microphone
@@ -1203,11 +1230,15 @@ impl TimegrapherApp {
 }
 
 /// What the status line says while a take, a Power Reserve Test's or not,
-/// waits out a stall ([`TimegrapherApp::waits_out`]).
-fn stall_words(test: bool) -> String {
+/// waits out a stall ([`TimegrapherApp::waits_out`]), or an input `gone`.
+fn stall_words(test: bool, gone: bool) -> String {
     let what = if test { "test" } else { "take" };
+    let (why, unless) = match gone {
+        true => (capture::GONE_TEXT, "it isn't back in"),
+        false => (NO_SOUND, "none comes for"),
+    };
     format!(
-        "{NO_SOUND} The {what} carries on, and ends if none comes for {}.",
+        "{why} The {what} carries on, and ends if {unless} {}.",
         fields::duration(power_reserve::STOP_AFTER_S)
     )
 }

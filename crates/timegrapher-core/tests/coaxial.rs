@@ -518,72 +518,39 @@ fn a_co_axial_with_no_watch_heard_says_nothing_of_its_beat_error() {
     assert!(!said(&r.caveats), "long: {:?}", r.caveats);
 }
 
-/// A take whose unlock reads one way in 6 s of every 10 and the other in
-/// the rest (#1439's case, as `analyze` meets it on a lever): read for a
-/// co-axial it gives no beat error, and says the unlock's disagree, in a
-/// saved take's reading, `analyze` and live alike (Vernon on #2319). A
-/// lever's falls back to the drop and says the same of it.
+/// A beat error that changes sign partway, a side's unlock and drop moving
+/// together, as when the watch is turned (#4785): the drop's goes from 0.25
+/// to 0.45 ms and the unlock's from −0.16 to +0.04. The unlock is read right
+/// all through, so a saved take's reading, `long`, `analyze` and live all
+/// give its median, and none falls back to the drop.
 #[test]
-fn a_co_axial_with_an_inconsistent_unlock_says_so() {
-    use timegrapher_core::audio::Audio;
-    use timegrapher_core::measure::DropWhy;
-    let take = |even_unlock_lead_s: f64| {
+fn a_beat_error_that_changes_sign_partway_is_read_from_the_unlock() {
+    use timegrapher_core::longrun::analyse;
+    use timegrapher_core::longterm::LongConfig;
+    let take = |beat_error_ms: f64| {
         let cfg = SynthConfig {
             duration_s: 90.0,
-            beat_error_ms: BEAT_ERROR_MS,
-            even_unlock_lead_s,
+            beat_error_ms,
+            even_unlock_lead_s: 0.000_41,
             ..Default::default()
         };
         generate(&cfg, |_| 270.0, |_| 0.0)
     };
-    let (far, near) = (take(0.0015), take(0.0));
-    let fs = far.sample_rate as f64;
-    // Spliced between beats, 6 s of every 10 from the far take.
-    let samples: Vec<f32> = (0..far.samples.len())
-        .map(|i| match (i as f64 / fs - 0.1125).rem_euclid(10.0) < 6.0 {
-            true => far.samples[i],
-            false => near.samples[i],
-        })
-        .collect();
-    let audio = Audio {
-        sample_rate: far.sample_rate,
-        samples,
-    };
-    let said = |c: &[Caveat]| -> Vec<Caveat> {
-        c.iter()
-            .filter(|c| {
-                matches!(
-                    c,
-                    Caveat::CoaxialBeatError { .. } | Caveat::BeatErrorFromDrop { .. }
-                )
-            })
-            .copied()
-            .collect()
-    };
-    for (escapement, want) in [
-        (
-            Escapement::CoAxial,
-            Caveat::CoaxialBeatError {
-                why: Some(DropWhy::UnlockInconsistent),
-            },
-        ),
-        (
-            Escapement::SwissLever,
-            Caveat::BeatErrorFromDrop {
-                why: DropWhy::UnlockInconsistent,
-            },
-        ),
-    ] {
+    let mut audio = take(0.25);
+    // Between beats, with 66 of the 90 s behind it.
+    let from = (66.1125 * audio.sample_rate as f64) as usize;
+    audio.samples[from..].copy_from_slice(&take(0.45).samples[from..]);
+    for escapement in [Escapement::SwissLever, Escapement::CoAxial] {
         let mut stream = StreamConfig::default();
         stream.analysis.bph = Some(28_800);
         stream.analysis.amplitude.escapement = escapement;
-        let s = analyze(&audio, &stream.analysis).summary;
-        assert_eq!(s.beat_error_unlock_ms, None, "analyze {escapement:?}");
-        assert_eq!(said(&s.caveats), vec![want], "analyze {escapement:?}");
         let log = analyze_samples(&audio.samples, audio.sample_rate, &stream);
+        let unlocks = (log.amplitude_windows.iter()).filter_map(|w| w.beat_error_unlock_ms);
+        let (over, under): (Vec<f64>, Vec<f64>) = unlocks.partition(|v| *v > 0.0);
+        assert!(over.len() >= 10 && under.len() >= 10, "{over:?} {under:?}");
+        let s = analyze(&audio, &stream.analysis).summary;
         let m = read(&log);
-        assert_eq!(m.beat_error_unlock_ms, None, "session {escapement:?}");
-        assert_eq!(said(&m.caveats), vec![want], "session {escapement:?}");
+        let long = analyse(&log, None, &LongConfig::default());
         let cfg = LiveConfig {
             analysis: stream.analysis.clone(),
             ..Default::default()
@@ -593,12 +560,28 @@ fn a_co_axial_with_an_inconsistent_unlock_says_so() {
             l.push(c);
         }
         let r = l.reading(80.0);
-        assert_eq!(r.beat_error_unlock_ms, None, "live {escapement:?}");
-        assert_eq!(said(&r.caveats), vec![want], "live {escapement:?}");
-        if escapement == Escapement::CoAxial {
-            assert_eq!(s.beat_error_source, None);
-            assert_eq!(m.beat_error_source, None);
-            assert_eq!(r.beat_error_source, None);
+        for (surface, unlock_ms, caveats) in [
+            ("analyze", s.beat_error_unlock_ms, &s.caveats),
+            ("session", m.beat_error_unlock_ms, &m.caveats),
+            ("long", long.beat_error_unlock_ms, &long.caveats),
+            ("live", r.beat_error_unlock_ms, &r.caveats),
+        ] {
+            let ms = unlock_ms.unwrap_or_else(|| panic!("{surface} {escapement:?}: none"));
+            assert!((ms.abs() - 0.16).abs() < 0.02, "{surface}: {ms}");
+            let fell_back = |c: &Caveat| {
+                matches!(
+                    c,
+                    Caveat::BeatErrorFromDrop { .. } | Caveat::CoaxialBeatError { why: Some(_) }
+                )
+            };
+            assert!(!caveats.iter().any(fell_back), "{surface}: {caveats:?}");
+        }
+        for source in [
+            s.beat_error_source,
+            m.beat_error_source,
+            r.beat_error_source,
+        ] {
+            assert_eq!(source, Some(BeatErrorSource::Unlock), "{escapement:?}");
         }
     }
 }

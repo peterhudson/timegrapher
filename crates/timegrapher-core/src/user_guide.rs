@@ -385,7 +385,8 @@ mod tests {
     /// section with that name, not one with its words apart.
     #[test]
     fn a_name_on_the_screen_finds_a_section_with_it() {
-        let text: String = PAGES.iter().skip(1).map(|(_, text)| *text).collect();
+        let pages = PAGES.iter().filter(|(page, _)| *page != CONTENTS);
+        let text: String = pages.map(|(_, text)| *text).collect();
         let names = text.split("**").skip(1).step_by(2);
         let names = names.filter(|n| (2..5).contains(&terms(n).len()));
         for name in names.step_by(20) {

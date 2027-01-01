@@ -260,12 +260,25 @@ fn takes_json(e: &WatchEntry, readings: &[Option<Reading>]) -> Vec<Value> {
                 // Hours from full wind to its start; null where the wind
                 // was not given, never taken as full wind (#1665).
                 "wind_h": t.wind_h,
+                // The temperature it was made at, and whether it was
+                // logged or typed in; null where none was given (#739).
+                "temperature": t.temperature,
                 // The person's own note on the take; null where it has
                 // none (#2222).
                 "notes": t.notes,
+                // The file names of the photos on it, in `photos/` of its
+                // folder (#4832).
+                "photos": photo_names(&e.take_dir(t)),
             })
         })
         .collect()
+}
+
+/// The file names of the photos on the take in `take`.
+fn photo_names(take: &Path) -> Vec<String> {
+    let photos = timegrapher_core::take_note::photos(take);
+    let names = photos.iter().filter_map(|p| p.file_name());
+    names.map(|n| n.to_string_lossy().into_owned()).collect()
 }
 
 /// The lift angle and beat rate are those a take of it would start with:
@@ -306,8 +319,15 @@ fn print_takes(e: &WatchEntry, readings: &[Option<Reading>]) {
     for (t, reading) in e.takes.iter().zip(readings) {
         let test = t.test(&e.take_dir(t));
         println!("    {}: {}", t.name, take_line(t, test, reading.as_ref()));
+        if let Some(t) = &t.temperature {
+            println!("      {}", t.line());
+        }
         if let Some(n) = &t.notes {
             println!("{}", note_lines(n));
+        }
+        let photos = photo_names(&e.take_dir(t));
+        if !photos.is_empty() {
+            println!("      Photos: {}", photos.join(", "));
         }
         println!("      Folder: {}", e.take_dir(t).display());
     }
@@ -362,6 +382,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(
             take_line(&t, None, None),

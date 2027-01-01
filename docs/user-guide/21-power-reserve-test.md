@@ -95,13 +95,15 @@ running, so the time only says how long it was heard.
 before 10 minutes with none. A stopped watch and a pickup that slipped
 sound the same, so the pane says only what it heard: "No beat heard
 since 17 Nov 22:42", the last beat's time in this computer's time
-zone. A beat counts when it matches the watch's
+zone. Noise loud enough to hide the watch, a fan's say, doesn't count
+towards the 10 minutes, so the run goes on under it. A beat counts when it matches the watch's
 sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
 watch. With only the Tick or only the Tock heard, eight of those in a row,
 evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
 or more inside it is counted as a stop on the way, unless beats under
-that quality show that the watch ticked on, in step, through it. Time the app lost the
+that quality show that the watch ticked on, in step, through it. Time under
+noise loud enough to hide the watch isn't counted there either. Time the app lost the
 sound for is no silence, nor is a stretch you mask in a long take read as
 a run: to keep such a run's stop, leave 10 minutes of its silence unmasked. A run still going at
 80 hours ends there.
@@ -181,8 +183,7 @@ says when it did.
 
 **Grey** in the table marks a figure that stands on less than the rest, and
 the Info panel says what each kind of grey means. A beat error from the drop, where the
-unlock isn't found or its windows disagree in sign beyond their spread
-(M5), or whose source wasn't recorded, is grey, and its hover names its
+unlock isn't found or its two sides disagree (M5), or whose source wasn't recorded, is grey, and its hover names its
 source. An amplitude or beat error read from under 60%
 of the hour's 2 s windows, or a rate from under 60% of its 10 s windows, is
 grey too, and its hover says how many
@@ -221,8 +222,10 @@ to the right. Hour by hour, the amplitude falls from 253° in the first hour
 to about 210° at 42 hours, then faster, to 121° in the 56–57 h
 hour: the steady fall and the late drop of a mainspring letting down. The
 last two steps of the amplitude chart are grey; the table's
-last hours, below, say why. The last part hour's beat error, 1.93 ms, is
-off the scale of the others, so an arrow at the chart's edge marks it. The rate is −50 s/d in the first hour,
+last hours, below, say why. Three hours' beat errors are off the scale of
+the others, so arrows at the chart's edges mark them: 0.14 ms in the
+56–57 h hour, 0.88 ms in the 58–59 h hour and 1.90 ms in the last part
+hour. The rate is −50 s/d in the first hour,
 between −65 and −73 s/d from then to 15 hours, about −103 s/d at
 42 hours, then climbs to about −35 s/d from 51 to 54 hours, and falls to
 −144 s/d in the last part hour. So this watch's rate moves by about 70 s/d over its reserve: what it
@@ -240,7 +243,7 @@ keeps on the wrist depends on how far down it is allowed to run.
 The amplitude falls from 179° in the 50–51 h hour to 85° in the last. As
 the beats grow faint, the unlock that the amplitude and the beat error
 are timed from is found in fewer of the hour's windows: the beat error
-is grey from 54 hours, and the amplitude from 58. The dip to 0.16 ms in
+is grey from 54 hours, and the amplitude from 58. The dip to 0.14 ms in
 the 56–57 h hour is a misreading, not the watch: for a few minutes the app
 timed one side on a sound before the drop. Without them the hour reads
 0.47 ms. The wide band on the amplitude chart there comes from the same
@@ -256,6 +259,7 @@ The title gives how a run ended in a few words, and the Info panel in full.
 | "Waiting for the first beats" | The test has started, but no beat of a watch has been heard yet. The run starts at the first. | If it stays, check the microphone, its level and the beat rate. |
 | "No beat for 4:05" | While running: nothing heard for that long. At 10 minutes the run ends at the last beat heard. | If the watch still runs, put it back on the pickup within the 10 minutes and the run goes on. |
 | "No beat heard" | The run ended: 10 minutes passed with no beat. This is how a run to the watch's stop ends. | Nothing: the run time is the power reserve, if the watch was fully wound. |
+| "No beat heard, with noise" | The run ended with no beat heard, after noise loud enough to hide the watch, a fan's say. The watch may have run on under it, so the time is "at least". | For the full power reserve, test again somewhere quiet. |
 | "Restarted once", "Restarted 2 times" | The beats stopped for 30 s or more and came back, so the run went on. | See **Stops on the way** in [What to Look For](#what-to-look-for). |
 | "Stopped by hand" | You pressed Stop Test. | The watch may have run longer. |
 | "Ended by its test plan" | The plan it was a step of ended it before the watch stopped. | See [chapter 20d](20d-test-plans.md). |
@@ -263,10 +267,11 @@ The title gives how a run ended in a few words, and the Info panel in full.
 | "Take ended" | The recording ended while the watch still ran. | The watch may have run longer. |
 | "Still listening" | A take under way that isn't a Power Reserve Test, with no stop found yet. | Wait, or stop when you like. |
 | "Recording cut off" | The take couldn't be written, for example on a full disk, or the app stopped before it was saved. | Free some space, then run again. The hours so far are kept. |
-| "Input failed" | The microphone was unplugged, or no sound arrived. | Check its cable and Settings, then run again. |
+| "Input failed" | The microphone was unplugged, or no sound arrived, for 10 min. | Check its cable and Settings, then run again. |
 | "Ended early" | The app heard a stop while listening that the saved sound doesn't show, so it isn't called one. | Read the run time as "at least". |
 | "Stand couldn't turn back" | The stand couldn't turn the watch back after Set Up, so the test ended. | Put right what the Stand pane says, then run again. |
 | "No sound is arriving from this input. The test carries on, and ends if none comes for 10 min." | The sound stopped coming, which is not the same as silence. | Check the cable at once: the run goes on if the sound comes back. |
+| "This microphone was unplugged, or the computer took it away. The test carries on, and ends if it isn't back in 10 min." | The computer no longer has the microphone. | Plug it back into the same port: the run goes on. |
 | "No run · Stopped by hand" | The title of a test that ended with no run to time; the words after the dot say how it ended. The Info panel says "No power reserve run: the sound couldn't be read as a watch's". There was only noise, or the watch beats at another rate than the one set, or it was heard for too short a time. | Check the microphone and the beat rate, then run again. |
 | "Only 12.4 GB free where the take is kept: a long run could fill the disk." | A run to the 80-hour limit would need more. A shorter one may still fit. | Free some space, or pick **Analysis Only**. |
 | "An Analysis Only test keeps the beat rate it started with. Stop the test, press New Test, set the beat rate and start it." | Why the beat rate can't be changed. | As it says. |

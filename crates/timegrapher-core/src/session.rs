@@ -102,8 +102,10 @@ impl Position {
         Position::H12,
     ];
 
-    /// The eight upright stops, 45° apart, in the order the stand turns
-    /// them for a Dynamic Poise test: 9H, 7H30, 6H … 10H30.
+    /// The eight upright stops, 45° apart, round the dial from 9H at the
+    /// top: 9H, 7H30, 6H … 10H30. The order a table, a report and a CSV
+    /// list them in; a Dynamic Poise test runs them in
+    /// [`Position::POISE_RUN`].
     pub const UPRIGHT: [Position; 8] = [
         Position::H9,
         Position::H7h30,
@@ -113,6 +115,23 @@ impl Position {
         Position::H1h30,
         Position::H12,
         Position::H10h30,
+    ];
+
+    /// The eight upright stops in the order a Dynamic Poise test runs
+    /// them, by hand and on a stand: half way round, then 45° clockwise as
+    /// seen from the front, and so on (#4359). Going round in turn, a rate
+    /// that wanders slowly over the test has the shape of a once-round
+    /// wave, and a balanced watch reads a heavy spot; with opposite
+    /// stops one straight after the other, the two cancel.
+    pub const POISE_RUN: [Position; 8] = [
+        Position::H9,
+        Position::H3,
+        Position::H1h30,
+        Position::H7h30,
+        Position::H6,
+        Position::H12,
+        Position::H10h30,
+        Position::H4h30,
     ];
 
     /// The four 45° stops, in hour order.
@@ -486,6 +505,10 @@ pub struct Measurement {
     pub clock_ppm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_source: Option<String>,
+    /// The correction the rate is read with, for a report to word
+    /// ([`crate::take::ReadClock::applied`]). Not written out.
+    #[serde(skip)]
+    pub clock_applied: Option<crate::take::ClockApplied>,
     pub rate_s_per_day: Option<f64>,
     /// Signed beat error from the drop (the fitted beat times), ms (even
     /// beats late is positive).
@@ -525,7 +548,7 @@ pub struct Measurement {
     pub coverage: crate::confidence::FigureCoverage,
     /// Whether amplitude (from the 2 s windows) and rate (from 10 s
     /// readings) sit at two levels the watch switches between. Not looked
-    /// for in a table's rows ([`take_tables`]).
+    /// for in a table's rows ([`take_tables`]) or a Power Reserve hour.
     pub amplitude_states: TwoState,
     pub rate_states: TwoState,
     /// Beats in the measured stretch with a clipped sample within their
@@ -771,6 +794,17 @@ impl Measurement {
         beat_error_signed(self.beat_error_unlock_ms, self.beat_error_ms)
     }
 
+    /// Its masked caveat says `by_hand_s` seconds, or is left out for none,
+    /// whatever else was left out as a mask is.
+    fn say_masked(&mut self, by_hand_s: f64) {
+        self.caveats
+            .retain(|c| !matches!(c, crate::measure::Caveat::Masked { .. }));
+        if by_hand_s > 0.0 {
+            let c = crate::measure::Caveat::Masked { seconds: by_hand_s };
+            crate::measure::add(&mut self.caveats, c);
+        }
+    }
+
     /// The seconds measured: the stretch read, less what was masked out.
     pub fn measured_s(&self) -> f64 {
         self.end_s - self.start_s - self.masked_s
@@ -895,10 +929,6 @@ pub struct WindowFigures {
     pub amplitude_odd_deg: Option<f64>,
     /// Signed, as [`timing::median_signed`] gives it.
     pub beat_error_unlock_ms: Option<f64>,
-    /// The unlock beat errors disagree in sign more than their spread
-    /// allows, so no unlock beat error is given ([`unlock_inconsistent`],
-    /// #1439).
-    pub unlock_inconsistent: bool,
     /// Too few windows give an unlock beat error, and more than half of those
     /// that found both sides' edges, kept or culled, were withheld because
     /// their two sides disagree ([`AmplitudeWindow::sides_disagree`],
@@ -908,21 +938,16 @@ pub struct WindowFigures {
 
 /// [`WindowFigures`] of `wins`: the medians of their amplitude, Tick's and
 /// Tock's, and of their unlock beat error, taken as sizes where `turned`
-/// ([`timing::sign_turns`] over the stretch's beats). No unlock beat error
-/// where its windows disagree in sign more than their spread allows
-/// ([`unlock_inconsistent`], #1439): the drop's is used.
+/// ([`timing::sign_turns`] over the stretch's beats).
 pub fn window_figures(wins: &[&AmplitudeWindow], turned: bool) -> WindowFigures {
-    let inconsistent = unlock_inconsistent(wins, turned);
     WindowFigures {
         amplitude_deg: median_of(wins.iter().filter_map(|w| w.mean())),
         amplitude_even_deg: median_of(wins.iter().filter_map(|w| w.even_deg)),
         amplitude_odd_deg: median_of(wins.iter().filter_map(|w| w.odd_deg)),
-        beat_error_unlock_ms: (!inconsistent)
-            .then(|| {
-                timing::median_signed(wins.iter().filter_map(|w| w.beat_error_unlock_ms), turned)
-            })
-            .flatten(),
-        unlock_inconsistent: inconsistent,
+        beat_error_unlock_ms: timing::median_signed(
+            wins.iter().filter_map(|w| w.beat_error_unlock_ms),
+            turned,
+        ),
         sides_disagree: sides_disagree_most(wins)
             && wins.iter().all(|w| w.beat_error_unlock_ms.is_none()),
     }
@@ -937,18 +962,6 @@ fn sides_disagree_most(wins: &[&AmplitudeWindow]) -> bool {
     let found = count(AmplitudeWindow::found_both) + misread;
     let withheld = count(AmplitudeWindow::sides_disagree) + misread;
     2 * withheld > found
-}
-
-/// Whether the unlock beat errors of `wins`, as the figure takes them
-/// (sizes where `turned`), disagree in sign more than their spread allows
-/// ([`crate::confidence::unlock_inconsistent`], #1439).
-pub fn unlock_inconsistent(wins: &[&AmplitudeWindow], turned: bool) -> bool {
-    let v: Vec<f64> = wins
-        .iter()
-        .filter_map(|w| w.beat_error_unlock_ms)
-        .map(|x| if turned { x.abs() } else { x })
-        .collect();
-    crate::confidence::unlock_inconsistent(&v)
 }
 
 /// The 2 s cells, laid from the sound's start to `duration_s` as the
@@ -988,7 +1001,6 @@ pub fn floor_figures(
         amplitude_even_deg: keep(figures.amplitude_even_deg, |w| w.even_deg.is_some()),
         amplitude_odd_deg: keep(figures.amplitude_odd_deg, |w| w.odd_deg.is_some()),
         beat_error_unlock_ms,
-        unlock_inconsistent: figures.unlock_inconsistent,
         // Withheld here, the few windows that gave it don't speak for the
         // rest (#3818).
         sides_disagree: figures.sides_disagree
@@ -1000,13 +1012,10 @@ pub fn floor_figures(
 
 impl WindowFigures {
     /// Why these give no unlock beat error, where they give none: its
-    /// signs disagreeing (#1439), its sides disagreeing in most windows
-    /// (#1788), else not found.
+    /// sides disagreeing in most windows (#1788), else not found.
     pub fn drop_why(&self) -> crate::measure::DropWhy {
         use crate::measure::DropWhy;
-        if self.unlock_inconsistent {
-            DropWhy::UnlockInconsistent
-        } else if self.sides_disagree {
+        if self.sides_disagree {
             DropWhy::SidesDisagree
         } else {
             DropWhy::UnlockNotFound
@@ -1324,6 +1333,24 @@ pub fn measure_reading(
     measure_reading_joined(take, (masked, masked), (from_s, to_s), read, None)
 }
 
+/// [`measure_reading`] of an hour of a Power Reserve run, or of one visit in
+/// it, with its two levels not looked for, as in a table's rows: nothing
+/// shows an hour's, and they took half its time (#4747). The stretches
+/// `lost`, with no sound in them, are left out as a mask is, but not said to
+/// be masked: no beat is missing there, and they aren't measured (#4796).
+pub(crate) fn measure_hour(
+    take: (&BeatLog, Option<&ClockFit>, &[Break]),
+    (masked, lost): (Spans<'_>, Spans<'_>),
+    span: (f64, f64),
+    read: &[(f64, f64)],
+) -> Measurement {
+    let none_kept = KeptFits::default();
+    let out = &with_holes(masked, lost);
+    let mut m = measure_reading_joined(take, (out, out), span, read, Some(&none_kept));
+    m.say_masked(masked_within(masked, m.start_s, m.end_s));
+    m
+}
+
 /// [`measure_reading`] of a reading whose `masked` stretches hold, besides
 /// the take's own masks `take_masked`, the time between its stretches (a
 /// position read twice, [`measure_together`]). The time between is the
@@ -1449,9 +1476,15 @@ pub(crate) fn measure_reading_joined(
     let assessed = crate::measure::regularity_assessed(judged_s, judged.holds_window);
     // Its runs from the latest cut before the stretch, counted from its
     // start: a run the stretch's start cuts is no short run (Norm on #2311).
+    // Of the beats before it the last good one says that, so the reading
+    // costs the same late in a long take as early (#4747).
     let cut_from = holes.look_back_from(from_t);
+    let run = stretch_beats(&log.beats, from_s, to_s);
+    let before = (log.beats[..run.start].iter())
+        .rposition(|b| b.is_good() && !holes.is_masked(b.time))
+        .unwrap_or(run.start);
     let since_cut: Vec<Beat> = holes
-        .beats(&log.beats[stretch_beats(&log.beats, 0.0, to_s)])
+        .beats(&log.beats[before..run.end])
         .into_iter()
         .filter(|b| b.time >= cut_from)
         .collect();
@@ -1488,6 +1521,7 @@ pub(crate) fn measure_reading_joined(
         calibrated: clock.is_some_and(ClockFit::corrects),
         clock_ppm: None,
         clock_source: None,
+        clock_applied: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
         beat_error_ms: log
@@ -1876,6 +1910,9 @@ pub struct Reading {
     /// ([`RecordingEntry::complication`]); left out of the JSON for any
     /// other reading (#3945).
     pub complication: Option<crate::complication::Stretch>,
+    /// The temperature its take was made at ([`crate::temperature`]); left
+    /// out of the JSON where none was given (#739).
+    pub temperature: Option<crate::temperature::Temperature>,
 }
 
 impl Reading {
@@ -2015,6 +2052,11 @@ pub struct SessionReport {
     /// and for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
+    /// The temperature the readings were made at, in words
+    /// ([`crate::temperature::over`]); left out where none was given
+    /// (#739).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<String>,
     /// That the characteristic values are over the six positions alone
     /// ([`SIX_ONLY_NOTE`]), where another was read too and the take is not
     /// a test of other positions (#3153, #2998).
@@ -2162,12 +2204,7 @@ fn measure_together_kept(
     let mut m = measure_from_lead_joined(take, (&cut, masked), (from, to), read, from, kept);
     let hand = masked_spans(&pairs(masked));
     let by_hand: f64 = spans.iter().map(|&(a, b)| masked_within(&hand, a, b)).sum();
-    m.caveats
-        .retain(|c| !matches!(c, crate::measure::Caveat::Masked { .. }));
-    if by_hand > 0.0 {
-        let c = crate::measure::Caveat::Masked { seconds: by_hand };
-        crate::measure::add(&mut m.caveats, c);
-    }
+    m.say_masked(by_hand);
     Some(m)
 }
 
@@ -2372,6 +2409,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         ie,
         findings,
         run_note: None,
+        temperature: None,
         six_note: None,
         test_note: None,
         complication: None,
@@ -3368,34 +3406,6 @@ mod reading_coverage_tests {
         })
     }
 
-    /// The YM42 run-down's hour 56 in small (#1439): over 10 minutes, four
-    /// in five unlock windows read about −5 ms and the rest the watch's
-    /// +0.6 ms. The unlock beat error is withheld, the drop's is shown, and
-    /// the caveat says the unlock was inconsistent, with no ± for it.
-    #[test]
-    fn an_inconsistent_unlock_falls_back_to_the_drop() {
-        use crate::measure::{Caveat, DropWhy};
-        let mut log = long_log(10);
-        for (i, w) in log.amplitude_windows.iter_mut().enumerate() {
-            let k = i as f64 * 0.001;
-            w.beat_error_unlock_ms = Some(if i % 5 == 4 { 0.6 + k } else { -5.0 - k });
-        }
-        let m = measure(&log, None, 0.0, 600.0);
-        assert_eq!(m.beat_error_unlock_ms, None);
-        assert_eq!(m.beat_error_source, Some(BeatErrorSource::Drop));
-        assert!(m.beat_error_ms.is_some());
-        assert!(m.caveats.contains(&Caveat::BeatErrorFromDrop {
-            why: DropWhy::UnlockInconsistent
-        }));
-        assert_eq!(m.confidence.unwrap().beat_error.se, None);
-        // Its windows' own values, consistent, keep the unlock.
-        for (i, w) in log.amplitude_windows.iter_mut().enumerate() {
-            w.beat_error_unlock_ms = Some(0.6 + i as f64 * 0.001);
-        }
-        let m = measure(&log, None, 0.0, 600.0);
-        assert_eq!(m.beat_error_source, Some(BeatErrorSource::Unlock));
-    }
-
     /// Power Reserve's last hour of the YM42 65 h take (#1429): 2 stray
     /// windows of an hour's 1,800 give no amplitude and no unlock beat
     /// error, and the reading still says how many windows it had.
@@ -3771,6 +3781,45 @@ mod reading_coverage_tests {
         jump_every(&mut log, 24.5, 40.0);
         let states = measure(&log, None, 0.0, 720.0).rate_states;
         assert!(states.fitted && !states.two_levels, "{states:?}");
+    }
+
+    /// A Power Reserve hour looks for no two levels, which nothing shows and
+    /// which took half its time, and reads all else as any stretch (#4747).
+    #[test]
+    fn an_hour_looks_for_no_two_levels_and_reads_the_same() {
+        let mut log = long_log(12);
+        jump_every(&mut log, 24.5, 40.0);
+        let (masked, span) = ([(100.0, 130.0)], (60.0, 700.0));
+        let mut whole = measure_masked(&log, None, &[], &masked, span.0, span.1);
+        assert!(whole.rate_states.fitted && whole.amplitude_states.fitted);
+        (whole.rate_states, whole.amplitude_states) = (no_states(), no_states());
+        let hour = measure_hour((&log, None, &[]), (&masked, &[]), span, &[]);
+        assert_eq!(format!("{hour:?}"), format!("{whole:?}"));
+    }
+
+    /// Beats that come in one 8 s run, too short to read: it is said to be a
+    /// short run only where it begins in the reading. One the reading's start
+    /// cuts is not, though the beat before the start is in doubt or masked
+    /// (Norm on #2311), which is all a reading asks of the sound before it
+    /// (#4747).
+    #[test]
+    fn a_run_cut_by_a_readings_start_is_no_short_run() {
+        let mut log = log();
+        log.beats.retain(|b| (22.0..30.0).contains(&b.time));
+        let why = |log: &BeatLog, masked: &[(f64, f64)], from_s: f64| {
+            let m = measure_masked(log, None, &[], masked, from_s, 40.0);
+            assert!(!m.watch_heard, "{m:?}");
+            crate::measure::no_watch_reason_in(&m.caveats)
+        };
+        use crate::measure::NoWatchReason::{Scatter, TooShort};
+        assert_eq!(why(&log, &[], 21.0), Some(TooShort));
+        assert_eq!(why(&log, &[], 25.0), Some(Scatter));
+        let before = |b: &Beat| b.time < 25.0 - 1e-6;
+        let last = log.beats.iter().rposition(before).unwrap();
+        let at = log.beats[last].time;
+        assert_eq!(why(&log, &[(at - 0.01, at + 0.01)], 25.0), Some(Scatter));
+        log.beats[last].quality = 0.0;
+        assert_eq!(why(&log, &[], 25.0), Some(Scatter));
     }
 
     /// A 10 s reading with a gap in it gives no rate, as no 10 s run of

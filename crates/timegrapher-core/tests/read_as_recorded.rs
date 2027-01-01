@@ -156,6 +156,36 @@ fn a_recorders_own_file_says_whether_it_was_on_auto() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
+/// A take's entries read at once, as the app reads a finished guided test
+/// again, are read on Auto too (`take::OpenedOnce`).
+#[test]
+fn a_take_recorded_on_auto_has_its_entries_read_at_once_on_auto() {
+    let dir = take_dir("at-once", Some("null"));
+    let mut m = manifest(Some(17_280), None);
+    m.recordings = vec![RecordingEntry {
+        file: ".".into(),
+        ..Default::default()
+    }];
+    let s = EntrySettings {
+        stream: take::stream_settings(&m, None, Given::default()),
+        card_clock: false,
+        settle_s: None,
+    };
+    let read = timegrapher_core::take_context::measure_entries(
+        &dir,
+        &m,
+        &s,
+        |_| Ok(None),
+        |_| Ok(None),
+        |_, _| {},
+    );
+    let [Ok(read)] = &read[..] else {
+        panic!("one entry read")
+    };
+    assert!(off(&read.measurement), "{:?}", read.measurement);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Only a `bph` written null says Auto: a file with no `bph` key, or not
 /// the recorder's (no `lift_deg`), never does.
 #[test]

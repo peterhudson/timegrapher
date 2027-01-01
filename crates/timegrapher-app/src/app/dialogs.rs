@@ -51,6 +51,9 @@ impl TimegrapherApp {
             .session
             .recording_fault()
             .map(|f| f.description());
+        // With the files at fault, or a note and no take, there is nothing
+        // to save: carrying on is the default.
+        let can_save = fault.is_none() && !self.note_alone();
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
             let (title, text) = self.confirm_says(&what, fault.as_deref(), masks, metadata);
@@ -61,9 +64,7 @@ impl TimegrapherApp {
             {
                 let save = self.save_button(masks);
                 let go = self.let_go_button(&what, fault.is_some());
-                // With the files at fault there is nothing to save:
-                // carrying on is the default.
-                let buttons: Vec<DialogButton> = if fault.is_none() {
+                let buttons: Vec<DialogButton> = if can_save {
                     vec![
                         DialogButton::new(Role::Default, save, ""),
                         DialogButton::new(Role::Destructive, go, ""),
@@ -75,11 +76,16 @@ impl TimegrapherApp {
                         DialogButton::new(Role::Cancel, "Cancel", ""),
                     ]
                 };
-                let skip = usize::from(fault.is_some());
+                let skip = usize::from(!can_save);
                 choice = theme::dialog_buttons(ui, &buttons).map(|i| i + skip);
             }
         });
+        if choice == Some(0) && self.note_failed() {
+            self.note_write_now();
+        }
         match choice {
+            Some(0) if !self.confirm_asks(&what) => {}
+            Some(0) if !self.take_unsaved() && self.note_failed() => return,
             Some(0) if masks => {
                 self.save_marks();
                 if self.confirm_asks(&what) {
@@ -145,7 +151,7 @@ impl TimegrapherApp {
 
     /// The question's first button: "Save…" where it may ask for a folder.
     fn save_button(&self, masks: bool) -> &'static str {
-        match masks || self.kept_running() || self.kept_waits() {
+        match masks || self.kept_running() || self.kept_waits() || self.note_failed() {
             true => "Save",
             false => "Save…",
         }
@@ -161,6 +167,9 @@ impl TimegrapherApp {
             Confirm::NewTake(kind) => self.new_take_asks(*kind),
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
+            Confirm::Open { .. } | Confirm::Quit => {
+                self.needs_save_confirmation() || self.note_alone()
+            }
             _ => self.needs_save_confirmation(),
         }
     }
@@ -175,7 +184,17 @@ impl TimegrapherApp {
         masks: bool,
         metadata: bool,
     ) -> (String, String) {
-        let text = || self.confirm_text(fault, masks, metadata);
+        let text = || {
+            let note = self.note_lost_text().filter(|_| fault.is_none());
+            let sound = self.take_unsaved() || self.unsaved_s() > 0.0;
+            match (note, sound && !self.saves_as_it_stops()) {
+                (Some(note), false) => note,
+                (Some(note), true) => {
+                    format!("{} {note}", self.confirm_text(fault, masks, metadata))
+                }
+                (None, _) => self.confirm_text(fault, masks, metadata),
+            }
+        };
         // The recording failed with its take saved, but for the seconds let
         // go unasked: there is nothing left to save, and the title doesn't
         // say so (#3868).
@@ -341,6 +360,9 @@ impl TimegrapherApp {
             String::new()
         };
         let plan = self.remove_ends_plan();
+        // One kept with sound offered back, or in its take, isn't lost.
+        let alone = self.note_lost_text().filter(|_| self.note_alone());
+        let plan = alone.map_or(plan.into(), |note| format!("{plan} {note}"));
         match self.plan_running() && !self.running() {
             true => format!("{name} is running a test plan.{plan}"),
             false => {
@@ -954,6 +976,7 @@ impl TimegrapherApp {
             duration_s: files.iter().filter_map(|f| audio_length(f)).sum(),
         };
         let new = a.new_watch.then(|| watch_of_take(a, &fill, &self.cal));
+        let user = self.cal.user.clone();
         let lib = self.library_to_add_to()?;
         let id = if let Some(w) = new {
             lib.add(&w)?;
@@ -961,7 +984,7 @@ impl TimegrapherApp {
         } else {
             a.watch.clone().ok_or("Choose a watch first.")?
         };
-        let added = add_into(lib, a, &id, &inner, &files, &fill);
+        let added = add_into(lib, a, &id, &inner, &files, &fill, &user);
         // A new watch made for a recording that couldn't be added is taken
         // back, so a second try can use its name (#1275).
         if added.is_err() && a.new_watch {
@@ -1185,7 +1208,7 @@ impl TimegrapherApp {
             let copy = kept.is_some_and(|k| k.streamed_to.is_some());
             let lacks = kept.and_then(|k| k.take_lacks.as_ref());
             let partial = kept.is_some_and(|k| k.partial);
-            ui.label(if let Some(lacks) = lacks {
+            let gone = if let Some(lacks) = lacks {
                 format!("Its take {lacks}. This is the only copy of it, so it can't be got back.")
             } else if copy {
                 "Its take keeps all of it but the last few seconds, which can't be got back.".into()
@@ -1193,7 +1216,13 @@ impl TimegrapherApp {
                 "This last part was never saved anywhere else, so it can't be got back.".into()
             } else {
                 "It was never saved anywhere else, so it can't be got back.".into()
-            });
+            };
+            // A copy's note is in its take.
+            let note = match copy && lacks.is_none() {
+                true => String::new(),
+                false => notes_pane::deleted_with(&dir),
+            };
+            ui.label(gone + &note);
             ui.add_space(8.0);
             // Nothing that can't be got back is the default: Return does
             // nothing, and the button that throws it away is far from Cancel.
@@ -1689,6 +1718,7 @@ fn add_into(
     inner: &Path,
     files: &[PathBuf],
     fill: &Fill,
+    user: &timegrapher_core::calibre_store::UserCalibres,
 ) -> Result<(PathBuf, String, Option<String>), String> {
     let watch = lib
         .watches
@@ -1706,7 +1736,18 @@ fn add_into(
                 .to_path_buf()
         };
         let (take, _) = lib.add_take(&dir, id, true)?;
-        let filled = fill_take(&take, &watch, fill).err().map(|e| {
+        let unsaved = library::recorded_manifest(&take, user).is_some();
+        // The watch's settings by core's one rule for a take added, which
+        // gives one never saved its session file too (#4469).
+        let filed = match library::added_takes_settings(&take, &watch, user) {
+            true => library::file_take_under(&take, None, &watch, user).map(|_| ()),
+            false => Ok(()),
+        };
+        let mut filled = filed.and_then(|()| fill_take(&take, &watch, fill));
+        if unsaved && fill.position.is_some() {
+            filled = filled.and_then(|()| unmask_take(&take));
+        }
+        let filled = filled.err().map(|e| {
             format!(
                 "The take is in the watch, but what it was missing couldn't be saved with it: {e}"
             )

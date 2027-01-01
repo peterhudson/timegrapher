@@ -2,14 +2,14 @@
 //! plan kept, at least 700 pt wide, in the shared masonry grid of
 //! `settings_cards` (up to three across), then New Plan's dashed
 //! tile. A card's header holds the plan's name as a field and its caption;
-//! then a row per step: its number, kind, settings, Until and the number
+//! then a row per step: its number, kind, settings (a Pause's message
+//! under them, #4789), Until and the number
 //! it needs, its own Settle and Each Position (a Dynamic Poise's Each
 //! Stop), and ↑ ↓ ×; then Add Step, Duplicate and Delete Plan…. Every
 //! change is kept at once in core's store ([`PlanStore`]); every word of
 //! fact is core's ([`words`]).
 
 use super::settings_cards::{self, CARD_GAP, CARD_PAD};
-use super::station_card::dashed_outline;
 use super::test_plan_pane::Plans;
 use super::*;
 use timegrapher_core::plan::{
@@ -22,8 +22,6 @@ use timegrapher_core::session::Position as CorePosition;
 /// A plan card's least width, points (Hugh 199): the grid has as many
 /// columns as fit at this ([`settings_cards::card_grid`]).
 const PLAN_CARD_W: f32 = 700.0;
-/// New Plan's tile's height.
-const NEW_TILE_H: f32 = 140.0;
 /// A row's menus' and fields' widths, points.
 const KIND_W: f32 = 130.0;
 const SETTING_W: f32 = 120.0;
@@ -34,6 +32,7 @@ const LINE_2_GAP: f32 = 8.0;
 const ROW_NUMBER_W: f32 = 12.0;
 const NUMBER_W: f32 = 48.0;
 const NOTE_W: f32 = 120.0;
+const PAUSE_W: f32 = 160.0;
 /// A time typed or picked: as much room for its text as a number's box, and
 /// the ⏷.
 const TIME_W: f32 = NUMBER_W + fields::COMBO_CHROME_W;
@@ -49,6 +48,10 @@ const HOURS_HINT: &str = "Type a time, such as 36 h or 30 min, or pick one with 
 
 /// The picker's hover on a step with no positions yet.
 const PICK_HINT: &str = "The positions the stand turns the watch through in this step";
+/// A Pause's message with nothing typed, and its Full Wind's hover.
+const PAUSE_NOTE_HINT: &str = "Your message, shown when the plan pauses";
+const FULL_WIND_HINT: &str =
+    "The plan asks for a full wind, and the hours after winding start again at Resume";
 /// The plan name field's hover, and why an empty one isn't kept.
 const NAME_HINT: &str = "The plan's name, as the Test Plan pane's Plan menu lists it";
 const NEEDS_NAME: &str = "Give the plan a name";
@@ -90,6 +93,9 @@ impl Plans {
     }
 }
 
+/// What New Plan's tile goes by among the cards' names: no plan has it.
+const NEW_TILE: &str = "";
+
 /// Why nothing can be kept: there is no settings folder.
 const NO_SETTINGS_FOLDER: &str = "There is no settings folder to keep plans in";
 
@@ -113,7 +119,11 @@ impl TimegrapherApp {
         let id = egui::Id::new("plan cards");
         settings_cards::card_grid(ui, id, PLAN_CARD_W, plans.len() + 1, |ui, c, w| {
             let Some(plan) = plans.get(c) else {
-                new_plan = new_plan_tile(ui, w);
+                let hint = "Make a plan of one Positions Test, then change its steps";
+                let words = (words::NEW_PLAN_NAME, hint);
+                let error = (self.plans.error.as_ref()).filter(|(p, _)| p == NEW_TILE);
+                let error = error.map(|(_, e)| e.as_str());
+                new_plan = settings_cards::new_tile(ui, w, words, error);
                 return;
             };
             let error = (self.plans.error.as_ref())
@@ -152,7 +162,7 @@ impl TimegrapherApp {
     /// Settle and Each Position, named as core names a new one.
     pub(super) fn new_plan_pressed(&mut self) {
         let step = kinds(self.plan_timings())[0].clone();
-        let made = self.plans.change(words::NEW_PLAN_NAME, |s| {
+        let made = self.plans.change(NEW_TILE, |s| {
             let name = s.free_name(words::NEW_PLAN_NAME);
             let plan = Plan {
                 name: name.clone(),
@@ -197,22 +207,12 @@ impl TimegrapherApp {
         let Some(name) = self.plans.deleting.clone() else {
             return;
         };
-        let mut choice = None;
-        theme::sheet(egui::Id::new("delete plan")).show(ctx, |ui| {
-            ui.set_max_width(theme::DELETE_W);
-            ui.add(egui::Label::new(words::delete_question(&name)).wrap());
-            ui.add_space(12.0);
-            choice = theme::dialog_buttons(
-                ui,
-                &[
-                    theme::DialogButton::new(theme::Role::Destructive, "Delete Plan", "Delete it"),
-                    theme::DialogButton::new(theme::Role::Cancel, "Cancel", "Keep the plan"),
-                ],
-            );
-        });
-        match choice {
-            Some(0) => self.delete_plan_confirmed(),
-            Some(_) => self.plans.deleting = None,
+        let question = words::delete_question(&name);
+        let delete = ("Delete Plan", "Delete it");
+        match settings_cards::delete_sheet((ctx, "delete plan"), &question, delete, "Keep the plan")
+        {
+            Some(true) => self.delete_plan_confirmed(),
+            Some(false) => self.plans.deleting = None,
             None => {}
         }
     }
@@ -232,29 +232,6 @@ pub(super) struct CardCtx {
     pub(super) timings: (f64, f64),
 }
 
-/// New Plan's dashed tile; whether it was pressed.
-fn new_plan_tile(ui: &mut egui::Ui, w: f32) -> bool {
-    let pal = theme::pal(ui);
-    let top = ui.cursor().min;
-    let pressed = ui
-        .vertical_centered(|ui| {
-            ui.set_width(w);
-            ui.set_min_height(NEW_TILE_H);
-            ui.add_space(30.0);
-            ui.label(RichText::new("+").size(32.0).color(pal.accent));
-            ui.add_space(6.0);
-            let r = ui
-                .add(theme::secondary(ui, words::NEW_PLAN_NAME))
-                .on_hover_text("Make a plan of one Positions Test, then change its steps");
-            ui.add_space(30.0);
-            r.clicked()
-        })
-        .inner;
-    let rect = egui::Rect::from_min_max(top, egui::pos2(top.x + w, ui.min_rect().bottom()));
-    dashed_outline(ui.painter(), rect, pal.text_tertiary);
-    pressed
-}
-
 /// Plan `c`'s card, `w` wide, with `error` under its name; what it asked.
 fn plan_card(
     ui: &mut egui::Ui,
@@ -266,9 +243,11 @@ fn plan_card(
 ) -> Option<CardAsk> {
     let mut asked = None;
     settings_cards::card_frame(ui, w, |ui| {
-        if let Some(a) = card_header(ui, c, plan, w, error) {
-            asked = Some(a);
-        }
+        let id = egui::Id::new(("plan card name", c, &plan.name));
+        let name = (id, &plan.name[..], NAME_HINT);
+        let caption = words::plan_caption(plan);
+        asked = settings_cards::named_head(ui, w, Icon::Plan, name, &caption, error)
+            .map(CardAsk::Rename);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(CARD_PAD as i8, 8))
             .show(ui, |ui| {
@@ -289,6 +268,7 @@ fn plan_card(
                 if steps != plan.steps {
                     let mut p = plan.clone();
                     p.steps = steps;
+                    p.settle_pauses();
                     asked = Some(CardAsk::Changed(p));
                 }
                 if let Some(a) = foot {
@@ -297,57 +277,6 @@ fn plan_card(
             });
     });
     asked
-}
-
-/// A card's header, grey (a plan has no colour shown elsewhere, Hugh
-/// 211): the plan's icon, its name to edit with a pencil after it (kept
-/// when it loses focus), and its caption; `error` under them.
-fn card_header(
-    ui: &mut egui::Ui,
-    c: usize,
-    plan: &Plan,
-    w: f32,
-    error: Option<&str>,
-) -> Option<CardAsk> {
-    let pal = theme::pal(ui);
-    settings_cards::card_head(ui, w, pal.control, |ui| {
-        let mut asked = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            settings_cards::head_icon(ui, Icon::Plan);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                asked = name_field(ui, c, &plan.name);
-                ui.label(
-                    RichText::new(words::plan_caption(plan))
-                        .size(theme::CAPTION_PT)
-                        .color(pal.text_secondary),
-                );
-                if let Some(e) = error {
-                    ui.add(egui::Label::new(RichText::new(e).color(pal.bad)).wrap());
-                }
-            });
-        });
-        asked
-    })
-}
-
-/// Plan `c`'s name to edit, with a pencil after it
-/// ([`settings_cards::name_field`]): what is typed is kept when the field
-/// loses focus or Return is pressed.
-fn name_field(ui: &mut egui::Ui, c: usize, name: &str) -> Option<CardAsk> {
-    let id = egui::Id::new(("plan card name", c, name));
-    let mut typed: String = ui
-        .data(|d| d.get_temp(id))
-        .unwrap_or_else(|| name.to_string());
-    let w = ui.available_width();
-    let r = settings_cards::name_field(ui, id.with("field"), &mut typed, "", NAME_HINT, w);
-    if r.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(id));
-        return (typed.trim() != name).then_some(CardAsk::Rename(typed));
-    }
-    ui.data_mut(|d| d.insert_temp(id, typed));
-    None
 }
 
 /// A card's foot: Add Step at the left (adding to `steps`), Duplicate and
@@ -435,15 +364,20 @@ fn step_row(
         // before one are centred on it.
         ui.set_min_height(theme::CONTROL_H);
         ui.add_space(indent);
-        if let Step::Cycle { until, note, .. } = step {
-            until_group(ui, (c, i), until, note, verticals);
+        match step {
+            Step::Pause { note, .. } => return pause_note(ui, (c, i), note),
+            Step::Cycle { until, note, .. } => until_group(ui, (c, i), until, note, verticals),
+            _ => {}
         }
-        // One position is held throughout, so its times say nothing (#3706).
-        if !step.one_position() {
+        // One position is held throughout, so its times say nothing (#3706):
+        // each of a Cycle's paused before each is.
+        if plan.paused_each(i) {
+            ui.label(words::IN_EACH_POSITION);
+        } else if !step.one_position() {
             timing_fields(ui, (c, i), step);
         }
     });
-    for line in row_lines(plan, i, ctx) {
+    for line in words::card_lines(plan, i, ctx.names) {
         ui.add(
             egui::Label::new(
                 RichText::new(line)
@@ -464,12 +398,42 @@ pub(super) fn verticals_of(step: &Step) -> bool {
     plan::until::reads_verticals(&positions.positions(CorePosition::CH))
 }
 
-/// The lines core has under step `i`: a 24 Hours After step's, and a
-/// fall's that has no full-wind visit before it.
-fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
-    let holds = words::holds_line(plan, i);
-    let reference = words::reference_line(plan, i, ctx.names);
-    holds.into_iter().chain(reference).collect()
+/// Pause row `(c, i)`'s message, across the card. Kept as it is typed, so
+/// never longer than core takes, and a tab pasted in is a space.
+pub(super) fn pause_note(ui: &mut egui::Ui, (c, i): (usize, usize), note: &mut String) {
+    let field = ui.add(
+        egui::TextEdit::singleline(note)
+            .id_salt(("plan pause note", c, i))
+            .hint_text(PAUSE_NOTE_HINT)
+            .char_limit(plan::pause::NOTE_MAX)
+            .desired_width(ui.available_width()),
+    );
+    if field.changed() {
+        *note = note.replace(char::is_control, " ");
+    }
+}
+
+/// Pause row `(c, i)`'s settings: when it pauses, to choose where a Cycle
+/// through several positions comes next, and Full Wind.
+fn pause_settings(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step, plan: &Plan) {
+    let Step::Pause {
+        full_wind, each, ..
+    } = step
+    else {
+        return;
+    };
+    if plan.can_pause_each(i) {
+        egui::ComboBox::from_id_salt(("plan pause each", c, i))
+            .selected_text(words::pause_kind(*each))
+            .width(PAUSE_W)
+            .show_ui(ui, |ui| {
+                for e in [false, true] {
+                    ui.selectable_value(each, e, words::pause_kind(e));
+                }
+            });
+    }
+    ui.checkbox(full_wind, words::wind_name(Wind::FullWind))
+        .on_hover_text(FULL_WIND_HINT);
 }
 
 /// Row `(c, i)`'s Settle and Each Position (a Dynamic Poise's Each Stop)
@@ -539,20 +503,22 @@ fn step_kind_menu(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step, ap
                 }
             }
         });
+    // A Pause has none to keep.
     if let Some(k) = picked {
-        let (settle, each) = step.timings();
-        *step = k.timed(settle, each);
+        let timings = if step.is_pause() { app } else { step.timings() };
+        *step = k.timed(timings.0, timings.1);
     }
 }
 
 /// The step kinds, as the kind menu and Add Step offer them, each as it
 /// starts: with the app's Settle and Each Position now, `timings`.
-pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
+pub(super) fn kinds(timings: (f64, f64)) -> [Step; 4] {
     let (settle_s, each_s) = timings;
     [
         Step::positions_test(Wind::FullWind),
         Step::dynamic_poise(),
         Step::cycle(RunDownPositions::CycleSix, Until::Stops),
+        Step::pause(),
     ]
     .map(|s| s.timed(settle_s, each_s))
 }
@@ -580,6 +546,7 @@ fn step_setting_menu(
             });
             return;
         }
+        Step::Pause { .. } => return pause_settings(ui, (c, i), step, plan),
         Step::PositionsTest { .. } => wind_menu(ui, (c, i), step),
         Step::Cycle { .. } => {}
     }

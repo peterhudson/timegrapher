@@ -34,7 +34,8 @@ impl Results {
         let place = |t: &mut f64| *t = to_sound(*t);
         place(&mut self.first_beat_s);
         place(&mut self.last_beat_s);
-        for p in &mut self.pauses {
+        let hidden = self.cycle.iter_mut().flat_map(|c| &mut c.hidden);
+        for p in self.pauses.iter_mut().chain(hidden) {
             place(&mut p.from_s);
             place(&mut p.to_s);
         }

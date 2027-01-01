@@ -312,7 +312,8 @@ impl TimegrapherApp {
             id: c.device_id.clone(),
             port: input.port.clone(),
             shown: label.clone(),
-            tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
+            tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate)
+                .of_input(c.device_id.as_deref()),
             next_s: timegrapher_core::usbclock::TIMED_FROM_S,
             fit: None,
         });
@@ -326,6 +327,8 @@ impl TimegrapherApp {
         match Recorder::start(&scratch_dir(), info) {
             Ok(mut r) => {
                 r.keep_saved_hours_in_copy(); // #2040
+                r.set_typed_temperature_c(self.typed_temperature_c());
+                r.log_temperature(self.temperature_sensor());
                 if let Err(e) = r
                     .on_endpoint(c.device_id.clone(), twin)
                     .and_then(|()| r.on_usb_port(input.port))
@@ -1111,17 +1114,18 @@ mod tests {
         };
         let mut app = TimegrapherApp::with_devices(ids.iter().map(|i| twin(i)).collect(), None);
         let (tx, rx) = channel();
+        let (mut c, _audio) = quiet_input(dir);
+        c.label = "USB Audio".into();
+        c.device_id = Some(id.into());
+        tx.send(Ok(c)).unwrap();
+        // Taken at once, with no frame run: one after a start slower than
+        // the 3 s an input is given would end it as silent (#4798).
         app.put_opening(Opening {
             device: Some(id.into()),
             away: Away::on(rx),
             open_for: OpenFor::Start(store),
             then: Vec::new(),
         });
-        let (mut c, _audio) = quiet_input(dir);
-        c.label = "USB Audio".into();
-        c.device_id = Some(id.into());
-        tx.send(Ok(c)).unwrap();
-        app.poll();
         assert!(app.running(), "{:?}", app.message);
         app
     }

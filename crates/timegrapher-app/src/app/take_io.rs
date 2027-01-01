@@ -17,6 +17,11 @@ pub(super) const GOES_AHEAD: &str = "Saving into its take: this goes ahead once 
 /// Of an input that is open and sends nothing.
 pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
 
+/// What the app says as its input ends on the error `e`.
+fn input_stopped(e: &str) -> String {
+    format!("Input stopped. {}", capture::explain_error(e))
+}
+
 /// The moment `at` on the app's own clock, which a computer asleep may
 /// stop.
 fn instant_of(at: std::time::SystemTime) -> Option<Instant> {
@@ -125,6 +130,7 @@ impl TimegrapherApp {
                 .finding_whine(),
         );
         self.take_gets_wind();
+        self.take_gets_temperature();
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
@@ -178,6 +184,7 @@ impl TimegrapherApp {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
         self.take_wind_goes();
+        self.take_temperature_goes();
         // A take opened has its own positions: a pick held for the next
         // take goes (Vernon 348 on #3263).
         self.bench.take.next_position = None;
@@ -366,6 +373,7 @@ impl TimegrapherApp {
             return self.end_reserve();
         }
         self.pause();
+        self.note_typed();
         if self.nothing_heard() {
             return;
         }
@@ -545,6 +553,7 @@ impl TimegrapherApp {
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.take_wind_goes();
+        self.take_temperature_goes();
         self.bench.recording.take_no += 1;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
@@ -635,6 +644,11 @@ impl TimegrapherApp {
     /// A saved take whose run is still to be read again asks too: letting it
     /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
+        self.take_unsaved() || self.note_unsaved()
+    }
+
+    /// The same, of all but the take's note.
+    pub(super) fn take_unsaved(&self) -> bool {
         self.bench.session.recording_fault().is_some()
             || !self.quick_unsaved()
                 && (self.more_than_seconds_unsaved() || self.metadata_unsaved())
@@ -664,17 +678,24 @@ impl TimegrapherApp {
         true
     }
 
+    /// Whether the tab on show records a take that quitting saves whole.
+    pub(super) fn saves_as_it_stops(&self) -> bool {
+        self.streams() && !self.take_lags() && self.rest_left().is_none()
+    }
+
     /// Whether quitting now would lose something of the tab on show, by the
     /// rule of [`Self::quit_asks_next`].
     pub(super) fn quit_loses(&mut self) -> bool {
+        if self.saves_as_it_stops() {
+            self.note_try();
+            return self.note_failed();
+        }
         if self.streams() && !self.take_lags() {
-            if self.rest_left().is_none() {
-                return false;
-            }
             // Gone since anyone looked: none of its sound is saved.
             self.look_at_saved_copy();
         }
-        self.needs_save_confirmation()
+        self.note_try();
+        self.needs_save_confirmation() || self.note_alone()
     }
 
     /// Whether more is unsaved than the last seconds let go unasked.
@@ -684,13 +705,14 @@ impl TimegrapherApp {
 
     /// Unsaved sound from Quick Listen goes without a question: listening
     /// again, opening a recording or quitting lets it go. Save keeps it. A
-    /// take of a watch, or picking one, asks. One whose last save failed was
-    /// to be kept, so it isn't let go so (#4660, #4749).
+    /// take of a watch, or picking one, asks, and so
+    /// does one with a note. One whose last save failed was to be kept, so it isn't let go so (#4660, #4749).
     pub(super) fn quick_unsaved(&self) -> bool {
         self.bench.recording.quick_listen
             && self.bench.session.mic()
             && self.bench.session.saved_to().is_none()
             && self.bench.keeping.save_said.is_none()
+            && !self.note_unsaved()
     }
 
     /// A recording opened from disk whose masked stretches or positions
@@ -1116,11 +1138,13 @@ impl TimegrapherApp {
             })
             .collect();
         m.recorded = self.opened_recorded();
+        m.notes = timegrapher_core::take_note::kept_beside(&dir);
         let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
         write_replacing(
             &target,
             &timegrapher_core::recorder::of_sound_left(&dir, text),
         )?;
+        timegrapher_core::take_note::put_in_file(&dir)?;
         Ok(target)
     }
 
@@ -1457,6 +1481,7 @@ impl TimegrapherApp {
                     self.message = None;
                 }
                 self.bench.keeping.save_dir = s.parent.display().to_string();
+                self.note_saved_in(&copy.dir);
                 // A take saved with listening stopped is whole: the command
                 // the user set runs on it. A take saving into its folder as
                 // it goes isn't yet.
@@ -2035,8 +2060,9 @@ impl TimegrapherApp {
             return;
         }
         if ask
-            && (self.bench.session.mic() || self.marks_unsaved())
-            && self.needs_save_confirmation()
+            && (self.note_alone()
+                || (self.bench.session.mic() || self.marks_unsaved())
+                    && self.needs_save_confirmation())
         {
             self.confirm = Some(Confirm::Open {
                 path: path.to_path_buf(),
@@ -2665,7 +2691,8 @@ impl TimegrapherApp {
 
     /// The message as the tab on show reads it: one that another tab's
     /// bench said is led by that tab's name, "Bravo: Saved…" (#3992), and
-    /// comes after why this tab's bench stopped by itself (#4372).
+    /// comes after why this tab's bench stopped by itself (#4372). Two
+    /// waiting for their microphones each give their own (#4791).
     pub(super) fn message_here(&self) -> Option<(String, bool)> {
         let own = self.tab_of(&self.bench);
         let own_said = self.message_from.as_ref() == Some(&own);
@@ -2676,6 +2703,7 @@ impl TimegrapherApp {
                 .filter(|f| !m.starts_with(f.as_str()));
             (from.map_or(m.clone(), |f| format!("{f}: {m}")), error)
         });
+        let said = self.own_stall().map(|m| (m, false)).or(said);
         let Some(why) = self.bench.stopped_why.clone() else {
             return said;
         };
@@ -2990,12 +3018,7 @@ impl TimegrapherApp {
         event: Result<Event, TryRecvError>,
         is_file: bool,
     ) -> (Vec<Live>, bool, Option<CaptureFailure>) {
-        let stopped = |e: &str| {
-            Some(CaptureFailure::Input(format!(
-                "Input stopped. {}",
-                capture::explain_error(e)
-            )))
-        };
+        let stopped = |e: &str| Some(CaptureFailure::Input(input_stopped(e)));
         match event {
             Ok(Event::Audio(b)) if is_file => (vec![Live::Block(b)], false, None),
             Ok(Event::Audio(b)) => {
@@ -3047,6 +3070,15 @@ impl TimegrapherApp {
                 (lives, false, None)
             }
             Ok(Event::Error(e)) if is_file => (Vec::new(), false, stopped(&e)),
+            // One that was heard may come back: waited for as a silent one
+            // is ([`Self::waits_out`], #4788).
+            Ok(Event::Error(e))
+                if capture::is_gone(&e) && self.bench.recording.audio_at.is_some() =>
+            {
+                applog::warn(&format!("Station {}: {e}", self.bench.station + 1));
+                self.bench.recording.gone = Some(e);
+                (Vec::new(), false, None)
+            }
             Ok(Event::Error(e)) => (self.finish_gaps(), true, stopped(&e)),
             Ok(Event::End) | Err(_) => (self.finish_gaps(), true, None),
         }
@@ -3133,6 +3165,7 @@ impl TimegrapherApp {
                 // once taken in: the seconds the app spends saving and
                 // reading a block are never the input's quiet (#2137).
                 self.bench.recording.audio_at = Some(Instant::now());
+                self.bench.recording.gone = None;
             }
             if ended {
                 break;
@@ -3140,7 +3173,9 @@ impl TimegrapherApp {
         }
         // A microphone that opened but sends nothing.
         if failure.is_none() && self.mic_stalled() {
-            failure = Some(CaptureFailure::Input(NO_SOUND.to_string()));
+            let gone = self.bench.recording.gone.take();
+            let why = gone.map_or(NO_SOUND.to_string(), |e| input_stopped(&e));
+            failure = Some(CaptureFailure::Input(why));
             ended = true;
         }
         let r = &mut self.bench.recording;

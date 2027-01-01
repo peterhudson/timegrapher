@@ -44,6 +44,8 @@ pub(super) struct WatchesView {
     /// A Keep Analysis Only waiting for what its take lacks to be saved
     /// into it (#3983).
     pub(super) keep_waiting: Option<watches::Ask>,
+    /// The watch reports being made (#1866).
+    pub(super) reports: Vec<watch_reports::Making>,
     /// The Take Note window on a take, while it is open (#2222).
     pub(super) take_note: Option<crate::take_note::NoteForm>,
     /// The takes asked to move while they were saved or read, each with
@@ -83,6 +85,7 @@ impl Default for WatchesView {
             watch_form: None,
             take_ask: None,
             keep_waiting: None,
+            reports: Vec::new(),
             take_note: None,
             moves_waiting: Vec::new(),
             filings_waiting: Vec::new(),

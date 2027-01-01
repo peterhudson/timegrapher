@@ -27,6 +27,8 @@ mod hour_steps;
 mod icons;
 mod isochronism;
 mod marks;
+mod name_fonts;
+mod paper_region;
 mod photos;
 mod pick;
 mod position_lanes;
@@ -220,9 +222,9 @@ fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
             if let Some(s) = &kept.settings {
                 cc.egui_ctx.set_theme(s.theme);
             }
-            Ok(Box::new(pump::Shell::new(app::TimegrapherApp::opened(
-                file, kept,
-            ))))
+            let app = app::TimegrapherApp::opened(file, kept);
+            app.start_sensor(&cc.egui_ctx);
+            Ok(Box::new(pump::Shell::new(app)))
         }),
     );
     let built = FRAME_BUILT.load(std::sync::atomic::Ordering::Relaxed);

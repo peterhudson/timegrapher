@@ -28,6 +28,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let dir = PathBuf::from("watch/test");
     let read = Reading {
@@ -54,6 +55,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         take_hover(&take, &cx, &dir, None, readings.reading(&dir), Names::Crown)
@@ -92,6 +94,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let read = Reading {
         position: Some("CU".into()),
@@ -118,6 +121,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         take_hover(t, &cx, &dir, None, readings.reading(&dir), Names::Crown)
@@ -166,6 +170,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let h = take_hover(
@@ -213,6 +218,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let reading = Reading {
         position: Some("CL".into()),
@@ -308,6 +314,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         let take = Take {
@@ -327,6 +334,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None, Names::Crown);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
@@ -404,6 +412,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         let take = Take {
@@ -423,6 +432,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None, Names::Crown);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
@@ -458,6 +468,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -480,6 +491,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     for (on_show, held) in [(Some(dir.as_path()), None), (None, Some(dir.as_path()))] {
@@ -516,6 +528,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -542,6 +555,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let now = [Recording::on_show(&dir)];
@@ -597,6 +611,7 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -665,6 +680,7 @@ fn open_greyed_out_gives_the_real_reason() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     });
     assert_eq!(none_picked(&e), "Pick a take first");
 }
@@ -691,6 +707,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let none = Some((TakeTest::Positions, [None; 3]));
     assert!(dashed(&take, none));
@@ -729,6 +746,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     (dir, take)
 }
@@ -758,6 +776,7 @@ fn row_of(take: &Take, dir: &Path, readings: &TakeReadings) -> ([String; 7], boo
         readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
@@ -1115,6 +1134,7 @@ fn one_take() -> WatchEntry {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -1123,6 +1143,97 @@ fn one_take() -> WatchEntry {
         photos: Vec::new(),
         plan_runs: Vec::new(),
     }
+}
+
+/// Save Watch Report… is offered on a Positions Test's take; on any other,
+/// and on one being recorded, it is greyed out and says why (#1866).
+#[test]
+fn a_watch_report_is_offered_on_a_positions_test() {
+    const ITEM: &str = "Save Watch Report…";
+    let base = std::env::temp_dir().join(format!("tg-menu-report-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut e = one_take();
+    e.dir = base.clone();
+    let dir = e.take_dir(&e.takes[0]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readings = TakeReadings::default();
+    let now = [Recording::on_show(&dir)];
+    let names = ["Summary".to_string()];
+    let cx = |recording: bool| TakesContext {
+        others: &[],
+        writable: false,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: recording.then_some(dir.as_path()),
+        writing: &now[..usize::from(recording)],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        reports: &names,
+        now_unix: 0.0,
+    };
+    let says = |recording, words: &str| {
+        let (_, texts) = menu_after(&e, &cx(recording), ITEM, false);
+        assert!(texts.iter().any(|t| t == words), "{texts:?}");
+        assert_eq!(menu_after(&e, &cx(recording), ITEM, true).0, None);
+    };
+    says(false, "A watch report is made from a Positions Test");
+    let results = timegrapher_core::library::POSITIONS_TEST_FILE;
+    std::fs::write(dir.join(results), "{}").unwrap();
+    says(true, crate::take_note::RECORDING);
+    let (act, _) = menu_after(&e, &cx(false), ITEM, true);
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!(act, Some(TakeAction::Report(dir, "Summary".into())));
+}
+
+/// With two reports or more the item is a list of their names, in the order
+/// of their cards, and the one picked is the one made (#1866).
+#[test]
+fn several_reports_are_a_list_in_the_menu() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let names = ["Summary", "Full", "Owner's Copy"].map(String::from);
+    let mut picked = None;
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                picked = report_item(ui, &names, None).or(picked.take());
+            });
+        });
+        let texts = out.shapes.into_iter().filter_map(|c| match c.shape {
+            egui::Shape::Text(s) => {
+                let at = s.galley.rect.translate(s.pos.to_vec2()).center();
+                Some((s.galley.text().to_string(), at))
+            }
+            _ => None,
+        });
+        texts.collect::<Vec<_>>()
+    };
+    let mut click = |at: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![press(true)]);
+        frame(vec![press(false)]);
+        frame(Vec::new())
+    };
+    let shut = click(egui::pos2(900.0, 700.0));
+    assert_eq!(shut.len(), 1, "{shut:?}");
+    let open = click(shut[0].1);
+    let at = |name: &str| open.iter().position(|t| t.0 == name).expect(name);
+    assert!(at("Summary") < at("Full") && at("Full") < at("Owner's Copy"));
+    click(open[at("Full")].1);
+    assert_eq!(picked.as_deref(), Some("Full"));
 }
 
 /// The menu of the take the Bench is recording into greys out Keep
@@ -1148,6 +1259,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let (recording, stopped) = (cx(true), cx(false));
@@ -1236,6 +1348,7 @@ fn a_takes_menu_opens_it_unless_its_sound_is_being_removed() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let (act, _) = menu_after(&e, &recording, "Open", true);
@@ -1310,6 +1423,7 @@ fn positions_hover(
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let text = take_hover(&take, &cx, &dir, Some(count), None, Names::Crown);
@@ -1471,6 +1585,7 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let readings = TakeReadings::default();
     let cx = TakesContext {
@@ -1485,6 +1600,7 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let h = take_hover(
@@ -1533,6 +1649,7 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let read = Reading {
         position: Some("DU".into()),
@@ -1560,6 +1677,7 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let hover = take_hover(&take, &cx, &dir, None, Some(&read), Names::Crown);
@@ -1593,6 +1711,7 @@ fn a_takes_hover_names_positions_as_chosen() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let dir = PathBuf::from("watch/test");
     let readings = TakeReadings::default();
@@ -1608,6 +1727,7 @@ fn a_takes_hover_names_positions_as_chosen() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let read = Reading {
@@ -1691,6 +1811,7 @@ fn a_complication_tests_row_names_the_test_with_no_averaged_figures() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     assert!(!TakeReadings::read_for(&take, &dir), "never read as one");
     let readings = TakeReadings::default();
@@ -1706,6 +1827,7 @@ fn a_complication_tests_row_names_the_test_with_no_averaged_figures() {
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     let (cells, dim) = row_cells(&take, &dir, &cx, Names::Crown);
@@ -1812,6 +1934,7 @@ fn open_and_a_double_click_wait_while_a_takes_sound_is_removed() {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         for (what, clicks) in [("Open", 1), ("DU", 2)] {

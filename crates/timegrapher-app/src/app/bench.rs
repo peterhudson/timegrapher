@@ -36,6 +36,8 @@ pub(super) struct Bench {
     /// The recording on this bench: the input and its meter, listening,
     /// the live analyser, the file read and the input's clock.
     pub(super) recording: recording::Recording,
+    /// The words and photos on the take (#4832).
+    pub(super) note: notes_pane::Note,
     /// Listening, paused, the positions and settling, the kept sound and
     /// what of it is saved.
     pub(super) session: Session,
@@ -153,6 +155,7 @@ impl Bench {
                 ..Default::default()
             },
             session: Session::default(),
+            note: Default::default(),
             no_beat: Default::default(),
             picked: watches_view::Picked {
                 watch: None,
@@ -433,6 +436,7 @@ impl TimegrapherApp {
         let refused = self.listen_refused();
         let taken = self.says_taken();
         let choices = self.choices();
+        self.note_typed();
         // The page looked at over that bench's listening goes with it.
         self.watches_view.looking_at = None;
         let h = self.hidden_index(i);
@@ -511,6 +515,7 @@ impl TimegrapherApp {
         self.follow_plan_mic();
         self.follow_not_known();
         self.plan_tick();
+        self.note_tick();
     }
 
     /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
@@ -585,6 +590,7 @@ impl TimegrapherApp {
         // An answer given while the take was there says nothing of the only
         // copy left (#3897).
         let answered = answered && (knew || !self.saved_copy_gone());
+        self.note_write_now();
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
@@ -607,7 +613,7 @@ impl TimegrapherApp {
     pub(super) fn exit_keeps(&self, answered: bool) -> bool {
         let more = match self.bench.session.saved_to() {
             Some(_) => self.unsaved_s() > 0.0,
-            None => self.more_than_seconds_unsaved(),
+            None => self.more_than_seconds_unsaved() || self.note_unsaved(),
         };
         self.rest_left().is_some() || !answered && more && !self.quick_unsaved()
     }

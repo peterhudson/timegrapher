@@ -119,6 +119,7 @@ or noisy take. A wrong beat rate gives readings far out, or none.
 | 8 | Length and state | The take's length, and its state: Not Started, Ready (a test set up, waiting for Start Test), Listening, Stopped, Opening or Opened. | To see how much has been heard. |
 | 9 | **Average Over** | How many seconds of beats each reading covers: 2, 4, 8, 10, 12, 20, 30 or 60 s. 10 s unless changed. | See [Choosing Average Over](#choosing-average-over). |
 | 16 | **Wind** | Beside Average Over: when the watch was last fully wound, as "Full 2.0 h ago", counting up. Its menu sets it: **Full Wind Now**, **Full Wind [ ] h ago**, or **Not Given**. | So each take is saved with its hours since full wind. See [Wind](#wind). |
+| | **Temp** | At the right end of the upper row, above Wind: the temperature, live from a USB sensor as "22.4 °C" or typed in as "Typed 22.5 °C", or "Temp —". | See [Temperature](#temperature). |
 | 17 | **Headphones** | Plays what the microphone hears. | See [Hearing the Watch](03-setting-up-the-microphone.md#hearing-the-watch). |
 
 ### Choosing Average Over
@@ -163,6 +164,53 @@ wind with **Set Wind** on its row (chapter 22).
 The box's hover always gives the whole of it: "Full wind 2.0 h ago"
 before a take, "Full wind 54.1 h before it began" once one has begun or
 for a take opened, or "Wind not given" until it is set.
+
+### Temperature
+
+A watch's rate can move with its temperature. The app can log it from a USB
+temperature sensor as each take is recorded, or you can type in what a
+thermometer by the watch says. No reading is changed by either.
+
+**With a USB sensor.** Plug it in, click **Temp —** and pick **Find a
+Sensor…**. The app looks on the USB serial ports your stands aren't on, and
+only when you ask it to. Once found, the field shows the temperature live, as
+"22.4 °C", and every take logs it. The app finds the sensor by itself the
+next time it starts, as long as it is in the same USB port; after moving it
+to another port, use **Find a Sensor…** again.
+
+- **After Stop,** and for a take opened from Watches, the field shows the
+  lowest and highest logged in the take, as "22.4 to 22.9 °C". A take shorter
+  than 10 s has none.
+- **Which sensors.** One kind is read: a probe on a USB board that answers
+  Modbus RTU at 9600 baud, address 1, with its first probe in tenths of a
+  degree. The app shows what the sensor gives and doesn't check it, so put
+  the probe close to the watch, and give it a few minutes to settle.
+- **"Temperature sensor unplugged"** on the status bar: the take goes on, with
+  nothing logged until the sensor is back in the same port.
+- **"Can't open the temperature sensor"** on the status bar: on Linux, add
+  your user to the `dialout` group as it says, then log in again.
+- **"No sensor found. Look Again":** check that it is plugged in, and that no
+  other program is using it, then click the row to look again.
+
+**Typed in.** Click the field, type the figure in **Typed [ ] °C** and press
+Return. The app says "typed in" wherever it shows the figure, since it did
+not measure it.
+
+- **One take's.** Type it while the take runs, after Stop, or for a take
+  opened from Watches; pick **Not Given** to take it out. With a sensor,
+  picking either before Listen means that take isn't logged. Once a take has
+  a log, neither can be picked for it.
+- **The next take** goes back to the sensor, or to **Not Given** without
+  one. After Stop the field is still the take just made's, so type the next
+  one's once it is listening. You can type it before Listen only while no
+  take is on the card, as after **New Test**. The field's hover says which
+  take it is saved with.
+- **On a narrow window,** such as 1000 or 800 wide, the same choices are at
+  the end of the **Wind** menu, under **Temperature**.
+- **Greyed on a take opened:** the take has no `session.json`, the file the
+  temperature is kept in, as with a sound file recorded elsewhere.
+- **Where it shows:** under the Positions Test's table and in its CSV file
+  (chapter 20).
 
 ## Rate, Amplitude and Beat Error
 
@@ -278,14 +326,14 @@ fit, it reads only **1 limit** or **2 limits**: click it for what they are.
 | **540 of 600 Beats** | Under 95% of the beats expected were found. | Check the contact and the level. |
 | **3% Clipped** | Over 1% of the beats in the reading clipped (Amplitude and Beat Error). | Lower the input level. See chapter 3. |
 | **28800 bph Heard** | The beat rate set differs from the one heard. | Check the calibre or the beat rate. |
-| **Measuring Quartz Correction** (Rate) | No correction is known for this microphone's clock yet, so every rate includes its error, usually 1 to 4 s/d. The app is timing it. In less room, the share heard so far: **30%**. | Listen for 20 minutes in one go. A click says how far it has got. See [chapter 3](03-setting-up-the-microphone.md#quartz-correction). |
+| **Measuring Quartz Correction** (Rate) | No correction is known for this microphone's clock yet, so every rate includes its error, usually 1 to 4 s/d. The app is timing it. In less room, the share heard so far: **30%**. | Listen for 20 minutes in one go (70 on Windows). A click says how far it has got. See [chapter 3](03-setting-up-the-microphone.md#quartz-correction). |
 | **Quartz Correction Ready** (Rate) | The clock has been timed. In less room, **Keep**. | Click it, then **Keep**, and the rates are corrected at once. |
 | **1 Break** | The reading's stretch holds a break in listening, such as the computer sleeping. | Nothing; the reading is fitted either side. |
 | **6.8 s Masked** | Masked time in the stretch. | Nothing; you masked it, or the app did while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. |
 | **Sides Named by Count** (Beat Error) | On an opened take, Tick and Tock were named across a break by counting beats, not by their sound. | Treat the beat error's sign across that break with care. |
-| **Beat Error From the Drop** | The unlock wasn't found, so the beat error is timed from the drop. | Raise the level, or improve the contact, so the quiet unlock is heard. |
+| **Beat Error From the Drop** | The unlock wasn't found, or one side's was read on the wrong sound, so the beat error is timed from the drop. | Raise the level, or improve the contact, so the quiet unlock is heard. |
 | **Co-axial Escapement Estimate (beta)** (Amplitude) | The calibre is a co-axial, read in beta: the amplitude uses the Swiss lever's formula and hasn't been checked against a reference. At narrower widths, **Co-axial Estimate (beta)**, then **Beta**. | Treat it as an estimate (chapter 24). |
-| **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: the Unlock's Signs Disagree Beyond Their Spread**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
+| **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: Tick's and Tock's Unlocks Disagree**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
 | **1 Faint Side Left Out**, **2 Sides Left Out, Drop Not Distinct** | Beats whose unlock was too faint, or whose drop ran into another sound, are left out ([M4](m4-amplitude-and-lift-angle.md)). | Nothing for a few. For many, improve the contact. |
 | **USB Lines Not Used…** (Rate) | The recording's USB lines read the sound card much further off than a card's clock should be, so they correct nothing ([M0](m0-what-the-app-does-on-its-own.md#what-nothing-corrects)). | Plug the microphone straight into the computer, not into a hub, dock or Thunderbolt device. |

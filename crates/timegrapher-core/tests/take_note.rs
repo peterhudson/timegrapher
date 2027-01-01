@@ -10,6 +10,10 @@ use timegrapher_core::calibre_store::UserCalibres;
 use timegrapher_core::library::{self, Library, Watch};
 use timegrapher_core::{analysis_take, audio, synth, take, take_note};
 
+/// What a take recorded with no watch says of itself.
+const RECORDED: &str = r#"{"watch": "", "started_utc": "2026-12-24T12:00:00.000Z",
+    "lift_deg": 52.0, "bph": 28800, "position": "DU"}"#;
+
 fn wav(p: &Path) {
     let cfg = synth::SynthConfig {
         duration_s: 45.0,
@@ -64,6 +68,11 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
         notes(&mut lib, "Pepsi"),
         [Some("New balance complete.\nRoom 21 °C".to_string())]
     );
+    // So does a temperature typed in (#739).
+    fs::write(t.join(take::RECORD), "{}").unwrap();
+    let reading = library::reading(&t).unwrap();
+    timegrapher_core::temperature::set_typed(&t, Some(22.5)).unwrap();
+    assert_eq!(library::kept_reading(&t), Some(reading));
     // An edit that does change what it reads is still read again.
     timegrapher_core::full_wind::set_take_wind_h(&t, Some(2.0)).unwrap();
     assert_eq!(library::kept_reading(&t), None);
@@ -71,6 +80,13 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
     take_note::set_take_notes(&t, "After Set Wind").unwrap();
     assert_eq!(library::kept_reading(&t), None);
     take_note::set_take_notes(&t, "New balance complete.\nRoom 21 °C").unwrap();
+
+    // Its photos leave its reading kept too (#4832).
+    let reading = library::reading(&t).unwrap();
+    let photo = root.join("Movement.JPG");
+    fs::write(&photo, "photo").unwrap();
+    take_note::add_photos(&t, std::slice::from_ref(&photo)).unwrap();
+    assert_eq!(library::kept_reading(&t), Some(reading));
 
     // Moved to another watch, and filed under it with its settings: the
     // note goes with the take.
@@ -96,6 +112,28 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
         take_note::take_notes(&m).as_deref(),
         Some("New balance complete.\nRoom 21 °C")
     );
+
+    // And keeps its photos (#4832).
+    let names: Vec<&str> = plan.companions.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names.contains(&"photos/Movement.JPG"), "{names:?}");
+
+    // Sound found with a note beside it and no session file, as after a
+    // crash: its note is read, and filed under a watch it is the take's.
+    let found = root.join("found");
+    fs::create_dir_all(&found).unwrap();
+    fs::write(found.join(take::RECORD), RECORDED).unwrap();
+    wav(&found.join("audio.wav"));
+    take_note::set_words(&found, "Before the crash", true).unwrap();
+    let (found, _) = lib.add_take(&found, &a.id, true).unwrap();
+    let crashed = [Some("Before the crash".to_string())];
+    assert_eq!(notes(&mut lib, "Pepsi"), crashed);
+    library::file_take_under(&found, None, &a, &UserCalibres::default()).unwrap();
+    assert_eq!(
+        take_note::read_take_notes(&found).as_deref(),
+        Some("Before the crash")
+    );
+    assert_eq!(take_note::kept_beside(&found), None, "in one place");
+    assert_eq!(notes(&mut lib, "Pepsi"), crashed);
 
     // An empty note removes it.
     take_note::set_take_notes(&moved, " ").unwrap();

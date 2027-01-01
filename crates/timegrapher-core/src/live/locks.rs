@@ -1137,20 +1137,26 @@ mod tests {
     fn a_reading_at_a_set_rate_costs_no_more_a_day_in() {
         for (guessed, skips) in [(28_800, false), (21_600, false), (21_600, true)] {
             let mut l = heard_at_a_set_rate(Some(guessed));
-            let mut quickest_at = |hours: f64| {
+            let mut heard_to = |hours: f64| {
                 let t = hours * 3600.0;
                 if skips {
                     go_on(&mut l, t - 250.0, of_21_600);
                 }
                 go_on(&mut l, t, |_| true);
-                let once = || {
-                    let start = std::time::Instant::now();
-                    assert!(l.reading_at(t, 10.0).rate_s_per_day.is_some());
-                    start.elapsed()
-                };
-                (0..5).map(|_| once()).min().unwrap()
+                (l.clone(), t)
             };
-            let (hour, day) = (quickest_at(1.0), quickest_at(24.0));
+            let takes = [heard_to(1.0), heard_to(24.0)];
+            // The two in turn, so a slow moment of the computer's falls on
+            // both (#4792).
+            let mut quickest = [std::time::Duration::MAX; 2];
+            for _ in 0..25 {
+                for ((l, t), quickest) in takes.iter().zip(&mut quickest) {
+                    let start = std::time::Instant::now();
+                    assert!(l.reading_at(*t, 10.0).rate_s_per_day.is_some());
+                    *quickest = start.elapsed().min(*quickest);
+                }
+            }
+            let [hour, day] = quickest;
             assert!(
                 day < hour * 4,
                 "guessed {guessed}, skips {skips}: an hour in {hour:?}, a day in {day:?}"

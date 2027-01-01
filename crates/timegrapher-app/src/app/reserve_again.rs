@@ -253,6 +253,7 @@ impl TimegrapherApp {
             clock: fit.as_ref(),
             breaks: &breaks,
             masked: &saved.masked,
+            lost: live.lost(),
         });
         Some(r)
     }

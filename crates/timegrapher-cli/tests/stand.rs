@@ -299,6 +299,37 @@ fn several_controllers_need_one_named() {
     assert_eq!(doc["input"]["controller"], "sim:2");
 }
 
+/// A second USB device beside a stand, a sensor or another board, can't be
+/// told from a controller by listing it (#4810): what turns the stand kept,
+/// or turns nothing, goes to that stand; what goes by a bare bus ID asks.
+#[test]
+fn a_second_device_beside_a_kept_stand_needs_no_name() {
+    let f = Fixture::new("second").with_stand();
+    let to_the_stand: [&[&str]; 4] = [
+        &["read"],
+        &["move", "--tilt", "10"],
+        &["release"],
+        &["wiggle"],
+    ];
+    for args in to_the_stand {
+        assert_eq!(f.json("2", args)["controller"], "sim:1", "{args:?}");
+    }
+    let by_bus_id: [&[&str]; 3] = [
+        &["jog", "--id", "1", "5"],
+        &["set-bus-id", "1", "7"],
+        &["wiggle", "--id", "2"],
+    ];
+    for args in by_bus_id {
+        let out = f.run("2", args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let e = String::from_utf8_lossy(&out.stderr);
+        assert!(e.contains("--controller (sim:1, sim:2)"), "{args:?}: {e}");
+    }
+    // The other one named is the other one opened.
+    let doc = f.json("2", &["read", "--controller", "sim:2"]);
+    assert_eq!(doc["controller"], "sim:2");
+}
+
 #[test]
 fn wiggle_and_release_end_with_the_torque_off() {
     let f = Fixture::new("wiggle").with_stand();

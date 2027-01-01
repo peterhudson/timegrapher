@@ -56,6 +56,7 @@ use timegrapher_core::recorder::{self, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
 use timegrapher_core::station::{Input, Station};
 use timegrapher_core::take::{self, MANIFEST};
+use timegrapher_core::temperature::{self, Temperature};
 use timegrapher_core::timing::Anchor;
 
 #[cfg(feature = "live")]
@@ -79,6 +80,8 @@ pub struct Options {
     pub lift: Option<f64>,
     /// Hours since full wind; left out of the session file when not given.
     pub wind_h: Option<f64>,
+    /// The temperature typed in, °C; left out of the take when not given.
+    pub temperature_c: Option<f64>,
     pub json: bool,
     /// Keep the latest readings here while recording (`timegrapher.live/1`).
     pub live: Option<PathBuf>,
@@ -131,6 +134,9 @@ struct Check {
     /// watch heard or not, another watch left out of the beats
     /// (`other_rate_heard`, #4007).
     caveats: Vec<Caveat>,
+    /// Why the input failed, where that ended the take (#4755).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_failed: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -144,6 +150,9 @@ struct Report {
     session_file: String,
     position: &'static str,
     wind_h: Option<f64>,
+    /// The temperature the take keeps; left out where none was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<Temperature>,
     /// Seconds of sound recorded.
     seconds: f64,
     /// The recording was ended early by `--stop-file`.
@@ -476,12 +485,31 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
     let mut set = settings(o)?;
     set.calibre = set.calibre.or_else(|| placed.calibre_label.clone());
     say_watch_set_aside(&set, placed.bph_set_aside.as_deref());
-    let reserve_take = placed.reserve_take.as_deref();
-
     let started = recorder::utc(SystemTime::now());
-    let (mut station, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
+    let captured = capture(o, pos, &set)?;
+    keep(o, placed, (pos, set, started), captured)
+}
+
+/// Keep the take `captured` at `pos` from `started`: checked, listed in its
+/// session file and reported.
+fn keep(
+    o: &Options,
+    placed: &Placed,
+    (pos, set, started): (Position, Settings, String),
+    captured: Captured,
+) -> Result<(Report, serde_json::Value), String> {
+    let (mut station, source, sample_rate, ending, stopped_early, input_failed) = captured;
+    let reserve_take = placed.reserve_take.as_deref();
+    let check = |dir: &Path, set: &Settings| {
+        let checked = check(dir, set)?;
+        Ok::<_, String>(Check {
+            input_failed: input_failed.clone(),
+            ..checked
+        })
+    };
     // The sound recorded, not the time asked for (#3475).
     let seconds = station.recorded_s();
+    station.set_typed_temperature_c(o.temperature_c);
     // The take ends here: its last hour is kept as FLAC too.
     let dir = station.stop()?;
     // Filed into a library, a Power Reserve Test's recording is its take.
@@ -491,14 +519,14 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = match ending {
-        Some((ending, test_bph)) => {
+        Some(((ending, test_bph), listened)) => {
             // The take that keeps its run itself keeps its wind too, or the
             // run would read as from full wind (#4516).
             if o.wind_h.is_some() {
                 timegrapher_core::full_wind::set_take_wind_h(&dir, o.wind_h)?;
             }
             let settings = (&set, test_bph);
-            let run = reserve_results(&dir, &started, pos, settings, ending)?;
+            let run = reserve_results(&dir, &started, pos, settings, (ending, &listened))?;
             Some(run.map(|r| r.begun_at(o.wind_h)))
         }
         None => None,
@@ -537,6 +565,7 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
         session_file: session_file.display().to_string(),
         position: pos.common(),
         wind_h: o.wind_h,
+        temperature: temperature::of_take(&dir),
         seconds,
         stopped_early,
         source,
@@ -755,8 +784,16 @@ fn gives_settings(
 
 /// The take's station, its source, its sample rate, how a Power Reserve
 /// Test ended and the rates it read its beats at ([`StopWatch::ended`]),
-/// and whether `--stop-file` ended it early.
-type Captured = (Station, String, u32, Option<TestEnd>, bool);
+/// with what it heard, whether `--stop-file` ended it early, and why its
+/// input failed, if that ended it.
+type Captured = (
+    Station,
+    String,
+    u32,
+    Option<(TestEnd, power_reserve::Heard)>,
+    bool,
+    Option<String>,
+);
 
 /// How a Power Reserve Test ended, and the rates it read its hours and its
 /// runs at ([`power_reserve::TestRate`]).
@@ -839,8 +876,9 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
             station,
             label,
             fs_hz,
-            stop.map(|mut s| s.ended(asked.seen)),
+            stop.map(|mut s| (s.ended(asked.seen, false), s.heard)),
             asked.seen,
+            None,
         ));
     }
     live(o, pos, set, about)
@@ -892,6 +930,8 @@ struct StopWatch {
     /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
+    /// The beats heard so far.
+    heard: power_reserve::Heard,
 }
 
 impl StopWatch {
@@ -905,6 +945,7 @@ impl StopWatch {
             next_s: 2.0,
             rate: power_reserve::TestRate::default(),
             bph: set.bph,
+            heard: power_reserve::Heard::default(),
         }
     }
 
@@ -923,18 +964,21 @@ impl StopWatch {
     /// ([`power_reserve::Heard::ending`]), as the app decides it.
     fn ending(&mut self) -> Option<power_reserve::Ending> {
         let lock = self.live.bph();
-        let (_, heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
-        heard.ending(self.live.duration_s(), 0.0)
+        self.rate.over(self.live.floors());
+        (_, self.heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
+        self.heard.ending(self.live.duration_s(), 0.0)
     }
 
     /// How the test ended when the recording did, unless the watch had
     /// stopped or the limit was reached: by hand if it was `asked` to
-    /// (`--stop-file`), else as its sound ran out (#4513). And the rates it
-    /// read its hours and its runs at: what its results are read at (#2543).
-    fn ended(&mut self, asked: bool) -> TestEnd {
-        let ending = self.ending().unwrap_or(match asked {
-            true => power_reserve::Ending::ByHand,
-            false => power_reserve::Ending::TakeEnded,
+    /// (`--stop-file`), else as its input `failed` or its sound ran out
+    /// (#4513). And the rates it read its hours and its runs at: what its
+    /// results are read at (#2543).
+    fn ended(&mut self, asked: bool, failed: bool) -> TestEnd {
+        let ending = self.ending().unwrap_or(match (asked, failed) {
+            (true, _) => power_reserve::Ending::ByHand,
+            (_, true) => power_reserve::Ending::InputFailed,
+            _ => power_reserve::Ending::TakeEnded,
         });
         (ending, [self.bph, self.rate.run_bph()])
     }
@@ -945,7 +989,8 @@ impl StopWatch {
 /// time and each hour. `bph` is the rate given (`None` on Auto) and
 /// `test_bph` and `run_bph` the rates the test read its hours and its runs
 /// at ([`power_reserve::TestRate`]): both are read at them again, as the
-/// live check and the app read them (#2543). It ended as `ending`
+/// live check and the app read them (#2543), with what that check
+/// `listened` to told of noise. It ended as `ending`
 /// says, as decided while it listened, unless the take read at its own
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
@@ -956,7 +1001,7 @@ fn reserve_results(
     started: &str,
     pos: Position,
     (set, [test_bph, run_bph]): (&Settings, [Option<u32>; 2]),
-    ending: power_reserve::Ending,
+    (ending, listened): (power_reserve::Ending, &power_reserve::Heard),
 ) -> Result<Option<power_reserve::Results>, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
     // its own session file): its beats, clock log and breaks. A take with
@@ -1004,6 +1049,7 @@ fn reserve_results(
         ctx.clock.as_ref(),
         &ctx.breaks,
         ending,
+        listened,
         started,
         pos.common(),
         true,
@@ -1218,24 +1264,29 @@ fn listen(
     let mut asked = StopFile::new(o.stop_file.as_deref());
     let mut next_note = 10.0;
     let mut quiet = quiet::Quiet::new();
+    let mut failed = None;
     'listen: while !station.full() {
         if asked.asked() {
             break;
         }
         // Never long, so a stop file is seen while no sound comes.
         let event = match cap.rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(Event::Error(e)) => Err(quiet.stopped(e, cap)),
+            Ok(event) => Ok(event),
+            Err(RecvTimeoutError::Timeout) => Err(quiet.wait(cap, std::time::Instant::now())),
+            Err(RecvTimeoutError::Disconnected) => Err(Err(quiet::NO_AUDIO.into())),
+        };
+        let event = match event {
             Ok(event) => event,
-            Err(RecvTimeoutError::Timeout) => {
-                quiet.wait(cap, std::time::Instant::now())?;
-                continue;
+            Err(Ok(())) => continue,
+            // The take ends where the sound did (#4755).
+            Err(Err(why)) => {
+                failed = Some(why);
+                Event::End
             }
-            Err(RecvTimeoutError::Disconnected) => return Err(quiet::NO_AUDIO.into()),
         };
         if matches!(event, Event::Audio(_)) {
             quiet.heard();
-        }
-        if let Event::Error(e) = event {
-            return Err(format!("recording failed: {e}"));
         }
         let arrived = station.arrive(event)?;
         for live in arrived.lives {
@@ -1277,6 +1328,15 @@ fn listen(
             break;
         }
     }
+    if let Some(why) = &mut failed {
+        // One line, as the session file's note of it is.
+        *why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Sound faster than real time can't be read as a watch's.
+        if station.recorded_s() == 0.0 || *why == capture::FAST_TEXT {
+            return Err(format!("recording failed: {why}"));
+        }
+        eprintln!("the input failed: {why}");
+    }
     eprintln!("done: the watch can be moved");
     if let Some(f) = feed.as_mut() {
         f.finish();
@@ -1285,8 +1345,9 @@ fn listen(
         station,
         cap.label.clone(),
         fs_hz,
-        stop.map(|mut s| s.ended(asked.seen)),
+        stop.map(|mut s| (s.ended(asked.seen, failed.is_some()), s.heard)),
         asked.seen,
+        failed,
     ))
 }
 
@@ -1405,6 +1466,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             beat_error_ms: m.and_then(|m| m.beat_error_signed()),
             beat_error_source: m.and_then(|m| m.beat_error_source),
             clipping,
+            input_failed: None,
         }
     };
     match read {
@@ -1668,9 +1730,12 @@ fn add_to_session(
 }
 
 /// The facts about the whole take worth stating beside its readings:
-/// no regular beat, and clipping.
+/// its input failed, no regular beat, and clipping.
 fn facts(c: &Check) -> Vec<String> {
     let mut f = Vec::new();
+    if let Some(why) = &c.input_failed {
+        f.push(format!("The input failed, which ended the take: {why}"));
+    }
     if !c.watch_heard {
         f.push(measure::no_watch_said(
             &c.caveats,
@@ -1703,6 +1768,9 @@ fn print_report(r: &Report) {
         r.position,
         fixed_text(r.seconds, 0)
     );
+    if let Some(t) = r.temperature {
+        println!("             {}", t.line());
+    }
     if r.stopped_early {
         println!("             Stopped early: the --stop-file appeared");
     }
@@ -2275,7 +2343,7 @@ mod tests {
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
             (&reserve_set(Some(28800)), [Some(28800); 2]),
-            power_reserve::Ending::ByHand,
+            (power_reserve::Ending::ByHand, &Default::default()),
         )
         .unwrap()
         .unwrap();
@@ -2299,7 +2367,7 @@ mod tests {
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
             (&reserve_set(Some(28800)), [Some(28800); 2]),
-            power_reserve::Ending::ByHand,
+            (power_reserve::Ending::ByHand, &Default::default()),
         )
         .unwrap()
         .unwrap();
@@ -2447,6 +2515,7 @@ mod tests {
             calibre_row: None,
         };
         let check = || Check {
+            input_failed: None,
             bph_set_from: None,
             caveats: Vec::new(),
             from_s: 0.0,
@@ -2518,8 +2587,8 @@ mod tests {
                 }
             }
             // Its sound ran out, unless a stop was asked for (#4513).
-            assert_eq!(stop.ended(false).0, power_reserve::Ending::TakeEnded);
-            stop.ended(true)
+            assert_eq!(stop.ended(false, false).0, power_reserve::Ending::TakeEnded);
+            stop.ended(true, false)
         };
         let by_hand = |rates: [Option<u32>; 2]| (power_reserve::Ending::ByHand, rates);
         let one_side = SynthConfig {
@@ -2834,6 +2903,7 @@ mod tests {
             bph: None,
             lift: None,
             wind_h: None,
+            temperature_c: None,
             json: false,
             live: None,
             power_reserve: false,
@@ -3208,7 +3278,7 @@ mod tests {
             "2026-11-28T09:00:00Z",
             du,
             (&reserve_set(None), [None; 2]),
-            ending,
+            (ending, &Default::default()),
         )
         .unwrap()
         .unwrap()

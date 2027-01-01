@@ -30,15 +30,19 @@ pub fn checked_duration(seconds: f64) -> Result<Duration, String> {
     Ok(duration)
 }
 
-/// The buffered microphone check allows two seconds for delivery. Check
-/// both the grace-period addition and the platform's monotonic clock.
+/// How long past the sound asked for the buffered microphone check waits
+/// for its delivery.
+const DELIVERY_GRACE: Duration = Duration::from_secs(2);
+
+/// The buffered microphone check allows [`DELIVERY_GRACE`]. Check both the
+/// grace-period addition and the platform's monotonic clock.
 pub fn checked_recording_deadline(seconds: f64) -> Result<Instant, String> {
     recording_deadline_from(Instant::now(), checked_duration(seconds)?)
 }
 
 fn recording_deadline_from(now: Instant, duration: Duration) -> Result<Instant, String> {
     let duration = duration
-        .checked_add(Duration::from_secs(2))
+        .checked_add(DELIVERY_GRACE)
         .ok_or("with its delivery grace period exceeds the clock's duration range")?;
     now.checked_add(duration)
         .ok_or_else(|| "with its delivery grace period exceeds the clock's deadline range".into())
@@ -581,6 +585,10 @@ mod as_mic;
 #[cfg(feature = "sim")]
 pub use as_mic::{take_as_microphone, AsMic};
 
+#[cfg(any(feature = "capture", test))]
+#[path = "capture_unbroken.rs"]
+mod unbroken;
+
 #[path = "capture_port.rs"]
 mod port;
 pub(crate) use port::usb_port_path;
@@ -984,6 +992,18 @@ const CPAL_DEVICE_NOT_AVAILABLE: &str = "audio device is not available";
 /// [`explain_error`] also reads as a missing input.
 const CPAL_DEVICE_UNPLUGGED: &str = "no longer available";
 
+/// How a running input's error starts when the system no longer has it,
+/// each system's own words after it in brackets: a microphone unplugged, or
+/// one Windows takes away as Remote Desktop connects (#4788). They send the
+/// same error, so nothing tells them apart. Such an input may come back
+/// ([`Stream::open_again`]); any other error is the end of it.
+pub const GONE_TEXT: &str = "This microphone was unplugged, or the computer took it away.";
+
+/// Whether an input's error `e` says it is gone ([`GONE_TEXT`]).
+pub fn is_gone(e: &str) -> bool {
+    e.starts_with(GONE_TEXT)
+}
+
 /// The words that mark an error as there being no sound input to open:
 /// [`find`]'s two errors, built from the same constants, and cpal's for
 /// an input that is not there or was unplugged. A busy input is not
@@ -1055,6 +1075,7 @@ pub fn error_cause(text: &str) -> Option<String> {
     Some(match error_class(text)? {
         ErrorClass::Fast => format!("{}.", sentence(FAST_TEXT.split(',').next()?)),
         ErrorClass::Start => format!("{}.", sentence(START_TEXT.split(". ").next()?)),
+        ErrorClass::Gone => GONE_TEXT.into(),
         ErrorClass::NotConnected => NOT_CONNECTED_CAUSE.into(),
         ErrorClass::Missing => MISSING_CAUSE.into(),
         ErrorClass::Behind => BEHIND_CAUSE.into(),
@@ -1071,6 +1092,8 @@ const REFUSED_CAUSE: &str = "The sound card refused this input.";
 enum ErrorClass {
     Fast,
     Start,
+    /// It went while it was heard ([`GONE_TEXT`]).
+    Gone,
     /// No input listed is the one asked for ([`find`]).
     NotConnected,
     Missing,
@@ -1086,6 +1109,9 @@ fn error_class(text: &str) -> Option<ErrorClass> {
         Some(ErrorClass::Fast)
     } else if l.contains(&first(START_TEXT, ". ")) {
         Some(ErrorClass::Start)
+    } else if text.contains(GONE_TEXT) {
+        // Before the system's words it quotes.
+        Some(ErrorClass::Gone)
     } else if l.contains(NO_MATCHING_INPUT) {
         // Before the rest: the id it quotes may hold their words, as
         // "alsa" (#3456).
@@ -1363,23 +1389,16 @@ mod device {
         open(&dev, &info, rate).map(|(c, _)| c)
     }
 
-    /// Refuse the system default once it is another input than the one
-    /// opened first, `id`, or on Linux the one the sound server's then
-    /// `stood_for`: with several microphones it may be another watch's. A
-    /// server that doesn't say which can't be checked.
-    fn still_same(
-        dev: &cpal::Device,
-        id: &str,
-        stood_for: &OnceLock<Option<String>>,
-    ) -> Result<(), String> {
-        let server = super::is_sound_server(id);
-        let first = server.then(|| stood_for.get_or_init(crate::mixer::default_source));
-        let same = match first {
-            Some(Some(first)) => crate::mixer::default_source().as_ref() == Some(first),
-            Some(None) => true,
-            None => dev.id().is_ok_and(|i| i.to_string() == id),
-        };
-        same.then_some(())
+    /// Refuse the sound server's input (Linux) unless it still stands for
+    /// the one it `stood_for` at first: with several microphones another may
+    /// be another watch's. Refused too where the server doesn't say which.
+    fn still_same(stood_for: &OnceLock<Option<String>>) -> Result<(), String> {
+        let first = stood_for.get_or_init(crate::mixer::default_source);
+        if first.is_none() {
+            return Err("the sound server doesn't say which input the system default is".into());
+        }
+        (crate::mixer::default_source() == *first)
+            .then_some(())
             .ok_or_else(|| "the system default is another input now".to_string())
     }
 
@@ -1428,12 +1447,15 @@ mod device {
         let (tx, rx) = sync_channel(queue_for(read, config.sample_rate));
         let tap = Tap::new(config.sample_rate);
         let ear_tap = tap.clone();
-        // Opened again, a USB microphone is the one in that port, whatever
-        // it is called by then (#4116).
-        let kept = Some(super::kept_id(&info.id)).filter(|k| super::kept_by_port(k));
-        let (dev, id) = (dev.clone(), info.id.clone());
+        // Opened again, it is looked for afresh by its own id, as Windows
+        // wants after taking it away (#4788), and so stays the same one
+        // though the system default has moved; a USB microphone on Linux is
+        // the one in that port, whatever it is called by then (#4116).
+        let kept = super::kept_id(&info.id);
+        let dev = dev.clone();
         let stood_for = Arc::new(OnceLock::new());
-        if super::is_sound_server(&id) {
+        let server = super::is_sound_server(&info.id);
+        if server {
             let stood_for = stood_for.clone();
             // On a thread of its own, so no take waits for the answer.
             let _ = std::thread::Builder::new()
@@ -1445,14 +1467,14 @@ mod device {
         let mut again = false;
         let stream = Stream::start(move || {
             let (tx, tap) = (tx.clone(), ear_tap.clone());
-            let (dev, kept, id) = (dev.clone(), kept.clone(), id.clone());
+            let (dev, kept) = (dev.clone(), kept.clone());
             let stood_for = stood_for.clone();
             let again = std::mem::replace(&mut again, true);
             let held = Held::start(move || {
-                let dev = match kept {
-                    Some(kept) if again => kept_device(&kept)?,
-                    None if again => still_same(&dev, &id, &stood_for).map(|()| dev)?,
-                    _ => dev,
+                let dev = match (again, server) {
+                    (false, _) => dev,
+                    (true, true) => still_same(&stood_for).map(|()| dev)?,
+                    (true, false) => kept_device(&kept)?,
                 };
                 start_input(&dev, config, format, read, tx, tap)
             })?;
@@ -1519,45 +1541,30 @@ mod device {
         build_with(&cfg, tx)?.map_err(|e| e.to_string())
     }
 
-    /// Record `seconds` from `dev` (configured as for [`open`]), mixed to mono.
+    /// Record `seconds` from `dev` (configured as for [`open`]), mixed to
+    /// mono, and how many times sound was lost meanwhile. No loss lies in
+    /// the sound given ([`super::unbroken::hear`]): after one it listens
+    /// for up to `seconds` more, and the sound may be shorter after several.
     pub fn record(
         dev: &cpal::Device,
         info: InputDevice,
         seconds: f64,
-    ) -> Result<(Audio, Recorded), String> {
+    ) -> Result<(Audio, Recorded, usize), String> {
         checked_recording_deadline(seconds)?;
         let supported = pick(dev, PREFERRED_RATE)?;
         let want = checked_sample_count(seconds, supported.config().sample_rate)?;
         checked_buffer_capacity(want)?;
-        let mut samples = Vec::new();
-        samples
-            .try_reserve_exact(want)
-            .map_err(|e| format!("could not reserve the recording buffer: {e}"))?;
-        let (cap, rec) = open_config(dev, &info, supported)?;
+        let (cap, mut rec) = open_config(dev, &info, supported)?;
         let deadline = checked_recording_deadline(seconds)?;
-        while samples.len() < want {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match cap.rx.recv_timeout(left) {
-                Ok(Event::Audio(b)) => {
-                    let take = b.samples.len().min(want - samples.len());
-                    samples.extend_from_slice(&b.samples[..take]);
-                }
-                Ok(Event::Error(e)) => return Err(format!("recording failed: {e}")),
-                // One stretch of samples can't hold a gap.
-                Ok(Event::Lost(_)) => return Err(LOST_TEXT.into()),
-                Ok(Event::Glitch) => return Err(GLITCH_TEXT.into()),
-                Ok(Event::End) => break,
-                Err(_) => return Err("the input stopped delivering audio".into()),
-            }
+        let heard = super::unbroken::hear(&cap.rx, want, rec.sample_rate, deadline)?;
+        if let Some(from) = heard.from {
+            rec.started_utc = crate::recorder::utc(from);
         }
-        samples.truncate(want);
-        Ok((
-            Audio {
-                samples,
-                sample_rate: rec.sample_rate,
-            },
-            rec,
-        ))
+        let audio = Audio {
+            samples: heard.samples,
+            sample_rate: rec.sample_rate,
+        };
+        Ok((audio, rec, heard.losses))
     }
 
     /// A stream kept on a thread of its own, so that what holds it can move
@@ -1879,10 +1886,14 @@ mod device {
     }
 
     /// What an error from a running input becomes: a glitch (cpal's
-    /// `Xrun`, after which the stream carries on) or a stop.
+    /// `Xrun`, after which the stream carries on) or a stop, the input gone
+    /// ([`GONE_TEXT`]) where cpal says the stream must be opened anew.
     fn event_of(e: &cpal::Error) -> Event {
         match e.kind() {
             cpal::ErrorKind::Xrun => Event::Glitch,
+            cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
+                Event::Error(format!("{GONE_TEXT} ({e})"))
+            }
             _ => Event::Error(e.to_string()),
         }
     }
@@ -2174,9 +2185,23 @@ mod device {
                 event_of(&cpal::ErrorKind::Xrun.into()),
                 Event::Glitch
             ));
-            match event_of(&cpal::ErrorKind::DeviceNotAvailable.into()) {
-                Event::Error(e) => assert!(!e.is_empty()),
-                other => panic!("{other:?}"),
+            // Gone, as Windows says it of a microphone taken away (#4788).
+            use cpal::ErrorKind::{BackendError, DeviceNotAvailable, StreamInvalidated};
+            for (kind, gone) in [
+                (DeviceNotAvailable, true),
+                (StreamInvalidated, true),
+                (BackendError, false),
+            ] {
+                let said = "OS Error -2004287484 (FormatMessageW() returned error 317)";
+                match event_of(&cpal::Error::with_message(kind, said)) {
+                    Event::Error(e) => {
+                        assert_eq!(super::super::is_gone(&e), gone, "{e}");
+                        assert!(super::super::explain_error(&e).contains(said));
+                        let cause = super::super::error_cause(&format!("Input stopped. {e}"));
+                        assert_eq!(cause.as_deref(), gone.then_some(GONE_TEXT));
+                    }
+                    other => panic!("{other:?}"),
+                }
             }
         }
     }

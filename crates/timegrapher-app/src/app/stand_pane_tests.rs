@@ -460,7 +460,7 @@ fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<e
     })
 }
 
-/// The Stand icon sits after Scope in the bar's first group (#3336).
+/// The Stand icon sits after Scope and Notes in the bar's first group (#3336).
 /// With no servo stand on the station on show it is greyed, its hover
 /// "Only for a station with a servo stand", and a click opens nothing;
 /// with one it shows and hides the pane like the other icons. View >
@@ -469,7 +469,11 @@ fn icon_at(app: &mut TimegrapherApp, ctx: &egui::Context, tip: &str) -> Option<e
 #[test]
 fn the_stand_icon_toggles_the_pane_and_greys_with_no_servo_stand() {
     let core = crate::app::pane_groups()[0].2;
-    assert_eq!(core, [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Stand]);
+    let notes = Pane::Notes;
+    assert_eq!(
+        core,
+        [Pane::Strip, Pane::Sound, Pane::Scope, notes, Pane::Stand]
+    );
     let ctx = themed();
     ctx.style_mut(|s| {
         s.interaction.tooltip_delay = 0.0;
@@ -2147,4 +2151,41 @@ fn what_a_turn_read_last_stays_once_the_sound_catches_up() {
         assert!(has(&texts, "Voltage"), "{between}: {texts:?}");
         app.bench.test.stand = None;
     }
+}
+
+/// While the app asks whether the stand matches its drawing, the pane
+/// behind draws it where the question does, not where the pick will turn
+/// it (#4799).
+#[test]
+fn the_pane_draws_the_stand_where_the_question_has_it() {
+    use crate::app::position::Position;
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    stand_turn::tests::open_fakes_unconfirmed(&Default::default());
+    app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    // Where the pick will turn it, by its Set Up.
+    let pick = Position::CrownDown;
+    let (id, _, there) = app.stands.pane_pose.take().unwrap();
+    app.stands.pane_pose = Some((id, pick, there));
+    app.pick_position(pick);
+    for _ in 0..1000 {
+        app.follow_card_turn();
+        if app.asking_stand().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let asked = app.asking_stand().expect("never asked").asked_pose();
+    let texts = pane_texts(&mut app, &ctx, 1240.0, 1100.0);
+    assert_ne!(asked, there);
+    assert_eq!(app.stands.pane_drawn.as_ref().map(|d| d.1), asked);
+    let there = asked.map(|p| format!("rotation {}", angle_words(p.rotation_deg)));
+    let said = |t: &String| t.contains(there.as_ref().unwrap());
+    assert!(texts.iter().any(said), "{there:?}: {texts:?}");
+    stand_turn::tests::OPENER.with(|o| *o.borrow_mut() = None);
 }

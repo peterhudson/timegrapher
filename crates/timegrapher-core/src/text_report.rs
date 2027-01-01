@@ -234,11 +234,7 @@ fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     add("Watch", h.watch.clone());
     add("Date", h.date.clone());
     add("Calibre", h.calibre.clone());
-    add(
-        "Beat Rate",
-        crate::set_rate::test_off_standard_text(readings)
-            .or_else(|| h.bph.map(|b| format!("{} bph", grouped(u64::from(b))))),
-    );
+    add("Beat Rate", beat_rate(h.bph, readings));
     add(
         "Lift Angle",
         h.lift_angle_deg
@@ -251,6 +247,13 @@ fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     out += &facts(&lines);
     out.push('\n');
     out
+}
+
+/// A test's beat rate as its reports head it: the one set or found, `bph`,
+/// or on Auto off every standard rate the one heard ([`Header::bph`]).
+pub(crate) fn beat_rate(bph: Option<u32>, readings: &[Reading]) -> Option<String> {
+    crate::set_rate::test_off_standard_text(readings)
+        .or_else(|| bph.map(|b| format!("{} bph", grouped(u64::from(b)))))
 }
 
 /// The largest beat error with its ± and the position it was read in
@@ -471,13 +474,7 @@ fn notes(
     left_out: Option<&str>,
     name: &dyn Fn(Position) -> String,
 ) -> String {
-    let mut lines = ix.beat_error_lines(name);
-    lines.extend(estimate_note(readings).map(String::from));
-    lines.extend(left_out.map(String::from));
-    lines.extend(crate::take::run_note(readings).map(String::from));
-    for r in readings {
-        lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
-    }
+    let mut lines = about(readings, ix, left_out, name);
     lines.extend(unread.iter().cloned());
     if lines.is_empty() {
         return String::new();
@@ -487,6 +484,24 @@ fn notes(
         out += &wrap(&l, "- ");
     }
     out
+}
+
+/// What a report says of how its `readings` were read: [`notes`] without
+/// the positions left out.
+pub(crate) fn about(
+    readings: &[Reading],
+    ix: &StateIndices,
+    left_out: Option<&str>,
+    name: &dyn Fn(Position) -> String,
+) -> Vec<String> {
+    let mut lines = ix.beat_error_lines(name);
+    lines.extend(estimate_note(readings).map(String::from));
+    lines.extend(left_out.map(String::from));
+    lines.extend(crate::take::run_note(readings).map(String::from));
+    for r in readings {
+        lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
+    }
+    lines
 }
 
 /// The note under a table of `readings` where any amplitude in it is a
@@ -562,12 +577,8 @@ fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
     }
 }
 
-/// `text` wrapped at [`WIDTH`] columns, the first line opening with
-/// `lead` and the others indented to match. A break never falls inside a
-/// figure: the space either side of a "±" holds.
-pub fn wrap(text: &str, lead: &str) -> String {
-    let indent = " ".repeat(lead.chars().count());
-    // Words, with "6.4 ± 0.6" kept as one.
+/// The words of `text`, with "6.4 ± 0.6" kept as one.
+pub(crate) fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut join_next = false;
     for w in text.split_whitespace() {
@@ -580,10 +591,18 @@ pub fn wrap(text: &str, lead: &str) -> String {
         }
         join_next = w == "±";
     }
+    words
+}
+
+/// `text` wrapped at [`WIDTH`] columns, the first line opening with
+/// `lead` and the others indented to match. A break never falls inside a
+/// figure: the space either side of a "±" holds.
+pub fn wrap(text: &str, lead: &str) -> String {
+    let indent = " ".repeat(lead.chars().count());
     let mut out = String::new();
     let mut line = lead.to_string();
     let mut empty = true;
-    for w in words {
+    for w in words(text) {
         let len = line.chars().count() + usize::from(!empty) + w.chars().count();
         if !empty && len > WIDTH {
             out += &line;

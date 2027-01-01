@@ -20,6 +20,9 @@ pub(super) struct Quiet {
     since: Instant,
     /// It has sent sound.
     sent: bool,
+    /// What it said as it went ([`capture::is_gone`]): silent from then on,
+    /// with no wait (#4788).
+    gone: Option<String>,
     /// When it was last opened again in this silence.
     opened: Option<Instant>,
     /// Why it last didn't open again, said once.
@@ -31,6 +34,7 @@ impl Quiet {
         Quiet {
             since: Instant::now(),
             sent: false,
+            gone: None,
             opened: None,
             why: None,
         }
@@ -44,6 +48,16 @@ impl Quiet {
         };
     }
 
+    /// The input stopped with the error `e`: [`Self::wait`] opens it
+    /// again when it was taken away, else the error it failed with.
+    pub(super) fn stopped(&mut self, e: String, cap: &Capture) -> Result<(), String> {
+        if !capture::is_gone(&e) {
+            return Err(e);
+        }
+        self.gone = Some(e);
+        self.wait(cap, Instant::now())
+    }
+
     /// No sound is waiting: open `cap`'s input again when that is due. An
     /// error once the input has failed, never before it has been opened
     /// again and given time to send: a computer waking from a long sleep
@@ -51,19 +65,20 @@ impl Quiet {
     pub(super) fn wait(&mut self, cap: &Capture, now: Instant) -> Result<(), String> {
         let quiet_s = now.saturating_duration_since(self.since).as_secs_f64();
         let stream = cap.stream.as_ref().filter(|_| self.sent);
-        if quiet_s < capture::START_WAIT_S {
+        if quiet_s < capture::START_WAIT_S && self.gone.is_none() {
             return Ok(());
         }
+        let failed = || Err(self.gone.clone().unwrap_or(NO_AUDIO.into()));
         let Some(stream) = stream else {
-            return Err(NO_AUDIO.into());
+            return failed();
         };
         match self.opened {
             Some(at) if (now - at).as_secs_f64() < capture::OPEN_AGAIN_EVERY_S => return Ok(()),
-            Some(_) if quiet_s >= power_reserve::STOP_AFTER_S => return Err(NO_AUDIO.into()),
+            Some(_) if quiet_s >= power_reserve::STOP_AFTER_S => return failed(),
             Some(_) => {}
             None => eprintln!(
-                "  no sound is arriving from this input: opening it again. The recording ends if \
-                 none comes for {} min",
+                "  {} Opening it again. The recording ends if no sound comes for {} min",
+                (self.gone.as_deref()).unwrap_or("no sound is arriving from this input."),
                 fixed_text(power_reserve::STOP_AFTER_S / 60.0, 0)
             ),
         }
@@ -157,8 +172,8 @@ mod tests {
         let began = Instant::now();
         let got = listen(&o, pos, &set, about, (&cap, false));
         let took = began.elapsed().as_secs_f64();
-        let (mut station, _, _, _, stopped) = got.unwrap();
-        assert!(stopped);
+        let (mut station, _, _, _, stopped, failed) = got.unwrap();
+        assert!(stopped && failed.is_none());
         // Two silences of 5 s, and no wait for the next opening.
         assert!(took < 15.0, "{took}");
         assert_eq!(station.recorded_s(), 10.0);
@@ -171,6 +186,98 @@ mod tests {
         assert!((of("gap_s") - 14.0).abs() < 0.05, "{breaks:?}");
         assert!((of("audio_s") - 1.0).abs() < 0.05, "{breaks:?}");
         drop(cap);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// An input that is gone after sending sound, as Windows takes one away
+    /// for Remote Desktop, is opened again at once and the take goes on;
+    /// one that then fails for good ends the take where its sound did, to
+    /// be kept, with why. One that fails with no sound sent leaves no take
+    /// (#4755, #4788).
+    #[test]
+    fn an_input_taken_away_is_opened_again_and_a_failed_one_keeps_its_take() {
+        let base = std::env::temp_dir().join(format!("otg-record-gone-{}", std::process::id()));
+        let about = || SessionInfo {
+            watch: String::new(),
+            position: "DU".into(),
+            lift_deg: 52.0,
+            bph: None,
+            device: String::new(),
+            sample_rate: 0,
+            bits: 0,
+            software: String::new(),
+            calibre: String::new(),
+            escapement: None,
+        };
+        let took_away = format!("{} (OS Error 1)", capture::GONE_TEXT);
+        let gone = took_away.clone();
+        // 1 s of sound, then gone; 3 s lost, 2 s of sound, then broken.
+        let cap = mic(&base, move |n, tx| {
+            let (from_ms, blocks, e) = match n {
+                0 => (0, 50, gone.clone()),
+                _ => (4_000, 100, "broken\r\nfor good".into()),
+            };
+            for k in 1..=blocks {
+                let at =
+                    SystemTime::UNIX_EPOCH + Duration::from_millis(1_000_000 + from_ms + 20 * k);
+                let samples = vec![0.0; 960];
+                tx.send(Event::Audio(Block { samples, at })).unwrap();
+            }
+            tx.send(Event::Error(e)).unwrap();
+            Ok(())
+        });
+        let mut o = crate::record_cmd::tests::options(base.clone());
+        o.seconds = 60.0;
+        let set = settings(&o).unwrap();
+        let pos = Position::parse("DU").unwrap();
+        let began = Instant::now();
+        let got = listen(&o, pos, &set, about(), (&cap, false));
+        assert!(began.elapsed().as_secs_f64() < 3.0, "opened again at once");
+        let placed = place(&mut o).unwrap();
+        let (rep, _) = keep(&o, &placed, (pos, set, "now".into()), got.unwrap()).unwrap();
+        assert_eq!((rep.stopped_early, rep.seconds), (false, 3.0));
+        assert_eq!(rep.check.input_failed.as_deref(), Some("broken for good"));
+        let listed = fs::read_to_string(&rep.session_file).unwrap();
+        let why = "# The input failed, which ended the take: broken for good\n";
+        assert!(listed.contains(why), "{listed}");
+        assert_eq!(listed.matches("[[recording]]").count(), 1, "{listed}");
+        let session = fs::read_to_string(Path::new(&rep.take).join("session.json")).unwrap();
+        let session: serde_json::Value = serde_json::from_str(&session).unwrap();
+        let breaks = session["breaks"].as_array().unwrap();
+        assert_eq!(breaks.len(), 1, "{breaks:?}");
+        assert!((breaks[0]["gap_s"].as_f64().unwrap() - 3.0).abs() < 0.05);
+        drop(cap);
+
+        let gone = took_away.clone();
+        let cap = mic(&base, move |n, tx| {
+            assert_eq!(n, 0, "never opened again");
+            tx.send(Event::Error(gone.clone())).unwrap();
+            Ok(())
+        });
+        let set = settings(&o).unwrap();
+        let got = listen(&o, pos, &set, about(), (&cap, false));
+        let said = got.map(|_| ()).unwrap_err();
+        assert_eq!(said, format!("recording failed: {took_away}"));
+        drop(cap);
+        // A Power Reserve Test ends as its input failed; an input too fast
+        // to be a watch's keeps none, though it sent sound.
+        o.power_reserve = true;
+        for e in ["broken", capture::FAST_TEXT] {
+            let cap = mic(&base, move |_, tx| {
+                let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+                let samples = vec![0.0; 48_000];
+                tx.send(Event::Audio(Block { samples, at })).unwrap();
+                tx.send(Event::Error(e.into())).unwrap();
+                Ok(())
+            });
+            let set = settings(&o).unwrap();
+            let got = listen(&o, pos, &set, about(), (&cap, false));
+            let ending = got.map(|c| c.3.unwrap().0 .0);
+            match e {
+                "broken" => assert_eq!(ending, Ok(power_reserve::Ending::InputFailed)),
+                _ => assert_eq!(ending, Err(format!("recording failed: {e}"))),
+            }
+        }
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -214,6 +321,11 @@ mod tests {
         assert_eq!(at(&mut q, 30_000.0), (Ok(()), 61));
         assert_eq!(at(&mut q, 30_009.9), (Ok(()), 61));
         assert_eq!(at(&mut q, 30_010.0), (failed(), 61));
+        // One that went says so when its time is up.
+        q.heard();
+        let gone = capture::GONE_TEXT.to_string();
+        assert_eq!(q.stopped(gone.clone(), &cap), Ok(()));
+        assert_eq!(at(&mut q, 605.0), (Err(gone), 62));
         drop(cap);
         let _ = fs::remove_dir_all(&base);
     }

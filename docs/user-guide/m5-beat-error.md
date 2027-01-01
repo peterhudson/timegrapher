@@ -40,29 +40,24 @@ There are two figures, timed from two sounds.
 - The rate fit (M2) puts a line through every beat, with Ticks offset
   `+e/2` and Tocks `−e/2`. `e` is the beat error. A beat's time sits near
   its drop, so this is the beat error timed from the drop.
+- A reading longer than 20 s is cut into short slices, with a line
+  through each. `e` is their mean, weighted by the beats each used, so a
+  changing rate isn't read as beat error.
 
 **Which is shown:** the unlock's, where the unlock was found; else the
 drop's, with the chip **Beat Error From the Drop**. The drop's is also
-shown instead of the unlock's:
-
-- **When the two sides disagree:** fewer than a tenth of the windows
-  give an unlock beat error, and most that found both sides were left out because the
-  sides disagree. The hover says so: "Tick's and Tock's unlock-to-drop
-  times disagree, so one side's unlock was read on the wrong sound".
-- **When the unlock's windows disagree in sign more than their spread
-  allows:** fewer of them fall on the median's side than the median and
-  their spread predict. A faint unlock found on noise in part of the
-  windows reads so, a cluster on each side of zero. A beat error near
-  zero predicts only about half its windows on its side, so a scatter
-  around zero is not taken for this. With fewer than 3 windows it is
-  not judged.
+shown instead of the unlock's **when the two sides disagree:** fewer
+than a tenth of the windows give an unlock beat error, and most that
+found both sides were left out because the sides disagree. The hover
+says so: "Tick's and Tock's unlock-to-drop times disagree, so one side's
+unlock was read on the wrong sound".
 
 **On a co-axial escapement** (beta, chapter 24): the unlock's figure
 only. There is no beat error from the drop, in the hover or as a stand-in,
 since one side's impulse goes straight to the balance and the other's
 through the lever, so the two sides' last sounds are different events.
 The Beat Error card says **Co-axial (beta)**. Where the unlock isn't
-found, or its windows disagree in sign as above, no beat error is given,
+found, or its two sides disagree as above, no beat error is given,
 and the chip says which.
 
 **Which side is Tick:** the sound can't tell which pallet stone is which.
@@ -141,6 +136,39 @@ hairspring is at rest.
   the whole take gives a size and says so: averaging + and − would read
   near zero.
 - **Which pallet stone is late.** Only that the two sides differ.
+
+## When Another Timegrapher Shows a Bigger Beat Error
+
+Another timegrapher can show a much bigger beat error than the app on
+the same watch, such as 2.7 ms where the app shows 0.17 ms. When one
+side's unlock is quieter than the other's, a timegrapher that
+times every beat from the first sound over one fixed level can time the
+two sides from different events.
+
+![The average Tick and Tock of a Grand Seiko 9S55, with the band of
+trigger levels that reads 2.7 ms shaded](images/beat-error-one-trigger-level.png)
+
+In the recording drawn here, Tick's unlock is a little over half
+as loud as Tock's. Any single level between the two unlocks' heights (the
+shaded band) catches Tock's unlock but misses Tick's, and catches Tick on
+its impulse, about 2.9 ms after its unlock. That reads a beat error of
+about 2.7 ms. A level below the band catches both unlocks, and one a
+little above it catches both impulses, and both read about 0.1 ms. The
+app finds the unlock on each side's own shape, so it times both sides
+from the same event, and read 0.17 ms. Timing the raw sound separately
+gave 0.16 ms from the unlock, 0.11 ms from the impulse and 0.30 ms from
+the drop: no sound shows an error near 2.7 ms.
+
+We don't know how your timegrapher triggers, so this may or may not be
+why it disagrees. To check:
+
+- **Look at the Profile** (chapter 7). If one side's unlock is quieter
+  than the other's, a fixed-level trigger may read the two sides
+  from different events.
+- **Move the watch a little on the other timegrapher's microphone, in
+  the same position.** If this is the cause, its beat error should jump
+  between a small figure and a large one, not change gradually, while
+  the app's stays small.
 
 ---
 

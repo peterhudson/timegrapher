@@ -1828,7 +1828,7 @@ fn a_tab_dropped_under_a_pane_lands_as_its_own_row() {
     drag(
         &mut app,
         Pane::Distributions,
-        egui::pos2(a.right() - 5.0, a.top() + 150.0),
+        egui::pos2(a.right() - 60.0, a.top() + 150.0),
     );
     set_pane_visible(
         &mut app.bench.panes_view.panes.tiles,

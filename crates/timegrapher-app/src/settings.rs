@@ -4,6 +4,7 @@
 //! pickup. The window's size and place are kept by eframe itself.
 
 use crate::app::stand_pane::ReadEvery;
+use crate::app::tucked::Tucked;
 use crate::app::Pane;
 use crate::profiles;
 use crate::scope;
@@ -28,7 +29,7 @@ pub const KEY: &str = "timegrapher-settings";
 const WHOLE_KEY: &str = "timegrapher-settings-whole";
 
 /// The layout in [`PaneSettings`]: the tree, and what goes with its tiles.
-pub(crate) const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
+pub(crate) const LAYOUT_KEYS: [&str; 4] = ["panes", "panes_dragged", "panes_tucked", "layout"];
 
 /// Under [`WHOLE_KEY`], beside the settings: the card name each
 /// microphone kept by its USB port has under [`KEY`], as v1.2 reads no
@@ -273,6 +274,12 @@ pub struct PaneSettings {
     /// The rows and columns of `panes` whose divider was dragged by hand.
     #[serde(serialize_with = "tiles_in_order")]
     pub panes_dragged: Vec<egui_tiles::TileId>,
+    /// The panes tucked away on the window's edges (#4802), hidden in
+    /// `panes`: so an older build, which knows no edges, has them hidden.
+    /// None are where a file doesn't say: the default's Notes is for a
+    /// layout never kept ([`Tucked::NOTES`]).
+    #[serde(default, deserialize_with = "each_kept")]
+    pub panes_tucked: Vec<Tucked>,
     /// The version of the layout in `panes`: an older one is replaced by
     /// the default.
     #[serde(default)]
@@ -637,6 +644,7 @@ impl Default for PaneSettings {
             scope: scope::View::default(),
             panes: None,
             panes_dragged: Vec::new(),
+            panes_tucked: vec![Tucked::NOTES],
             layout: crate::app::LAYOUT,
             show_readings: true,
             readings_pinned: true,

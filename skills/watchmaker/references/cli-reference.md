@@ -116,7 +116,7 @@ timegrapher doctor [--device NAME] [--card N] [--seconds S] [--file WAV]
 | --- | --- |
 | `--device NAME` | Input to use: part of its name or its id from `devices` (default: system default input) |
 | `--card N` | Linux: ALSA card number or name whose mixer to read (default: from the device, or the only USB card) |
-| `--seconds S` | How long to listen (default 5) |
+| `--seconds S` | How long to listen (default 10); up to twice that where sound is lost |
 | `--file WAV` | Check a recording instead of listening, read with the beat rate, escapement and other settings `analyze` reads it with. A `session.toml` that can't be read is named on stderr |
 | `--save WAV` | Keep what it heard, with `WAV.json` beside it (device, format, mixer settings) |
 | `--apply` | Run the proposed mixer commands (Linux) and check again. **Only after the person agrees.** |
@@ -148,7 +148,7 @@ found: a co-axial has no beat error from the drop), `not_assessed` (why there
 are no figures though a watch is heard, else null),
 `suggested_gain_change_db` (negative: turn down), and `issues`:
 `[{ code, title, evidence }]` with `code` one of `silent`, `too_quiet`,
-`clipping`, `hot`, `agc_suspected`, `no_ticks` (`doctor/2`). What each
+`clipping`, `hot`, `agc_suspected`, `no_ticks`, `sound_lost` (`doctor/2`). What each
 means and how to fix it:
 [setup-and-microphone.md](setup-and-microphone.md#checking-the-signal-with-doctor).
 
@@ -200,7 +200,8 @@ library in it exits 1. Through the MCP server: `list_watches` and
 ```
 timegrapher record FOLDER --position P [--seconds 120] [--device NAME]
                    [--watch TEXT] [--calibre NAME] [--bph N] [--lift DEG]
-                   [--wind-h H] [--file AUDIO] [--power-reserve] [--json]
+                   [--wind-h H] [--temperature-c C] [--file AUDIO]
+                   [--power-reserve] [--json]
 timegrapher record --watch NAME [--library DIR] --position P [...]
 ```
 
@@ -210,7 +211,8 @@ one (`audio-001.flac`, `clock.csv`, `session.json`, `session.toml`),
 checks it, and adds every take to `FOLDER/session.toml` (written on the
 first take with the watch, calibre, bph and lift) with
 its position and `--wind-h`, and a comment line for no regular beat or
-clipping. `timegrapher session FOLDER` then reads them all. If the session
+clipping. `--temperature-c` keeps the temperature the person gives, °C, with
+the take as typed in: never guess one. `timegrapher session FOLDER` then reads them all. If the session
 file changed while a take recorded (another `record` into the same folder, or
 an edit) and now gives another calibre, escapement, beat rate or lift, that take is not added: it
 is kept on its own, and `record` exits 1, naming the take's folder.
@@ -235,15 +237,18 @@ writes the run, hour by hour, to the session folder's
 doesn't list the take; a session folder keeps one test's run, so a FOLDER
 that already holds `power-reserve.json` is refused, exit 1, and a test
 that finishes after another one into the same FOLDER is kept on its own,
-exit 1; `ending`: `stopped`, `by_hand` (`--stop-file`), `take_ended` (the
-recording ran out), `limit`, or
+exit 1; `ending`: `stopped`, `stopped_under_noise` (no beat for 10 minutes,
+after `noise_s` seconds of louder noise that may have hidden the watch: never
+say it stopped at its last beat), `by_hand` (`--stop-file`), `take_ended` (the
+recording ran out), `limit`, `input_failed` (an unplugged or silent sound
+input), or
 `stop_not_confirmed` when the live check found a stop that the saved
 sound doesn't show (a beat heard less than 10 minutes before the end, or,
 in a file kept before `times`, sound lost where the stop was); the app's tests can also end `plan_ended` (their test plan ended the
-step, or stopped on its own), `recording_failed`, `input_failed`
-(an unplugged or silent sound input) or `turn_back_failed` (the stand couldn't
+step, or stopped on its own), `recording_failed` or `turn_back_failed` (the stand couldn't
 turn the watch back after Set Up); `stop_not_confirmed`,
-`recording_failed`, `input_failed` and `turn_back_failed` are each a run at
+`recording_failed`, `input_failed`, `turn_back_failed` and
+`stopped_under_noise` are each a run at
 least that long;
 `run_s` in true seconds; `silent_s`, seconds listened to after the last
 beat: from 30 on, don't say that the watch still ran at the end; `wind_s`, a plan Cycle's true seconds from the
@@ -263,7 +268,7 @@ adds `power_reserve` with the same contents (null, and no file, where the
 sound couldn't be read as a watch's: the take is kept, with no run), and `session FOLDER --json`
 gives it too whenever the folder holds `power-reserve.json`. Take the values
 from there: for v1.2.1's sake the file itself keeps `plan_ended`,
-`turn_back_failed` and `unlock_too_faint` as `true` beside the nearest value
+`turn_back_failed`, `stopped_under_noise` and `unlock_too_faint` as `true` beside the nearest value
 v1.2.1 knows (`"plan_ended": true, "ending": "take_ended"`), and
 `rate_guessed` as `true` with no `reason`.
 Where the
@@ -277,7 +282,7 @@ the take is a Complication Test's (`report.complication`) and it gives On less O
 there is none. Nothing is averaged for such a take: don't average its readings yourself.
 
 JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
-given), `session_file`, `position`, `wind_h`,
+given), `session_file`, `position`, `wind_h`, `temperature` (left out when not given),
 `seconds` (the sound recorded), `source`, `sample_rate`, `check` (`watch_heard`,
 `timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
 regular beat is heard and no rate was set), `beats_found` (0 where no
@@ -341,7 +346,7 @@ JSON body:
 | `rate_card_s_per_day` | The same rate on the sound card's clock, as tg reads it (`analyze/2` called this `rate_s_per_day`) |
 | `beat_error_unlock_ms` | Signed, measured from the unlock; null when the unlock wasn't found or wasn't consistent (then the drop is chosen) |
 | `beat_error_source` | `unlock`, `drop` or null: which figure is the beat error to quote (report its absolute value), with the caveat `beat_error_from_drop` (and its `why`) when the drop; null, no beat error was read. See SKILL.md item 4 |
-| `overall.beat_error_ms` | Signed beat error from the fit, measured from the drop (positive: even beats late); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop`. `null` beside a rate where only one side of the watch is heard |
+| `overall.beat_error_ms` | Signed beat error measured from the drop (positive: even beats late): the mean of the fits of the run's short slices, so a changing rate isn't read as beat error (#4650, #4828); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop`. `null` beside a rate where only one side of the watch is heard |
 | `overall.period_s` | Beat period, from the same fit or time gained as the rate |
 | `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds: the median within 10 s windows, the same figure in both |
 | `overall.beats_used` | Beats in the fit |
@@ -618,7 +623,10 @@ way the message names. A move that starts but doesn't arrive is not a
 refusal: it exits 1 with both servos' torque off where they stopped, so
 `read` before the next move (#3187). A servo not yet set up moves only by small jogs
 and wiggles. If the stands' settings file can't be read (`store_error`),
-only `list`, `read` and `release` work. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
+only `list`, `read` and `release` work. `list` names every USB serial
+device, a stand or not. With several, `jog`, `set-bus-id` and
+`wiggle --id` need `--controller PORT`; the others open the one a stand is
+kept for, and need it only when that isn't clear. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
 trying commands without hardware.
 
 ## synth

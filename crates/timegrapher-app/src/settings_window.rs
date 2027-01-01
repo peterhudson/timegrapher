@@ -1,11 +1,12 @@
 //! The Settings window: what isn't about the watch on show, filling
-//! the window as Set Up does, its three pages in tabs across the top
-//! (#3240). General holds the app's own preferences, the headphones and
-//! the Watches folder. Stations holds each station's name and microphone
+//! the window as Set Up does, its pages in tabs across the top (#3240).
+//! General holds the app's own preferences, the headphones and the Watches
+//! folder. Stations holds each station's name and microphone
 //! (#1862, #3030), the level of the one listening, and each input's kept
 //! clock error with Forget beside it, from the same file `timegrapher
 //! clock list` and `clock forget` use. Calibres holds the calibre table
-//! and the user's custom calibres.
+//! and the user's custom calibres, Test Plans (#3272) and Reports (#1866)
+//! a card for each one kept.
 
 use crate::theme::{self, Icon};
 use crate::watches::Recording;
@@ -24,6 +25,7 @@ pub enum Tab {
     Stations,
     Calibres,
     TestPlans,
+    Reports,
 }
 
 impl Tab {
@@ -34,6 +36,7 @@ impl Tab {
             Tab::Stations => "stations",
             Tab::Calibres => "calibres",
             Tab::TestPlans => "test_plans",
+            Tab::Reports => "reports",
         }
     }
 
@@ -55,7 +58,7 @@ impl Tab {
 }
 
 /// The tabs, in order, each with its icon, name and hover.
-pub const TABS: [(Tab, Icon, &str, &str); 4] = [
+pub const TABS: [(Tab, Icon, &str, &str); 5] = [
     (
         Tab::General,
         Icon::Settings,
@@ -82,6 +85,12 @@ pub const TABS: [(Tab, Icon, &str, &str); 4] = [
         "Test Plans",
         "Each test plan as a card: its steps, how long each listens and when each ends",
     ),
+    (
+        Tab::Reports,
+        Icon::Document,
+        "Reports",
+        "Your shop's details, and a card for each watch report with what it prints",
+    ),
 ];
 
 /// A tab's name's size in [`tab_bar`].
@@ -90,10 +99,12 @@ const TAB_NAME_PT: f32 = 15.0;
 /// A tab's height in [`tab_bar`].
 const TAB_H: f32 = 30.0;
 
-/// The tabs as one segmented control, each with its icon: the one picked
-/// raised. Whether another was picked, and how wide it is.
+/// The tabs as one segmented control, each with its icon but in a window
+/// too narrow for them ([`theme::SHEET_NARROW`]): the one picked raised.
+/// Whether another was picked, and how wide it is.
 pub fn tab_bar(ui: &mut egui::Ui, tab: &mut Tab) -> (bool, f32) {
     let pal = theme::pal(ui);
+    let icons = ui.ctx().content_rect().width() >= theme::SHEET_NARROW;
     let mut changed = false;
     let r = egui::Frame::new()
         .fill(pal.control)
@@ -103,7 +114,8 @@ pub fn tab_bar(ui: &mut egui::Ui, tab: &mut Tab) -> (bool, f32) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for &(t, icon, name, hint) in TABS.iter() {
-                    if tab_segment(ui, (icon, name, hint), *tab == t) && *tab != t {
+                    if tab_segment(ui, (icons.then_some(icon), name, hint), *tab == t) && *tab != t
+                    {
                         *tab = t;
                         changed = true;
                     }
@@ -115,7 +127,11 @@ pub fn tab_bar(ui: &mut egui::Ui, tab: &mut Tab) -> (bool, f32) {
 
 /// One of [`tab_bar`]'s segments, raised when `picked`: true when
 /// clicked.
-fn tab_segment(ui: &mut egui::Ui, (icon, name, hint): (Icon, &str, &str), picked: bool) -> bool {
+fn tab_segment(
+    ui: &mut egui::Ui,
+    (icon, name, hint): (Option<Icon>, &str, &str),
+    picked: bool,
+) -> bool {
     let pal = theme::pal(ui);
     let font = match picked {
         true => theme::semibold(TAB_NAME_PT),
@@ -130,8 +146,10 @@ fn tab_segment(ui: &mut egui::Ui, (icon, name, hint): (Icon, &str, &str), picked
             .size()
             .x
     });
+    // The icon, and the gap after it.
     let icon_w = 18.0;
-    let w = 14.0 + icon_w + 6.0 + bold_w + 16.0;
+    let lead = 14.0 + icon.map_or(0.0, |_| icon_w + 6.0);
+    let w = lead + bold_w + 16.0;
     let (rect, r) = ui.allocate_exact_size(Vec2::new(w, TAB_H), egui::Sense::click());
     r.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, picked, name)
@@ -143,15 +161,14 @@ fn tab_segment(ui: &mut egui::Ui, (icon, name, hint): (Icon, &str, &str), picked
     } else if r.hovered() {
         ui.painter().rect_filled(rect, radius, pal.control_hover);
     }
-    let square = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 14.0 + icon_w / 2.0, rect.center().y),
-        Vec2::splat(icon_w),
-    );
-    crate::icons::draw(ui.painter(), square, icon, ink);
-    let at = egui::pos2(
-        square.right() + 6.0,
-        rect.center().y - galley.size().y / 2.0,
-    );
+    if let Some(icon) = icon {
+        let square = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 14.0 + icon_w / 2.0, rect.center().y),
+            Vec2::splat(icon_w),
+        );
+        crate::icons::draw(ui.painter(), square, icon, ink);
+    }
+    let at = egui::pos2(rect.left() + lead, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(at, galley, ink);
     r.clicked()
 }

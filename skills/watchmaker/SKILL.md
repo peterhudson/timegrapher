@@ -69,7 +69,8 @@ Three jobs, in order, and a fourth when something's off:
 2. `timegrapher devices` to find the microphone.
 3. `timegrapher doctor --device NAME` with the watch clamped in the stand.
    It reports levels and what it detected, each with a code (`silent`,
-   `too_quiet`, `clipping`, `agc_suspected`, `no_ticks`, `hot`), with
+   `too_quiet`, `clipping`, `agc_suspected`, `no_ticks`, `hot`,
+   `sound_lost`), with
    proposed fixes, and the signal figure `signal_x`. It gives no verdict
    and always exits 0; what each level means is in
    [findings.md](references/findings.md#doctor) (the project's rule of
@@ -216,17 +217,15 @@ Work through them in this order. The reasons are in
    - `"drop"`: quote it (`overall.beat_error_ms` on `analyze`, the
      reading's `beat_error_ms` elsewhere), and say it is from the drop, as the caveat
      `beat_error_from_drop` says. Core uses the drop when the unlock
-     wasn't found, or when the caveat's `why` is `unlock_inconsistent`:
-     the unlock was found but its windows disagreed on which side is late,
-     so core judged it unfit to quote, or `sides_disagree`: in most
+     wasn't found, or when the caveat's `why` is `sides_disagree`: in most
      windows that found both sides' unlocks, Tick's and Tock's
      unlock-to-drop times disagreed, so one side's unlock was read on the
      wrong sound. Either way, don't quote
      `beat_error_unlock_ms` over it. The drop can read differently from
      the unlock where Tick and Tock take different times from unlock to
      drop. Example: "Beat error 0.7 ms, read from the drop because the
-     unlock wasn't found (or: wasn't steady enough to use); a drop figure
-     can differ from an unlock one."
+     unlock wasn't found (or: because one side's unlock was read on the
+     wrong sound); a drop figure can differ from an unlock one."
    - On a co-axial (`escapement` `co-axial`, beta): the source is
      `"unlock"` or `null`, never `"drop"`; the caveat
      `coaxial_beat_error` says so, and its `why` says why there is none.

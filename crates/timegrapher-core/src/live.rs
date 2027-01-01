@@ -723,6 +723,9 @@ pub struct LiveAnalyzer {
     breaks: Vec<f64>,
     /// Each stretch [`Self::skip`] moved the clock on by.
     lost: Vec<(f64, f64)>,
+    /// How loud the sound pushed was ([`Self::floors`]); a copy, pushed
+    /// sound this one filtered, has none of its own.
+    floors: floors::Floors,
     /// Stretches masked out of the readings, start and end in seconds,
     /// sorted and apart: cut like breaks, and nothing read in them.
     masked: Vec<(f64, f64)>,
@@ -861,6 +864,7 @@ impl LiveAnalyzer {
             by_count: Vec::new(),
             breaks: Vec::new(),
             lost: Vec::new(),
+            floors: Default::default(),
             masked: Vec::new(),
             by_hand: Vec::new(),
             clock_known: false,
@@ -1437,6 +1441,13 @@ impl LiveAnalyzer {
         &self.lost
     }
 
+    /// The floor of each 10 s window of the sound heard, one every 5 s from
+    /// the start: how loud it is between the beats, NaN where none of it was
+    /// heard. What [`crate::power_reserve::Hearing::over`] takes (#4750).
+    pub fn floors(&self) -> &std::sync::Arc<Vec<f32>> {
+        self.floors.windows()
+    }
+
     /// Fix the beat rate, or `None` to guess it. Starts the beat log again
     /// unless the beats are read at that rate already (or it is `None` and
     /// Auto found that rate). True when beats were heard and stand.
@@ -1595,6 +1606,8 @@ impl LiveAnalyzer {
             f.push(raw);
         }
         let samples = filtered.as_deref().unwrap_or(raw);
+        let highpass_hz = self.cfg.analysis.envelope.highpass_hz;
+        self.floors.push(samples, self.total, self.fs, highpass_hz);
         self.push_heard(samples, raw)
     }
 
@@ -3037,6 +3050,7 @@ mod numbering;
 pub use numbering::NumberingSeen;
 mod by_timing;
 mod figures;
+mod floors;
 mod heard;
 mod reach;
 mod read_again;
@@ -3071,8 +3085,6 @@ mod silence_tests;
 
 #[cfg(test)]
 mod count_tests;
-#[cfg(test)]
-mod drop_why_tests;
 #[cfg(test)]
 mod escapement_tests;
 #[cfg(test)]

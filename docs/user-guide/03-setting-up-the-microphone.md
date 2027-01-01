@@ -82,15 +82,15 @@ there is one station, Station 1. Each station listens in its own tab
 ([chapter 4](04-the-window.md#stations-several-watches-at-once)).
 
 Settings fills the window, with its pages across the top: **General**,
-**Stations**, **Calibres** and **Test Plans**. It opens at the page you
-left. **Stations** has a card for each station, side by side where there
+**Stations**, **Calibres**, **Test Plans** and **Reports**. It opens at the
+page you left. **Stations** has a card for each station, side by side where there
 is room, so you can set up any station whichever tab is on show.
 
 ![Settings at Stations with two stations, a watch heard on each, marks 1 to 12](images/settings-stations.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | The pages | General, Stations, Calibres and Test Plans ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
+| 1 | The pages | General, Stations, Calibres, Test Plans and Reports ([chapter 24](24-settings-and-calibres.md)). | To move between the settings pages. |
 | 2 | The name | The station's name, shown on its tab. Click it, or the pencil after it, to type another. Empty, the station is called by its number. A name another station has isn't kept: the old one comes back. | To tell your benches apart, such as by the stand on each. |
 | 3 | The colours | The station's colour, on its card and its tab. | Put tape of the same colour on the stand. |
 | 4 | The headphones button | Plays this station's microphone in the headphones ([Hearing the Watch](#hearing-the-watch)). | To hear which watch a microphone is on. |
@@ -318,12 +318,14 @@ every rate by 1 to 4 s/d.
 
 1. While a station listens, with or without a watch, the app times its
    sound card's clock against the computer's. Its card shows how much of
-   the 20 minutes has been heard. A break in listening starts the 20
-   minutes again. Listening for Settings alone times nothing.
+   the 20 minutes has been heard. A break in listening starts the time
+   again. Listening for Settings alone times nothing.
+   On Windows it takes 70 minutes, not 20: Windows passes sound on at the
+   computer's own pace, so the microphone's clock takes longer to show.
    With no correction kept, and no USB lines that give one, a chip on the
    **Rate** card says **Measuring Quartz Correction** too. Click it for the
    time heard so far.
-2. After 20 minutes in one go, once the error is known to half a ppm,
+2. After that time in one go, once the error is known to half a ppm,
    the card offers it with a **Keep** button. The chip on the **Rate**
    card then says **Quartz Correction Ready**, and a click on it offers
    the same **Keep**. With a correction already kept, a new one is
@@ -333,7 +335,7 @@ every rate by 1 to 4 s/d.
 **Forget** removes a kept clock, after asking. Rates from that microphone
 are then uncorrected in the app, on the command line and in the MCP
 (Model Context Protocol) server, and getting it back takes another 20
-minutes.
+minutes (70 on Windows).
 
 Clocks kept for microphones no station has are under the cards: click
 **Kept clocks of 2 other microphones ›** (with their number) to list them.
@@ -369,15 +371,20 @@ delivers sound less evenly, so the offer can come later.
 
 ## When Listening Stops
 
-- If the input can't be opened, stops, or sends no sound at all in its
-  first 3 s, the app stops listening and says why. A Power Reserve Test
+- If the input can't be opened, fails in another way than below, or sends
+  no sound at all in its first 3 s, the app stops listening and says why. A Power Reserve Test
   waits instead, as below.
 - If an input that has sent sound falls silent, the app opens it again
   after 3 s, then every 10 s, and carries on with the same take, the time
   lost left out as a break. The status bar says "No sound is arriving from
   this input. The take carries on, and ends if none comes for 10 min."
-  On System Default, it is opened again only while the computer's default is
-  still the same input.
+  On Linux, System Default is opened again only while the computer's
+  default is still the same input.
+- If a microphone is unplugged, or Windows takes it away as you connect
+  with Remote Desktop, the same happens, starting at once. The status bar
+  says "This microphone was unplugged, or the computer took it away. The
+  take carries on, and ends if it isn't back in 10 min." Plug it back into
+  the same port. The take never goes on with another microphone.
 - A watch that is silent or too quiet is different: listening carries
   on, and the cards say **Waiting for Beats**. **Stop With No Beat** ends
   a take whose watch has stopped
@@ -398,6 +405,8 @@ timegrapher doctor --device "USB"
 - Stop listening in the app first if the device can't be shared.
 - On Linux, doctor can suggest mixer changes. It makes them only with
   `--apply`. Read the suggestions first.
+- If the computer falls behind and loses some sound, doctor says so and
+  listens again for as long. If it repeats, close other programs.
 
 ## What the App Says
 
@@ -413,9 +422,9 @@ timegrapher doctor --device "USB"
 | "Pick Station 2's microphone in Settings › Stations." | With several stations, one with no microphone picked can't listen: the system default may be another station's. | Pick one on its card. |
 | "Choose this station's microphone first" | Reduce USB Whine is kept for a microphone, and this station has none. | Pick its microphone. |
 | "Clipping: lower the Input Level." | A sample reached full scale in the last 3 s. | Lower **Input Level**, or the level in the system's sound settings. |
-| "No clock kept yet. It is timed while this station listens." | Rates on this microphone include its clock's error, unless its USB lines give a correction ([M3](m3-the-sound-cards-clock.md)). Normal for a new one. | **Listen** for 20 minutes, then **Keep**. |
-| "24 min heard. A steadier measurement needs a little longer." | The 20 minutes are heard, but the clock's error isn't yet known to half a ppm. | Keep listening. |
-| "The clocks kept for "USB PnP Sound Device" aren't used: …" | Clocks were measured on more than one input of that name, and the app can't tell which one this is, so it corrects with none. | **Listen** for 20 minutes and press **Keep** for this microphone. |
+| "No clock kept yet. It is timed while this station listens." | Rates on this microphone include its clock's error, unless its USB lines give a correction ([M3](m3-the-sound-cards-clock.md)). Normal for a new one. | **Listen** for 20 minutes (70 on Windows), then **Keep**. |
+| "24 min heard. A steadier measurement needs a little longer." | The 20 minutes (70 on Windows) are heard, but the clock's error isn't yet known to half a ppm. | Keep listening. |
+| "The clocks kept for "USB PnP Sound Device" aren't used: …" | Clocks were measured on more than one input of that name, and the app can't tell which one this is, so it corrects with none. | **Listen** for 20 minutes (70 on Windows) and press **Keep** for this microphone. |
 | "Can't hear the microphone: …" | The headphones' output didn't open, and the headphones icon went off. Listening goes on. | Pick another **Output** in **Settings > General**, then click the icon again. |
 | "Put a ticking watch on this microphone to see its beat." | The card hears no beat. | Put a running watch on the microphone, and check the level. |
 

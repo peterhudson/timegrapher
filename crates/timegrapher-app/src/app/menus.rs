@@ -117,9 +117,9 @@ impl TimegrapherApp {
             // leave their room, so the gear stays where it is.
             // Icons fold before names are cut: the tab row leaves the room
             // the row takes with every group folded.
-            let (all_folded, stand_w) = self.pane_icons(ui, self.watches_view.view == View::Bench);
+            let (all_folded, room) = self.pane_icons(ui, self.watches_view.view == View::Bench);
             if all_folded {
-                Self::tab_row_rest(ui, from, stand_w);
+                Self::tab_row_rest(ui, from, room);
             }
         });
     }
@@ -150,8 +150,7 @@ impl TimegrapherApp {
             // #3345). The bar's icon follows this.
             MenuCommand::Pane(Pane::Stand) => {
                 self.watches_view.view == View::Bench
-                    && (!self.stand_pane_off()
-                        || pane_visible(&self.bench.panes_view.panes.tiles, Pane::Stand))
+                    && (!self.stand_pane_off() || self.bench.panes_view.shows(Pane::Stand))
             }
             // The panes are the Bench's: dimmed in Watches.
             MenuCommand::Readings
@@ -168,7 +167,7 @@ impl TimegrapherApp {
             MenuCommand::View(v) => self.watches_view.view == v,
             MenuCommand::Readings => self.bench.panes_view.show_readings,
             MenuCommand::CompactReadings => !self.bench.panes_view.readings_pinned,
-            MenuCommand::Pane(p) => pane_visible(&self.bench.panes_view.panes.tiles, p),
+            MenuCommand::Pane(p) => self.bench.panes_view.shows(p),
             _ => false,
         }
     }
@@ -216,7 +215,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.readings_pinned = !self.bench.panes_view.readings_pinned
             }
             MenuCommand::Pane(p) => {
-                let on = pane_visible(&self.bench.panes_view.panes.tiles, p);
+                let on = self.bench.panes_view.shows(p);
                 self.show_pane(p, !on);
             }
             MenuCommand::ResetPanes => {
@@ -224,6 +223,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.panes =
                     default_layout(self.bench.panes_view.strip.horizontal);
                 self.bench.panes_view.panes_dragged.clear();
+                self.bench.panes_view.tucks = tucked::Tucks::starting();
                 self.drop_hid_note();
             }
             MenuCommand::NewWatch => self.open_new_watch_form(),
@@ -546,6 +546,12 @@ impl TimegrapherApp {
         let manifest = if inner.is_dir() && inner.join(MANIFEST).is_file() {
             let text = std::fs::read_to_string(inner.join(MANIFEST)).ok()?;
             let m: Manifest = toml::from_str(&text).ok()?;
+            let entries = m.recordings.clone();
+            Some((m, entries))
+        } else if let Some(mut m) = library::recorded_manifest(&inner, &self.cal.user) {
+            // Never saved: its session.json speaks for it (#4469). A lift
+            // angle only assumed isn't one it says.
+            m.lift = m.lift.filter(|_| m.lift_known != Some(false));
             let entries = m.recordings.clone();
             Some((m, entries))
         } else {

@@ -213,10 +213,11 @@ impl Test {
             return None;
         }
         let from = beats.partition_point(|b| b.time < self.began_s);
-        self.heard = self.hearing.update(&beats[from..], beat_s);
+        self.heard = self.hearing.listening(&beats[from..], beat_s);
         self.beat_heard |= self.heard.last_s.is_some();
         self.now_s = now_s;
         let ending = self.heard.ending(now_s, self.began_s)?;
+        self.heard.end(ending);
         self.ending = Some(ending);
         Some(ending)
     }
@@ -231,6 +232,14 @@ impl Test {
     /// silence from the next [`Test::update`] on (#3729).
     pub fn without(&mut self, lost: &[(f64, f64)]) {
         self.hearing.without(lost);
+    }
+
+    /// The sound the beats are heard over
+    /// ([`timegrapher_core::live::LiveAnalyzer::floors`]), told before the
+    /// next [`Test::hold_bph`] and [`Test::update`] (#4750).
+    pub fn over(&mut self, floors: &std::sync::Arc<Vec<f32>>) {
+        self.rate.over(floors);
+        self.hearing.over(floors);
     }
 
     /// The rate it reads at ([`Test::bph`]), with the session's `beats`
@@ -254,7 +263,8 @@ impl Test {
         self.hearing = power_reserve::Hearing::default();
         self.hearing.without(lost);
         let from = beats.partition_point(|b| b.time < self.began_s);
-        self.heard = (self.hearing).update(&beats[from..], power_reserve::beat_s(bph));
+        let beat_s = power_reserve::beat_s(bph);
+        self.heard = (self.hearing).as_listened(&beats[from..], beat_s, &self.heard, self.ending);
     }
 
     /// End it by hand.
@@ -317,8 +327,10 @@ impl Test {
             to_true,
         )?;
         r.silent_s = self.heard.silent_s(self.now_s);
+        r.noise_s = (ending == Ending::StoppedUnderNoise).then(|| self.heard.noise_s());
         if let Some(c) = cycle {
             c.keep(&mut r);
+            (r.cycle.iter_mut()).for_each(|c| c.hidden = self.heard.hidden.clone());
         }
         Some(r)
     }
@@ -589,8 +601,15 @@ pub(crate) fn info_lines_in(
             .is_some_and(|s| s >= power_reserve::PAUSE_S)
         {
             run += &format!(
-                " The run ends after {} min with no beat.",
-                power_reserve::STOP_AFTER_S / 60.0
+                " The run ends after {} min with no beat{}.",
+                power_reserve::STOP_AFTER_S / 60.0,
+                match t.heard.noise_s() {
+                    s if s >= power_reserve::PAUSE_S => format!(
+                        ", not counting {} of noise that may be hiding the watch",
+                        length_text(s)
+                    ),
+                    _ => String::new(),
+                }
             );
         }
         lines.push(format!("Running in {position}. {run}"));
@@ -1115,7 +1134,7 @@ fn thin(h: &power_reserve::Hour, figure: Figure) -> Option<String> {
 
 /// The hour's beat error's hover and whether it is grey: its source in
 /// words, then core's word on why it is from the drop where it is (the
-/// unlock not found, or inconsistent, #1439), then its coverage caveat
+/// unlock not found, or its two sides disagreeing, #1788), then its coverage caveat
 /// when thin ([`thin`]).
 fn beat_error_hover(h: &power_reserve::Hour) -> (String, bool) {
     let src = h.beat_error_source;
@@ -1292,7 +1311,7 @@ fn hour_grid(ui: &mut egui::Ui, hours: Labelled, hover: Option<usize>) -> Option
     }
     pin_titles(ui, &titles, grid.response.rect, rows.len());
     let pointer = ui.ctx().pointer_hover_pos()?;
-    if !ui.clip_rect().contains(pointer) {
+    if !theme::pointer_on(ui.ctx(), ui.layer_id(), ui.clip_rect()) {
         return None;
     }
     spans.iter().position(|r| band(*r).contains(pointer))

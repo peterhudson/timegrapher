@@ -30,15 +30,9 @@ pub(super) fn read(
         card_clock: c.card_clock,
         settle_s: None,
     };
-    let read = take::measure_cycled(
-        c.base,
-        c.m,
-        e,
-        run,
-        &settings,
-        |f| c.usb.read(f),
-        |first| take::correction_for(c.m, first, None, None),
-    )?;
+    let read = take::measure_cycled(c.base, c.m, e, run, &settings, take::usb, |first| {
+        take::correction_for(c.m, first, None, None)
+    })?;
     let mut readings = Vec::new();
     for p in read.positions {
         let shape = if !shape_wanted(c, &p.measurement) {
@@ -55,6 +49,7 @@ pub(super) fn read(
             bph_set_from: cfg.analysis.bph_from,
             run: Some(p.run),
             complication: None,
+            temperature: c.temperature.at(p.position),
             label: e.file.clone(),
             position: p.position,
             wind_h: None,

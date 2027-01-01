@@ -140,6 +140,26 @@ pub fn gone_before_s(dir: &Path) -> Option<f64> {
     hour_start_s(&about, &listed[..=first])
 }
 
+/// Where the sound file `name` of the take in `dir` is in the take's sound
+/// there, seconds from and to: all of it for the only one, and for one of
+/// its hours, its own ([`gone_before_s`]). None where the take doesn't list
+/// it.
+pub(crate) fn hour_in_take(dir: &Path, name: &str) -> Option<(f64, f64)> {
+    let about = read_record(dir).unwrap_or_default();
+    let listed = listed_segments(&about);
+    if listed.len() < 2 {
+        return Some((0.0, f64::INFINITY));
+    }
+    let i = listed.iter().position(|s| same_hour(s, name))?;
+    let gone_s = gone_before_s(dir)?;
+    let starts = |i: usize| Some(hour_start_s(&about, &listed[..=i])? - gone_s);
+    let to = match i + 1 < listed.len() {
+        true => starts(i + 1)?,
+        false => f64::INFINITY,
+    };
+    Some((starts(i)?, to))
+}
+
 /// Where the last of `hours`, the first ones `about` (a `session.json`)
 /// lists, starts, seconds from the take's start.
 fn hour_start_s(about: &serde_json::Value, hours: &[String]) -> Option<f64> {

@@ -63,7 +63,13 @@ fn an_unplugged_input_does_not_open_another_whose_name_starts_with_its() {
     assert!(rest.any(refused));
     c.stream.as_ref().unwrap().open_again().unwrap();
     assert!(heard());
-    // ALSA reads its inputs afresh once none is open.
+    // Gone, it is looked for by its own id each time, and no other is
+    // opened for it (#4788). ALSA reads its inputs afresh once none is open.
+    std::fs::write(&conf, input("micb2")).unwrap();
+    let again = || c.stream.as_ref().unwrap().open_again();
+    assert_eq!(again(), Err(capture::no_input_error(Some("alsa:micb"))));
+    std::fs::write(&conf, input("micb2") + &input("micb")).unwrap();
+    assert_eq!(again(), Ok(()));
     drop(c);
 
     // The sound server's input isn't opened again once it is another one,
@@ -93,6 +99,12 @@ fn an_unplugged_input_does_not_open_another_whose_name_starts_with_its() {
     assert_eq!(refused, "the system default is another input now");
     std::fs::write(&now, "bench1\n").unwrap();
     assert_eq!(stream.open_again(), Ok(()));
+    // Nor where the server never says which it is.
+    std::fs::write(&pactl, "#!/bin/sh\nexit 1\n").unwrap();
+    drop(c);
+    let c = capture::open_input(None, None).unwrap();
+    let refused = c.stream.as_ref().unwrap().open_again().unwrap_err();
+    assert!(refused.contains("doesn't say which input"), "{refused}");
     let _ = std::fs::remove_dir_all(&bin);
     let _ = std::fs::remove_file(&conf);
 }

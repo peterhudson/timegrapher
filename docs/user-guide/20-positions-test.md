@@ -198,6 +198,12 @@ Lines below the table name any condition found in a position's sound: no
 regular beat, clipping, under 10 s of beats, or a beat error read as a
 size. The table gives no verdict and no pass or fail.
 
+Where a [temperature](05-the-readings-cards.md#temperature) was logged or
+typed in for the take, one line gives it, "Temperature: 22.4 to 22.9 °C." or
+"Temperature: 22.5 °C, typed in.", and **Save as CSV…** has it for each
+position in a last column. A logged one is the lowest and highest while the
+positions were measured, leaving out the time the watch was turned and settling.
+
 After a full-wind test, one line says how to run the test 24 hours later
 ([Full Wind against 24 Hours](#full-wind-against-24-hours)).
 

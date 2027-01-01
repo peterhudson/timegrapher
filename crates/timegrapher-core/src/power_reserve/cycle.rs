@@ -40,6 +40,11 @@ pub struct Cycled {
     /// pauses, one for each of `pauses`, in their order: `None` where its
     /// last beat before the pause fell in a turn.
     pub pause_positions: Vec<Option<String>>,
+    /// The silences noise covers ([`super::Heard::hidden`]), audio seconds:
+    /// no stops, but no visit they fall in was heard throughout. Left out
+    /// with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<super::Pause>,
     /// The position the watch stopped in: its last beat's visit. `None`
     /// unless the run ended [`Ending::Stopped`], or when the last beat
     /// fell in a turn.
@@ -240,7 +245,7 @@ impl Cycle {
             return Next::Stay;
         }
         // Left out, the visit measures nothing more: on at once (#3415).
-        let done = !here.counts() || heard.pauses.last().is_some_and(|p| p.to_s >= here.from_s);
+        let done = !here.counts() || heard.broken(here.from_s, now_s);
         // A second lost was not measured, so the turn comes that much
         // later; the Settle counts it (Norm 262 on #3729).
         let heard_s = || {
@@ -534,6 +539,7 @@ impl Cycle {
                 .iter()
                 .map(|p| run.position_at(p.from_s).map(String::from))
                 .collect(),
+            hidden: Vec::new(),
             stopped_in,
             visits: run.visits,
             lost_s: self.lost_s,

@@ -151,23 +151,21 @@ fn a_thrown_away_power_reserve_test_puts_the_card_back() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// The test turns the watch 45° at a time, the same way round, through
-/// the eight upright stops, and names them by the hour at the top.
+/// The test runs the eight upright stops in core's order, half way round
+/// then 45° on (#4359), and its table lists them round the dial, 45°
+/// apart, each named by the hour at the top.
 #[test]
-fn the_poise_order_is_the_eight_upright_stops_45_degrees_apart() {
-    let order = guided::Kind::Poise.order();
-    let hours: Vec<&str> = order.iter().map(|p| p.witschi()).collect();
+fn the_poise_order_and_its_tables_are_cores() {
+    let core = |ps: &[Position]| ps.iter().map(|p| p.core()).collect::<Vec<_>>();
+    let run = guided::Kind::Poise.order();
+    assert_eq!(core(run), core_session::Position::POISE_RUN);
+    let rows = guided::Kind::Poise.rows();
+    assert_eq!(core(rows), core_session::Position::UPRIGHT);
+    let hours: Vec<&str> = rows.iter().map(|p| p.witschi()).collect();
     assert_eq!(
         hours,
         ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"]
     );
-    for w in order.windows(2) {
-        let (a, b) = (w[0].core().top_deg(), w[1].core().top_deg());
-        let step = (a.unwrap() - b.unwrap()).rem_euclid(360.0);
-        assert_eq!(step, 45.0, "{:?} to {:?}", w[0], w[1]);
-    }
-    let core: Vec<_> = order.iter().map(|p| p.core()).collect();
-    assert_eq!(core, core_session::Position::UPRIGHT, "core's order");
 }
 
 /// A rate that goes once round as the watch turns, fastest with 6H at the
@@ -275,6 +273,15 @@ fn a_saved_and_opened_poise_take_passes_each_check() {
     a_saved_poise_take_opened_again_shows_its_stops_and_fit(&mut app);
     a_reopened_poise_takes_copy_copies_the_table_it_shows(&mut app);
     save_as_text_writes_an_opened_poise_takes_report(app, &base);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take whose stops were run round the dial in turn, as a test ran them
+/// before #4359, opens with the same rates, amplitudes, rows and fit.
+#[test]
+fn a_poise_take_run_round_the_dial_opens_the_same() {
+    let (mut app, base) = saved_and_opened("saved-round", guided::Kind::Poise.rows());
+    a_saved_poise_take_opened_again_shows_its_stops_and_fit(&mut app);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -440,6 +447,22 @@ fn a_saved_poise_take_opened_again_shows_its_stops_and_fit(app: &mut Timegrapher
     let t = app.free_table(&egui::Context::default()).expect("a table");
     let readings = &t.upright.0;
     assert_eq!(readings.len(), 8, "{t:?}");
+    // Each stop its own rate, whichever order they were read in, and the
+    // table's rows round the dial.
+    let mean = readings.iter().filter_map(|r| r.measurement.rate_s_per_day);
+    let mean = mean.sum::<f64>() / 8.0;
+    for r in readings {
+        let deg = r.position.top_deg().expect("upright");
+        let want = 30.0 * (deg - 180.0).to_radians().cos();
+        let rate = r.measurement.rate_s_per_day.expect("a rate") - mean;
+        assert!((rate - want).abs() < 1.0, "{:?}: {rate} {want}", r.position);
+        assert!(r
+            .measurement
+            .amplitude_deg
+            .is_some_and(|a| (a - 280.0).abs() < 2.0));
+    }
+    let table = guided::table(readings, guided::Kind::Poise);
+    assert_eq!(table.order, guided::Kind::Poise.rows());
     // The synthetic take has no noise, so core states no ± and no
     // fastest hour; the wave it fits is the one put in.
     let fit = guided::poise_fit(readings).expect("fitted from eight");
@@ -1479,7 +1502,10 @@ fn a_poise_test_reads_the_same_live_as_reopened_on_main() {
     let table = again.free_table(&ctx).expect("a table");
     let reopened = &table.upright.0;
     assert_eq!(reopened.len(), 8);
-    for (l, r) in live.iter().zip(reopened) {
+    for l in &live {
+        // Live in the order run, reopened round the dial (#4359).
+        let r = reopened.iter().find(|r| r.position == l.position);
+        let r = r.unwrap_or_else(|| panic!("{} reopened", l.label));
         let (a, b) = (&l.measurement, &r.measurement);
         // Read whole both ways: no settling or turn culls part of a stop.
         assert!(
@@ -2386,6 +2412,7 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
         notes: None,
         plan_run: None,
         stand_notes: Vec::new(),
+        temperature: None,
     };
     let e = library::WatchEntry {
         dir: watch.clone(),
@@ -2681,7 +2708,18 @@ fn heard_stop_by_stop(
         duration_s: each * n as f64,
         ..Default::default()
     };
-    let rate = |t: f64| 10.0 * ((t / each).floor() * 45.0).to_radians().cos() + (t / 7.0).sin();
+    // Once round the dial, fastest at 9H, for a Dynamic Poise Test; for a
+    // Positions Test, once round in time.
+    let order = test.order().to_vec();
+    let poise = test.kind == guided::Kind::Poise;
+    let rate = move |t: f64| {
+        let i = (t / each) as usize;
+        let deg = match order.get(i) {
+            Some(p) if poise => p.core().top_deg().expect("upright") - 270.0,
+            _ => i as f64 * 45.0,
+        };
+        10.0 * deg.to_radians().cos() + (t / 7.0).sin()
+    };
     let audio = generate(&cfg, |_| 280.0, rate);
     app.bench.test.guided = Some(test);
     let ctx = egui::Context::default();

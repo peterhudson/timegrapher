@@ -119,6 +119,8 @@ pub(super) struct PaneView {
     /// The top of the pane being drawn, for working out its need.
     pub(super) pane_top: f32,
     pub(super) panes: Tree<Pane>,
+    /// The panes tucked away on the window's edges, hidden in `panes`.
+    pub(super) tucks: tucked::Tucks,
     /// A pane being saved as a picture, and the folder the last one went to.
     pub(super) export: Option<PaneExport>,
     pub(super) export_dir: Option<PathBuf>,
@@ -179,6 +181,7 @@ impl Default for PaneView {
             panes_short: std::collections::HashSet::new(),
             pane_top: 0.0,
             panes: default_layout(true),
+            tucks: tucked::Tucks::starting(),
             export: None,
             export_dir: None,
             sound_opts: profiles::Options::default(),
@@ -242,6 +245,7 @@ impl PaneView {
             scope: self.scope_view,
             panes: Some(self.panes.clone()),
             panes_dragged: self.panes_dragged.iter().copied().collect(),
+            panes_tucked: self.tucks.kept(),
             layout: LAYOUT,
             show_readings: self.show_readings,
             readings_pinned: self.readings_pinned,
@@ -285,6 +289,7 @@ impl PaneView {
             scope,
             panes,
             panes_dragged,
+            panes_tucked,
             layout,
             show_readings,
             readings_pinned,
@@ -313,8 +318,15 @@ impl PaneView {
         (self.complication_info, self.show_readings) = (complication_info, show_readings);
         // A layout from before the panes moved starts afresh.
         let panes = panes.filter(|_| layout >= LAYOUT);
+        self.tucks = tucked::Tucks::starting();
+        // One that never had the Notes pane has it tucked, as at the start.
+        let new = (panes.as_ref()).is_some_and(|p| p.tiles.find_pane(&Pane::Notes).is_none());
         self.panes = match panes.map(upgraded_layout) {
-            Some(p) if layout_is_whole(&p) => {
+            Some(mut p) if layout_is_whole(&p) => {
+                self.tucks = tucked::Tucks::from_kept(panes_tucked, &mut p.tiles);
+                if new {
+                    self.tucks.tuck_notes();
+                }
                 self.panes_dragged = panes_dragged.into_iter().collect();
                 p
             }
@@ -323,6 +335,17 @@ impl PaneView {
                 default_layout(self.strip.horizontal)
             }
         };
+    }
+
+    /// Whether `pane` is shown: among the panes, or as a tab on an edge.
+    pub(super) fn shows(&self, pane: Pane) -> bool {
+        pane_visible(&self.panes.tiles, pane) || self.tucks.has_tab(pane)
+    }
+
+    /// Whether `pane` is drawn when its row is: a tucked one only while it
+    /// is out.
+    pub(super) fn draws(&self, pane: Pane) -> bool {
+        pane_visible(&self.panes.tiles, pane) || self.tucks.out_from(pane).is_some()
     }
 
     /// The strip's view a live session goes back to: the person's own

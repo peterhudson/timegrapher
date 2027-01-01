@@ -14,7 +14,8 @@ timegrapher session recordings/dandong-3235/
 The command prints a summary and writes `session_report/` next to the
 session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording, with a last column
-`complication` for a Complication Test's take), and the
+`complication` for a Complication Test's take, and `temperature_c` where
+a [temperature](#a-takes-temperature) was logged or typed in), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
 read, no 45° stop was, or the take is a test of
@@ -237,6 +238,43 @@ with `"wind_h_from_watch": 5.0`, those hours (#4509): they go when the take
 leaves that watch, and any other `wind_h` stays. Older builds ignore the
 key.
 
+### A take's temperature
+
+A take the app records with a USB temperature sensor found (#739) has
+`temperature.csv` beside its sound: a comment line, the header
+`take_s,temperature_c`, then a row for each 10 s of the take, on the take's
+own clock (`take_s`, the middle of the 10 s, in seconds of its sound). The
+sensor is asked once a second. A row is the median of the readings in its
+10 s, to 0.01 °C, and there is one only where five or more were read: nothing
+is filled in, and the 10 s begin anew after a break. A second probe would be
+a further column: columns are read by name, and others are passed over.
+A take with no reading has no file. `record` doesn't log the sensor yet.
+
+A temperature typed in for a take, on the app's Listen card or with
+`record --temperature-c`, is in its `session.json` as
+`"typed_temperature_c": 22.5`: °C to a tenth, from -40 to 125 (#739). One
+that isn't a number in that range is passed over, and the key is left out,
+or null once cleared, where none was given. It is not in `session.toml`:
+v1.3.0 and before refuse a session file with a key they don't know, and
+would drop the take from Watches, while they ignore one in `session.json`.
+So recordings listed by hand, with no `session.json` beside them, can't be
+given one. A take whose session file lists folders, as `timegrapher record`
+writes it, has each folder's own, and one typed on it in the app goes into
+each of them.
+
+It is one take's, and no figure is changed by it. Where a take has both, the
+logged one is given. Core `temperature` reads
+and writes it for every surface: a reading's `temperature` in the JSON
+(`source` `logged` or `typed`, `low_c` and `high_c`, to a tenth: of a logged
+one the lowest and highest rows whose middle is in the reading's stretch, and for a take where some readings
+have none, `readings`: how many have one, and how many there are), the last column of
+`positions-report.csv` and of `readings.csv`, and one line in core's words,
+"Temperature: 22.4 to 22.9 °C." or "Temperature: 22.5 °C, typed in.", under the app's Positions Test table, in
+the CSV's notes, in the text output and as `report.temperature`. Where the
+readings' takes differ it gives the lowest and highest, and where some have
+none, how many it is of. The plain-text reports and `report.html` don't
+give it yet.
+
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
 1 kHz apart on the sound card's clock, and takes each out over a band 0.1 Hz
@@ -266,7 +304,10 @@ is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
 when it began and ended, any stop, and in `left_out` the position of each
 reading left out and why (`moved` or `not_read`, #3415; absent when
-none, and an older build can't read a file with it). A Cycle's visit left
+none, and an older build can't read a file with it). A step that is a
+pause (#4789) keeps in `paused`, while the plan is paused, its station and
+the visits its rules can still need; an older build can't read a run or a
+`plans.json` with a pause. A Cycle's visit left
 out is missing from the run. A Positions Test's or Dynamic Poise's position
 was measured again (#3855) and has the figure of its second reading, or none
 if the plan stopped there. The app writes it as a plan's step
@@ -720,9 +761,9 @@ Each reading is:
   does;
 - beat error measured from the unlock, as tg and bench timegraphers do
   (median of the 2 s windows); this is the value the report shows first.
-  The beat error from the drop (the same fit as the rate) is
-  shown beside it, and used when no unlock is found. Both are shown as a
-  size. Which beat is longer is not shown: Tick is the side that comes
+  The beat error from the drop (the mean of lines fitted through short
+  slices of each stretch's beats) is shown beside it, and used when no
+  unlock is found. Both are shown as a size. Which beat is longer is not shown: Tick is the side that comes
   late over the first few seconds, or the first beat heard where the beat
   error is nearer zero than 0.1 ms, so a take starts positive.
   `summary.json` keeps the signed values;

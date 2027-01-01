@@ -44,6 +44,17 @@ pub fn clock_log_in(dir: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The correction a take's rates are read with, as a report for a person
+/// says it ([`crate::watch_report`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockApplied {
+    pub from: ClockFrom,
+    /// How fast the sound card's clock runs, ppm.
+    pub ppm: f64,
+    /// Its standard error, for a clock log; none is known for the others.
+    pub sd: Option<f64>,
+}
+
 /// Where a take's clock comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockFrom {
@@ -714,9 +725,10 @@ pub fn is_sound(p: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac"))
 }
 
-/// Whether the folder `dir` holds a sound file.
+/// Whether the folder `dir` holds a sound file, one being kept as FLAC
+/// just now too ([`crate::recording_order::names_seen`]).
 pub fn has_sound(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|d| d.filter_map(|e| e.ok()).any(|e| is_sound(&e.path())))
+    crate::recording_order::names_seen(dir).is_ok_and(|names| names.iter().any(|p| is_sound(p)))
 }
 
 /// The sound files `paths` name, in order: a file as it is, a folder as
@@ -1013,23 +1025,6 @@ pub fn usb(files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
     clock::usb_lines(files)
 }
 
-/// [`usb`] for one read of a take by its entries: those kept in the same
-/// files share the lines read for the first of them. Made anew for each
-/// read, since the breaks the lines are cut at can change between two.
-#[derive(Default)]
-pub struct UsbOnce(std::cell::RefCell<Option<(Vec<PathBuf>, Option<UsbClock>)>>);
-
-impl UsbOnce {
-    pub fn read(&self, files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
-        if let Some((_, usb)) = self.0.borrow().as_ref().filter(|(f, _)| f == files) {
-            return Ok(*usb);
-        }
-        let read = usb(files)?;
-        *self.0.borrow_mut() = Some((files.to_vec(), read));
-        Ok(read)
-    }
-}
-
 /// The correction known for a take with session file `m` whose first
 /// recording is `first`, as [`open_entry`] and [`measure_entry`] take it,
 /// with where it came from in words: `card_ppm` when the reader gives it,
@@ -1085,6 +1080,8 @@ pub struct OpenedEntry {
     pub clock_ppm: Option<f64>,
     /// Where the clock came from, in words ([`clock_source_text`]).
     pub clock_source: Option<String>,
+    /// The correction the readings are on ([`ReadClock::applied`]).
+    pub clock_applied: Option<ClockApplied>,
     /// The USB lines read, when they don't apply ([`ReadClock::usb_not_used`]).
     pub usb_not_used: Option<UsbClock>,
     /// The clock log's text, when the entry has one.
@@ -1281,6 +1278,12 @@ pub fn open_entry(
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
     let s = &crate::set_rate::as_recorded(base, s);
+    let opened = open_sound(sound_of(base, m, e)?, s, usb, correction, progress)?;
+    Ok(with_masks(opened, &e.masked))
+}
+
+/// What [`open_entry`] opens of entry `e` of the take `m` at `base`.
+fn sound_of<'a>(base: &Path, m: &Manifest, e: &'a RecordingEntry) -> Result<Sound<'a>, String> {
     let path = base.join(&e.file);
     let kept = kept_take(&path, m, e)?;
     let files = match &kept {
@@ -1295,18 +1298,15 @@ pub fn open_entry(
         .as_ref()
         .map(|_| breaks::read_session(&path.join(RECORD)));
     let first = files.first().cloned().unwrap_or_else(|| path.join(RECORD));
-    let sound = Sound {
+    Ok(Sound {
         name: &e.file,
+        recording: Some(recording_of(base, e)),
         kept,
         json,
         files,
         first,
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
-        masked: &e.masked,
-    };
-    let mut opened = open_sound(sound, s, usb, correction, progress)?;
-    opened.recording = Some(recording_of(base, e));
-    Ok(opened)
+    })
 }
 
 /// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
@@ -1316,6 +1316,51 @@ pub fn entry_sound(base: &Path, e: &RecordingEntry) -> Result<Vec<PathBuf>, Stri
         return Ok(Vec::new());
     }
     sound_files(&[path])
+}
+
+/// The entries of the take `m` in the folder `base` opened for one read of
+/// it, each as [`open_entry`] opens it: those of one recording on one clock
+/// log are opened once, and each takes its own masks from that one read
+/// (#1958, #4298). Made anew for each read of a take, which is at one set of
+/// settings.
+pub struct OpenedOnce<'a> {
+    base: &'a Path,
+    m: &'a Manifest,
+    held: std::cell::RefCell<Vec<(RecordingEntry, Result<OpenedEntry, String>)>>,
+}
+
+impl<'a> OpenedOnce<'a> {
+    pub fn of(base: &'a Path, m: &'a Manifest) -> OpenedOnce<'a> {
+        let held = Default::default();
+        OpenedOnce { base, m, held }
+    }
+
+    /// Entry `e` of the take, the rest as [`open_entry`] takes it.
+    pub fn open(
+        &self,
+        e: &RecordingEntry,
+        s: &EntrySettings,
+        usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
+        correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
+        progress: impl FnMut(f64, f64),
+    ) -> Result<OpenedEntry, String> {
+        let same = |r: &RecordingEntry| r.file == e.file && r.clock == e.clock;
+        let known = (self.held.borrow().iter())
+            .find(|(r, _)| same(r))
+            .map(|(_, o)| o.clone());
+        let opened = known.unwrap_or_else(|| {
+            let s = &crate::set_rate::as_recorded(self.base, s);
+            let o = sound_of(self.base, self.m, e)
+                .and_then(|sound| open_sound(sound, s, usb, correction, progress));
+            // Held only where another entry asks for it: a long take's
+            // beats are many.
+            if self.m.recordings.iter().filter(|r| same(r)).count() > 1 {
+                self.held.borrow_mut().push((e.clone(), o.clone()));
+            }
+            o
+        });
+        Ok(with_masks(opened?, &e.masked))
+    }
 }
 
 /// Open the sound `files` as one recording with no session file, as
@@ -1336,20 +1381,23 @@ pub fn open_files(
     let name = first.display().to_string();
     let sound = Sound {
         name: &name,
+        recording: None,
         kept: None,
         json: None,
         files,
         first,
         clock_path: clock_log.map(Path::to_path_buf),
-        masked: &[],
     };
-    open_sound(sound, s, usb, correction, progress)
+    let opened = open_sound(sound, s, usb, correction, progress)?;
+    Ok(with_masks(opened, &[]))
 }
 
 /// What [`open_sound`] opens: a take's entry, or loose sound files.
 struct Sound<'a> {
     /// The name its errors are given under.
     name: &'a str,
+    /// The recording it is ([`recording_of`]); none for loose sound files.
+    recording: Option<PathBuf>,
     /// The take kept as its analysis alone, when it is one.
     kept: Option<analysis_take::Stored>,
     /// That take's `session.json`, read.
@@ -1361,11 +1409,9 @@ struct Sound<'a> {
     /// too ([`crate::clockstore::recorded_device`]).
     first: PathBuf,
     clock_path: Option<PathBuf>,
-    /// The stretches masked by hand, as the session file lists them.
-    masked: &'a [[f64; 2]],
 }
 
-/// Open `sound`, as [`open_entry`] says.
+/// Open `sound`, as [`open_entry`] says, its masks not yet cut.
 fn open_sound(
     sound: Sound,
     s: &EntrySettings,
@@ -1375,12 +1421,12 @@ fn open_sound(
 ) -> Result<OpenedEntry, String> {
     let Sound {
         name,
+        recording,
         kept,
         json,
         files,
         first,
         clock_path,
-        masked,
     } = sound;
     let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
     let (mut log, peak, unkept) = entry_log(kept.as_ref(), &paths, &s.stream, name, progress)?;
@@ -1399,6 +1445,7 @@ fn open_sound(
         from: clock_from,
         ppm: clock_ppm,
         source: clock_source,
+        applied: clock_applied,
         usb_not_used,
     } = entry_clock(
         kept.as_ref(),
@@ -1411,8 +1458,8 @@ fn open_sound(
         |fit| found = breaks(&mut log, listed, fit),
     )?;
     let breaks::Found { breaks, unlisted } = found;
-    let opened = OpenedEntry {
-        recording: None,
+    Ok(OpenedEntry {
+        recording,
         files,
         kept,
         log,
@@ -1420,6 +1467,7 @@ fn open_sound(
         clock_from,
         clock_ppm,
         clock_source,
+        clock_applied,
         usb_not_used,
         clock_text,
         breaks,
@@ -1428,8 +1476,7 @@ fn open_sound(
         peak,
         bph_set: s.stream.analysis.bph,
         unkept,
-    };
-    Ok(with_masks(opened, masked))
+    })
 }
 
 /// `opened`, opened with no masks, with the stretches `masked` by hand
@@ -1549,6 +1596,8 @@ pub struct ReadClock {
     pub ppm: Option<f64>,
     /// Where the clock came from, in words ([`clock_source_text`]).
     pub source: Option<String>,
+    /// The correction the rates are read with; none on the card's clock.
+    pub applied: Option<ClockApplied>,
     /// The USB lines read, when they don't apply ([`UsbClock::applies`]):
     /// kept out of the clock, and said ([`Caveat::UsbLinesNotUsed`]).
     ///
@@ -1608,15 +1657,19 @@ pub fn read_clock(
             from = Some(ClockFrom::LogRatedByUsb);
         }
     }
-    let uncorrected = !fit.as_ref().is_some_and(ClockFit::corrects);
-    if let Some(ask) = ask.filter(|_| uncorrected) {
+    // A log that only bounds the clock may give way to it too (#4769).
+    let sure = |f: &ClockFit| f.corrects() && !(f.bound_ppm().is_some() && usb_applied.is_none());
+    if let Some(ask) = ask.filter(|_| !fit.as_ref().is_some_and(sure)) {
         correction_known = ask()?;
         if let Some((ppm, _)) = correction_known {
-            from = Some(match fit {
-                Some(_) => ClockFrom::LogRatedByCorrection,
-                None => ClockFrom::Correction,
+            let logged = fit.is_some();
+            let known = or_correction(fit, ppm, duration_s);
+            from = Some(match logged {
+                false => ClockFrom::Correction,
+                true if known.withheld.is_some() => ClockFrom::LogRatedByCorrection,
+                true => ClockFrom::Log,
             });
-            fit = Some(or_correction(fit, ppm, duration_s));
+            fit = Some(known);
         }
     }
     let ppm = from.and_then(|from| match from {
@@ -1634,11 +1687,18 @@ pub fn read_clock(
             path,
         )
     });
+    let corrects = fit.as_ref().filter(|f| f.corrects());
+    let applied = from.zip(corrects).map(|(from, fit)| ClockApplied {
+        from,
+        ppm: fit.ppm,
+        sd: (from == ClockFrom::Log).then_some(fit.ppm_sd),
+    });
     Ok(ReadClock {
         fit,
         from,
         ppm,
         source,
+        applied,
         usb_not_used: usb_read.filter(|_| usb_applied.is_none()),
     })
 }
@@ -1737,9 +1797,9 @@ fn entry_clock(
 /// `session.json`), each ppm fast: they only fetch, and the rule that
 /// picks between them and the clock log is this function's ([`clock`]).
 /// `correction` is asked only when the entry has no clock log, or one that
-/// can't correct ([`read_clock`]). An error either gives is passed
-/// through as its text, which is the caller's. An entry with nothing to
-/// read in its recording is [`EntryError::NoReading`].
+/// can't correct or only bounds the clock ([`read_clock`]). An error either
+/// gives is passed through as its text, which is the caller's. An entry with
+/// nothing to read in its recording is [`EntryError::NoReading`].
 pub fn measure_entry(
     base: &Path,
     m: &Manifest,
@@ -1878,6 +1938,7 @@ pub fn measure_opened(
         clock_from,
         clock_ppm,
         clock_source,
+        clock_applied,
         usb_not_used,
         clock_text,
         breaks,
@@ -1956,6 +2017,7 @@ pub fn measure_opened(
     }
     let not_used = usb_not_used.map(|c| c.not_used(fit.as_ref()));
     clock_said(&mut measurement, clock_ppm, &clock_source, not_used);
+    measurement.clock_applied = clock_applied;
     Ok(EntryRead {
         files,
         kept,
@@ -1995,7 +2057,8 @@ fn clock_said(
 /// for a reader of the whole take (`series`, `long`) to open with
 /// [`open_entry`]: the recording its entries name when they all name the
 /// same one (a take the app saved, one entry per position), with every
-/// entry's masks; else the take's folder, read as one recording. The
+/// entry's masks; else the folder they are all named in, read as one
+/// recording (the take's own where they are named in several). The
 /// clock log is the one the entries name. Positions, stretches and
 /// settling are left out: the whole take is read.
 ///
@@ -2034,7 +2097,13 @@ pub fn whole_take(m: &Manifest) -> Result<RecordingEntry, String> {
                 files.len()
             ))
         }
-        _ => ".".to_string(),
+        _ => {
+            let mut folders = files.iter().map(|f| Path::new(f).parent());
+            let first = folders.next().flatten();
+            first
+                .filter(|p| !p.as_os_str().is_empty() && folders.all(|f| f == first))
+                .map_or(".".into(), |p| p.to_string_lossy().into_owned())
+        }
     };
     Ok(RecordingEntry {
         file,
@@ -2060,24 +2129,31 @@ mod tests {
             with_usb_lines(silence(40.0, 2), -30.0),
             silence(40.0, 3),
         ];
-        let files: Vec<Vec<PathBuf>> = (sounds.into_iter().enumerate())
-            .map(|(i, samples)| {
-                let path = dir.join(format!("{i}.wav"));
-                let sample_rate = 48_000;
-                crate::audio::write_wav(
-                    &path,
-                    &crate::audio::Audio {
-                        samples,
-                        sample_rate,
-                    },
-                )
-                .unwrap();
-                vec![path]
-            })
-            .collect();
-        let once = UsbOnce::default();
-        for i in [0, 1, 2, 0, 0] {
-            let ppm = once.read(&files[i]).unwrap().map(|u| u.ppm.round());
+        for (i, samples) in sounds.into_iter().enumerate() {
+            let sample_rate = 48_000;
+            let audio = crate::audio::Audio {
+                samples,
+                sample_rate,
+            };
+            crate::audio::write_wav(&dir.join(format!("{i}.wav")), &audio).unwrap();
+        }
+        let order = [0, 1, 2, 0, 0];
+        let m = Manifest {
+            bph: Some(28_800),
+            recordings: (order.iter())
+                .map(|i| entry(&format!("{i}.wav"), None, &[]))
+                .collect(),
+            ..Default::default()
+        };
+        let s = EntrySettings {
+            stream: stream_settings(&m, None, Given::default()),
+            card_clock: false,
+            settle_s: None,
+        };
+        let once = OpenedOnce::of(&dir, &m);
+        for (e, i) in m.recordings.iter().zip(order) {
+            let opened = once.open(e, &s, usb, |_| Ok(None), |_, _| {});
+            let ppm = opened.unwrap().clock_ppm.map(f64::round);
             assert_eq!(ppm, [Some(-20.0), Some(30.0), None][i], "file {i}");
         }
         std::fs::remove_dir_all(&dir).ok();
@@ -2614,6 +2690,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(whole_take(&m).unwrap().file, ".");
+        // Named from elsewhere, the folder they are named in (#4751).
+        let named = |a: &str, b: &str| {
+            let recordings = vec![entry(a, None, &[]), entry(b, None, &[])];
+            let m = Manifest {
+                recordings,
+                ..Default::default()
+            };
+            whole_take(&m).unwrap().file
+        };
+        assert_eq!(named("x/take/a.flac", "x/take/b.flac"), "x/take");
+        assert_eq!(named("/x/take/a.flac", "/x/take/b.flac"), "/x/take");
+        assert_eq!(named("x/a.flac", "y/b.flac"), ".");
+        assert_eq!(named("x/a.flac", "b.flac"), ".");
         m.recordings[1].masked = vec![[5.0, 6.0]];
         assert!(whole_take(&m).unwrap_err().contains("masks"));
         m.recordings[1].masked.clear();

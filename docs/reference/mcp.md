@@ -142,7 +142,8 @@ settings folder (null for a take a stand turned through positions, where
 to be retired; a take with `audio` false kept only its analysis, which
 its reading is read from. A take's `wind_h` is its hours from full wind
 to its start, null where the wind was not given, which is never taken as
-full wind (#1665); its `notes` is the person's own note on it, or null
+full wind (#1665); its `temperature` is the one it was made at, `source`
+`logged` where a sensor measured it as the take was recorded, `typed` where a person typed it in, or null (#739); its `notes` is the person's own note on it, or null
 (#2222); the watch's `full_wind` is when it was last fully wound, UTC,
 or null.
 
@@ -251,20 +252,24 @@ After selecting the input format, it also checks the sample count against the
 actual sample rate before opening the stream. A length that rounds to zero
 samples is rejected. Buffered microphone checks additionally validate their
 buffer capacity and two-second delivery deadline, and report allocation
-failure as an error. Defaults remain 120 seconds for recording, 5 seconds for
+failure as an error. Defaults remain 120 seconds for recording, 10 seconds for
 a microphone check and 20 minutes for clock measurement. These acquisition
 rules do not change analysis offsets or spans.
 
 CLI children have wall-clock execution deadlines. Offline tools allow six hours
 by default, independently of the recording's duration. Acquisition allows the
-requested length (120 seconds for `record_position`, 5 for `check_microphone`
-when omitted) plus 120 seconds for setup and processing. When
-the microphone of `record_position` falls silent, it is opened again and the
-take goes on, but only within that time: still silent then, the call ends
-with the error "execution deadline exceeded" and the last line the command
-said, that no sound is arriving (#4541). The optional Tick/Tock
-profile allows 60 seconds, capped by the original call's remaining budget.
-Configure these limits in the MCP server's environment before starting it:
+requested length (120 seconds for `record_position`, 10 for `check_microphone`
+when omitted; twice it for `check_microphone`, which listens again where sound
+is lost) plus 120 seconds for setup and processing. When the microphone of
+`record_position` falls silent or is unplugged, it is opened again and the take
+goes on, but only within that time: with no sound by then, the call ends with
+the error "execution deadline exceeded" and the last line the command said,
+such as that no sound is arriving (#4541, #4788). When the input fails in
+another way after some sound, the call succeeds with the shorter take, and says
+that the input failed and why (`check.input_failed`, #4755). The optional
+Tick/Tock profile allows 60 seconds, capped by the original call's remaining
+budget. Configure these limits in the MCP server's environment before starting
+it:
 
 | Variable | Default seconds | Applies to |
 | --- | ---: | --- |

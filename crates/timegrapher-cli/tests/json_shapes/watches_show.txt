@@ -37,6 +37,7 @@ takes[].name string
 takes[].named_start null
 takes[].notes null
 takes[].path string
+takes[].photos array
 takes[].positions array
 takes[].reading object
 takes[].reading.amplitude_deg number
@@ -49,6 +50,7 @@ takes[].reading.position string
 takes[].reading.rate_s_per_day number
 takes[].reading.watch_heard bool
 takes[].started_utc string
+takes[].temperature null
 takes[].wind_h null
 unreadable array
 unsorted bool

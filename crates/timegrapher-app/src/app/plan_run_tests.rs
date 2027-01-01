@@ -139,7 +139,7 @@ impl Bench {
     /// The run's steps held in one position read in stretches of `each_s`
     /// after `settle_s`, written into its file as in a run made before
     /// #3706, which a new run's 5 min ones would make minutes of sound.
-    fn run_held_for(&mut self, settle_s: f64, each_s: f64) {
+    pub(in crate::app) fn run_held_for(&mut self, settle_s: f64, each_s: f64) {
         let held = |s: &Step| s.one_position();
         let r = self.app.bench.test.plan_run.as_mut().unwrap();
         r.run = store::update_run(&r.path, |run| {
@@ -157,19 +157,21 @@ impl Bench {
 
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
+    /// 30 s ends a test that hangs, and is sooner than the 60 s after which
+    /// the app tries a failed write again (`recorder::STREAM_RETRY`).
     pub(in crate::app) fn until(
         &mut self,
         now: f64,
         what: &str,
         done: impl Fn(&TimegrapherApp) -> bool,
     ) {
-        self.until_within(now, what, 10, done);
+        self.until_within(now, what, 30, done);
     }
 
     /// [`Self::until`] waiting up to `cap_s` seconds of wall clock: a
     /// run-down's take is minutes of sound, and its save can take longer
-    /// than 10 s on a busy machine (Felix 48 on #3114).
-    fn until_within(
+    /// than that on a busy machine (Felix 48 on #3114).
+    pub(in crate::app) fn until_within(
         &mut self,
         now: f64,
         what: &str,
@@ -179,6 +181,13 @@ impl Bench {
         CLOCK.with(|c| c.set(Some(now)));
         let began = std::time::Instant::now();
         while !done(&self.app) {
+            // Only once it has looked: one slow frame can outlast the limit
+            // and still be the one that did it (#4779).
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(cap_s),
+                "{what}: never; {:?}",
+                self.app.message
+            );
             if self.app.opening_input() {
                 self.opened += 1;
                 let (capture, tx) = quiet_input(&self.base.join(format!("input-{}", self.opened)));
@@ -186,11 +195,6 @@ impl Bench {
                 self.app.bench.recording.audio_at = Some(Instant::now());
                 self.input = Some(tx);
             }
-            assert!(
-                began.elapsed() < std::time::Duration::from_secs(cap_s),
-                "{what}: never; {:?}",
-                self.app.message
-            );
             // The test's input sends nothing meanwhile, and a slow machine
             // can wait here for over the 3 s after which one has failed
             // (#4482). A test of a silent input clears this time first.
@@ -545,7 +549,7 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
 }
 
 /// The words the Test Plan pane draws.
-fn pane_lines(app: &mut TimegrapherApp) -> Vec<String> {
+pub(in crate::app) fn pane_lines(app: &mut TimegrapherApp) -> Vec<String> {
     let ctx = crate::app::tests::themed();
     let out = ctx.run(crate::app::tests::screen(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.plan_pane(ui));
@@ -1289,7 +1293,7 @@ fn five_steps() -> Plan {
 /// ticks at `now`, a second later each second. Stops once the run has
 /// ended in the silence. Gives the stand's turns as they stood when the
 /// silence began.
-fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+pub(in crate::app) fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     hear_run_on(b, 0, ticks_s, silent_s, now)
 }
 
@@ -1328,7 +1332,6 @@ fn hear_run_at(
     silent_s: usize,
     now: f64,
 ) -> usize {
-    let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
         duration_s: ticks_s as f64,
         bph: 21_600,
@@ -1336,6 +1339,13 @@ fn hear_run_at(
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    hear_sound(b, &ticks, from_s, silent_s, now)
+}
+
+/// [`hear_run_on`] with whole seconds of any sound for the watch's.
+fn hear_sound(b: &mut Bench, ticks: &[f32], from_s: usize, silent_s: usize, now: f64) -> usize {
+    let tx = b.input.clone().expect("the run-down's input");
+    let ticks_s = ticks.len() / 48_000;
     let silence = vec![0.0f32; 48_000];
     let mut turns_at_silence = 0;
     for k in 0..ticks_s + silent_s {
@@ -1379,7 +1389,7 @@ fn hear_run_at(
 }
 
 /// The kept results of the run-down step `i` kept.
-fn run_down_results(b: &Bench, i: usize) -> core_reserve::Results {
+pub(in crate::app) fn run_down_results(b: &Bench, i: usize) -> core_reserve::Results {
     let take = b.run().steps[i].take.clone().expect("the run-down's take");
     let dir = b.watch_dir.join(library::TAKES).join(take);
     let text = std::fs::read_to_string(dir.join(core_reserve::FILE)).unwrap();
@@ -1608,6 +1618,40 @@ fn a_run_downs_positions_go_with_a_plan_that_stops_before_its_run() {
     assert!(b.turns().is_empty());
     let t = b.app.bench.test.reserve.as_ref().unwrap();
     assert!(t.cycle.is_none() && t.first_turn.is_none(), "one position");
+}
+
+/// Eleven minutes of a fan over the watch end no run of a plan, and the stop
+/// found once it is off says so (#4750).
+#[test]
+fn a_fan_ends_no_run_of_a_plan() {
+    let mut b = bench("fan", &[run_down_only()]);
+    b.timings(5.0, 3600.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    let mut rng = timegrapher_core::synth::Rng::new(5);
+    let mut sound = generate(
+        &SynthConfig {
+            duration_s: 730.0,
+            bph: 21_600,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    )
+    .samples;
+    let peak = sound.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    for v in &mut sound[70 * 48_000..] {
+        *v += 0.9 * peak * rng.normal() as f32;
+    }
+    hear_sound(&mut b, &sound, 0, 0, T0);
+    assert!(b.app.reserve_running(), "ended under the fan");
+    let quiet = vec![0.0f32; 48_000];
+    hear_sound(&mut b, &quiet, 730, 650, T0 + 730.0);
+    assert!(!b.app.reserve_running(), "never ended");
+    let t = b.app.bench.test.reserve.as_ref().unwrap();
+    assert_eq!(t.ending, Some(Ending::StoppedUnderNoise));
+    let noise_s = t.results.as_ref().and_then(|r| r.noise_s).unwrap();
+    assert!((640.0..680.0).contains(&noise_s), "{noise_s}");
 }
 
 /// The run begins where the stand's first turn arrives: beats heard
@@ -2892,6 +2936,28 @@ fn a_cycle_for_an_hour_ends_at_the_hour_and_the_next_step_starts() {
     assert_eq!(b.app.plan_step(), Some(1));
 }
 
+/// The test a press on Start begins holds its tucked pane out; the next
+/// one, which the plan goes on to by itself, leaves its pane tucked and
+/// the one held out where it is (#4802).
+#[test]
+fn a_plans_next_step_brings_no_tucked_pane_out() {
+    use tucked::Edge::Right;
+    let mut b = bench("tucked", &[six_for(1.0)]);
+    b.app.tuck(Pane::PositionsTest, Right);
+    b.app.tuck(Pane::PowerReserve, Right);
+    let out = |b: &Bench, p| b.app.bench.panes_view.tucks.out_from(p).is_some();
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    assert!(out(&b, Pane::PowerReserve));
+    hear_run(&mut b, 70, 0, T0);
+    b.until_within(T0 + H, "the Positions Test began", 120, |a| {
+        a.guided_running()
+    });
+    assert!(out(&b, Pane::PowerReserve));
+    assert!(!out(&b, Pane::PositionsTest));
+    assert!(b.app.bench.panes_view.shows(Pane::PositionsTest));
+}
+
 /// Stop Plan during a Cycle keeps its run counted from the plan's wind,
 /// as its title counted it up to the stop (Walter 251 on #3291).
 #[test]
@@ -3039,7 +3105,7 @@ fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
 /// The watch heard (21,600 bph, 280°) a second at a time for up to
 /// `secs` seconds from `now`, the plan ticking a second later each
 /// second, until `done` holds; whether it did.
-fn hear_until(
+pub(in crate::app) fn hear_until(
     b: &mut Bench,
     secs: usize,
     now: f64,
@@ -6279,6 +6345,7 @@ fn a_take_a_waiting_plan_needs_cant_be_moved_or_deleted() {
             readings: &readings,
             plans_open: &watches::NO_PLANS_OPEN,
             plans_running: &running,
+            reports: &[],
             now_unix: T0 + 13.0 * H,
         };
         for item in ["Move To", "Delete…"] {

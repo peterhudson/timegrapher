@@ -21,7 +21,7 @@ covers timing several watches at once.
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
 | 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here) and for each take you opened (named for its watch, **Dandong 3235 clone (bench watch 3)** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
-| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope and the Stand (greyed for a station with no servo stand; left off a window too narrow for it beside the station tabs as they are without it, and then in the View menu only). | The panes you use on every take. |
+| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope, Notes and the Stand (greyed for a station with no servo stand; Notes, then the Stand, are left off a window too narrow for them beside the station tabs, and are then in the View menu). | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
 | 6 | Settings gear | Opens Settings. | For the appearance, the stations and their microphones, the Watches folder and the calibres. |
@@ -102,18 +102,38 @@ can be timed at once, each in its own tab.
 
 Below the cards are the **panes**. The app starts with the Paper Strip,
 and under it the Tick Tock Profile with the Scope as a tab behind it.
-Every other pane starts hidden.
+**Notes** starts as a small tab on the right edge of the window. Every other
+pane starts hidden.
 
 | Mark | Part | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 9 | **Tab** | The pane's name, with ✕ to hide it. | Drag a tab to move its pane beside, above or behind another. |
+| 9 | **Tab** | The pane's name, with – to tuck it away and ✕ to hide it. | Drag a tab to move its pane beside, above or behind another. |
 | 10 | **Toolbar** | Every control for that pane, and only that pane. | A setting in a pane's toolbar changes that pane alone. |
 | 11 | **?** | The pane's help: hover for a hint, click for more. | To learn what a pane shows without leaving the app. |
 
 - **Arranging panes:** drag a tab onto another pane's edge to put it
-  beside or under it, or onto its tab row to stack it as a tab. Drag a
-  divider to resize.
+  beside or under it, or onto its tab row to stack it as a tab. To give a
+  pane the whole left, right or bottom side, let go just inside that edge of
+  the panes, anywhere along it. The marked area shows where the pane will land.
+  Drag a divider to resize.
 - **The arrangement is kept** between sessions.
+- **Tucking a pane away:** the **–** beside a tab's ✕ turns the pane into
+  a small tab on the nearest edge of the window: left, right or bottom. You can
+  also drag a pane's tab right to one of those edges, past the other panes: a
+  thin strip is marked there, not a wide area. Rest the pointer on the
+  small tab and the pane comes out over the others; move away and it goes
+  back. Click the small tab to hold the pane out while you work elsewhere, and
+  click it again to put it away. Drag the pane's inner edge to make it
+  wider or taller, and click the pin at its top right to put it back
+  among the others.
+  Use it for a pane you look at now and then, such as Charts, so the ones
+  you watch all the time have the room. A test goes on while its pane is tucked away.
+- **Notes** holds your own words and photos on the take: the work done, what
+  you saw, the room. Type while the take runs, or before you press Listen, and
+  they go with that take; there is nothing to save. **Add Photos…** copies
+  photos into the take, or drop them on the window while the pane shows. Click
+  a photo to open it, right-click it to delete it. A Quick Listen's note is
+  kept when you save the sound, and the app asks before it throws one away.
 - **View > Reset Panes** puts them back as the app starts.
 - **Export…** (the share icon in most toolbars) saves the pane as a
   picture: a PNG (Portable Network Graphics) as it is on screen, or an
@@ -174,15 +194,17 @@ closes by itself once it is done:
 | **Saving…** | A take. One still recording into its own folder on the tab you see is stopped first; one on another tab is stopped and saved after the window has closed. |
 | **Copying a Take…** | A take, copied into a watch. |
 | **Moving Your Watches…** | The Watches folder, moved by **Move Watches…**. |
+| **Making a Watch Report…** | A watch report, asked for in a take's menu. |
 
 The bar shows how much is copied, "214.3 MB of 345.6 MB", then
-"Checking…" while the files are checked and put in place. **Stay Open**
-calls off the closing, and the save, copy or move carries on. If a save
+"Checking…" while the files are checked and put in place. It stays empty
+for a report, which can take half a minute for a long test. **Stay Open**
+calls off the closing, and the save, copy, move or report carries on. If a save
 fails, the app stays open. Where more than the last few seconds would be
 lost it asks "Quit without saving?", with the reason first, and **Save…**
 there tries again; a Quick Listen you chose to save is asked about too. If a
-copy or a move fails, the app stays open and says why in the status bar, and
-the original is as it was.
+copy, a move or a report fails, the app stays open and says why in the
+status bar, and the original is as it was.
 
 | The status bar says | What it means |
 | --- | --- |
@@ -260,7 +282,7 @@ no Quit and Edit has only Remove All Masks….
 
 - **Bench** (Ctrl+1), back to the bench shown last, and **Watches** (Ctrl+2).
 - **Readings** and **Compact Readings**.
-- A tick for the Paper Strip, the Tick Tock Profile, the Scope and the Stand.
+- A tick for the Paper Strip, the Tick Tock Profile, the Scope, Notes and the Stand.
 - An **Analysis** submenu, with a tick for each Analysis pane.
 - **Test Plan**, **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**.
 - **Reset Panes.**

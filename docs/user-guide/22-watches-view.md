@@ -44,7 +44,7 @@ stays with its own watch, and so does a test plan until it ends. To keep a Quick
 | 7 | The header | The name; under it the calibre, beat rate, lift angle and added fields. | To check the settings its takes will start with. |
 | 8 | **Edit…** | The same form as New Watch, filled in. | To change a detail, add a field, or set the calibre. |
 | 9 | **Add Photos…** | Copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
-| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Power Reserve Test**, **Complication Test** or **Test Plan** (several tests on a stand, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
+| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Power Reserve Test**, **Complication Test** or **Test Plan** (several tests one after another, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
 | 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open reads it whole, in a tab of its own. |
 | 12 | A take | Click to pick it; double-click to open it. **Stand Fault** (a reading the motorised stand flagged; hover for its note), **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one, Stand Fault first. In a narrow window the tags that don't fit are left out (hover the row for them), but Stand Fault always shows. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
 | 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
@@ -141,6 +141,15 @@ Right-click a take, or press **…** over the table.
 - **Open**: read whole, in a tab of its own beside the stations' tabs.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
+- **Save Watch Report…**: a Positions Test as a PDF for the watch's
+  owner, on one page unless there is a lot to say. It has the watch's
+  name, calibre, beat rate and lift angle, the average rate, amplitude
+  and beat error, and each position in a chart, then what you choose for
+  that report in **Settings › Reports**
+  ([chapter 24](24-settings-and-calibres.md#reports)), where your shop's
+  name and logo are too. With two or more reports there, pick one from the
+  list that opens. The report opens in your PDF viewer once it is saved.
+  Greyed out on any other take.
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).
 - **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
@@ -155,7 +164,8 @@ Right-click a take, or press **…** over the table.
 - **Note…**: a note of your own on the take, such as work done on the
   watch or the room it was in. Type it in **Take Note** (Return starts a
   new line) and press **Save**. It shows under the take's figures, and
-  goes with the take when it is moved. Save it empty to remove it.
+  goes with the take when it is moved. Save it empty to remove it. It is the
+  same note as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)).
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle
@@ -184,6 +194,7 @@ the dimmed menu item, and nothing is changed:
 | "This take is being read for the Watches list. Wait for its figures, then try again." | Wait until its row has its figures. |
 | "This take is still being analysed. Wait for it to finish, or press Cancel." | The take is open in a tab that is still reading it. Wait, or press Cancel there. |
 | "This take is still being analysed. Wait for it to finish, then try again." | The take has just been stopped, and is being read whole. Wait. |
+| "This take is being read for its watch report. Wait for it to finish, then try again." | Wait until the status bar says the report is saved. |
 | "This take is being played. Press Stop first." | Press Stop on its tab. |
 | "This take's sound is already being removed. Wait for it to finish, or press Cancel." | Wait: the sound is deleted only once the analysis reads back. |
 | "This copy of the app can only read your watches" | Another copy of the app is open and has the Watches folder. Close that one, and this copy can change them within a few seconds. |

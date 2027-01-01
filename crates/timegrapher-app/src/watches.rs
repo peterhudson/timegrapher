@@ -38,7 +38,8 @@ pub const HELP: &[&str] = &[
      for one take without changing the watch.",
     "- Pick a watch, then Listen, Positions Test, Dynamic Poise Test, Power Reserve Test or \
      Complication Test: each is a new take on the microphone, saved into the watch when it stops.",
-    "- Test Plan runs a saved plan's steps one after another on a stand, each step its own take.",
+    "- Test Plan runs a saved plan's steps one after another, on a stand or by hand, each step its \
+     own take.",
     "## Photos",
     "- Add Photos… copies photos of the picked watch into its folder, each kept as it is \
      (JPEG, PNG, TIFF, or HEIC as an iPhone takes them).",
@@ -66,7 +67,8 @@ pub const HELP: &[&str] = &[
     "## Quick Listen",
     "- Quick Listen (the Listen button on the Listen card, with no watch picked) keeps \
      nothing until you Save it: into a watch, or into a folder.",
-    "- Its sound goes without a question when you quit or start another take.",
+    "- Its sound goes without a question when you quit or start another take, unless it has a \
+     note or photos.",
     "- A take saved into Unsorted is listed at the top of the watches until you file it under \
      a watch (right-click it, then File Under a Watch) or delete it.",
     "- Keep in a Watch works while Quick Listen still listens: the take is that watch's from \
@@ -508,29 +510,42 @@ pub enum PhotoAction {
     Delete(PathBuf),
 }
 
-/// A watch's photos as a row of tiles, in name order (the first leads
-/// the watch's row in the list); one that can't be read says so, with
-/// its name, instead of a picture.
-pub fn photo_strip(
-    ui: &mut egui::Ui,
-    e: &WatchEntry,
-    thumbs: &mut Thumbs,
-    writable: bool,
-) -> Option<PhotoAction> {
+/// How tall a photo's tile in [`photo_strip`] is, points.
+pub const PHOTO_H: f32 = 88.0;
+
+/// Why nothing in the watches can be changed here.
+pub const ONLY_READS: &str = "This copy of the app can only read your watches";
+
+/// The photos [`photo_strip`] shows.
+pub struct Strip<'a> {
+    pub photos: &'a [PathBuf],
+    /// Whose they are, "watch" or "take", as the hovers say it.
+    pub of: &'a str,
+    /// Why none can be deleted, if none can.
+    pub refused: Option<&'a str>,
+    /// Those of them not copied in yet: the person's own files, which are
+    /// only taken off, never deleted.
+    pub not_copied: &'a [PathBuf],
+}
+
+/// Photos as a row of tiles, in name order (a watch's first leads its row
+/// in the list); one that can't be read says so, with its name, instead of
+/// a picture.
+pub fn photo_strip(ui: &mut egui::Ui, strip: &Strip, thumbs: &mut Thumbs) -> Option<PhotoAction> {
     let mut act = None;
     let pal = theme::pal(ui);
     crate::theme::scroll(egui::ScrollArea::horizontal())
         .id_salt("photo strip")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                for p in &e.photos {
+                for p in strip.photos {
                     let name = folder_label(p);
                     let (tex, failed) = match thumbs.get(ui.ctx(), p) {
                         Thumb::Ready(t) => (Some(t.clone()), None),
                         Thumb::Loading => (None, None),
                         Thumb::Failed(why) => (None, Some(why.clone())),
                     };
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(88.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(PHOTO_H), Sense::click());
                     let hint = match (&tex, &failed) {
                         (Some(_), _) => format!("{name}. Click to open it in your photo viewer."),
                         (None, Some(why)) => format!(
@@ -542,7 +557,7 @@ pub fn photo_strip(
                     if tex.is_some() {
                         tile(ui, rect, tex.as_ref(), &name);
                     } else {
-                        ui.painter().rect_filled(rect, 88.0 * 0.15, pal.control);
+                        ui.painter().rect_filled(rect, PHOTO_H * 0.15, pal.control);
                         if failed.is_some() {
                             let galley = ui.painter().layout(
                                 format!("{name}\nCan't be shown"),
@@ -561,36 +576,49 @@ pub fn photo_strip(
                     if resp.clicked() {
                         act = Some(PhotoAction::Open(p.clone()));
                     }
-                    resp.context_menu(|ui| {
-                        if ui
-                            .button("Open")
-                            .on_hover_text("Open this photo in your photo viewer")
-                            .clicked()
-                        {
-                            act = Some(PhotoAction::Open(p.clone()));
-                        }
-                        if ui
-                            .button(crate::settings_window::show_in_words())
-                            .on_hover_text("Open the folder holding this watch's photos")
-                            .clicked()
-                        {
-                            act = Some(PhotoAction::Show(p.clone()));
-                        }
-                        ui.separator();
-                        if ui
-                            .add_enabled(writable, egui::Button::new("Delete…"))
-                            .on_hover_text("Delete this photo for good. It asks first.")
-                            .on_disabled_hover_text(
-                                "This copy of the app can only read your watches",
-                            )
-                            .clicked()
-                        {
-                            act = Some(PhotoAction::Delete(p.clone()));
-                        }
-                    });
+                    resp.context_menu(|ui| act = photo_menu(ui, p, strip).or(act.take()));
                 }
             });
         });
+    act
+}
+
+/// The menu of the photo `p` in `strip`.
+fn photo_menu(ui: &mut egui::Ui, p: &Path, strip: &Strip) -> Option<PhotoAction> {
+    let mut act = None;
+    if ui
+        .button("Open")
+        .on_hover_text("Open this photo in your photo viewer")
+        .clicked()
+    {
+        act = Some(PhotoAction::Open(p.into()));
+    }
+    if ui
+        .button(crate::settings_window::show_in_words())
+        .on_hover_text(format!(
+            "Open the folder holding this {}'s photos",
+            strip.of
+        ))
+        .clicked()
+    {
+        act = Some(PhotoAction::Show(p.into()));
+    }
+    ui.separator();
+    let (name, hint) = match strip.not_copied.iter().any(|n| n == p) {
+        true => (
+            "Remove",
+            "Take this photo off the note. The file stays where it is.",
+        ),
+        false => ("Delete…", "Delete this photo for good. It asks first."),
+    };
+    if ui
+        .add_enabled(strip.refused.is_none(), egui::Button::new(name))
+        .on_hover_text(hint)
+        .on_disabled_hover_text(strip.refused.unwrap_or_default())
+        .clicked()
+    {
+        act = Some(PhotoAction::Delete(p.into()));
+    }
     act
 }
 
@@ -602,6 +630,8 @@ pub enum TakeAction {
     /// Open it in a tab of its own (#4685).
     Open(PathBuf),
     Show(PathBuf),
+    /// Save Watch Report… (#1866).
+    Report(PathBuf, String),
     KeepAnalysis(PathBuf),
     /// To the watch of this id.
     MoveTo(PathBuf, String),
@@ -666,6 +696,9 @@ pub struct TakesContext<'a> {
     /// the ones a bench runs now; and now, Unix seconds, for their words.
     pub plans_open: &'a std::collections::BTreeSet<String>,
     pub plans_running: &'a [String],
+    /// The names of the watch reports kept, in order; none where they
+    /// couldn't be read.
+    pub reports: &'a [String],
     pub now_unix: f64,
 }
 
@@ -1332,6 +1365,34 @@ fn being_removed(dir: &Path, cx: &TakesContext) -> Option<&'static str> {
         .then_some("This take's sound is being removed. Wait for it to finish, or press Cancel.")
 }
 
+/// Why Save Watch Report… is greyed out on a take of anything else.
+const REPORT_NEEDS: &str = "A watch report is made from a Positions Test";
+
+/// Save Watch Report… where there is one of `reports`, else a list of them;
+/// greyed where `refused` says why. The report picked, by name.
+fn report_item(ui: &mut egui::Ui, reports: &[String], refused: Option<&str>) -> Option<String> {
+    let hint = "Save this Positions Test as a PDF for the watch's owner";
+    if reports.len() < 2 || refused.is_some() {
+        return ui
+            .add_enabled(refused.is_none(), egui::Button::new("Save Watch Report…"))
+            .on_hover_text(hint)
+            .on_disabled_hover_text(refused.unwrap_or_default())
+            .clicked()
+            .then(|| reports.first().cloned().unwrap_or_default());
+    }
+    let mut picked = None;
+    theme::long_submenu(ui, "Save Watch Report", |ui| {
+        for name in reports {
+            let item = |ui: &mut egui::Ui, name| ui.button(name);
+            if theme::menu_name(ui, name, item).clicked() {
+                picked = Some(name.clone());
+            }
+        }
+    })
+    .on_hover_text(hint);
+    picked
+}
+
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> Option<TakeAction> {
     let dir = e.take_dir(t);
@@ -1354,11 +1415,17 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
     {
         act = Some(TakeAction::Show(dir.clone()));
     }
+    let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
+    let refused = removing
+        .or(recording.then_some(crate::take_note::RECORDING))
+        .or((!timegrapher_core::library::is_positions_test(&dir)).then_some(REPORT_NEEDS));
+    if let Some(report) = report_item(ui, cx.reports, refused) {
+        act = Some(TakeAction::Report(dir.clone(), report));
+    }
     ui.separator();
     // The take recorded on the bench on show refuses these up front, not
     // once confirmed (#2870); one recorded on another bench names the
     // station to stop when asked (Hugh 211 on #3441).
-    let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
     let refused = if recording {
         Some(crate::take_note::RECORDING.to_string())
     } else {
@@ -2024,6 +2091,10 @@ pub enum Ask {
     DeletePhoto {
         photo: PathBuf,
     },
+    /// One of the photos on a take.
+    DeleteTakePhoto {
+        photo: PathBuf,
+    },
     /// A take from outside: into which watch (by id), copied or moved.
     Add {
         from: PathBuf,
@@ -2048,6 +2119,7 @@ pub fn ask_dialog(
     let mut answer = None;
     let modal = theme::sheet(egui::Id::new("take question")).show(ctx, |ui| {
         ui.set_width(420.0);
+        let of_take = matches!(ask, Ask::DeleteTakePhoto { .. });
         let (go, ready, red) = match ask {
             Ask::Delete { take, bytes } => {
                 ui.label(
@@ -2061,12 +2133,17 @@ pub fn ask_dialog(
                 ));
                 ("Delete", true, true)
             }
-            Ask::DeletePhoto { photo } => {
+            Ask::DeletePhoto { photo } | Ask::DeleteTakePhoto { photo } => {
                 ui.label(
                     RichText::new(format!("Delete \"{}\"?", folder_label(photo)))
                         .font(theme::semibold(15.0)),
                 );
-                ui.label("The photo will be deleted from the watch's photos. You can't undo this.");
+                ui.label(match of_take {
+                    true => "The photo will be deleted from the take. You can't undo this.",
+                    false => {
+                        "The photo will be deleted from the watch's photos. You can't undo this."
+                    }
+                });
                 ("Delete", true, true)
             }
             Ask::Keep { take, bytes, sound } => {
@@ -2558,6 +2635,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2770,6 +2848,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2885,6 +2964,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[2], "1:53");
         assert!(take_line(&t, None, None, Names::Crown).starts_with("Power Reserve 1 min 53 s"));
@@ -2912,6 +2992,7 @@ mod tests {
                 readings: &readings,
                 plans_open: &crate::watches::NO_PLANS_OPEN,
                 plans_running: &[],
+                reports: &[],
                 now_unix: 0.0,
             };
             let ctx = egui::Context::default();
@@ -2995,6 +3076,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -3033,6 +3115,7 @@ mod tests {
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
+            reports: &[],
             now_unix: 0.0,
         };
         let ctx = egui::Context::default();
@@ -3147,6 +3230,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[1], "DU");
         assert_eq!(
@@ -3191,6 +3275,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -3302,6 +3387,7 @@ mod tests {
             notes: None,
             plan_run: None,
             stand_notes: Vec::new(),
+            temperature: None,
         };
         let at = |name: &str| {
             lib.watches

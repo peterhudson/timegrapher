@@ -82,6 +82,12 @@ pub(super) const POISE_READING_INSIDE: &str = "The Watches folder can't move whi
      are being read for the Dynamic Poise test. Wait for that to finish, then choose Move \
      Watches… again.";
 
+/// Move Watches… while a watch report is made from a take in the folder
+/// (#1866).
+pub(super) const WATCH_REPORT_INSIDE: &str = "The Watches folder can't move while a take in it \
+     is being read for its watch report. Wait for that to finish, then choose Move Watches… \
+     again.";
+
 /// Move Watches… while an opened test's results in the folder are being
 /// read again (#3696).
 pub(super) const TEST_READING_INSIDE: &str = "The Watches folder can't move while a take in it \
@@ -556,6 +562,9 @@ impl TimegrapherApp {
         if self.playing_in(root) {
             return Some(PLAYING_INSIDE);
         }
+        if self.report_reading_under(root) {
+            return Some(WATCH_REPORT_INSIDE);
+        }
         if self.results_reading_under(root) {
             return Some(TEST_READING_INSIDE);
         }
@@ -631,6 +640,7 @@ impl TimegrapherApp {
         if let Ok(Some(l)) = &mut self.library {
             l.scan();
         }
+        self.notes_look();
     }
 
     /// The move's outcome, once it is done.

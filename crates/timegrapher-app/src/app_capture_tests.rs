@@ -510,6 +510,77 @@ fn a_silent_input_is_opened_again_and_its_take_goes_on() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A take whose microphone goes, as Windows takes it away for Remote
+/// Desktop, opens it again at once, without the 3 s of a silence, and goes
+/// on, the time lost its one break; gone for good, the take ends after
+/// 10 min and says why (#4788).
+#[test]
+fn an_input_taken_away_is_opened_again_and_its_take_goes_on() {
+    let (mut app, base, tx, heard) = listened("gone");
+    let gone = format!("{} (OS Error 1)", capture::GONE_TEXT);
+    let (sends, mut opens) = (tx.clone(), 0);
+    // Open, then heard from 14 s after the last sound, then not there.
+    let stream = capture::Stream::start(move || {
+        opens += 1;
+        match opens {
+            1 => {}
+            2 => send_after(&sends, 14_000, 500),
+            _ => return Err("not there".into()),
+        }
+        Ok(Box::new(()) as capture::OpenStream)
+    });
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
+    let said = |a: &TimegrapherApp| a.message.clone().map(|m| m.0).unwrap_or_default();
+    let words = "This microphone was unplugged, or the computer took it away. The take carries \
+                 on, and ends if it isn't back in 10 min.";
+    tx.send(Event::Error(gone.clone())).unwrap();
+    app.poll_for(Duration::from_secs(60));
+    assert_eq!(said(&app), words);
+    let began = Instant::now();
+    while app.heard_s() < heard + 9.9 {
+        assert!(began.elapsed() < Duration::from_secs(60), "{}", said(&app));
+        app.poll_for(Duration::from_secs(60));
+        assert!(app.running(), "{}", said(&app));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!((breaks[0].gap_s - 14.0).abs() < 0.05, "{breaks:?}");
+    app.poll_for(Duration::from_secs(60));
+    assert_ne!(said(&app), words);
+
+    tx.send(Event::Error(gone)).unwrap();
+    app.poll_for(Duration::from_secs(60));
+    assert!(app.running() && said(&app) == words, "{}", said(&app));
+    // Back with no break to tell of: the words go with the loss.
+    let last = app.heard_s();
+    send_after(&tx, 14_500, 5);
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    assert!(app.heard_s() > last);
+    assert_ne!(said(&app), words, "back, and still said to be gone");
+    let gone = format!("{} (OS Error 1)", capture::GONE_TEXT);
+    tx.send(Event::Error(gone)).unwrap();
+    app.poll_for(Duration::from_secs(60));
+    // Opened anew, as Resume opens it, it isn't gone.
+    assert!(app.input_quiet());
+    let r = &mut app.bench.recording;
+    let (gone, at) = (r.gone.clone(), r.audio_at);
+    r.input_opened();
+    assert!(!app.input_quiet());
+    let r = &mut app.bench.recording;
+    (r.gone, r.audio_at) = (gone, at);
+    let past = timegrapher_core::power_reserve::STOP_AFTER_S + 1.0;
+    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs_f64(past));
+    app.poll_for(Duration::from_secs(60));
+    assert!(!app.running());
+    let ended = "Input stopped. This microphone was unplugged, or the computer took it away. \
+                 (OS Error 1)";
+    assert_eq!(app.bench.recording.input_fault.as_deref(), Some(ended));
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// `poll_for` counts the blocks of sound it took, never the glitches or
 /// dropped-sound notes between them: the frame budget rests on it (#2506).
 #[test]
