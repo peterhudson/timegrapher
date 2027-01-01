@@ -1016,13 +1016,18 @@ pub(super) mod tests {
     /// The opened take's results, once read.
     fn opened(app: &mut TimegrapherApp, dir: &Path) -> Option<guided::FullWind> {
         app.open_recording(dir, false);
+        read_through(app);
+        app.positions_saved().cloned()
+    }
+
+    /// Poll until the opened take and its results are read.
+    fn read_through(app: &mut TimegrapherApp) {
         let began = Instant::now();
         while app.results_reading() || app.bench.recording.batch.is_some() {
             assert!(began.elapsed().as_secs() < 300, "never read");
             std::thread::sleep(std::time::Duration::from_millis(5));
             app.poll();
         }
-        app.positions_saved().cloned()
     }
 
     /// The row of the test in `dir` in the library's list, once read: none
@@ -1123,21 +1128,11 @@ pub(super) mod tests {
         // On Auto the half alone is read again, as before, and at another
         // lift.
         app.pick_bph(None);
-        let began = Instant::now();
-        while app.results_reading() {
-            assert!(began.elapsed().as_secs() < 300, "never read");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            app.poll();
-        }
+        read_through(&mut app);
         let auto = app.positions_saved().expect("read on it").clone();
         assert_eq!((auto.engine, auto.bph), (guided::engine(), None));
         app.pick_lift(53.0);
-        let began = Instant::now();
-        while app.results_reading() {
-            assert!(began.elapsed().as_secs() < 300, "never read");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            app.poll();
-        }
+        read_through(&mut app);
         let at_53 = app.positions_saved().expect("read at it").clone();
         assert_eq!(
             (at_53.engine, at_53.against),
@@ -1153,12 +1148,7 @@ pub(super) mod tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root));
         app.load_reserve(&second);
-        let began = Instant::now();
-        while app.results_reading() {
-            assert!(began.elapsed().as_secs() < 300, "never read");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            app.poll();
-        }
+        read_through(&mut app);
         assert_eq!(app.positions_saved(), Some(&old), "no sound");
         assert!(app.message.is_none(), "{:?}", app.message);
         assert_eq!(row_of(&mut app, &second), row(&old));
