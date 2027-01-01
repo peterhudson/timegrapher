@@ -1029,9 +1029,9 @@ mod tests {
     #[test]
     fn series_clock_log_wins_and_serializes_the_fit_actually_applied() {
         // Supplied clock entries only; no acoustic analysis or local clock store.
-        // Eleven entries a minute apart, enough to correct by.
+        // Twelve entries a minute apart, enough to correct by.
         let text: String = std::iter::once("audio_s,unix_s\n".to_string())
-            .chain((0..=10).map(|i| {
+            .chain((0..=11).map(|i| {
                 let a = i as f64 * 60.0;
                 format!("{a},{}\n", 1000.0 + a * 1.0000125)
             }))

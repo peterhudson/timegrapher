@@ -2686,7 +2686,7 @@ the Charts are all corrected for that take's own sound card, so one take
 has one rate and it is what the command line reads. A take just stopped
 is read on its log the same way (#2151, #3895). The Rate's hover
 says first that the figure is on the take's clock log, and by how many ppm. A log
-of under 10 entries, or one measuring the clock to a standard error over
+of under 10 entries (those of the first 3 s and the last one don't count, #4851), or one measuring the clock to a standard error over
 20 ppm, corrects nothing, nor does a short one made on Windows that can't
 rule that correction out (#4769): the take is read on the correction its session
 file gives, else the one kept for its input, as while listening (#3623),

@@ -102,12 +102,12 @@ fn a_clock_log_too_short_or_unsure_leaves_the_lines_refused() {
     let t = sure.fit.as_ref().unwrap().timing().unwrap();
     assert!(t.ppm_sd > 0.2 && t.ppm_sd < 2.5, "{t:?}");
     assert_used(&sure, ppm);
-    let short = read(Some(&log(18, 10.0, ppm, 0.0)), ppm, 175.0);
+    let short = read(Some(&log(20, 10.0, ppm, 0.0)), ppm, 195.0);
     assert_refused(&short, ppm, Judged::Unsettled);
-    assert_used(&read(Some(&log(19, 10.0, ppm, 0.0)), ppm, 185.0), ppm);
-    let few = read(Some(&log(9, 60.0, ppm, 0.0)), ppm, 485.0);
+    assert_used(&read(Some(&log(21, 10.0, ppm, 0.0)), ppm, 205.0), ppm);
+    let few = read(Some(&log(11, 60.0, ppm, 0.0)), ppm, 605.0);
     assert_refused(&few, ppm, Judged::Unsettled);
-    assert_used(&read(Some(&log(10, 60.0, ppm, 0.0)), ppm, 545.0), ppm);
+    assert_used(&read(Some(&log(12, 60.0, ppm, 0.0)), ppm, 665.0), ppm);
     let none = read(None, ppm, 240.0);
     assert!(none.fit.is_none());
     assert_refused(&none, ppm, Judged::Unsettled);
