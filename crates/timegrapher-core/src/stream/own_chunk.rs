@@ -1,6 +1,6 @@
 //! A chunk read once more with a template of its own, where the kept one
 //! loses beats (Norm 268 on #4616) or times one side on another sound
-//! (#4655).
+//! (Norm 268 on #4655).
 //!
 //! A file is read from end to end with the template cut from the chunk the
 //! watch is first heard in. Hours into a run the watch's sound may no
@@ -73,6 +73,8 @@ impl State {
             (odd, even)
         };
         let more = good(&own.beats) - had;
+        // The rule for lost beats is asked of every chunk read again, the
+        // one for a side on another sound where that one doesn't take it.
         let by = if far.abs() < SAME_SOUND_S && more >= MORE_BEATS {
             [even, odd]
         } else if near.abs() < SAME_SOUND_S
@@ -80,6 +82,7 @@ impl State {
             && !strayed(&own.beats)
             && more > -MORE_BEATS
         {
+            // The side nearer the kept read's is the one on its own sound.
             [near; 2]
         } else {
             return kept;
@@ -242,16 +245,25 @@ mod tests {
     /// A chunk with one side on a sound 15 ms before its drop comes back
     /// right, whether nearly all its beats are found or a quarter, where
     /// the beats before it have their sides as near as its own read does
-    /// (#4655).
+    /// (#4655). The watch's own beat error stays.
     #[test]
     fn a_chunk_with_one_side_on_another_sound_gets_its_own_read() {
-        let (mut st, env, own) = chunk(&watch(1));
+        let cfg = SynthConfig {
+            duration_s: CHUNK_SOUND_S,
+            seed: 1,
+            beat_error_ms: 0.5,
+            ..Default::default()
+        };
+        let (mut st, env, own) = chunk(&generate(&cfg, |_| 270.0, |_| 0.0).samples);
+        let apart = |beats: &[Beat]| sides_apart(beats).unwrap();
+        assert!((apart(&own) - 0.0005).abs() < 0.0001, "{}", apart(&own));
         st.beats.clone_from(&own);
         for by in [[-0.015, 0.0002], [0.0002, -0.015]] {
             for of_ten in [10, 3] {
                 let read = st.or_own_read(&env, kept(&own, of_ten, by));
                 let want = kept(&own, 10, [0.0002; 2]);
                 assert_eq!(read.len(), want.len(), "{by:?} {of_ten}");
+                assert!((apart(&read) - apart(&own)).abs() < 1e-6, "{by:?}");
                 for (r, w) in read.iter().zip(&want) {
                     assert!((r.time - w.time).abs() < 1e-6, "{by:?}: {r:?}, {w:?}");
                 }
