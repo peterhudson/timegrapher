@@ -292,9 +292,9 @@ fn the_small_page_follows_the_paper_and_the_names() {
     assert_eq!(size, Paper::Letter.size());
     assert!(text.contains("Crown Left"), "{text}");
     app.shop_asked(ShopAsk::Paper(Paper::A4));
+    assert_eq!(page(&mut app).0, Paper::A4.size());
     app.position_names = position::Names::HourUp;
-    let (size, text) = page(&mut app);
-    assert_eq!(size, Paper::A4.size());
+    let (_, text) = page(&mut app);
     assert!(!text.contains("Crown Left"), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
