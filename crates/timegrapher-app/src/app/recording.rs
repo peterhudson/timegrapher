@@ -136,7 +136,7 @@ impl Recording {
     pub(super) fn input_opened(&mut self) {
         self.opened_at = Instant::now();
         (self.behind, self.audio_at, self.gaps) = (None, None, None);
-        self.gone = None;
+        (self.gone, self.again) = (None, None);
     }
 }
 
