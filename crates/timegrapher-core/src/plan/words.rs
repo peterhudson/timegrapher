@@ -314,12 +314,6 @@ fn steps_count(n: usize) -> String {
 /// A plan New Plan makes is called this (then "New Plan 2"…).
 pub const NEW_PLAN_NAME: &str = "New Plan";
 
-/// What Duplicate calls a copy of the plan `name`: "Morning Check copy"
-/// (then "Morning Check copy 2"…).
-pub fn copy_name(name: &str) -> String {
-    format!("{} copy", name.trim())
-}
-
 /// Delete Plan…'s question, once: what goes and what stays.
 pub fn delete_question(name: &str) -> String {
     format!(

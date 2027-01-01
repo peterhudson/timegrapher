@@ -1,9 +1,10 @@
 //! Save Watch Report… in a take's menu (#1866): where to save it, then the
-//! take read and the report written on a thread of its own. Core makes the
-//! page ([`timegrapher_core::watch_report`]).
+//! take read and the report written on a thread of its own, and opened once
+//! it is saved. Core makes the page ([`timegrapher_core::watch_report`]).
 
 use super::*;
-use timegrapher_core::watch_report::{self, About};
+use timegrapher_core::watch_report::store::Template;
+use timegrapher_core::watch_report::{self, About, Report};
 
 /// Why a take can't be moved or deleted now while its report is made.
 pub(super) const READ_FOR_REPORT: &str =
@@ -14,19 +15,31 @@ pub(super) struct Making {
     take: PathBuf,
     /// The file it is saved as.
     to: PathBuf,
-    /// The thread's answer: the characters the page had no letter for. None
-    /// while what the take lacks is saved into it first.
-    rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Which of the user's reports it is.
+    report: Template,
+    /// The thread's answer. None while what the take lacks is saved into it
+    /// first.
+    rx: Option<Made>,
 }
 
+/// What a report's thread answers: the report saved, or why it isn't.
+type Made = std::sync::mpsc::Receiver<Result<Report, String>>;
+
 impl TimegrapherApp {
-    /// Ask where the report on `take` goes, unless the take is recorded or
-    /// played now, which the status bar says.
-    pub(super) fn ask_watch_report(&mut self, take: PathBuf) {
+    /// Ask where the user's report `report` on `take` goes, unless the take
+    /// is recorded or played now, or the reports couldn't be read, which the
+    /// status bar says.
+    pub(super) fn ask_watch_report(&mut self, take: PathBuf, report: &str) {
         if self.refused_before_asking(&take, true) || self.moving_refuses(&take) {
             return;
         }
-        let name = self.watch_filed(&take).map(|w| w.name);
+        let kept = self.reports.kept.as_ref();
+        let kept = kept.map(|s| s.get(report).unwrap_or(&s.reports[0]).clone());
+        let report = match kept.map_err(|e| format!("Couldn't read the reports kept: {e}")) {
+            Ok(r) => r,
+            Err(e) => return self.error(e),
+        };
+        let name = self.watch_filed(&take).map(|w| w.watch.name);
         let name = watch_report::file_name(name.as_deref().unwrap_or("Watch"), &take);
         let mut dialog = rfd::FileDialog::new()
             .set_title("Save Watch Report")
@@ -37,27 +50,32 @@ impl TimegrapherApp {
             dialog = dialog.set_directory(start);
         }
         self.pick(Picker::one(dialog, Pick::Save, move |a, to| {
-            a.start_watch_report(take, to);
+            a.start_watch_report(take, to, report);
         }));
     }
 
     /// The watch `take` is filed under; none for one in Unsorted Takes.
-    fn watch_filed(&self, take: &Path) -> Option<library::Watch> {
+    fn watch_filed(&self, take: &Path) -> Option<library::WatchEntry> {
         match &self.library {
-            Ok(Some(l)) => Some(l.watch_of(take)?.watch.clone()),
+            Ok(Some(l)) => l.watch_of(take).cloned(),
             _ => None,
         }
     }
 
-    /// Make the report on `take` and save it as `to`, once what the take
-    /// lacks is saved into it.
-    pub(super) fn start_watch_report(&mut self, take: PathBuf, to: PathBuf) {
+    /// Make `report` on `take` and save it as `to`, once what the take lacks
+    /// is saved into it.
+    pub(super) fn start_watch_report(&mut self, take: PathBuf, to: PathBuf, report: Template) {
         if self.moving_refuses(&take) {
             return;
         }
         self.info_msg(format!("Making the watch report \"{}\"…", file_name(&to)));
         self.saves_first(&take);
-        let making = Making { take, to, rx: None };
+        let making = Making {
+            take,
+            to,
+            report,
+            rx: None,
+        };
         self.watches_view.reports.push(making);
     }
 
@@ -82,14 +100,17 @@ impl TimegrapherApp {
                     {
                         continue;
                     }
-                    r.rx = Some(self.make_watch_report(&r.take, &r.to));
+                    // Typed as the take was saved, or just before.
+                    if !self.note_awaited(&r.take) {
+                        r.rx = Some(self.make_watch_report(&r));
+                    }
                 }
                 self.watches_view.reports.push(r);
                 continue;
             };
             match rx.try_recv() {
                 Err(TryRecvError::Empty) => self.watches_view.reports.push(r),
-                Ok(Ok(missing)) => self.info_msg(saved_words(&r.to, &missing)),
+                Ok(Ok(made)) => self.watch_report_saved(&r.to, &made),
                 Ok(Err(e)) => self.report_failed(&e),
                 Err(TryRecvError::Disconnected) => self.report_failed("it stopped part way"),
             }
@@ -102,49 +123,72 @@ impl TimegrapherApp {
         self.error(format!("The watch report couldn't be saved: {why}"));
     }
 
-    fn make_watch_report(
-        &self,
-        take: &Path,
-        to: &Path,
-    ) -> std::sync::mpsc::Receiver<Result<String, String>> {
+    /// Say the report `made` is saved as `to`, and open it.
+    fn watch_report_saved(&mut self, to: &Path, made: &Report) {
+        let mut said = saved_words(to, made);
+        if let Err(e) = self.open_saved(to) {
+            said += &format!(" It couldn't be opened: {e}");
+        }
+        self.info_msg(said);
+    }
+
+    #[cfg(not(test))]
+    fn open_saved(&self, to: &Path) -> std::io::Result<()> {
+        reveal(to)
+    }
+
+    #[cfg(test)]
+    fn open_saved(&mut self, to: &Path) -> std::io::Result<()> {
+        self.reports.opened.push(to.to_path_buf());
+        Ok(())
+    }
+
+    fn make_watch_report(&self, r: &Making) -> Made {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (take, to) = (take.to_path_buf(), to.to_path_buf());
-        let (watch, names) = (self.watch_filed(&take), self.position_names);
+        let (take, to, report) = (r.take.clone(), r.to.clone(), r.report.clone());
+        let (filed, names) = (self.watch_filed(&take), self.position_names);
+        let kept = self.reports.kept.as_ref();
+        let shop = kept.map(|s| s.shop.clone()).unwrap_or_default();
+        let (logo, paper) = (self.reports.logo_path(), self.reports.region);
         std::thread::spawn(move || {
             let about = About {
-                watch: watch.as_ref(),
-                paper: crate::paper_region::paper(),
+                watch: filed.as_ref().map(|e| &e.watch),
+                photos: filed.as_ref().map_or(&[], |e| &e.photos),
+                report: &report,
+                shop: &shop,
+                logo,
+                paper,
                 names,
+                read: &crate::photos::for_report,
             };
             let made = watch_report::positions_test(&take, &about)
-                .and_then(|r| library::write_atomic(&to, &r.pdf).map(|()| r.missing));
+                .and_then(|r| library::write_atomic(&to, &r.pdf).map(|()| r));
             let _ = tx.send(made);
         });
         rx
     }
 }
 
-/// The status bar's words for a report saved as `to`, and the characters
-/// its page has no letters for, if any.
-fn saved_words(to: &Path, missing: &str) -> String {
-    let saved = format!("Saved the watch report to {}.", to.display());
-    match missing.chars().count() {
-        0 => saved,
-        _ => format!(
-            "{saved} It shows an empty box for each letter its font lacks: {}",
-            missing
-                .chars()
-                .map(String::from)
-                .collect::<Vec<_>>()
-                .join(" ")
-        ),
+/// The status bar's words for the report `made` saved as `to`: with the
+/// characters its page has no letters for, and the pictures it is without.
+fn saved_words(to: &Path, made: &Report) -> String {
+    let mut said = format!("Saved the watch report to {}.", to.display());
+    if !made.missing.is_empty() {
+        let each: Vec<String> = made.missing.chars().map(String::from).collect();
+        let lacks = " It shows an empty box for each letter its font lacks: ";
+        said += &format!("{lacks}{}.", each.join(" "));
     }
+    if !made.unread.is_empty() {
+        said += &format!(" It is without {}.", made.unread.join(", or "));
+    }
+    said
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use timegrapher_core::synth::{generate, SynthConfig};
+    use timegrapher_core::watch_report::Paper;
 
     /// Wait for the report being made, then the status bar's words.
     fn made(app: &mut TimegrapherApp) -> String {
@@ -157,17 +201,19 @@ mod tests {
         app.message.take().unwrap_or_default().0
     }
 
-    /// The report of a watch's Positions Test is saved where it was asked
-    /// for; until then its take can't be deleted, nor the library moved, and
-    /// the window doesn't close. One that can't be written says so in a
-    /// window that stays open, and what was there stays (#1866).
-    #[test]
-    fn a_takes_report_is_saved_and_holds_the_take_until_then() {
-        let base = std::env::temp_dir().join(format!("tg-app-report-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+    /// A library in `base` with one watch, which has a price, and its take
+    /// of a Positions Test; the library's folder and the take's.
+    fn library_with_a_test(base: &Path) -> (PathBuf, PathBuf) {
+        let _ = std::fs::remove_dir_all(base);
         let root = base.join("Timegrapher Data");
         let mut lib = library::Library::create(&root).unwrap();
-        let watch = lib.add(&library::Watch::new("Explorer")).unwrap();
+        let mut explorer = library::Watch::new("Explorer");
+        explorer.fields = vec![library::Field {
+            label: "Purchase Price".into(),
+            kind: library::FieldKind::Text,
+            value: "9100".into(),
+        }];
+        let watch = lib.add(&explorer).unwrap();
         drop(lib);
         let take = (watch.join(library::TAKES)).join("2026-12-15 21.19 Positions Test");
         std::fs::create_dir_all(&take).unwrap();
@@ -181,11 +227,23 @@ mod tests {
                        position = \"DU\"\n";
         std::fs::write(take.join(MANIFEST), session).unwrap();
         std::fs::write(take.join(library::POSITIONS_TEST_FILE), "{}").unwrap();
+        (root, take)
+    }
+
+    /// The report of a watch's Positions Test is saved where it was asked
+    /// for; until then its take can't be deleted, nor the library moved, and
+    /// the window doesn't close. One that can't be written says so in a
+    /// window that stays open, and what was there stays; only one saved is
+    /// opened (#1866).
+    #[test]
+    fn a_takes_report_is_saved_and_holds_the_take_until_then() {
+        let base = std::env::temp_dir().join(format!("tg-app-report-{}", std::process::id()));
+        let (root, take) = library_with_a_test(&base);
 
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root.clone()));
         let to = base.join("Explorer report.pdf");
-        app.start_watch_report(take.clone(), to.clone());
+        app.start_watch_report(take.clone(), to.clone(), Template::new("Summary"));
         assert!(app.repaint_every().is_some());
         let refused = app.take_refusal(&take, false).expect("busy");
         assert!(refused.ends, "{}", refused.why);
@@ -207,7 +265,7 @@ mod tests {
         // A folder can't be written over by a file.
         let taken = base.join("taken.pdf");
         std::fs::create_dir_all(taken.join("inside")).unwrap();
-        app.start_watch_report(take, taken.clone());
+        app.start_watch_report(take, taken.clone(), Template::new("Summary"));
         app.close_once_written(&ctx);
         let said = made(&mut app);
         assert!(!app.closes_after_save(), "says why");
@@ -216,16 +274,102 @@ mod tests {
             "{said}"
         );
         assert!(taken.join("inside").is_dir());
+        assert_eq!(app.reports.opened, [to], "the saved one alone");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Letters the page has none for are named, not left for the customer
-    /// to find.
+    /// The report picked in the menu is the one made, with the shop, its
+    /// logo and paper, and the watch's fields and photos.
     #[test]
-    fn the_status_bar_names_the_letters_the_page_lacks() {
-        let to = Path::new("a.pdf");
-        assert_eq!(saved_words(to, ""), "Saved the watch report to a.pdf.");
-        assert!(saved_words(to, "腕時").ends_with("lacks: 腕 時"));
+    fn the_report_picked_is_made_with_the_shop_and_the_watch() {
+        let base = std::env::temp_dir().join(format!("tg-app-picked-{}", std::process::id()));
+        let (root, take) = library_with_a_test(&base);
+        let entry = take.parent().unwrap().parent().unwrap();
+        let photo = image::RgbImage::from_pixel(60, 20, image::Rgb([9, 99, 9]));
+        std::fs::create_dir_all(entry.join(library::PHOTOS)).unwrap();
+        (photo.save(entry.join(library::PHOTOS).join("dial.png"))).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root));
+        app.reports = report_cards::Reports::at(Some(base.join("reports.json")));
+        app.reports.region = Paper::Letter;
+        let logo = base.join("logo.png");
+        image::RgbImage::new(40, 30).save(&logo).unwrap();
+        app.logo_picked(&logo);
+        let mut full = Template::new("Full");
+        full.tick("Purchase Price", true);
+        full.watch_photos = true;
+        let made_up = full.clone();
+        (app.reports).change(report_cards::Card::New, |s| {
+            s.shop.name = "Example Repair".into();
+            s.shop.paper = Some(Paper::A4);
+            s.save(made_up, None)
+        });
+        app.ask_watch_report(take.clone(), "Full");
+        let to = base.join("full.pdf");
+        let asked = std::sync::Mutex::new(app);
+        assert!(crate::pick::answer(&asked, |_, _| vec![to.clone()]));
+        let mut app = asked.into_inner().unwrap();
+        made(&mut app);
+        let pdf = std::fs::read(to).unwrap();
+
+        // Core makes the same bytes from what should have been given it.
+        let filed = app.watch_filed(&take).unwrap();
+        assert_eq!(filed.photos.len(), 1);
+        let shop = app.reports.kept.as_ref().unwrap().shop.clone();
+        let about = About {
+            watch: Some(&filed.watch),
+            photos: &filed.photos,
+            report: &full,
+            shop: &shop,
+            logo: app.reports.logo_path(),
+            paper: Paper::Letter,
+            names: app.position_names,
+            read: &crate::photos::for_report,
+        };
+        assert!(about.logo.is_some() && shop.name == "Example Repair");
+        let core = watch_report::positions_test(&take, &about).unwrap();
+        assert!(core.unread.is_empty(), "{:?}", core.unread);
+        assert!(pdf == core.pdf, "not what was picked");
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/MediaBox [0 0 595."), "not A4");
+        for size in [("/Width 40", "/Height 30"), ("/Width 60", "/Height 20")] {
+            assert!(text.contains(size.0) && text.contains(size.1), "{size:?}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Letters the page has none for, and pictures it is without, are named,
+    /// not left for the customer to find.
+    #[test]
+    fn the_status_bar_names_what_the_page_lacks() {
+        let words = |missing: &str, unread: &[&str]| {
+            let made = Report {
+                pdf: Vec::new(),
+                missing: missing.into(),
+                unread: unread.iter().map(|u| u.to_string()).collect(),
+            };
+            saved_words(Path::new("a.pdf"), &made)
+        };
+        assert_eq!(words("", &[]), "Saved the watch report to a.pdf.");
+        assert!(words("腕時", &[]).ends_with("lacks: 腕 時."));
+        let dial = "dial.jpg: it is damaged";
+        assert!(words("", &[dial]).ends_with("a.pdf. It is without dial.jpg: it is damaged."));
+    }
+
+    /// With the reports kept unreadable nothing is asked, and it says so:
+    /// the report might print what the user took off it.
+    #[test]
+    fn no_report_is_made_while_the_kept_ones_cant_be_read() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reports.kept = Err("not JSON".into());
+        app.ask_watch_report("/nowhere/take".into(), "");
+        let (said, error) = app.message.take().unwrap();
+        assert!(error && said.contains("not JSON"), "{said}");
+        assert!(app.take_picker().is_none());
+        app.reports.kept = Ok(Default::default());
+        app.ask_watch_report("/nowhere/take".into(), "Summary");
+        assert!(app.take_picker().is_some());
     }
 }

@@ -3,6 +3,15 @@ use super::*;
 use crate::library::{Field, FieldKind};
 use crate::synth::{generate, SynthConfig};
 
+const SIX: [(&str, Option<f64>); 6] = [
+    ("DU", Some(9.0)),
+    ("DD", Some(4.0)),
+    ("CD", Some(-6.0)),
+    ("CL", None),
+    ("CU", Some(-2.0)),
+    ("CR", Some(1.0)),
+];
+
 /// A Positions Test's take of `stops`, each its code and rate, 25 s each;
 /// one with no rate is silent. `kept` is its results file.
 fn take(name: &str, stops: &[(&str, Option<f64>)], kept: &str) -> std::path::PathBuf {
@@ -52,17 +61,25 @@ fn texts(sheet: &Sheet) -> Vec<Vec<(f32, String)>> {
         .collect()
 }
 
-/// The page of the take in `dir`, one text a line, and the text report's
-/// table of the same readings.
-fn page_and_table(dir: &Path, watch: Option<&Watch>) -> (String, String) {
-    let about = About {
+/// A report as the app starts with, with no photos and no logo.
+fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> About<'a> {
+    About {
         watch,
+        photos: &[],
+        report,
+        shop,
+        logo: None,
         paper: Paper::Letter,
         names: PositionNames::Crown,
-    };
-    with_session(dir, about.names, |s| {
-        let sheet = draw(&title(s, dir, &about), &parts(s, about.names), about.paper);
-        let page: Vec<String> = (texts(&sheet).into_iter().flatten()).map(|t| t.1).collect();
+        read: &|_, _| Err("no picture is asked for".into()),
+    }
+}
+
+/// The page of the take in `dir`, one text a line, and the text report's
+/// table of the same readings.
+fn page_and_table(dir: &Path, watch: Option<&Watch>, report: &Template) -> (String, String) {
+    with_session(dir, PositionNames::Crown, |s| {
+        let page = page_lines(s, dir, watch, report);
         let (readings, _) = shown(s);
         let (order, list) = positions_over(s, &readings);
         let table = text_report::positions_listed(
@@ -77,20 +94,17 @@ fn page_and_table(dir: &Path, watch: Option<&Watch>) -> (String, String) {
     .unwrap()
 }
 
-/// The customer's page gives the averages the test's own table gives, a
-/// position not read keeps its reason, and what the watch cost its owner
-/// stays off it.
-#[test]
-fn the_page_has_the_tables_averages_and_only_the_customers_name() {
-    let stops = [
-        ("DU", Some(9.0)),
-        ("DD", Some(4.0)),
-        ("CD", Some(-6.0)),
-        ("CL", None),
-        ("CU", Some(-2.0)),
-        ("CR", Some(1.0)),
-    ];
-    let dir = take("six", &stops, "{}");
+/// Every text of `report`'s page on the test `s`, in `dir`.
+fn page_lines(s: &Session, dir: &Path, watch: Option<&Watch>, report: &Template) -> Vec<String> {
+    let shop = Shop::default();
+    let about = about(watch, report, &shop);
+    let (title, parts) = (title(s, dir, &about), parts(s, about.names, report));
+    let sheet = draw(&title, &parts, &[], (&shop, None), about.paper);
+    (texts(&sheet).into_iter().flatten()).map(|t| t.1).collect()
+}
+
+/// A watch with every field, and notes, filled in.
+fn full_watch() -> Watch {
     let field = |label: &str, value: &str| Field {
         label: label.into(),
         kind: FieldKind::Text,
@@ -101,8 +115,19 @@ fn the_page_has_the_tables_averages_and_only_the_customers_name() {
     watch.fields = vec![
         field("Purchase Price", "9100"),
         field("Customer", "A. Rossi"),
+        field("Job Number", " "),
     ];
-    let (page, table) = page_and_table(&dir, Some(&watch));
+    watch
+}
+
+/// The customer's page gives the averages the test's own table gives, a
+/// position not read keeps its reason, and what the watch cost its owner
+/// stays off a report that hasn't it ticked.
+#[test]
+fn the_page_has_the_tables_averages_and_only_the_customers_name() {
+    let dir = take("six", &SIX, "{}");
+    let summary = Template::new("Summary");
+    let (page, table) = page_and_table(&dir, Some(&full_watch()), &summary);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 
     let average = table.lines().find(|l| l.starts_with("Average")).unwrap();
@@ -143,7 +168,7 @@ fn a_test_of_three_has_no_vertical_minus_horizontal() {
     let stops = [("DU", Some(9.0)), ("CD", Some(-6.0)), ("1H30", Some(2.0))];
     let kept = r#"{"stops": ["DU", "CD", "1H30"]}"#;
     let dir = take("three", &stops, kept);
-    let (page, _) = page_and_table(&dir, None);
+    let (page, _) = page_and_table(&dir, None, &Template::new("Summary"));
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     assert!(!page.contains("Vertical minus horizontal"), "{page}");
     assert!(page.contains("Largest difference in rate"), "{page}");
@@ -225,7 +250,7 @@ fn made(watch: &str, positions: usize, notes: &str, paper: Paper) -> Sheet {
         Part::Differences(vec![["A difference".into(), "1".into()]; 4]),
         Part::Notes(notes.into()),
     ];
-    draw(&title, &parts, paper)
+    draw(&title, &parts, &[], (&Shop::default(), None), paper)
 }
 
 /// Ten positions and a line of notes fit on one page of either paper.
@@ -306,4 +331,361 @@ fn the_file_is_named_for_the_watch_and_the_day() {
     let odd = file_name("5/8: \"Pepsi\"", dir);
     assert!(!odd.contains(['/', ':', '"']), "{odd}");
     assert!(odd.ends_with(" report 2026-12-15.pdf"), "{odd}");
+}
+
+/// Each tick and switch of a report adds its own part, heading included,
+/// and changes nothing else; with every one off, the averages and every
+/// caveat still print, a position's left out by the table with them.
+#[test]
+fn each_tick_adds_its_part_and_no_other_and_no_caveat_goes() {
+    let dir = take("ticks", &SIX, "{}");
+    let toml = dir.join(crate::take::MANIFEST);
+    let text = std::fs::read_to_string(&toml).unwrap();
+    // A position with no sound kept, beside the one that had no beat.
+    let none = "[[recording]]\nfile = \"take.wav\"\nposition = \"1H30\"\n\
+                start_s = 9.0\nend_s = 9.0\n";
+    let text = format!("notes = \"Cleaned and oiled\"\n{text}\n{none}");
+    std::fs::write(&toml, text).unwrap();
+    with_session(&dir, PositionNames::Crown, |s| each_tick(s, &dir)).unwrap();
+}
+
+/// [`each_tick_adds_its_part_and_no_other_and_no_caveat_goes`] of the test
+/// `s`, read once.
+fn each_tick(s: &Session, dir: &Path) {
+    let watch = full_watch();
+    let lines = |report: &Template| page_lines(s, dir, Some(&watch), report);
+    let off = Template {
+        fields: Vec::new(),
+        take_note: false,
+        table: false,
+        differences: false,
+        ..Template::new("Bare")
+    };
+    let bare = lines(&off);
+    let left_out = "Crown Left: No regular beat";
+    let caveat = |l: &[String]| l.iter().filter(|l| l.starts_with(left_out)).count();
+    assert_eq!(caveat(&bare), 1, "{bare:?}");
+    assert!(bare.contains(&"Average Rate".to_string()), "{bare:?}");
+    let ticked = |report: Template, first: &str, last: &str| {
+        let mut with = lines(&report);
+        assert_eq!(caveat(&with), 1, "{with:?}");
+        let from = with.iter().position(|l| l.starts_with(first)).expect(first);
+        let to = with.iter().rposition(|l| l.starts_with(last)).expect(last);
+        with.drain(from..=to);
+        with
+    };
+    let field = |label: &str| {
+        let mut r = off.clone();
+        r.tick(label, true);
+        r
+    };
+    let price = "Purchase Price: 9100";
+    assert_eq!(ticked(field("purchase price"), price, price), bare);
+    // Nothing is in it, so nothing is printed.
+    assert_eq!(lines(&field("Job Number")), bare);
+    let watch_notes = Template {
+        watch_notes: true,
+        ..off.clone()
+    };
+    let said = "Notes on this watch: Bought cheap";
+    assert_eq!(ticked(watch_notes, said, said), bare);
+    let take_note = Template {
+        take_note: true,
+        ..off.clone()
+    };
+    assert_eq!(ticked(take_note, "Notes", "Cleaned and oiled"), bare);
+    let differences = Template {
+        differences: true,
+        ..off.clone()
+    };
+    let (first, last) = ("Largest difference in rate", "0.");
+    let with = lines(&differences);
+    let from = with.iter().position(|l| l.starts_with(first)).expect(first);
+    let to = with
+        .iter()
+        .rposition(|l| l.contains(" ms in "))
+        .expect(last);
+    assert_eq!([&with[..from], &with[to + 1..]].concat(), bare);
+    // The table takes the reasons of the positions it hasn't, out of About
+    // the readings.
+    let mut table = lines(&Template {
+        table: true,
+        ..off.clone()
+    });
+    let find = |all: &[String], t: &str| all.iter().position(|l| l.starts_with(t)).expect(t);
+    let about = find(&table, "About the readings");
+    // Its head is Position, then Rate (s/d).
+    let mut parts = table.drain(find(&table, "Rate (s/d)") - 1..about);
+    let reason = parts.next_back().unwrap();
+    assert!(reason.starts_with("1:30 Up"), "{reason}");
+    drop(parts);
+    let mut bare = bare;
+    let moved = bare.remove(find(&bare, "1:30 Up"));
+    assert_eq!((moved, bare), (reason, table));
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+fn shop() -> Shop {
+    Shop {
+        name: "Example Watch Repair".into(),
+        address: "101 Example Street, Vancouver BC".into(),
+        phone: "604 555 0142".into(),
+        website: "example.com".into(),
+        footer: "Repairs are guaranteed for 12 months.".into(),
+        ..Shop::default()
+    }
+}
+
+fn picture(w: u32, h: u32) -> Arc<Picture> {
+    Arc::new(Picture {
+        size: [w, h],
+        pixels: Pixels::Rgb(vec![0x40; (w * h * 3) as usize]),
+    })
+}
+
+/// Everything drawn on each page is inside it, clear of the footer.
+fn inside(sheet: &Sheet, footer: f32) {
+    let (w, h) = sheet.size();
+    for (n, page) in sheet.marks().into_iter().enumerate() {
+        for m in page {
+            let (right, foot) = match m {
+                Mark::Text { at, text, style } => (at.0 + sheet.width(text, *style), at.1),
+                Mark::Picture { place: p, .. } => (p[0] + p[2], p[1] + p[3]),
+                _ => continue,
+            };
+            assert!(right <= w - SIDE + 0.1, "page {n}, {m:?}");
+            let ours = matches!(m, Mark::Text { style, .. } if style.px == FOOT.px);
+            assert!(ours || foot <= h - footer, "page {n}, {m:?}");
+        }
+    }
+}
+
+/// The shop is at the top and foot of every page, the photos' too, and a
+/// page with it still keeps everything off its footer; a shop with nothing
+/// in it leaves the page as it was, and an empty field leaves no gap.
+#[test]
+fn the_shop_is_on_every_page_and_an_empty_one_on_none() {
+    let title = Title {
+        watch: "Explorer".into(),
+        details: Vec::new(),
+        test: "Positions Test".into(),
+    };
+    let notes: Vec<String> = (0..60).map(|i| format!("Note {i}.")).collect();
+    let parts = [Part::Notes(notes.join("\n"))];
+    // Uprights, a wide one, and an odd one at the end.
+    let photos = [
+        (30, 40),
+        (30, 40),
+        (90, 20),
+        (30, 40),
+        (30, 40),
+        (30, 40),
+        (20, 90),
+    ];
+    let photos = photos.map(|(w, h)| picture(w, h));
+    let made = |shop: &Shop, logo| draw(&title, &parts, &photos, (shop, logo), Paper::A4);
+    let sheet = made(&shop(), Some(picture(300, 100)));
+    inside(&sheet, FOOTER + 6.0 + SHOP_FOOT_LINE);
+    let pages = texts(&sheet);
+    assert!(pages.len() > 3, "{}", pages.len());
+    for (n, page) in pages.iter().enumerate() {
+        let said: Vec<&str> = page.iter().map(|t| &t.1[..]).collect();
+        for t in [
+            "Example Watch Repair",
+            "101 Example Street, Vancouver BC",
+            "604 555 0142 · example.com",
+            "Repairs are guaranteed for 12 months.",
+            "opentimegrapher.org",
+        ] {
+            assert!(said.contains(&t), "page {n}: {t}: {said:?}");
+        }
+    }
+    let count = |sheet: &Sheet, of: usize| {
+        let marks = sheet.marks().into_iter().flatten();
+        let is = |m: &&Mark| matches!(m, Mark::Picture { picture, .. } if *picture == of);
+        marks.filter(is).count()
+    };
+    assert_eq!(count(&sheet, 0), pages.len(), "its logo");
+    for photo in 1..=photos.len() {
+        assert_eq!(count(&sheet, photo), 1, "photo {photo}");
+    }
+    let empty = Shop {
+        name: " ".into(),
+        ..Shop::default()
+    };
+    let first = |sheet: &Sheet| sheet.marks()[0].to_vec();
+    let plain = draw(&title, &parts, &[], (&Shop::default(), None), Paper::A4);
+    assert_eq!(first(&plain)[0], first(&made(&empty, None))[0]);
+    assert!(matches!(&plain.marks()[0][0], Mark::Text { text, .. } if text == "Explorer"));
+}
+
+/// The longest lines the shop's card takes stay on the page and off each
+/// other.
+#[test]
+fn the_longest_shop_stays_inside_the_page() {
+    let long = |n: usize| "Watchmakers and repairers ".repeat(20)[..n].to_string();
+    let line = || long(store::LINE_MAX);
+    let shop = Shop {
+        name: line(),
+        address: line(),
+        phone: line(),
+        email: line(),
+        website: line(),
+        footer: long(store::FOOTER_MAX),
+        ..Shop::default()
+    };
+    for paper in [Paper::Letter, Paper::A4] {
+        let sheet = Sheet::new(paper);
+        let head = Letterhead::new(&sheet, &shop, Some(picture(400, 40)));
+        let logo = head.logo.as_ref().unwrap().fitted(LOGO).0 + 16.0;
+        let widest = |t: &[String], style| {
+            let w = t.iter().map(|t| sheet.width(t, style));
+            w.fold(0.0, f32::max)
+        };
+        let across = logo + widest(&head.name, SHOP_NAME) + widest(&head.lines, SMALL);
+        assert!(across < sheet.size().0 - 2.0 * SIDE, "{across}");
+        let footer = head.footer();
+        let report = Template::new("Summary");
+        let logo = Some(picture(400, 40));
+        let parts = [Part::Notes("A note.".into())];
+        let title = Title {
+            watch: report.name,
+            details: Vec::new(),
+            test: "Positions Test".into(),
+        };
+        inside(&draw(&title, &parts, &[], (&shop, logo), paper), footer);
+    }
+    // As many lines as the letters allow, the widest one the card takes, and
+    // a file changed by hand.
+    let foot = |footer: String| {
+        let shop = Shop {
+            footer,
+            ..Shop::default()
+        };
+        Letterhead::new(&Sheet::new(Paper::Letter), &shop, None).foot
+    };
+    // Five as typed; the rest run on, over three.
+    assert_eq!(foot("Term.\n".repeat(60)).len(), 8);
+    let wide = format!("1\n2\n3\n4\n5\n{}END", "W".repeat(store::FOOTER_MAX - 13));
+    assert!(foot(wide).last().unwrap().ends_with("END"), "nothing cut");
+    assert_eq!(foot("Watchmakers ".repeat(900)).len(), FOOT_LINES);
+}
+
+/// Photos are read only for a report that has them ticked; one that can't
+/// be read, or a logo, is named and the report made without it; and a JPEG
+/// goes into the file as it is.
+#[test]
+fn photos_print_when_ticked_and_one_unread_is_named() {
+    let dir = take("photos", &SIX[..3], r#"{"stops": ["DU", "DD", "CD"]}"#);
+    let watch = full_watch();
+    let photos = ["dial.jpg", "back.heic"].map(PathBuf::from);
+    let shop = shop();
+    let read = |path: &Path, kind: PictureKind| match kind {
+        PictureKind::Photo if path.ends_with("dial.jpg") => Ok(Picture {
+            size: [4, 3],
+            pixels: Pixels::Jpeg(b"a photo as it is".to_vec()),
+        }),
+        _ => Err("it is damaged".to_string()),
+    };
+    let made = |report: &Template| {
+        let about = About {
+            photos: &photos,
+            logo: Some("logo.png".into()),
+            read: &read,
+            ..about(Some(&watch), report, &shop)
+        };
+        positions_test(&dir, &about).unwrap()
+    };
+    let has = |r: &Report| r.pdf.windows(16).any(|w| w == b"a photo as it is");
+    let said = |r: &Report, t: &str| String::from_utf8_lossy(&r.pdf).contains(t);
+    let mut report = Template::new("Summary");
+    let plain = made(&report);
+    assert_eq!(plain.unread, ["the logo: it is damaged"]);
+    assert!(!has(&plain));
+    report.watch_photos = true;
+    let with = made(&report);
+    let unread = ["the logo: it is damaged", "back.heic: it is damaged"];
+    assert_eq!(with.unread, unread);
+    assert!(has(&with));
+    assert!(said(&with, "/Width 4") && said(&with, "/Height 3"));
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// The picture on a report's card is the page a take's would be: the same
+/// parts for the same ticks, on one page of either paper with a shop.
+#[test]
+fn the_example_follows_the_reports_ticks_and_the_shop() {
+    let mut report = Template::new("Summary");
+    let said = |report: &Template, paper| {
+        let made = example(report, &shop(), None, paper, PositionNames::Crown);
+        assert_eq!(made.size, paper.size());
+        let text = |m: &Mark| match m {
+            Mark::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        };
+        made.marks.iter().filter_map(text).collect::<Vec<_>>()
+    };
+    let has = |all: &[String], t: &str| all.iter().any(|l| l.contains(t));
+    for paper in [Paper::Letter, Paper::A4] {
+        let all = said(&report, paper);
+        for t in [
+            "Example Watch Repair",
+            "Customer: Example",
+            "Beat Error (ms)",
+            "Vertical minus horizontal, rate",
+            "Example note",
+            "Page 1 of 1",
+        ] {
+            assert!(has(&all, t), "{t}: {all:?}");
+        }
+        assert!(!has(&all, "Notes on this watch"), "{all:?}");
+    }
+    // The shop's own paper over the region's.
+    let a4 = Shop {
+        paper: Some(Paper::A4),
+        ..shop()
+    };
+    let made = example(&report, &a4, None, Paper::Letter, PositionNames::Crown);
+    assert_eq!(made.size, Paper::A4.size());
+    report.tick("Customer", false);
+    report.tick("Strap", true);
+    report.watch_notes = true;
+    (report.table, report.differences, report.take_note) = (false, false, false);
+    let all = said(&report, Paper::Letter);
+    assert!(has(&all, "Strap: Example") && has(&all, "Notes on this watch"));
+    for t in [
+        "Customer",
+        "Beat Error (ms)",
+        "Vertical minus",
+        "Example note",
+    ] {
+        assert!(!has(&all, t), "{t}: {all:?}");
+    }
+}
+
+/// The report the app starts with is one page with a shop's details on it
+/// and something said about the readings, on either paper: its rows close up
+/// for it, and stay apart where there is room.
+#[test]
+fn six_positions_and_a_shop_are_one_page() {
+    let mut report = Template::new("Summary");
+    report.tick("Job Number", true);
+    report.watch_notes = true;
+    let mut parts = example::parts(&report, PositionNames::Crown);
+    parts.push(Part::AboutReadings(vec!["A line of it.".into(); 2]));
+    let title = example::title(&report);
+    let none = Shop::default();
+    for paper in [Paper::Letter, Paper::A4] {
+        let shop = shop();
+        let sheet = draw(&title, &parts, &[], (&shop, Some(picture(60, 60))), paper);
+        assert_eq!(sheet.pages(), 1, "{paper:?}");
+        inside(&sheet, FOOTER + 6.0 + SHOP_FOOT_LINE);
+        let rows = |sheet: &Sheet| {
+            let page = &texts(sheet)[0];
+            let at = |t: &str| page.iter().rfind(|(_, l)| l == t).unwrap().0;
+            at("Dial Down") - at("Dial Up")
+        };
+        let short = draw(&title, &parts[..3], &[], (&none, None), paper);
+        assert!((rows(&short) - ROW).abs() < 0.1, "{paper:?}");
+    }
 }

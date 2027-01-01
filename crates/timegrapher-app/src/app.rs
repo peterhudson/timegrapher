@@ -121,6 +121,9 @@ mod results_again;
 mod run_down_view;
 use readouts::caveat_facts;
 mod redraw;
+mod report_cards;
+mod report_page;
+mod report_shop;
 mod scope_panes;
 mod session_marks;
 mod set_up_hold;
@@ -1764,6 +1767,8 @@ pub struct TimegrapherApp {
     esc_let_go: std::collections::HashSet<egui::Key>,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
+    /// The watch reports and the shop's details kept (#1866).
+    reports: report_cards::Reports,
     /// Set Up the Microphone is open (the first launch).
     setup_sheet: bool,
     /// Set Up the Microphone has tried listening once.
@@ -1902,6 +1907,7 @@ impl TimegrapherApp {
             app.plan_timings(),
             app.bench.test.test_positions.picked(),
         );
+        app.reports = report_cards::Reports::at(timegrapher_core::watch_report::store::path());
         app.stop_cut_short_plans();
         app.restore_paused_plans();
         app.keep_saved_wavs();
@@ -2116,6 +2122,7 @@ impl TimegrapherApp {
             esc_pressed: false,
             esc_let_go: Default::default(),
             plans: Default::default(),
+            reports: Default::default(),
             setup_sheet: false,
             setup_tried: false,
             awake_fault: None,
@@ -3288,8 +3295,9 @@ use timegrapher_core::library::folder_bytes as folder_size;
 /// A library move's outcome, from its thread ([`library::move_library`]).
 type LibraryMove = std::sync::mpsc::Receiver<Result<Option<String>, String>>;
 
-/// Open `dir` in the system's file manager.
-fn reveal(dir: &Path) -> std::io::Result<()> {
+/// Open `path` in the system's own program for it: a folder in the file
+/// manager, a PDF in the viewer.
+fn reveal(path: &Path) -> std::io::Result<()> {
     let program = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "windows") {
@@ -3297,7 +3305,7 @@ fn reveal(dir: &Path) -> std::io::Result<()> {
     } else {
         "xdg-open"
     };
-    let mut child = std::process::Command::new(program).arg(dir).spawn()?;
+    let mut child = std::process::Command::new(program).arg(path).spawn()?;
     // Waited on apart, so it leaves no zombie process behind.
     std::thread::spawn(move || child.wait());
     Ok(())
@@ -3489,6 +3497,8 @@ impl eframe::App for TimegrapherApp {
         self.stop_plan_dialog(ctx);
         self.plan_pause_dialog(ctx, esc);
         self.delete_plan_dialog(ctx);
+        self.choose_printed_dialog(ctx);
+        self.delete_report_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
         // After it: Return pressing OK here is not Done there.

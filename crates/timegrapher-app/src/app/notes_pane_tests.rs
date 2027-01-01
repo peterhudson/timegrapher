@@ -331,6 +331,75 @@ fn words_that_cant_be_written_yet_are_kept() {
     assert_eq!(in_file(&take).as_deref(), Some("Oiled twice"));
 }
 
+/// A take just saved, for a report to be made of.
+fn with_a_take(name: &str) -> (Bench, PathBuf) {
+    let mut b = Bench::new(name);
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.hears("live", 20);
+    b.stops();
+    let take = b.saved();
+    (b, take)
+}
+
+/// A report of `take` asked for, and the first look at whether it can start.
+fn asks_for_a_report(b: &mut Bench, take: &Path) {
+    let report = timegrapher_core::watch_report::store::Template::new("Summary");
+    let to = b.base.join("report.pdf");
+    b.app.start_watch_report(take.into(), to, report);
+    b.app.make_watch_reports();
+}
+
+fn report_ends(b: &mut Bench, take: &Path) {
+    let began = Instant::now();
+    while b.app.report_reading_under(take) {
+        assert!(began.elapsed().as_secs() < 60, "waits for ever");
+        std::thread::sleep(Duration::from_millis(10));
+        b.app.make_watch_reports();
+    }
+}
+
+/// A watch report asked for as the last words are typed waits for them, and
+/// for what holds the take, before it reads the take (#1866): whether the
+/// take is still on its bench or not.
+#[test]
+fn a_report_has_the_last_words_typed() {
+    for leaves in [false, true] {
+        let (mut b, take) = with_a_take("report");
+        b.types("New mainspring");
+        let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+        let held = AnalysisSave {
+            rx,
+            progress: Default::default(),
+            cancel: Default::default(),
+            total_s: 1.0,
+        };
+        b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+        if leaves {
+            b.app.note_leaves();
+        }
+        asks_for_a_report(&mut b, &take);
+        assert_eq!(in_file(&take), None);
+        b.app.bench.keeping.take_keep = None;
+        // Now it starts, and the words are in the file it reads.
+        b.app.make_watch_reports();
+        assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
+        report_ends(&mut b, &take);
+    }
+}
+
+/// A photo that can't be put in the take doesn't keep a report of it
+/// waiting, and is still there to be tried again.
+#[test]
+fn a_report_does_not_wait_for_a_note_that_cant_be_written() {
+    let (mut b, take) = with_a_take("unwritten");
+    std::fs::write(take.join("photos"), "in the way").unwrap();
+    b.app.bench.note.adding = vec![b.photo("Dial.png")];
+    asks_for_a_report(&mut b, &take);
+    report_ends(&mut b, &take);
+    assert!(b.app.bench.note.waits());
+}
+
 /// A note and no take: Quit, closing its tab and opening a recording over
 /// it ask, with nothing to save; Listen and New Session don't, and keep it.
 #[test]
