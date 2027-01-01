@@ -157,7 +157,8 @@ fn a_new_report_is_named_by_typing_and_deleted_once_asked() {
 }
 
 /// Choose… lists what the watches have filled in, then their notes and
-/// photos, then the take's. A tick is kept at once, shows on the card and on its small page.
+/// photos, then the take's. A tick is kept at once, shows on the card and on
+/// its small page, and so are the pages picked for each take.
 #[test]
 fn choose_ticks_what_the_report_prints() {
     let ctx = themed();
@@ -189,13 +190,26 @@ fn choose_ticks_what_the_report_prints() {
     click(&mut app, &ctx, WIDE, lug.center());
     assert!(kept(&app).reports[0].ticks("Lug Width"));
     let out = frames(&mut app, &ctx, WIDE, 2, vec![]);
+    let takes = placed(&out, "Photos").last().unwrap().center();
+    click(&mut app, &ctx, WIDE, takes);
+    let report = kept(&app).reports[0].clone();
+    assert!(report.take_photos && !report.watch_photos, "{report:?}");
+    let out = frames(&mut app, &ctx, WIDE, 2, vec![]);
     let done = placed(&out, "Done").last().unwrap().center();
     click(&mut app, &ctx, WIDE, done);
     assert_eq!(app.reports.choosing, None);
     assert!(app.settings_tab.is_some(), "Settings stays");
     let text = painted_text(&frames(&mut app, &ctx, WIDE, 2, vec![]));
-    assert!(text.contains("Customer, Lug Width, Take Note"), "{text}");
+    assert!(
+        text.contains("Customer, Lug Width, Take Note, Take Photos"),
+        "{text}"
+    );
     assert!(text.contains("Lug Width: Example"), "the page: {text}");
+    let out = frames(&mut app, &ctx, WIDE, 2, vec![]);
+    let results = placed(&out, "Results");
+    let first = results.iter().min_by(|a, b| a.left().total_cmp(&b.left()));
+    click(&mut app, &ctx, WIDE, first.unwrap().center());
+    assert_eq!(kept(&app).reports[0].take_pages, TakePages::Results);
     let _ = std::fs::remove_dir_all(dir);
 }
 
