@@ -21,7 +21,7 @@ covers timing several watches at once.
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
 | 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here) and for each take you opened (named for its watch, **Dandong 3235 clone (bench watch 3)** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
-| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope and the Stand (greyed for a station with no servo stand; left off a window too narrow for it beside the station tabs as they are without it, and then in the View menu only). | The panes you use on every take. |
+| 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile, the Scope, Notes and the Stand (greyed for a station with no servo stand; Notes, then the Stand, are left off a window too narrow for them beside the station tabs, and are then in the View menu). | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
 | 6 | Settings gear | Opens Settings. | For the appearance, the stations and their microphones, the Watches folder and the calibres. |
@@ -102,7 +102,8 @@ can be timed at once, each in its own tab.
 
 Below the cards are the **panes**. The app starts with the Paper Strip,
 and under it the Tick Tock Profile with the Scope as a tab behind it.
-Every other pane starts hidden.
+**Notes** starts as a small tab on the right edge of the window. Every other
+pane starts hidden.
 
 | Mark | Part | What it does | Why you'd use it |
 | --- | --- | --- | --- |
@@ -127,6 +128,12 @@ Every other pane starts hidden.
   among the others.
   Use it for a pane you look at now and then, such as Charts, so the ones
   you watch all the time have the room. A test goes on while its pane is tucked away.
+- **Notes** holds your own words and photos on the take: the work done, what
+  you saw, the room. Type while the take runs, or before you press Listen, and
+  they go with that take; there is nothing to save. **Add Photos…** copies
+  photos into the take, or drop them on the window while the pane shows. Click
+  a photo to open it, right-click it to delete it. A Quick Listen's note is
+  kept when you save the sound, and the app asks before it throws one away.
 - **View > Reset Panes** puts them back as the app starts.
 - **Export…** (the share icon in most toolbars) saves the pane as a
   picture: a PNG (Portable Network Graphics) as it is on screen, or an
@@ -275,7 +282,7 @@ no Quit and Edit has only Remove All Masks….
 
 - **Bench** (Ctrl+1), back to the bench shown last, and **Watches** (Ctrl+2).
 - **Readings** and **Compact Readings**.
-- A tick for the Paper Strip, the Tick Tock Profile, the Scope and the Stand.
+- A tick for the Paper Strip, the Tick Tock Profile, the Scope, Notes and the Stand.
 - An **Analysis** submenu, with a tick for each Analysis pane.
 - **Test Plan**, **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**.
 - **Reset Panes.**

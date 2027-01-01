@@ -50,7 +50,7 @@ gives one command's options. `timegrapher --version` gives the version.
 
 | Command | What it does | When you'd use it |
 | --- | --- | --- |
-| `stand list` | Lists the USB serial devices plugged in, any of which may be a stand controller, and the stands kept on each. Opens none. | To find the name for `--controller`. |
+| `stand list` | Lists the USB serial devices plugged in, any of which may be a stand controller, and the stands kept on each. A temperature sensor the app has found isn't listed. Opens none. | To find the name for `--controller`. |
 | `stand read` | Each servo's count, voltage, temperature and faults, and its angle once the stand is set up. `--every 500 --for 60` reads every 500 ms for 60 s. | When a stand misbehaves, or to log it. |
 | `stand move "6 down"` | Turns a stand already set up to a position, or to `--tilt` and `--rotation` angles. | To turn the watch from a script. |
 | `stand jog --id 1 5` | Turns one servo by degrees; a minus sign goes the other way. At most 15° at a time on a stand not yet set up. | To move a stand not yet set up, or bring one back between its limits. |
@@ -58,7 +58,7 @@ gives one command's options. `timegrapher --version` gives the version.
 | `stand release` | Switches the servos' torque off. | After a command was interrupted. |
 | `stand set-bus-id 1 2` | Gives the servo on ID 1 the ID 2, kept through power off. | Once, when building a stand ([chapter 3d](03d-diy-reference-stand.md)): new servos all come as ID 1, so connect them one at a time. |
 
-With another USB serial device plugged in, such as a temperature sensor,
+With another USB serial device plugged in,
 these commands use the controller your stand is kept on, and ask you to
 name one with `--controller` only when that isn't clear. `jog`,
 `set-bus-id` and `wiggle --id` always ask.
@@ -103,13 +103,13 @@ Take         …/session.toml lists this file; `timegrapher session` reads it:
              Dial Up (DU) from 20 to 600 s: rate -0.7 ± 0.4 s/d, amplitude 283 ± 9°, beat error 0.24 ± 0.05 ms
 Whole file   read alone, with no settling:
 Duration     600.0 s at 48000 Hz
-Beat rate    28800 bph, 4711 beats found (98.1% of those expected)
+Beat rate    28800 bph, 4729 beats found (98.5% of those expected)
 Rate         -0.7 ± 0.4 s/d, corrected for the sound card's clock (18.9 ppm slow, …); +0.9 s/d on the card's clock
-Beat error   0.24 ± 0.05 ms (from the unlock; 0.49 ms from the drop)
+Beat error   0.24 ± 0.05 ms (from the unlock; 0.57 ms from the drop)
 Jitter       258 us per beat (within 10 s windows)
-Rate spread  -4.8 to 2.6 s/d (5th-95th percentile of 10 s windows), corrected for the sound card's clock; -3.2 to 4.2 s/d on the card's clock
+Rate spread  -4.8 to 2.6 s/d (5th-95th percentile of 10 s windows), corrected for the sound card's clock; -3.2 to 4.3 s/d on the card's clock
 Amplitude    283 ± 8 deg (Tick 272, Tock 296; lift angle 55 deg)
-Clipping     on 0.0% of beats (0 of 4711, 210 samples), peak 0.0 dBFS
+Clipping     on 0.0% of beats (0 of 4729, 210 samples), peak 0.0 dBFS
 ```
 
 This is ten minutes of a Dandong 3235, dial up. The file is part of a
