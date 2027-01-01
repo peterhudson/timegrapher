@@ -507,6 +507,7 @@ impl TimegrapherApp {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));
                 }
             }
+            Some(watches::TakeAction::Report(take)) => self.ask_watch_report(take),
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
             Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
             Some(watches::TakeAction::Delete(take)) => {
@@ -543,7 +544,7 @@ impl TimegrapherApp {
     /// refused before the question about it, saying why: it is being
     /// recorded, on any bench, or busy with something else only the person
     /// ends (#2870). What ends by itself may have ended by their answer.
-    fn refused_before_asking(&mut self, take: &Path, keep: bool) -> bool {
+    pub(super) fn refused_before_asking(&mut self, take: &Path, keep: bool) -> bool {
         match self.take_refusal(take, keep) {
             Some(Busy { why, ends: false }) => {
                 self.info_msg(why);
@@ -1098,6 +1099,9 @@ impl TimegrapherApp {
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
         }
+        if self.report_reading_under(take) {
+            return ends(super::watch_reports::READ_FOR_REPORT.into());
+        }
         if self.results_reading_under(take) {
             return ends(
                 "This take is being read for the Positions Test. Wait for it to finish, then \
@@ -1366,14 +1370,14 @@ impl TimegrapherApp {
     /// Whether the bench's stopped session, saved into `take`, holds what
     /// the take lacks: a changed lift angle, or sound a failed save left
     /// out.
-    fn holds_unsaved(&self, take: &Path) -> bool {
+    pub(super) fn holds_unsaved(&self, take: &Path) -> bool {
         let into = (self.bench.session.saved_to()).is_some_and(|p| p.starts_with(take));
         into && !self.running() && (self.unsaved_s() > 0.0 || self.metadata_unsaved())
     }
 
     /// Whether some bench holds what `take` lacks, now being saved into it:
     /// before its analysis is kept and the session lets go of it (#3983).
-    fn saves_first(&mut self, take: &Path) -> bool {
+    pub(super) fn saves_first(&mut self, take: &Path) -> bool {
         self.any_bench(|a| {
             a.holds_unsaved(take).then(|| {
                 a.info_msg(take_io::GOES_AHEAD.into());

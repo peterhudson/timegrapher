@@ -151,6 +151,7 @@ fn opened(log: BeatLog, masked: Vec<(f64, f64)>) -> OpenedEntry {
         clock_from: None,
         clock_ppm: None,
         clock_source: None,
+        clock_applied: None,
         usb_not_used: None,
         clock_text: None,
         breaks: Vec::new(),

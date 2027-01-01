@@ -12,6 +12,8 @@ pub(super) enum Written {
     Copy,
     /// The Watches folder, moved.
     Watches,
+    /// A watch report, made and saved.
+    Report,
 }
 
 impl Written {
@@ -33,6 +35,11 @@ impl Written {
                 "Open Timegrapher closes once they are moved.",
                 "The move carries on",
             ],
+            Self::Report => [
+                "Making a Watch Report…",
+                "Open Timegrapher closes once the report is saved.",
+                "The report carries on",
+            ],
         }
     }
 }
@@ -40,7 +47,7 @@ impl Written {
 impl TimegrapherApp {
     /// What is still being written on any tab, the one on show first, and
     /// how far it is: a move of the Watches folder, then a save, then a copy
-    /// into a watch. A take still recorded into on another tab isn't one:
+    /// into a watch, then a watch report. A take still recorded into on another tab isn't one:
     /// quitting stops it, and saves it whole ([`Self::bench_exit`]).
     pub(super) fn written(&self) -> Option<(Written, Option<(u64, u64)>)> {
         if self.library_moving.is_some() {
@@ -55,7 +62,10 @@ impl TimegrapherApp {
             return Some((Written::Take, b.keeping.save_so_far()));
         }
         let add = self.benches().find_map(|b| b.keeping.take_add.as_ref());
-        add.map(|a| (Written::Copy, Some(a.progress())))
+        if let Some(a) = add {
+            return Some((Written::Copy, Some(a.progress())));
+        }
+        (!self.watches_view.reports.is_empty()).then_some((Written::Report, None))
     }
 
     /// Whether the window closes by itself once nothing is being written.

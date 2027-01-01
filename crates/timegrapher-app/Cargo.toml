@@ -35,7 +35,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # free disk space before a Power Reserve Test (src/reserve.rs), with
 # crates the lock already holds.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_System_Power", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -45,7 +45,7 @@ objc2 = "0.6"
 # The menu bar at the top of the screen, where a Mac app's menus go
 # (src/mac_menu.rs).
 muda = { version = "0.17", default-features = false }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSLocale", "NSProcessInfo", "NSString", "NSObject"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }

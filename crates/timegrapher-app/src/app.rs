@@ -151,6 +151,7 @@ mod test_read;
 mod to_open;
 pub(crate) mod tucked;
 mod watch_details;
+mod watch_reports;
 mod watches_pane;
 mod wind;
 
@@ -3454,6 +3455,7 @@ impl eframe::App for TimegrapherApp {
         self.move_when_read();
         self.file_when_read(false);
         self.keep_when_saved();
+        self.make_watch_reports();
         self.reread_library_on_focus(ctx);
         self.take_over_library(ctx);
         self.report_ui(ctx);
