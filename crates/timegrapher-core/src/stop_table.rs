@@ -116,31 +116,8 @@ pub fn positions_figures(
 ) -> PositionsFigures {
     let mut ix = crate::session::sourced_indices_over(None, figures, order);
     let six = holds_the_six(list);
-    let again = |ps: &[Position]| (1..ps.len()).any(|i| ps[..i].contains(&ps[i]));
-    let rows: Vec<Position> = figures.iter().map(|f| f.0).collect();
-    let averaged: Vec<crate::session::SourcedFigures>;
-    let figures = if again(&rows) && !again(list) {
-        let row = |v: &crate::session::PositionValue| {
-            let be = (v.beat_error_ms, v.beat_error_source);
-            (
-                v.position,
-                v.rate_s_per_day,
-                v.amplitude_deg,
-                be.0,
-                be.1,
-                v.ses,
-            )
-        };
-        averaged = ix.positions.iter().map(row).collect();
-        &averaged
-    } else {
-        figures
-    };
-    let read: Vec<StopFigures> = figures
-        .iter()
-        .filter(|f| list.contains(&f.0))
-        .map(|&(p, rate, amp, be, source, ses)| (p.named(), rate, amp, be, source, ses))
-        .collect();
+    let figures = &*each_once(figures, &ix, list);
+    let read = stops_read(figures, list);
     let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
     if is_the_six(&list) {
         let left_out = crate::session::six_only_note(ix.positions.iter().map(|v| v.position));
@@ -171,6 +148,55 @@ pub fn positions_figures(
         six,
         left_out: None,
     }
+}
+
+/// Each average of a Positions Test's table with its ±, over the same stops
+/// as [`positions_figures`]'s Average row, and how many stops were measured
+/// (Norm 268 on #1866).
+pub fn averages(
+    figures: &[crate::session::SourcedFigures],
+    order: &[Position],
+    list: &[Position],
+) -> (ListFigures, usize) {
+    let ix = crate::session::sourced_indices_over(None, figures, order);
+    let read = stops_read(&each_once(figures, &ix, list), list);
+    let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+    (list_figures(&list, &read), read.len())
+}
+
+/// `figures`, indexed as `ix`, for a test of `list`: a position read again
+/// that the list has once counts once, as the mean of its readings (#3727).
+fn each_once<'a>(
+    figures: &'a [crate::session::SourcedFigures],
+    ix: &crate::session::StateIndices,
+    list: &[Position],
+) -> std::borrow::Cow<'a, [crate::session::SourcedFigures]> {
+    let again = |ps: &[Position]| (1..ps.len()).any(|i| ps[..i].contains(&ps[i]));
+    let rows: Vec<Position> = figures.iter().map(|f| f.0).collect();
+    if !again(&rows) || again(list) {
+        return figures.into();
+    }
+    let row = |v: &crate::session::PositionValue| {
+        let be = (v.beat_error_ms, v.beat_error_source);
+        (
+            v.position,
+            v.rate_s_per_day,
+            v.amplitude_deg,
+            be.0,
+            be.1,
+            v.ses,
+        )
+    };
+    ix.positions.iter().map(row).collect()
+}
+
+/// The `figures` of the stops of `list`.
+fn stops_read(figures: &[crate::session::SourcedFigures], list: &[Position]) -> Vec<StopFigures> {
+    figures
+        .iter()
+        .filter(|f| list.contains(&f.0))
+        .map(|&(p, rate, amp, be, source, ses)| (p.named(), rate, amp, be, source, ses))
+        .collect()
 }
 
 /// The positions a kept Positions Test was of, in its table's order: the
