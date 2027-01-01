@@ -186,7 +186,8 @@ impl TimegrapherApp {
     ) -> (String, String) {
         let text = || {
             let note = self.note_lost_text().filter(|_| fault.is_none());
-            match (note, self.take_unsaved() || self.unsaved_s() > 0.0) {
+            let sound = self.take_unsaved() || self.unsaved_s() > 0.0;
+            match (note, sound && !self.saves_as_it_stops()) {
                 (Some(note), false) => note,
                 (Some(note), true) => {
                     format!("{} {note}", self.confirm_text(fault, masks, metadata))
@@ -1207,7 +1208,7 @@ impl TimegrapherApp {
             let copy = kept.is_some_and(|k| k.streamed_to.is_some());
             let lacks = kept.and_then(|k| k.take_lacks.as_ref());
             let partial = kept.is_some_and(|k| k.partial);
-            ui.label(if let Some(lacks) = lacks {
+            let gone = if let Some(lacks) = lacks {
                 format!("Its take {lacks}. This is the only copy of it, so it can't be got back.")
             } else if copy {
                 "Its take keeps all of it but the last few seconds, which can't be got back.".into()
@@ -1215,7 +1216,13 @@ impl TimegrapherApp {
                 "This last part was never saved anywhere else, so it can't be got back.".into()
             } else {
                 "It was never saved anywhere else, so it can't be got back.".into()
-            });
+            };
+            // A copy's note is in its take.
+            let note = match copy && lacks.is_none() {
+                true => String::new(),
+                false => notes_pane::deleted_with(&dir),
+            };
+            ui.label(gone + &note);
             ui.add_space(8.0);
             // Nothing that can't be got back is the default: Return does
             // nothing, and the button that throws it away is far from Cancel.

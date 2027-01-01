@@ -54,7 +54,7 @@
     "crates/timegrapher-app/src/app/notes_pane.rs": {
      "bounds": 0,
      "comparisons": 0,
-     "constants": 1,
+     "constants": 2,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/pane_export.rs": {
@@ -373,7 +373,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 86,
-    "constants": 131,
+    "constants": 132,
     "defaults": 1
    }
   },

@@ -583,8 +583,13 @@ impl TimegrapherApp {
             return self.error(why);
         }
         self.notes_try();
-        let notes = timegrapher_core::take_note::read_take_notes(&take);
-        self.watches_view.take_note = Some(crate::take_note::NoteForm::new(take, notes.as_deref()));
+        match timegrapher_core::take_note::read_words(&take) {
+            Ok(words) => {
+                self.watches_view.take_note =
+                    Some(crate::take_note::NoteForm::new(take, Some(&words)));
+            }
+            Err(e) => self.error(format!("The note can't be read: {e}")),
+        }
     }
 
     /// The Take Note window, while it is open, and its Save.

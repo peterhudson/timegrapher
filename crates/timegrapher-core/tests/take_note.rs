@@ -132,6 +132,7 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
         take_note::read_take_notes(&found).as_deref(),
         Some("Before the crash")
     );
+    assert_eq!(take_note::kept_beside(&found), None, "in one place");
     assert_eq!(notes(&mut lib, "Pepsi"), crashed);
 
     // An empty note removes it.

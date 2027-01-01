@@ -94,6 +94,47 @@ fn in_file(take: &Path) -> Option<String> {
     take_note::read_take_notes(take)
 }
 
+/// The window drawn once with `events`; its shapes.
+fn frame(ctx: &egui::Context, app: &mut TimegrapherApp, events: Vec<Event>) -> egui::FullOutput {
+    let input = egui::RawInput {
+        events,
+        ..crate::app::tests::screen()
+    };
+    ctx.run(input, |ctx| app.panels(ctx))
+}
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// Click in the empty box, found by its hint.
+fn click_in_box(ctx: &egui::Context, app: &mut TimegrapherApp) {
+    for _ in 0..3 {
+        frame(ctx, app, vec![]);
+    }
+    let out = frame(ctx, app, vec![]);
+    let hint = out.shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text().starts_with("Work done") => Some(t.pos),
+        _ => None,
+    });
+    let at = hint.expect("the empty box says what goes in it") + Vec2::splat(4.0);
+    for pressed in [true, false] {
+        let press = Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, app, vec![Event::PointerMoved(at), press]);
+    }
+}
+
 /// Words and a photo from before Listen go with the take of the watch that
 /// starts next, words typed as it runs with them, and the next take starts
 /// with none.
@@ -145,46 +186,93 @@ fn what_is_written_before_listen_goes_with_the_next_take() {
 /// back with it, asks before it goes, and goes along with Save.
 #[test]
 fn a_quick_listens_note_goes_with_its_sound() {
+    const LINES: &str = "Runs fast.\nOn the wrist";
     let mut b = Bench::new("quick");
     assert!(b.app.quick_listen_ready(true));
     b.hears("live", 20);
     b.app.note_tick();
     assert!(b.app.quick_unsaved() && !b.app.needs_save_confirmation());
-    b.types("Runs fast on the wrist");
+    b.types(LINES);
     let photo = b.photo("Dial.png");
     b.app.add_note_photos(&[photo]);
     b.later(2);
     // What a crash now would leave, and Move To… of it.
     let live = b.app.recording_dir().unwrap();
-    assert_eq!(
-        take_note::read_words(&live).unwrap(),
-        "Runs fast on the wrist"
-    );
+    assert_eq!(take_note::read_words(&live).unwrap(), LINES);
     let left = b.base.join("left");
     unsaved::copy_tree(&live, &left).unwrap();
     let mine = b.base.join("mine");
     std::fs::create_dir(&mine).unwrap();
     let moved = move_kept(&left, &mine).unwrap();
-    assert_eq!(
-        take_note::read_words(&moved).unwrap(),
-        "Runs fast on the wrist"
-    );
+    assert_eq!(take_note::read_words(&moved).unwrap(), LINES);
     assert_eq!(names(&moved), ["Dial.png"]);
 
     b.app.stop_listening();
     b.app.wait_for_save();
     assert!(!b.app.quick_unsaved() && b.app.needs_save_confirmation());
     let (_, text) = b.app.confirm_says(&Confirm::NewSession, None, false, false);
-    assert!(text.ends_with(" Its note and photos go with it."), "{text}");
+    assert!(
+        text.ends_with(" Its note and photos are kept or thrown away with it."),
+        "{text}"
+    );
     b.app.save_again();
     b.app.wait_for_save();
     b.app.note_tick();
-    assert_eq!(
-        in_file(&b.saved()).as_deref(),
-        Some("Runs fast on the wrist")
-    );
+    assert_eq!(in_file(&b.saved()).as_deref(), Some(LINES));
     assert_eq!(names(&b.saved()), ["Dial.png"]);
     assert!(!b.app.needs_save_confirmation());
+}
+
+/// After a crash the next start's Open shows the note, its lines as typed,
+/// and keeping the sound in a watch keeps them, with the photos.
+#[test]
+fn a_note_left_by_a_crash_is_kept_with_its_sound() {
+    const LINES: &str = "Oiled.\n\nHairspring levelled";
+    let mut b = Bench::new("crash");
+    assert!(b.app.quick_listen_ready(true));
+    b.hears("live", 20);
+    b.app.note_tick();
+    b.types(LINES);
+    let photo = b.photo("Dial.png");
+    b.app.add_note_photos(&[photo]);
+    b.later(2);
+    b.app
+        .bench
+        .session
+        .recorder
+        .as_mut()
+        .unwrap()
+        .flush()
+        .unwrap();
+    let left = b.base.join("scratch").join("live");
+    unsaved::copy_tree(&b.app.recording_dir().unwrap(), &left).unwrap();
+    timegrapher_core::recorder::remove_stale_lock(&left);
+    assert_eq!(deleted_with(&left), " Its note and photos go with it.");
+
+    // The app that stopped no longer holds the Watches folder.
+    b.app.use_library(None);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(b.base.join("Timegrapher Data")));
+    let k = unsaved::kept_sounds(left.parent().unwrap()).remove(0);
+    app.last_run.kept = vec![k.clone()];
+    app.open_kept(&k, &k.dir);
+    crate::app::take_tab_tests::read_whole(&mut app);
+    app.note_tick();
+    assert_eq!(app.bench.note.words, LINES);
+    app.keep_into(&b.pepsi);
+    let ask = app.watches_view.take_ask.take().expect("copy or move it");
+    app.answer_take_ask(ask);
+    while app.bench.keeping.take_add.is_some() {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    crate::app::take_tab_tests::read_whole(&mut app);
+    app.note_tick();
+    let take = PathBuf::from(&app.bench.keeping.opened_path);
+    assert!(take.starts_with(b.base.join("Timegrapher Data")));
+    assert_eq!(in_file(&take).as_deref(), Some(LINES));
+    assert_eq!(names(&take), ["Dial.png"]);
+    assert_eq!(app.bench.note.words, LINES);
 }
 
 /// Words typed while the take is being saved wait and are written after;
@@ -303,31 +391,7 @@ fn the_box_keeps_plain_keys() {
     b.app.bench.panes_view.tucks = Default::default();
     b.app.show_pane(Pane::Notes, true);
     let ctx = themed();
-    let frame = |app: &mut TimegrapherApp, events: Vec<Event>| {
-        let input = egui::RawInput {
-            events,
-            ..crate::app::tests::screen()
-        };
-        ctx.run(input, |ctx| app.panels(ctx))
-    };
-    for _ in 0..3 {
-        let _ = frame(&mut b.app, vec![]);
-    }
-    let out = frame(&mut b.app, vec![]);
-    let hint = out.shapes.iter().find_map(|c| match &c.shape {
-        egui::Shape::Text(t) if t.galley.text().starts_with("Work done") => Some(t.pos),
-        _ => None,
-    });
-    let at = hint.expect("the empty box says what goes in it") + Vec2::splat(4.0);
-    for pressed in [true, false] {
-        let press = Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let _ = frame(&mut b.app, vec![Event::PointerMoved(at), press]);
-    }
+    click_in_box(&ctx, &mut b.app);
     assert!(ctx.wants_keyboard_input());
     let before = (b.app.bench.panes_view.kept(), b.app.running());
     for k in [
@@ -336,22 +400,109 @@ fn the_box_keeps_plain_keys() {
         egui::Key::ArrowLeft,
         egui::Key::ArrowRight,
     ] {
-        let key = Event::Key {
-            key: k,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let key = key(k, egui::Modifiers::NONE);
         let text = match k {
             egui::Key::Space => vec![Event::Text(" ".into())],
             egui::Key::S => vec![Event::Text("s".into())],
             _ => vec![],
         };
-        let _ = frame(&mut b.app, std::iter::once(key).chain(text).collect());
+        frame(&ctx, &mut b.app, std::iter::once(key).chain(text).collect());
     }
     assert_eq!(b.app.bench.note.words, " s");
     assert_eq!((b.app.bench.panes_view.kept(), b.app.running()), before);
+}
+
+/// Undo in the box stays in the note on show: it never brings back what was
+/// typed on the take before.
+#[test]
+fn undo_stays_in_its_own_note() {
+    let mut b = Bench::new("undo");
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.app.bench.panes_view.tucks = Default::default();
+    b.app.show_pane(Pane::Notes, true);
+    let ctx = themed();
+    let undo = || key(egui::Key::Z, egui::Modifiers::COMMAND);
+    click_in_box(&ctx, &mut b.app);
+    frame(&ctx, &mut b.app, vec![Event::Text("Oiled".into())]);
+    frame(&ctx, &mut b.app, vec![undo()]);
+    assert_eq!(b.app.bench.note.words, "", "it undoes its own");
+    frame(&ctx, &mut b.app, vec![Event::Text("Oiled".into())]);
+    b.hears("live-1", 20);
+    b.stops();
+    let first = b.saved();
+    b.app.new_session();
+    b.app.note_tick();
+    click_in_box(&ctx, &mut b.app);
+    frame(&ctx, &mut b.app, vec![undo()]);
+    assert_eq!(b.app.bench.note.words, "");
+    assert_eq!(in_file(&first).as_deref(), Some("Oiled"));
+}
+
+/// A take whose read failed (#4061) shows its note and takes words, kept
+/// as the next beat rate reads it.
+#[test]
+fn a_take_that_cant_be_read_keeps_its_note() {
+    let mut b = Bench::new("unread");
+    let take = b.base.join("take");
+    crate::take_readings::clock_take(&take, 8000);
+    take_note::set_words(&take, "Oiled", false).unwrap();
+    assert!(b.app.start_batch(&take));
+    b.app.bench.recording.batch.as_mut().unwrap().rx = std::sync::mpsc::channel().1;
+    b.app.poll();
+    assert_eq!(b.app.bench.take_not_read().as_ref(), Some(&take));
+    b.app.note_tick();
+    assert_eq!(b.app.bench.note.words, "Oiled");
+    b.types("Oiled, too quiet to read");
+    b.app.change_bph(Some(18_000));
+    crate::app::take_tab_tests::read_whole(&mut b.app);
+    b.later(2);
+    assert_eq!(b.app.bench.note.words, "Oiled, too quiet to read");
+    assert_eq!(
+        take_note::read_words(&take).unwrap(),
+        "Oiled, too quiet to read"
+    );
+}
+
+/// Take Note opens with the words kept beside a take's sound, as its row
+/// shows them.
+#[test]
+fn take_note_shows_words_kept_beside_the_sound() {
+    let mut b = Bench::new("beside");
+    let take = b.base.join("take");
+    std::fs::create_dir(&take).unwrap();
+    take_note::set_words(&take, "Oiled", true).unwrap();
+    b.app.open_take_note(take);
+    let form = b.app.watches_view.take_note.as_ref();
+    assert_eq!(form.map(|f| f.text.as_str()), Some("Oiled"));
+}
+
+/// A photo gone since it was picked is said and let go of, and the next
+/// failure is said too: one that can't be copied, which Quit asks about
+/// while the take records, and about nothing else of it.
+#[test]
+fn a_photo_that_cant_be_copied_is_said() {
+    let (mut app, base, take, _tx) =
+        crate::app::listen_tests::recording_into_its_take("note-photo", |_| {});
+    app.note_tick();
+    assert!(!app.quit_loses());
+    app.bench.note.adding = vec![base.join("Gone.png")];
+    app.note_tick();
+    let said = app.message.take().unwrap().0;
+    assert!(said.contains("isn't there any more"), "{said}");
+    assert!(!app.note_failed() && !app.quit_loses());
+    // A file stands where the photos go.
+    std::fs::write(take.join("photos"), "").unwrap();
+    std::fs::write(base.join("Dial.png"), "a photo").unwrap();
+    app.bench.note.adding = vec![base.join("Dial.png")];
+    app.note_tick();
+    assert!(app.message.is_some() && app.streams());
+    assert!(app.quit_loses());
+    let (_, text) = app.confirm_says(&Confirm::Quit, None, false, false);
+    let want = "The photos couldn't be written to the take and will be thrown away.";
+    assert_eq!(text, want);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// Photos dropped on the window go on the note while its pane is drawn,

@@ -8,6 +8,7 @@
 //! before Listen, to the unsaved sound, to the take it is saved in.
 
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 use timegrapher_core::take_note;
 
 /// How long after the last key the words are written, and after a write
@@ -23,9 +24,22 @@ const ADD_HINT: &str = "Copy photos into the take: JPEG, PNG, HEIC or TIFF. Or d
 const NO_FOLDER: &str = "This recording isn't a take yet, so it can't keep a note. Keep it in a \
      watch first.";
 
+/// Tells one note from the next, so that Undo in the box stays in the note
+/// it was typed in.
+#[derive(Debug, PartialEq, Hash)]
+struct Nth(u64);
+
+impl Default for Nth {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The note on a bench's take, as the pane has it.
 #[derive(Debug, Default)]
 pub(super) struct Note {
+    nth: Nth,
     /// The folder the take is recorded into, which tells one recording
     /// from the next.
     live: Option<PathBuf>,
@@ -148,6 +162,17 @@ impl Note {
     }
 }
 
+/// What the question before the unsaved sound in `dir` is deleted adds of
+/// the note kept with it.
+pub(super) fn deleted_with(dir: &Path) -> String {
+    let note = Note::read(None, Some(dir.into()));
+    match note.named() {
+        _ if !note.has_any() => String::new(),
+        (what, true) => format!(" Its {what} go with it."),
+        (what, false) => format!(" Its {what} goes with it."),
+    }
+}
+
 impl TimegrapherApp {
     /// The folder the take is recorded into, once any of it is heard, and
     /// the one its note is kept in.
@@ -156,7 +181,7 @@ impl TimegrapherApp {
         let saved = self.bench.session.saved_to().map(Path::to_path_buf);
         let home = saved.filter(|_| !self.saved_copy_gone());
         let home = home.or_else(|| live.clone()).or_else(|| {
-            let path = self.take_on_show()?;
+            let path = self.note_opened()?;
             let known = self.bench.note.opened.take().filter(|(p, _)| *p == path);
             let (path, dir) = known.unwrap_or_else(|| {
                 // A lone file's folder is the person's own, not a take's.
@@ -171,6 +196,12 @@ impl TimegrapherApp {
             dir
         });
         (live, home)
+    }
+
+    /// The recording opened here, read or not: one whose read failed keeps
+    /// its note (#4061).
+    fn note_opened(&self) -> Option<PathBuf> {
+        (self.take_on_show()).or_else(|| self.bench.take_not_read())
     }
 
     /// The note follows its take: a recording saved, or saved elsewhere,
@@ -212,7 +243,7 @@ impl TimegrapherApp {
     }
 
     /// Whether the take in `dir` can't be written just now: it is being
-    /// saved into, read, copied, or kept as its analysis alone.
+    /// saved into, read, copied, moved, or kept as its analysis alone.
     fn note_held(&self, dir: &Path) -> bool {
         let job = |b: &bench::Bench| {
             let k = &b.keeping;
@@ -222,6 +253,7 @@ impl TimegrapherApp {
         self.bench.keeping.saving.is_some()
             || self.kept_writing()
             || self.held_open(dir, true).is_some()
+            || self.moving_holds(dir)
             || self.benches().any(job)
     }
 
@@ -314,7 +346,9 @@ impl TimegrapherApp {
         match written {
             Ok(()) => self.bench.note.failed = None,
             Err(e) => {
-                let said = self.bench.note.failed.replace(Instant::now()).is_some();
+                let n = &mut self.bench.note;
+                let said = n.failed.is_some();
+                n.failed = n.waits().then(Instant::now);
                 if !said {
                     self.error(crate::take_note::failed(&e));
                 }
@@ -430,9 +464,9 @@ impl TimegrapherApp {
             Some(format!(
                 "The {what} couldn't be written to the take and will be thrown away."
             ))
-        } else if self.note_unsaved() {
-            let go = if many { "go" } else { "goes" };
-            Some(format!("Its {what} {go} with it."))
+        } else if self.note_unsaved() && self.rest_left().is_none() {
+            let are = if many { "are" } else { "is" };
+            Some(format!("Its {what} {are} kept or thrown away with it."))
         } else {
             None
         }
@@ -442,7 +476,7 @@ impl TimegrapherApp {
     fn note_refused(&self) -> Option<String> {
         let n = &self.bench.note;
         if n.home.is_none() {
-            return self.take_on_show().map(|_| NO_FOLDER.into());
+            return self.note_opened().map(|_| NO_FOLDER.into());
         }
         let read_only = matches!(&self.library, Ok(Some(l)) if l.read_only.is_some());
         let ours = read_only && n.home.as_ref().is_some_and(|h| self.in_watches(h));
@@ -502,7 +536,7 @@ impl TimegrapherApp {
         let area = theme::scroll(egui::ScrollArea::vertical());
         area.id_salt(salt).max_height(h).show(ui, |ui| {
             let edit = egui::TextEdit::multiline(&mut n.words)
-                .id_salt("take note words")
+                .id_salt(("take note words", &n.nth))
                 .hint_text(refused.as_deref().unwrap_or(BOX_HINT))
                 .interactive(refused.is_none())
                 .margin(egui::Margin::symmetric(10, 8));

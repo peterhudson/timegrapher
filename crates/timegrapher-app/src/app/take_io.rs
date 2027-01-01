@@ -678,13 +678,19 @@ impl TimegrapherApp {
         true
     }
 
+    /// Whether the tab on show records a take that quitting saves whole.
+    pub(super) fn saves_as_it_stops(&self) -> bool {
+        self.streams() && !self.take_lags() && self.rest_left().is_none()
+    }
+
     /// Whether quitting now would lose something of the tab on show, by the
     /// rule of [`Self::quit_asks_next`].
     pub(super) fn quit_loses(&mut self) -> bool {
+        if self.saves_as_it_stops() {
+            self.note_try();
+            return self.note_failed();
+        }
         if self.streams() && !self.take_lags() {
-            if self.rest_left().is_none() {
-                return false;
-            }
             // Gone since anyone looked: none of its sound is saved.
             self.look_at_saved_copy();
         }
@@ -1138,6 +1144,7 @@ impl TimegrapherApp {
             &target,
             &timegrapher_core::recorder::of_sound_left(&dir, text),
         )?;
+        timegrapher_core::take_note::put_in_file(&dir)?;
         Ok(target)
     }
 

@@ -2882,6 +2882,7 @@ fn refile(
         if now != was {
             write_atomic(&file, now.as_bytes())?;
         }
+        crate::take_note::put_in_file(dir)?;
         any |= changed;
         if !kept && sets_rate && recorded_on_auto(dir) {
             any |= mark_watch_rate(dir)?;

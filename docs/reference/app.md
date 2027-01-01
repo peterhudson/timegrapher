@@ -560,8 +560,8 @@ back at the next start after a crash. A guided test's finished positions are
 kept beside that sound as each ends, in a `session.toml` as a take's, so
 they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording (once Unsorted Takes is clicked, opening one
-asks), and is not kept for the next start to offer back. Starting a take
+take or open a recording (one with a note or photos asks, and once
+Unsorted Takes is clicked, so does opening one), and is not kept for the next start to offer back. Starting a take
 of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
@@ -4369,7 +4369,7 @@ saved in it there, say): then that take stays as it is and a new one is made bes
 without asking, except a Quick Listen take's: New Session,
 starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
-without a question, unless a watch is picked, a New Test set up over it
+without a question, unless it has a note or photos, a watch is picked, a New Test set up over it
 or its station removed, and the hover on its "Not saved" says so. Closing
 the window and File > Quit ask by the same rule on every tab, about changes
 not saved (masks, positions, and a saved take's settings, such as its lift
