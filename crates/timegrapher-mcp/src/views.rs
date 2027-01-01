@@ -2039,21 +2039,6 @@ mod tests {
         assert!(v["grey_key"].is_null());
         assert!(v["hours_words"].is_null(), "a run in one position");
         assert!(reserve_view(&json!({})).is_none());
-        // No temperature logged, no series of it; logged, a fourth, with
-        // no figure in an hour that has none (#739).
-        assert_eq!(v["series"].as_array().unwrap().len(), 3);
-        let mut warm = unlock.clone();
-        (warm.hours[0].temperature_c, warm.hours[2].temperature_c) = (Some(22.5), Some(22.7));
-        let v = reserve_view(&json!({ "power_reserve": warm })).expect("a model");
-        let t = &v["series"][3];
-        assert_eq!(
-            (&t["series"], &t["unit"]),
-            (&json!("temperature"), &json!("°C"))
-        );
-        assert_eq!(t["steps"][0]["figure"], "22.5");
-        assert_eq!(t["steps"][2]["text"], "22.7 °C");
-        assert!(t["steps"][1]["value"].is_null());
-        assert!(t["axis"][1].as_f64().unwrap() - t["axis"][0].as_f64().unwrap() >= 2.0);
         // A run through two positions says what its hours are the mean
         // of; one kept before they were (#3430) shows none of its hours.
         let mut cycled = json!({ "power_reserve": unlock });
@@ -2066,6 +2051,33 @@ mod tests {
         let v = reserve_view(&cycled).expect("a model");
         let words = v["hours_words"].as_str().unwrap();
         assert!(words.contains("mean of 2 positions"), "{words}");
+    }
+
+    /// A temperature logged is a fourth series, with no figure in an hour
+    /// that has none; with none logged there are three (#739).
+    #[test]
+    fn the_reserve_view_has_the_temperature_where_logged() {
+        let series = |logged: [Option<f64>; 3]| {
+            let hours = logged.iter().zip(0..).map(|(c, hour)| {
+                json!({ "hour": hour, "span_s": 3600.0, "rate_s_per_day": 1.0, "amplitude_deg": 280.0,
+                    "beat_error_ms": 0.4, "caveats": [], "read_s": 3600.0, "bph": 28800, "temperature_c": c })
+            });
+            let run = json!({ "schema": timegrapher_core::power_reserve::SCHEMA, "started_utc": "",
+                "position": "DU", "sound_kept": true, "ending": "stopped", "first_beat_s": 0.0,
+                "last_beat_s": 10800.0, "run_s": 10800.0, "hours": hours.collect::<Vec<_>>() });
+            let v = reserve_view(&json!({ "power_reserve": run })).expect("a model");
+            v["series"].as_array().unwrap().clone()
+        };
+        assert_eq!(series([None; 3]).len(), 3);
+        let t = &series([Some(22.5), None, Some(22.7)])[3];
+        assert_eq!(
+            (&t["series"], &t["unit"]),
+            (&json!("temperature"), &json!("°C"))
+        );
+        assert_eq!(t["steps"][0]["figure"], "22.5");
+        assert_eq!(t["steps"][2]["text"], "22.7 °C");
+        assert!(t["steps"][1]["value"].is_null());
+        assert_eq!(t["axis"], json!([21.5, 24.0, 0.5]));
     }
 
     /// A run shown by round (#4637): each row at its own start and in core's
