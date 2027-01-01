@@ -451,7 +451,8 @@ fn no_folder_of_this_computer_is_printed() {
     let top = test.parent().unwrap().display().to_string();
     let (report, shop) = (Template::new("Summary"), Shop::default());
     let about = about(None, &report, &shop);
-    let away = format!("{top}/Private Customers/where.wav");
+    // The session file's text has each backslash of a Windows path twice.
+    let away = format!("{top}/Private Customers/where.wav").replace('\\', "\\\\");
     for (i, (from, to)) in [
         ("take.wav", "gone.wav"),
         ("take.wav", "sound/gone.wav"),
