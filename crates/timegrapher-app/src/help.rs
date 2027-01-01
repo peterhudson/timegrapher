@@ -839,6 +839,19 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     ])
 });
 
+pub const REPORTS: &[&str] = &[
+    "Each card is a watch report, which a Positions Test's take is saved as: right-click the \
+     take, then Save Watch Report.",
+    "## Your Shop",
+    "- Its details are at the top of every page of every report, and Footer Text at the foot.",
+    "- Paper starts as the one your region uses.",
+    "## A Report",
+    "- Choose… lists the watch's fields, notes and photos, and the take's note. What you tick is \
+     printed where it is filled in.",
+    "- The switches add the table of positions and the differences between them.",
+    "- The small page shows what the report prints, for an example watch.",
+];
+
 pub static COMPLICATION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::complication::DIFFERENCE_NAME;
     worded(vec![
@@ -1173,6 +1186,7 @@ mod tests {
                 own(&steadiness(steady::View::Wavelet)),
             ),
             ("TEST_PLAN", own(&TEST_PLAN)),
+            ("REPORTS", own(REPORTS)),
             ("POSITIONS_TEST", own(&POSITIONS_TEST)),
             ("dynamic_poise(Crown)", own(dynamic_poise(Names::Crown))),
             ("dynamic_poise(HourUp)", own(dynamic_poise(Names::HourUp))),

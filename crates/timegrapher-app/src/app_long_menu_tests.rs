@@ -179,6 +179,7 @@ fn move_to(ui: &mut egui::Ui, others: &[(String, String)]) -> Option<TakeAction>
         readings: &Default::default(),
         plans_open: &watches::NO_PLANS_OPEN,
         plans_running: &[],
+        reports: &[],
         now_unix: 0.0,
     };
     watches::move_menu(ui, Path::new("/nowhere/a take"), &cx, None)

@@ -2817,6 +2817,10 @@ pub enum Icon {
     Reserve,
     /// A run of dominoes: the Test Plan pane (#3062).
     Plan,
+    /// A page of writing: a watch report (#1866).
+    Document,
+    /// A shop's front: the shop a report is from.
+    Shop,
     Microphone,
     Isochronism,
     Positions,

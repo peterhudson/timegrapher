@@ -10,6 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
+use timegrapher_core::watch_report::{Picture, PictureKind, Pixels, JPEG_QUALITY};
 
 /// The longest side of a thumbnail, in pixels: sharp at the photo strip's
 /// size on a high-density screen.
@@ -42,6 +43,32 @@ pub fn decode(path: &Path, max: u32) -> Result<egui::ColorImage, String> {
 /// the right way up.
 pub fn decode_bytes(bytes: &[u8], max: u32) -> Result<egui::ColorImage, String> {
     Ok(smaller(turned(bytes)?, max))
+}
+
+/// The picture at `path` for a watch report (#1866), as
+/// [`watch_report::PictureKind`] says it is kept in the PDF: on white,
+/// since a page has nothing behind a picture.
+///
+/// [`watch_report::PictureKind`]: timegrapher_core::watch_report::PictureKind
+pub fn for_report(path: &Path, kind: PictureKind) -> Result<Picture, String> {
+    let img = decode(path, kind.most_px())?;
+    let on_white = |c: &egui::Color32| {
+        let [r, g, b, a] = c.to_array();
+        [r, g, b].map(|x| x.saturating_add(255 - a))
+    };
+    let rgb: Vec<u8> = img.pixels.iter().flat_map(on_white).collect();
+    let size = img.size.map(|n| n as u32);
+    let pixels = match kind {
+        PictureKind::Logo => Pixels::Rgb(rgb),
+        PictureKind::Photo => {
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+                .encode(&rgb, size[0], size[1], image::ExtendedColorType::Rgb8)
+                .map_err(|e| e.to_string())?;
+            Pixels::Jpeg(jpeg)
+        }
+    };
+    Ok(Picture { size, pixels })
 }
 
 /// The picture in `bytes`, turned the way the camera says.
@@ -241,6 +268,25 @@ mod tests {
         let at = |x: usize| img.pixels[(h / 2) * w + x];
         let (l, r) = (at(w / 8), at(w - 1 - w / 8));
         l.r() > 150 && l.b() < 100 && r.b() > 150 && r.r() < 100
+    }
+
+    /// A photo for a report is a JPEG of the size it says, its rows in
+    /// order.
+    #[test]
+    fn a_photo_for_a_report_keeps_its_shape() {
+        let path = std::env::temp_dir().join(format!("tg-report-{}.png", std::process::id()));
+        let half = |x: u32, _| image::Rgb(if x < 30 { [255, 0, 0] } else { [0, 0, 255] });
+        image::RgbImage::from_fn(60, 20, half).save(&path).unwrap();
+        let made = for_report(&path, PictureKind::Photo).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let Pixels::Jpeg(jpeg) = made.pixels else {
+            panic!("not a JPEG");
+        };
+        let img = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+        assert_eq!((made.size, img.dimensions()), ([60, 20], (60, 20)));
+        for y in 0..20 {
+            assert!(img.get_pixel(5, y)[0] > 200 && img.get_pixel(55, y)[2] > 200);
+        }
     }
 
     /// A thumbnail thread that has ended leaves no photo saying Loading

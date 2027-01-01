@@ -551,6 +551,10 @@ impl TimegrapherApp {
             Tab::TestPlans => settings_page(ui, "test plans settings", |ui| {
                 self.plans_page(ui);
             }),
+            // The shop's card, then one per report (#1866).
+            Tab::Reports => settings_page(ui, "reports settings", |ui| {
+                self.reports_page(ui);
+            }),
             Tab::Calibres => {
                 let current = self.bench.take.calibre.clone();
                 let out = self.cal.contents(ui, &current, env!("CARGO_PKG_VERSION"));
@@ -1263,6 +1267,9 @@ fn settings_header(ui: &mut egui::Ui, tab: &mut Tab, w: f32) -> bool {
             }
             Tab::TestPlans => {
                 theme::help(ui, "Test Plans", &help::TEST_PLAN);
+            }
+            Tab::Reports => {
+                theme::help(ui, "Reports", help::REPORTS);
             }
             Tab::General => {}
         }

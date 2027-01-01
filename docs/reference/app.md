@@ -818,8 +818,10 @@ removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
-#1866, on Letter or A4 by the computer's region; of the fields
-added to the watch only Customer is on it; greyed on any other take and on
+#1866, as the user's report in Settings › Reports has it; with two or more
+reports kept, **Save Watch Report** opens a list of their names in the
+order of their cards; opened in the computer's PDF viewer once saved;
+greyed on any other take and on
 one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
@@ -3586,9 +3588,10 @@ been published yet"). The request carries no account or identifier.
 the end of the pane icons opens it over the app (#3240). It fills the
 window as Set Up does, less the same room at its edges (`theme::inset`:
 32 points from 1400 wide, 14 from 900, 10 below). Its header has
-**Settings** at the left (left out below 900 wide), the four pages as one
+**Settings** at the left (left out below 900 wide), the five pages as one
 segmented control in the middle, **General**, **Stations**,
-**Calibres** and **Test Plans**, each with its icon, and the page's "?" and **Done** at the
+**Calibres**, **Test Plans** and **Reports**, each with its icon from 900
+wide, and the page's "?" and **Done** at the
 right. Settings opens at the page left last; a page kept as Microphone or
 Quartz Correction opens Stations, one kept as Watches Folder opens
 General. Each page is in groups: a group's title (19 points) above a
@@ -3599,6 +3602,27 @@ an input's level that can't be set, the microphone reporting its automatic
 gain otherwise) takes that row's caption, with its warning mark. A caption
 or message is shown whole, wrapping, never cut with "…" (#2965). A page
 taller than the window scrolls inside it.
+**Reports** (`app/report_cards.rs`, #1866) is a grid of cards at least 440
+points wide: **Your Shop**, a card per report, then the **New Report** tile.
+Your Shop has the logo (a PNG or JPEG, copied beside the settings; it must
+be one the app can read), name, address, phone, email, website, footer text
+and paper (Letter or A4, by the computer's region until one is picked):
+printed on every page of every report, an empty one left out. A report's
+card has its name (changed in place, refused if another report has it), how
+many pages it makes, a small page drawn by core from the parts a report is
+drawn from (`watch_report::example`, of an example watch), **Fields, Notes
+and Photos** with what is ticked and **Choose…**, the switches **Table of
+Positions** and **Differences Between Positions**, **Duplicate**, and
+**Delete Report…** (asking first; greyed on the last report). Choose… lists
+every field filled in on any watch, then the watch's **Notes** and
+**Photos**, then the take's **Note**; a new report starts with Customer and
+the take's Note ticked, and a field added to a watch later starts unticked.
+What is ticked prints where it is filled in. A caveat on the readings
+prints whatever is off: with the table off, the reason a position is
+missing goes under About the Readings. Every change is kept at once in
+`reports.json` beside the settings, by the field's name, never its value;
+one that can't be read is said so on the page, left as it was, and no
+report is made until it can.
 **General** is in two columns from 1600 wide (Appearance and Position
 Names at the left, wide enough for four Position Names tiles where the
 right column keeps 600 points), one below, at most 1000 points wide and centred. **Appearance** is three tiles, **Auto**,

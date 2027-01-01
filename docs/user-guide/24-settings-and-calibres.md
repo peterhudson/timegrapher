@@ -1,6 +1,7 @@
 # 24. Settings and Calibres
 
-**What it covers:** the Settings window's General and Calibres pages.
+**What it covers:** the Settings window's General, Calibres and Reports
+pages.
 Calibres is where you look up any calibre's beat rate, lift angle and
 wheels, add what you know, and keep a short list.
 
@@ -87,6 +88,30 @@ afresh: "Your stations, panes and Watches folder start afresh, and need
 setting up again. Your takes are not touched". Your watches and takes are
 in the Watches folder, not in the settings: if you had chosen another
 folder, pick it again with **Choose Another…**.
+
+## Reports
+
+![Settings at Reports: Your Shop's card and a report's, marks 1 to 6](images/settings-reports.png)
+
+What **Save Watch Report** prints
+([chapter 22](22-watches-view.md)). Each card is a report you
+can save; the first card is your shop. Every change is kept at once.
+
+| Mark | Control | What it does | Why you'd use it |
+| --- | --- | --- | --- |
+| 1 | **Your Shop** | Your logo (a PNG or JPEG), name, address, phone, email and website at the top of every page, and **Footer Text** at the foot. An empty field is left out. | So the owner knows who tested the watch, and your terms. |
+| 2 | **Paper** | **Letter** or **A4**. It starts as the one your region uses. | When you print on the other. |
+| 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu once you have two reports. |
+| 4 | The small page | What the report prints, for an example watch. It changes as you change the card. | To see a report without saving one. |
+| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists every field your watches have filled in, the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
+| 6 | **Table of Positions**, **Differences Between Positions** | Adds that part. | Off for a customer who wants only the averages and the chart. |
+
+Photos go two across on pages after the report. One that can't be read is
+left out, and the status bar names it.
+
+**Duplicate** keeps a copy to change, and **New Report** makes another.
+**Delete Report…** asks first; it is greyed on the last one, and PDFs you
+have saved stay.
 
 ## Manage Calibres
 
@@ -267,6 +292,7 @@ begins "The Watches folder can't move while …" and ends with what to do,
 | "Your watches can't be read: …" | The Watches folder couldn't be opened, often because its drive isn't connected. Nothing is deleted. | Connect the drive, or see the reason after the colon. |
 | "Not being kept awake: the system didn't allow it." | **Keep Awake** is on, but the computer refused, so it can still go to sleep. | Turn off sleep in the computer's own settings for a long take. |
 | "Not kept awake, and sound is taken only while the window shows." | The app couldn't start the part that keeps the computer awake and takes sound with the window hidden. | Keep the window in view, and restart the app. |
+| "Couldn't read the reports kept: …" | `reports.json`, beside the settings, is damaged or can't be opened. It is left as it is, and no watch report is saved until it can be read. | Repair or move the file, then restart the app. |
 | "Your calibres couldn't be read: …. Catalogue edits are only in memory; the existing file will not be overwritten. …" | `calibres.json` is damaged or can't be opened. Changes made now are lost when the app closes. | Repair or move the file, then restart the app before making changes you want to keep. |
 | "Your calibres couldn't be saved: …. Catalogue edits are only in memory." | The change shows, but isn't on the disk. | See the reason after the colon, such as a full disk. |
 | ""My Calibre" was renamed or deleted in another copy of Open Timegrapher, so your change to it wasn't kept." | Two copies of the app were open. | Find it by its new name and make the change again. |
