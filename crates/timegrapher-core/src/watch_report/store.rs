@@ -24,6 +24,9 @@ const LOGO_MAX_BYTES: u64 = 20_000_000;
 /// two lines of the header, and four of the footer.
 pub const LINE_MAX: usize = 120;
 pub const FOOTER_MAX: usize = 400;
+/// The most lines typed into the footer: it is on every page, and the
+/// report needs the room.
+const FOOTER_LINES: usize = 6;
 
 /// A report New Report makes is called this (then "New Report 2"…).
 pub const NEW_REPORT_NAME: &str = "New Report";
@@ -48,6 +51,21 @@ pub struct Shop {
     /// None until it is chosen: the paper of the computer's region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paper: Option<Paper>,
+}
+
+/// The footer as typed or kept: past its most lines a new one goes on along the
+/// last.
+pub fn footer_text(typed: &str) -> String {
+    let mut lines = 1;
+    let mut keep = |c: char| match c {
+        '\n' if lines < FOOTER_LINES => {
+            lines += 1;
+            c
+        }
+        c if c.is_control() => ' ',
+        c => c,
+    };
+    typed.chars().map(&mut keep).collect()
 }
 
 /// One of the user's reports: what it prints beside what every report
@@ -231,6 +249,30 @@ impl ReportStore {
     /// ([`named_store::save`]).
     pub fn save(&mut self, report: Template, was: Option<&str>) -> Result<(), String> {
         named_store::save(&mut self.reports, report, was)
+    }
+
+    /// Make to the report called `was.name` what changed from `was`, as its
+    /// card showed it, to `now`, and nothing else: another copy of the app
+    /// may have changed the rest since. None where it isn't kept any more.
+    pub fn change(&mut self, was: &Template, now: &Template) -> Option<()> {
+        let kept = named_store::get_mut(&mut self.reports, &was.name)?;
+        for label in was.fields.iter().chain(&now.fields) {
+            if was.ticks(label) != now.ticks(label) {
+                kept.tick(label, now.ticks(label));
+            }
+        }
+        for (kept, was, now) in [
+            (&mut kept.watch_notes, was.watch_notes, now.watch_notes),
+            (&mut kept.watch_photos, was.watch_photos, now.watch_photos),
+            (&mut kept.take_note, was.take_note, now.take_note),
+            (&mut kept.table, was.table, now.table),
+            (&mut kept.differences, was.differences, now.differences),
+        ] {
+            if was != now {
+                *kept = now;
+            }
+        }
+        Some(())
     }
 
     /// New Report: one with every start of its own; its name.

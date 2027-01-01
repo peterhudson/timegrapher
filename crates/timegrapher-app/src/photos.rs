@@ -270,6 +270,25 @@ mod tests {
         l.r() > 150 && l.b() < 100 && r.b() > 150 && r.r() < 100
     }
 
+    /// A photo for a report is a JPEG of the size it says, its rows in
+    /// order.
+    #[test]
+    fn a_photo_for_a_report_keeps_its_shape() {
+        let path = std::env::temp_dir().join(format!("tg-report-{}.png", std::process::id()));
+        let half = |x: u32, _| image::Rgb(if x < 30 { [255, 0, 0] } else { [0, 0, 255] });
+        image::RgbImage::from_fn(60, 20, half).save(&path).unwrap();
+        let made = for_report(&path, PictureKind::Photo).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let Pixels::Jpeg(jpeg) = made.pixels else {
+            panic!("not a JPEG");
+        };
+        let img = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+        assert_eq!((made.size, img.dimensions()), ([60, 20], (60, 20)));
+        for y in 0..20 {
+            assert!(img.get_pixel(5, y)[0] > 200 && img.get_pixel(55, y)[2] > 200);
+        }
+    }
+
     /// A thumbnail thread that has ended leaves no photo saying Loading
     /// for good: one waiting fails, and so does one it can't be sent
     /// (#1891).

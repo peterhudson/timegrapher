@@ -185,6 +185,7 @@ fn saved_words(to: &Path, made: &Report) -> String {
 mod tests {
     use super::*;
     use timegrapher_core::synth::{generate, SynthConfig};
+    use timegrapher_core::watch_report::Paper;
 
     /// Wait for the report being made, then the status bar's words.
     fn made(app: &mut TimegrapherApp) -> String {
@@ -197,18 +198,19 @@ mod tests {
         app.message.take().unwrap_or_default().0
     }
 
-    /// The report of a watch's Positions Test is saved where it was asked
-    /// for; until then its take can't be deleted, nor the library moved, and
-    /// the window doesn't close. One that can't be written says so in a
-    /// window that stays open, and what was there stays; only one saved is
-    /// opened (#1866).
-    #[test]
-    fn a_takes_report_is_saved_and_holds_the_take_until_then() {
-        let base = std::env::temp_dir().join(format!("tg-app-report-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+    /// A library in `base` with one watch, which has a price, and its take
+    /// of a Positions Test; the library's folder and the take's.
+    fn library_with_a_test(base: &Path) -> (PathBuf, PathBuf) {
+        let _ = std::fs::remove_dir_all(base);
         let root = base.join("Timegrapher Data");
         let mut lib = library::Library::create(&root).unwrap();
-        let watch = lib.add(&library::Watch::new("Explorer")).unwrap();
+        let mut explorer = library::Watch::new("Explorer");
+        explorer.fields = vec![library::Field {
+            label: "Purchase Price".into(),
+            kind: library::FieldKind::Text,
+            value: "9100".into(),
+        }];
+        let watch = lib.add(&explorer).unwrap();
         drop(lib);
         let take = (watch.join(library::TAKES)).join("2026-12-15 21.19 Positions Test");
         std::fs::create_dir_all(&take).unwrap();
@@ -222,6 +224,18 @@ mod tests {
                        position = \"DU\"\n";
         std::fs::write(take.join(MANIFEST), session).unwrap();
         std::fs::write(take.join(library::POSITIONS_TEST_FILE), "{}").unwrap();
+        (root, take)
+    }
+
+    /// The report of a watch's Positions Test is saved where it was asked
+    /// for; until then its take can't be deleted, nor the library moved, and
+    /// the window doesn't close. One that can't be written says so in a
+    /// window that stays open, and what was there stays; only one saved is
+    /// opened (#1866).
+    #[test]
+    fn a_takes_report_is_saved_and_holds_the_take_until_then() {
+        let base = std::env::temp_dir().join(format!("tg-app-report-{}", std::process::id()));
+        let (root, take) = library_with_a_test(&base);
 
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root.clone()));
@@ -258,6 +272,67 @@ mod tests {
         );
         assert!(taken.join("inside").is_dir());
         assert_eq!(app.reports.opened, [to], "the saved one alone");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The report picked in the menu is the one made, with the shop, its
+    /// logo and paper, and the watch's fields and photos.
+    #[test]
+    fn the_report_picked_is_made_with_the_shop_and_the_watch() {
+        let base = std::env::temp_dir().join(format!("tg-app-picked-{}", std::process::id()));
+        let (root, take) = library_with_a_test(&base);
+        let entry = take.parent().unwrap().parent().unwrap();
+        let photo = image::RgbImage::from_pixel(60, 20, image::Rgb([9, 99, 9]));
+        std::fs::create_dir_all(entry.join(library::PHOTOS)).unwrap();
+        (photo.save(entry.join(library::PHOTOS).join("dial.png"))).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root));
+        app.reports = report_cards::Reports::at(Some(base.join("reports.json")));
+        app.reports.region = Paper::Letter;
+        let logo = base.join("logo.png");
+        image::RgbImage::new(40, 30).save(&logo).unwrap();
+        app.logo_picked(&logo);
+        let mut full = Template::new("Full");
+        full.tick("Purchase Price", true);
+        full.watch_photos = true;
+        let made_up = full.clone();
+        (app.reports).change(report_cards::Card::New, |s| {
+            s.shop.name = "Example Repair".into();
+            s.shop.paper = Some(Paper::A4);
+            s.save(made_up, None)
+        });
+        app.ask_watch_report(take.clone(), "Full");
+        let to = base.join("full.pdf");
+        let asked = std::sync::Mutex::new(app);
+        assert!(crate::pick::answer(&asked, |_, _| vec![to.clone()]));
+        let mut app = asked.into_inner().unwrap();
+        made(&mut app);
+        let pdf = std::fs::read(to).unwrap();
+
+        // Core makes the same bytes from what should have been given it.
+        let filed = app.watch_filed(&take).unwrap();
+        assert_eq!(filed.photos.len(), 1);
+        let shop = app.reports.kept.as_ref().unwrap().shop.clone();
+        let about = About {
+            watch: Some(&filed.watch),
+            photos: &filed.photos,
+            report: &full,
+            shop: &shop,
+            logo: app.reports.logo_path(),
+            paper: Paper::Letter,
+            names: app.position_names,
+            read: &crate::photos::for_report,
+        };
+        assert!(about.logo.is_some() && shop.name == "Example Repair");
+        let core = watch_report::positions_test(&take, &about).unwrap();
+        assert!(core.unread.is_empty(), "{:?}", core.unread);
+        assert!(pdf == core.pdf, "not what was picked");
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/MediaBox [0 0 595."), "not A4");
+        for size in [("/Width 40", "/Height 30"), ("/Width 60", "/Height 20")] {
+            assert!(text.contains(size.0) && text.contains(size.1), "{size:?}");
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

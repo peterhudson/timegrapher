@@ -93,6 +93,9 @@ impl Plans {
     }
 }
 
+/// What New Plan's tile goes by among the cards' names: no plan has it.
+const NEW_TILE: &str = "";
+
 /// Why nothing can be kept: there is no settings folder.
 const NO_SETTINGS_FOLDER: &str = "There is no settings folder to keep plans in";
 
@@ -117,7 +120,10 @@ impl TimegrapherApp {
         settings_cards::card_grid(ui, id, PLAN_CARD_W, plans.len() + 1, |ui, c, w| {
             let Some(plan) = plans.get(c) else {
                 let hint = "Make a plan of one Positions Test, then change its steps";
-                new_plan = settings_cards::new_tile(ui, w, words::NEW_PLAN_NAME, hint);
+                let words = (words::NEW_PLAN_NAME, hint);
+                let error = (self.plans.error.as_ref()).filter(|(p, _)| p == NEW_TILE);
+                let error = error.map(|(_, e)| e.as_str());
+                new_plan = settings_cards::new_tile(ui, w, words, error);
                 return;
             };
             let error = (self.plans.error.as_ref())
@@ -156,7 +162,7 @@ impl TimegrapherApp {
     /// Settle and Each Position, named as core names a new one.
     pub(super) fn new_plan_pressed(&mut self) {
         let step = kinds(self.plan_timings())[0].clone();
-        let made = self.plans.change(words::NEW_PLAN_NAME, |s| {
+        let made = self.plans.change(NEW_TILE, |s| {
             let name = s.free_name(words::NEW_PLAN_NAME);
             let plan = Plan {
                 name: name.clone(),
@@ -203,7 +209,8 @@ impl TimegrapherApp {
         };
         let question = words::delete_question(&name);
         let delete = ("Delete Plan", "Delete it");
-        match settings_cards::delete_sheet(ctx, &question, delete, "Keep the plan") {
+        match settings_cards::delete_sheet((ctx, "delete plan"), &question, delete, "Keep the plan")
+        {
             Some(true) => self.delete_plan_confirmed(),
             Some(false) => self.plans.deleting = None,
             None => {}

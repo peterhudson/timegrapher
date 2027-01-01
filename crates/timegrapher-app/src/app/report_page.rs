@@ -87,6 +87,12 @@ impl Page {
         self.drawn = Some((of, page));
     }
 
+    /// The size of the page laid out.
+    #[cfg(test)]
+    pub(super) fn size(&self) -> Option<(f32, f32)> {
+        self.drawn.as_ref().map(|(_, page)| page.size)
+    }
+
     /// The page `w` wide, as printed: on white, whatever the theme.
     pub(super) fn show(&self, ui: &mut egui::Ui, w: f32, logo: Option<&Logo>) {
         let Some((_, page)) = &self.drawn else {

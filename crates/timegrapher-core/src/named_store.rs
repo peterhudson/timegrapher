@@ -28,6 +28,10 @@ pub(crate) fn get<'a, T: Named>(list: &'a [T], name: &str) -> Option<&'a T> {
     list.iter().find(|x| same_name(x.name(), name))
 }
 
+pub(crate) fn get_mut<'a, T: Named>(list: &'a mut [T], name: &str) -> Option<&'a mut T> {
+    list.iter_mut().find(|x| same_name(x.name(), name))
+}
+
 fn place<T: Named>(list: &[T], name: &str) -> Option<usize> {
     list.iter().position(|x| same_name(x.name(), name))
 }

@@ -41,11 +41,13 @@ fn page_w(w: f32) -> f32 {
     }
 }
 
-/// Which card of the page: Your Shop's, or the one of the report named.
+/// Which card of the page: Your Shop's, the one of the report named, or New
+/// Report's tile.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Card {
     Shop,
     Report(String),
+    New,
 }
 
 /// The reports and the shop kept, app-wide, and what their page asks.
@@ -206,7 +208,8 @@ impl TimegrapherApp {
             }
             let Some(report) = reports.get(c - 1) else {
                 let hint = "Make a report, then choose what it prints";
-                new_report = settings_cards::new_tile(ui, w, NEW_REPORT_NAME, hint);
+                let error = self.reports.error_on(&Card::New);
+                new_report = settings_cards::new_tile(ui, w, (NEW_REPORT_NAME, hint), error);
                 return;
             };
             let read = logo.as_ref().and_then(|l| l.as_ref().ok());
@@ -237,7 +240,10 @@ impl TimegrapherApp {
         let card = Card::Report(name.to_string());
         match a {
             ReportAsk::Changed(r) => {
-                self.reports.change(card, |s| s.save(r, Some(name)));
+                let was = self.reports.kept.as_ref().ok().and_then(|s| s.get(name));
+                let was = was.unwrap_or(&r).clone();
+                self.reports
+                    .change(card, |s| s.change(&was, &r).ok_or(GONE.to_string()));
             }
             ReportAsk::Rename(to) => {
                 self.reports.change(card, |s| {
@@ -262,8 +268,7 @@ impl TimegrapherApp {
     /// New Report: one named as core names a new one, its name selected to
     /// type over.
     pub(super) fn new_report_pressed(&mut self, ctx: &egui::Context) {
-        let card = Card::Report(NEW_REPORT_NAME.into());
-        let made = self.reports.change(card, |s| Ok(s.add()));
+        let made = self.reports.change(Card::New, |s| Ok(s.add()));
         if let Some(name) = made {
             let id = name_id(self.reports.names().len() - 1, &name);
             settings_cards::edit_name(ctx, settings_cards::name_field_id(id));
@@ -277,7 +282,12 @@ impl TimegrapherApp {
         };
         let question = format!("Delete the report \"{name}\"? Reports already saved are kept.");
         let delete = ("Delete Report", "Delete it");
-        let answer = settings_cards::delete_sheet(ctx, &question, delete, "Keep the report");
+        let answer = settings_cards::delete_sheet(
+            (ctx, "delete report"),
+            &question,
+            delete,
+            "Keep the report",
+        );
         if answer.is_some() {
             self.reports.deleting = None;
         }

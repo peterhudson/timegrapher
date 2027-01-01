@@ -96,7 +96,11 @@ pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
     let mut unread = Vec::new();
     let mut read = |path: &PathBuf, kind| {
         let read = (about.read)(path, kind).map(Arc::new);
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // The logo is a copy under a name of the app's own.
+        let name = match kind {
+            PictureKind::Logo => "the logo".into(),
+            PictureKind::Photo => path.file_name().unwrap_or_default().to_string_lossy(),
+        };
         read.map_err(|e| unread.push(format!("{name}: {e}"))).ok()
     };
     let logo = about.logo.as_ref().and_then(|l| read(l, PictureKind::Logo));
@@ -528,6 +532,9 @@ const CLOSE_ROW: f32 = 20.0;
 /// The shop's lines in the header and the footer.
 const SHOP_LINE: f32 = 17.0;
 const SHOP_FOOT_LINE: f32 = 16.0;
+/// The most lines of the shop's own footer printed: no fewer than the
+/// widest one its card takes needs.
+const FOOT_LINES: usize = 14;
 /// The room its logo has, and its name's lines.
 const LOGO: (f32, f32) = (160.0, 52.0);
 const SHOP_NAME_LINE: f32 = 25.0;
@@ -559,10 +566,13 @@ impl Letterhead {
         let beside = logo.as_ref().map_or(0.0, |l| l.fitted(LOGO).0 + 16.0);
         // The name has all the width the lines at the right leave it.
         let taken = (lines.iter().map(|t| sheet.width(t, SMALL) + 24.0)).fold(0.0, f32::max);
+        let mut foot = wrapped(&store::footer_text(&shop.footer), width, FOOT);
+        // A file changed by hand can hold more than the card lets in.
+        foot.truncate(FOOT_LINES);
         Letterhead {
             name: wrapped(&shop.name, width - taken - beside, SHOP_NAME),
             lines,
-            foot: wrapped(&shop.footer, width, FOOT),
+            foot,
             logo,
         }
     }

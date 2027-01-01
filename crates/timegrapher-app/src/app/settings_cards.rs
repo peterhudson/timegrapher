@@ -216,7 +216,13 @@ pub(super) fn head_caption(ui: &mut egui::Ui, words: &str) {
 
 /// The dashed tile after a grid's cards that makes another, `w` wide:
 /// whether its button `words` was pressed.
-pub(super) fn new_tile(ui: &mut egui::Ui, w: f32, words: &str, hint: &str) -> bool {
+/// `error` is why the last one pressed for wasn't kept.
+pub(super) fn new_tile(
+    ui: &mut egui::Ui,
+    w: f32,
+    (words, hint): (&str, &str),
+    error: Option<&str>,
+) -> bool {
     let pal = theme::pal(ui);
     let top = ui.cursor().min;
     let pressed = ui
@@ -227,6 +233,10 @@ pub(super) fn new_tile(ui: &mut egui::Ui, w: f32, words: &str, hint: &str) -> bo
             ui.label(RichText::new("+").size(32.0).color(pal.accent));
             ui.add_space(6.0);
             let r = ui.add(theme::secondary(ui, words)).on_hover_text(hint);
+            if let Some(e) = error {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(e).color(pal.bad)).wrap());
+            }
             ui.add_space(30.0);
             r.clicked()
         })
@@ -236,17 +246,17 @@ pub(super) fn new_tile(ui: &mut egui::Ui, w: f32, words: &str, hint: &str) -> bo
     pressed
 }
 
-/// The sheet that asks `question` before what a card is of is deleted: its
-/// button's words and hover `delete`, and Cancel's hover `keep`. Whether to
-/// delete it, once answered.
+/// The sheet `id` that asks `question` before what a card is of is deleted:
+/// its button's words and hover `delete`, and Cancel's hover `keep`. Whether
+/// to delete it, once answered.
 pub(super) fn delete_sheet(
-    ctx: &egui::Context,
+    (ctx, id): (&egui::Context, &str),
     question: &str,
     (delete, hint): (&str, &str),
     keep: &str,
 ) -> Option<bool> {
     let mut choice = None;
-    theme::sheet(egui::Id::new(delete)).show(ctx, |ui| {
+    theme::sheet(egui::Id::new(id)).show(ctx, |ui| {
         ui.set_max_width(theme::DELETE_W);
         ui.add(egui::Label::new(question).wrap());
         ui.add_space(12.0);

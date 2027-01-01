@@ -1,6 +1,7 @@
 //! The Settings window: what isn't about the watch on show, filling
-//! the window as Set Up does, its pages in tabs across the top (#3240). General holds the app's own preferences, the headphones and
-//! the Watches folder. Stations holds each station's name and microphone
+//! the window as Set Up does, its pages in tabs across the top (#3240).
+//! General holds the app's own preferences, the headphones and the Watches
+//! folder. Stations holds each station's name and microphone
 //! (#1862, #3030), the level of the one listening, and each input's kept
 //! clock error with Forget beside it, from the same file `timegrapher
 //! clock list` and `clock forget` use. Calibres holds the calibre table
@@ -99,7 +100,8 @@ const TAB_NAME_PT: f32 = 15.0;
 const TAB_H: f32 = 30.0;
 
 /// The tabs as one segmented control, each with its icon but in a window
-/// too narrow for them ([`theme::SHEET_NARROW`]): the one picked raised. Whether another was picked, and how wide it is.
+/// too narrow for them ([`theme::SHEET_NARROW`]): the one picked raised.
+/// Whether another was picked, and how wide it is.
 pub fn tab_bar(ui: &mut egui::Ui, tab: &mut Tab) -> (bool, f32) {
     let pal = theme::pal(ui);
     let icons = ui.ctx().content_rect().width() >= theme::SHEET_NARROW;

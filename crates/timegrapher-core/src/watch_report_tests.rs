@@ -555,6 +555,20 @@ fn the_longest_shop_stays_inside_the_page() {
         };
         inside(&draw(&title, &parts, &[], (&shop, logo), paper), footer);
     }
+    // As many lines as the letters allow, the widest one the card takes, and
+    // a file changed by hand.
+    let foot = |footer: String| {
+        let shop = Shop {
+            footer,
+            ..Shop::default()
+        };
+        Letterhead::new(&Sheet::new(Paper::Letter), &shop, None).foot
+    };
+    // Five as typed; the rest run on, over three.
+    assert_eq!(foot("Term.\n".repeat(60)).len(), 8);
+    let wide = format!("1\n2\n3\n4\n5\n{}END", "W".repeat(store::FOOTER_MAX - 13));
+    assert!(foot(wide).last().unwrap().ends_with("END"), "nothing cut");
+    assert_eq!(foot("Watchmakers ".repeat(900)).len(), FOOT_LINES);
 }
 
 /// Photos are read only for a report that has them ticked; one that can't
@@ -583,15 +597,17 @@ fn photos_print_when_ticked_and_one_unread_is_named() {
         positions_test(&dir, &about).unwrap()
     };
     let has = |r: &Report| r.pdf.windows(16).any(|w| w == b"a photo as it is");
+    let said = |r: &Report, t: &str| String::from_utf8_lossy(&r.pdf).contains(t);
     let mut report = Template::new("Summary");
     let plain = made(&report);
-    assert_eq!(plain.unread, ["logo.png: it is damaged"]);
+    assert_eq!(plain.unread, ["the logo: it is damaged"]);
     assert!(!has(&plain));
     report.watch_photos = true;
     let with = made(&report);
-    let unread = ["logo.png: it is damaged", "back.heic: it is damaged"];
+    let unread = ["the logo: it is damaged", "back.heic: it is damaged"];
     assert_eq!(with.unread, unread);
     assert!(has(&with));
+    assert!(said(&with, "/Width 4") && said(&with, "/Height 3"));
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
@@ -624,6 +640,13 @@ fn the_example_follows_the_reports_ticks_and_the_shop() {
         }
         assert!(!has(&all, "Notes on this watch"), "{all:?}");
     }
+    // The shop's own paper over the region's.
+    let a4 = Shop {
+        paper: Some(Paper::A4),
+        ..shop()
+    };
+    let made = example(&report, &a4, None, Paper::Letter, PositionNames::Crown);
+    assert_eq!(made.size, Paper::A4.size());
     report.tick("Customer", false);
     report.tick("Strap", true);
     report.watch_notes = true;

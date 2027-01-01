@@ -97,6 +97,12 @@ fn the_logo_is_a_copy_and_the_one_before_it_goes() {
     assert_eq!(copies(), [named]);
     fs::write(&from, b"GIF89a").unwrap();
     assert!(set_logo(&p, &from).is_err());
+    // One byte over the most, its start a PNG's.
+    fs::write(&from, b"\x89PNG").unwrap();
+    let big = fs::OpenOptions::new().write(true).open(&from).unwrap();
+    big.set_len(LOGO_MAX_BYTES + 1).unwrap();
+    let why = set_logo(&p, &from).unwrap_err();
+    assert_eq!(why, "The logo's file is larger than 20 MB");
     assert_eq!(fs::read(&copies()[0]).unwrap(), b"\xff\xd8\xff two");
     assert_eq!(remove_logo(&p).unwrap().shop.logo, None);
     assert!(copies().is_empty());
@@ -141,4 +147,40 @@ fn a_field_filled_in_later_is_offered_and_not_ticked() {
     report.tick("strap", false);
     report.take_note = false;
     assert_eq!(report.ticked_words(), "None");
+}
+
+/// Two copies of the app open: a change made in one is the only thing it
+/// changes, so a price taken off in the other stays off (#1866). One the
+/// other renamed isn't kept again under its old name.
+#[test]
+fn a_change_leaves_what_another_copy_changed() {
+    let mut s = ReportStore::default();
+    s.reports[0].tick("Purchase Price", true);
+    let shown = s.reports[0].clone();
+    let change = |s: &mut ReportStore, make: fn(&mut Template)| {
+        let mut now = shown.clone();
+        make(&mut now);
+        s.change(&shown, &now)
+    };
+    change(&mut s, |r| r.tick("Purchase Price", false)).unwrap();
+    change(&mut s, |r| r.take_note = false).unwrap();
+    change(&mut s, |r| r.table = false).unwrap();
+    change(&mut s, |r| r.tick("Strap", true)).unwrap();
+    let mut all = Template::new("Summary");
+    all.tick("Strap", true);
+    (all.take_note, all.table) = (false, false);
+    assert_eq!(s.reports, [all]);
+    s.reports[0].name = "For the Owner".into();
+    assert_eq!(change(&mut s, |r| r.table = false), None);
+    assert_eq!(s.reports.len(), 1);
+}
+
+/// The footer leaves the page room for the report, and loses nothing typed.
+#[test]
+fn the_footer_has_six_lines_at_most() {
+    assert_eq!(footer_text("Terms\n30\tdays"), "Terms\n30 days");
+    assert_eq!(
+        footer_text("1\n2\n3\n4\n5\n6\n7\n8"),
+        "1\n2\n3\n4\n5\n6 7 8"
+    );
 }

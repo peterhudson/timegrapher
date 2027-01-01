@@ -161,8 +161,8 @@ fn shop_rows(
         .inner
     });
     if changed {
-        let odd = |c: char| c.is_control() && c != '\n';
-        asked = Some(ShopAsk::Text(|s| &mut s.footer, text.replace(odd, " ")));
+        let text = store::footer_text(text);
+        asked = Some(ShopAsk::Text(|s| &mut s.footer, text));
     }
     let hint = "The paper every report is made for";
     let mut paper = shop.paper.unwrap_or(region);

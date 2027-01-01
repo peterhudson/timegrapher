@@ -139,9 +139,9 @@ fn general_fits_a_1080_screen_and_stations_lists_every_kept_clock() {
 }
 
 /// #3240 spec test, with #3272's fourth tab and #1866's fifth: General,
-/// Stations, Calibres, Test Plans, Reports; each kept under its own key, and the keys of the
-/// pages that went open the page their group went to: Quartz
-/// Correction's Stations, Watches Folder's General.
+/// Stations, Calibres, Test Plans, Reports; each kept under its own key, and
+/// the keys of the pages that went open the page their group went to:
+/// Quartz Correction's Stations, Watches Folder's General.
 #[test]
 fn five_tabs_and_the_old_pages_keys_open_their_groups_page() {
     let names: Vec<&str> = settings_window::TABS.iter().map(|t| t.2).collect();

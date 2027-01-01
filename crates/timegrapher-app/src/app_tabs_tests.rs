@@ -1019,8 +1019,8 @@ fn opening_a_test_pane_never_moves_the_bar() {
     assert_eq!(closed.1, open.1, "the gear moved");
 }
 
-/// A question asked from Settings shows above it: Remove Station's and
-/// Delete Plan…'s, though the click that asks lands in one frame, so
+/// A question asked from Settings shows above it: Remove Station's, Delete
+/// Plan…'s, Delete Report…'s and Choose…'s list, though the click that asks lands in one frame, so
 /// Settings is lifted with it, and Settings was last above (#3452, #3485).
 #[test]
 fn a_question_asked_from_settings_shows_above_it() {
@@ -1053,7 +1053,7 @@ fn a_question_asked_from_settings_shows_above_it() {
     // Where Settings has nothing to press.
     let idle = egui::pos2(800.0, 900.0);
     type Ask = fn(&mut TimegrapherApp);
-    let asks: [(&str, Ask, Ask); 2] = [
+    let asks: [(&str, Ask, Ask); 4] = [
         (
             "confirm",
             |a| a.remove_station_asked(1),
@@ -1063,6 +1063,16 @@ fn a_question_asked_from_settings_shows_above_it() {
             "delete plan",
             |a| a.card_asked("Overnight", plan_cards::CardAsk::Delete),
             |a| a.plans.deleting = None,
+        ),
+        (
+            "delete report",
+            |a| a.report_asked("Summary", report_cards::ReportAsk::Delete),
+            |a| a.reports.deleting = None,
+        ),
+        (
+            "choose printed",
+            |a| a.report_asked("Summary", report_cards::ReportAsk::Choose),
+            |a| a.reports.choosing = None,
         ),
     ];
     let centre = egui::pos2(800.0, 500.0);

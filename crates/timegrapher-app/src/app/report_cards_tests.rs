@@ -236,6 +236,69 @@ fn each_change_is_kept_and_a_name_in_use_refused() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// New Report and New Plan say at their tile why one wasn't made.
+#[test]
+fn a_new_one_that_cant_be_kept_says_why_at_its_tile() {
+    let ctx = themed();
+    let (mut app, dir) = with_reports("refused");
+    // A file where the folder should be.
+    let file = dir.join("taken");
+    std::fs::write(&file, "").unwrap();
+    app.reports.path = Some(file.join("reports.json"));
+    app.new_report_pressed(&ctx);
+    let why = app.reports.error_on(&Card::New).unwrap().to_string();
+    let out = frames(&mut app, &ctx, WIDE, 3, vec![]);
+    assert_eq!(placed(&out, &why).len(), 1, "{}", painted_text(&out));
+    app.plans.path = Some(file.join("plans.json"));
+    app.settings_tab = Some(Tab::TestPlans);
+    app.new_plan_pressed();
+    let why = app.plans.error.as_ref().unwrap().1.clone();
+    let out = frames(&mut app, &ctx, WIDE, 3, vec![]);
+    assert_eq!(placed(&out, &why).len(), 1, "{}", painted_text(&out));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A shop's line takes 120 letters and its footer 400, whatever is pasted,
+/// so the page has room for the report.
+#[test]
+fn the_shops_fields_take_only_so_much() {
+    let ctx = themed();
+    let (mut app, dir) = with_reports("limits");
+    for name in ["Address", "Footer Text"] {
+        let out = frames(&mut app, &ctx, WIDE, 3, vec![]);
+        let row = placed(&out, name)[0];
+        let field = egui::pos2(row.left() + 200.0, row.center().y);
+        click(&mut app, &ctx, WIDE, field);
+        let paste = egui::Event::Paste("x".repeat(600));
+        frames(&mut app, &ctx, WIDE, 2, vec![paste]);
+    }
+    let shop = kept(&app).shop;
+    assert_eq!((shop.address.len(), shop.footer.len()), (120, 400));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The small page is laid out again for another paper and other names of
+/// the positions.
+#[test]
+fn the_small_page_follows_the_paper_and_the_names() {
+    let ctx = themed();
+    let (mut app, dir) = with_reports("follows");
+    app.shop_asked(ShopAsk::Paper(Paper::Letter));
+    let mut page = |app: &mut TimegrapherApp| {
+        let text = painted_text(&frames(app, &ctx, WIDE, 3, vec![]));
+        (app.reports.pages[0].size().unwrap(), text)
+    };
+    let (size, text) = page(&mut app);
+    assert_eq!(size, Paper::Letter.size());
+    assert!(text.contains("Crown Left"), "{text}");
+    app.shop_asked(ShopAsk::Paper(Paper::A4));
+    app.position_names = position::Names::HourUp;
+    let (size, text) = page(&mut app);
+    assert_eq!(size, Paper::A4.size());
+    assert!(!text.contains("Crown Left"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A picture that can't be read isn't taken as the logo, and says so on
 /// the shop's card; one that can is copied, on white where it is clear,
 /// and Remove takes it off.
@@ -267,6 +330,16 @@ fn a_logo_is_taken_only_if_it_can_be_read() {
         text.contains("Replace…") && text.contains("Remove"),
         "{text}"
     );
+    let wide = |app: &mut TimegrapherApp| {
+        let logo = app.reports.logo(&ctx).unwrap().clone().unwrap();
+        logo.fitted(Vec2::splat(10.0))
+    };
+    assert_eq!(wide(&mut app), Vec2::new(10.0, 5.0));
+    image::RgbImage::new(20, 40).save(&from).unwrap();
+    app.logo_picked(&from);
+    assert_eq!(wide(&mut app), Vec2::new(5.0, 10.0), "the new one");
+    assert!(!copy.exists());
+    let copy = app.reports.logo_path().unwrap();
     app.shop_asked(ShopAsk::RemoveLogo);
     assert!(app.reports.logo_path().is_none() && !copy.exists());
     let _ = std::fs::remove_dir_all(dir);
