@@ -100,7 +100,10 @@ impl TimegrapherApp {
                     {
                         continue;
                     }
-                    r.rx = Some(self.make_watch_report(&r));
+                    // Typed as the take was saved, or just before.
+                    if !self.note_awaited(&r.take) {
+                        r.rx = Some(self.make_watch_report(&r));
+                    }
                 }
                 self.watches_view.reports.push(r);
                 continue;

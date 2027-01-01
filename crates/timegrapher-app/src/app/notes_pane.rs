@@ -298,6 +298,19 @@ impl TimegrapherApp {
         self.write_owed(true);
     }
 
+    /// What waits of the note of `take` written, before the take is read for
+    /// it; whether it has to wait till the take is free. One that can't be
+    /// written says so, and isn't waited for.
+    pub(super) fn note_awaited(&mut self, take: &Path) -> bool {
+        self.notes_try();
+        self.any_bench(|a| {
+            let mut notes = std::iter::once(&a.bench.note).chain(&a.notes_owed);
+            let waits = notes.any(|n| n.waits() && n.home.as_deref() == Some(take));
+            (waits && a.note_held(take)).then_some(())
+        })
+        .is_some()
+    }
+
     /// What no bench has any more, written where its take is free: with
     /// `now` whether due or not.
     fn write_owed(&mut self, now: bool) {

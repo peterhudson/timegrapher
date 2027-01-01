@@ -331,6 +331,43 @@ fn words_that_cant_be_written_yet_are_kept() {
     assert_eq!(in_file(&take).as_deref(), Some("Oiled twice"));
 }
 
+/// A watch report asked for as the last words are typed waits for them, and
+/// for what holds the take, before it reads the take (#1866).
+#[test]
+fn a_report_has_the_last_words_typed() {
+    let mut b = Bench::new("report");
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.hears("live", 20);
+    b.stops();
+    let take = b.saved();
+    b.types("New mainspring");
+    let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+    let held = AnalysisSave {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        total_s: 1.0,
+    };
+    b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+    let report = timegrapher_core::watch_report::store::Template::new("Summary");
+    let to = b.base.join("report.pdf");
+    b.app.start_watch_report(take.clone(), to, report);
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take), None);
+    b.app.bench.keeping.take_keep = None;
+    // Now it starts, and the words are in the file it reads.
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
+    // And it ends.
+    let began = Instant::now();
+    while b.app.report_reading_under(&take) {
+        assert!(began.elapsed().as_secs() < 60, "waits for ever");
+        std::thread::sleep(Duration::from_millis(10));
+        b.app.make_watch_reports();
+    }
+}
+
 /// A note and no take: Quit, closing its tab and opening a recording over
 /// it ask, with nothing to save; Listen and New Session don't, and keep it.
 #[test]
