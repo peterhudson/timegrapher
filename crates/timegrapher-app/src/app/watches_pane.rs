@@ -2146,7 +2146,7 @@ impl TimegrapherApp {
         let test = library::take_test(&dir);
         let read: Reader = Box::new(move || match test {
             Some(library::TakeTest::Positions) => {
-                match results_again::read_again(&base, &m, &settings) {
+                match results_again::read_again(&base, &m, &settings, None) {
                     Ok(full) => PoiseRow::Positions(watches::test_summary(&full)),
                     Err(why) => PoiseRow::Read(Err(why)),
                 }
