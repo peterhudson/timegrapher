@@ -578,6 +578,16 @@ impl TimegrapherApp {
         .collect()
     }
 
+    /// Why what is on show can't go into any watch yet: it is being copied
+    /// into one (#4829), or is a recording still played. A Quick Listen heard
+    /// is kept in one and goes on.
+    pub(super) fn keep_waits(&self) -> Option<String> {
+        if self.addable_take().is_some() && self.bench.keeping.take_add.is_some() {
+            return Some(self.adding_already());
+        }
+        (self.running() && !self.bench.recording.quick_listen).then(|| KEEP_AFTER_STOP.into())
+    }
+
     pub(super) fn save_menu(&mut self, ui: &mut egui::Ui, size: f32) {
         let pal = theme::pal(ui);
         let can = self.bench.session.allows(Action::Save) && !self.saving_asked();
@@ -634,12 +644,11 @@ impl TimegrapherApp {
                             ui.separator();
                         }
                         if into_watch {
-                            // A Quick Listen heard is kept in one and goes on.
-                            let keeps = !listening || self.bench.recording.quick_listen;
+                            let waits = self.keep_waits();
                             let heard = (listening && self.bench.recording.quick_listen)
                                 .then_some(KEEP_HEARD_HINT);
                             let (at, add) = (&mut picked, &mut new);
-                            save_menu_watches(ui, &watches, keeps, heard, can, at, add);
+                            save_menu_watches(ui, &watches, waits.as_deref(), heard, can, at, add);
                         }
                         if let Some(place) = &recording_in {
                             saving_to(ui, place);
@@ -2536,14 +2545,14 @@ struct KeepRow {
 }
 
 /// The Save menu's Keep in a Watch: each of `watches`, then New Watch…,
-/// greyed unless the take `keeps` (it has ended, or is a Quick Listen,
-/// which goes on as the watch's take), and a line under them
+/// greyed where the take `waits`, saying why (a recording still played, or a
+/// take being copied into a watch), and a line under them
 /// when Save in a Folder… follows (`can`). `heard` is the watches' hover
 /// while a Quick Listen still heard is kept in one. Sets `picked` or `new`.
 fn save_menu_watches(
     ui: &mut egui::Ui,
     watches: &[KeepRow],
-    keeps: bool,
+    waits: Option<&str>,
     heard: Option<&str>,
     can: bool,
     picked: &mut Option<String>,
@@ -2555,25 +2564,23 @@ fn save_menu_watches(
             .small()
             .color(pal.text_secondary),
     );
-    // A recording played goes into a watch once it ends: greyed, saying
-    // so, while it is heard.
     for KeepRow { id, name, taken } in watches {
         let b = theme::menu_name(ui, name, |ui, n| {
-            ui.add_enabled(keeps && taken.is_none(), egui::Button::new(n))
+            ui.add_enabled(waits.is_none() && taken.is_none(), egui::Button::new(n))
         });
         let b = match heard {
             Some(h) => b.on_hover_text(h),
             None => b,
         };
-        let why = taken.as_deref().unwrap_or(KEEP_AFTER_STOP);
+        let why = waits.or(taken.as_deref()).unwrap_or_default();
         if b.on_disabled_hover_text(why).clicked() {
             *picked = Some(id.clone());
         }
     }
     if ui
-        .add_enabled(keeps, egui::Button::new("New Watch…"))
+        .add_enabled(waits.is_none(), egui::Button::new("New Watch…"))
         .on_hover_text("Add a watch, and keep this in it when you add it")
-        .on_disabled_hover_text(KEEP_AFTER_STOP)
+        .on_disabled_hover_text(waits.unwrap_or_default())
         .clicked()
     {
         *new = true;

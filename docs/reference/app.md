@@ -928,7 +928,8 @@ refused at once, saying how much it needs and how much is free, when the
 disk would be left with under 1.0 GB; it runs in the background, with a
 bar in the watch saying how far it is ("Copying "name": 4.2 GB of 11.2
 GB") and **Cancel**, which keeps nothing and leaves the original as it
-was. A copy left part way (the app closed, the computer stopped) is
+was. Until it ends, Keep in a Watch is greyed for that take, saying why
+(#4829). A copy left part way (the app closed, the computer stopped) is
 cleared the next time the watches are opened, an hour on (#1970). A take never
 saved, as **Unsaved Take Found…** opens, is saved as the watch's as it goes
 in: it gets a `session.toml` with its positions, as recorded, and the
