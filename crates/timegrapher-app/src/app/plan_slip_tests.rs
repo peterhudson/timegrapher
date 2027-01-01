@@ -644,6 +644,16 @@ fn a_stretch_not_yet_read_back_is_not_in_the_reads() {
     assert_eq!(b.app.plan_reads(T0 + 75.0).len(), 2, "a third, unread");
 }
 
+/// Follow the stand until it is at its first position, before any sound: a
+/// busy machine can hear 32 s of it stamped before the stand arrived, and
+/// the visit would then begin after them.
+fn first_visit_begins(b: &mut Bench) {
+    crate::app::e_stop::tests::wait("no first visit", || {
+        b.app.reserve_follow();
+        b.app.reserve_visits().is_some_and(|v| v.len() == 1)
+    });
+}
+
 /// Follow the stand until it notes its second turn, asked for once its own
 /// thread has answered the first visit's end read: late, on a busy
 /// computer (#4739).
@@ -678,6 +688,7 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run began", |a| a.reserve_running());
+    first_visit_begins(&mut b);
     // The sound's own clock is the computer's, as a microphone's is.
     let second = std::time::Duration::from_secs(1);
     b.clock = std::time::SystemTime::now() - second * (TICKS + BEHIND) as u32;
@@ -756,6 +767,7 @@ fn arrives_in_a_stall(tag: &str, froze: bool) {
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the run began", |a| a.reserve_running());
+    first_visit_begins(&mut b);
     // The sound's own clock is the computer's, as a microphone's is.
     b.clock = std::time::SystemTime::now() - std::time::Duration::from_secs(TICKS as u64);
     for k in 0..TICKS {
