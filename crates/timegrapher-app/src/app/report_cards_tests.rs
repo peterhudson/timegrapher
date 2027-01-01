@@ -400,7 +400,7 @@ fn a_later_versions_report_says_so_on_its_card() {
     let (mut app, dir) = with_reports("later");
     let path = dir.join("reports.json");
     let text = r#"{"schema": "timegrapher.reports/1", "reports": [
-        {"name": "Full", "fields": [], "take_pages": "everything"},
+        {"name": "Full", "fields": ["Customer"], "take_pages": "everything"},
         {"name": "Summary", "fields": []}]}"#;
     std::fs::write(&path, text).unwrap();
     app.reports = Reports::at(Some(path.clone()));
