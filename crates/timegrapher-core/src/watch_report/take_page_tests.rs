@@ -253,3 +253,119 @@ fn a_crowded_line_keeps_its_lowest_and_highest() {
     let kept = [points[0], points[30], points[60], points[99]];
     assert_eq!(take_page::thinned(&all), [&kept[..], &apart].concat());
 }
+
+/// A position too short to read is passed over: the report is made, and
+/// its charts have the others under their own names.
+#[test]
+fn a_position_cut_short_is_passed_over() {
+    let dir = take("short", &SIX[..3], "{}");
+    let toml = dir.join(crate::take::MANIFEST);
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, text.replace("end_s = 50.0", "end_s = 31.0")).unwrap();
+    let (readings, over) = over(&dir);
+    assert_eq!((readings.len(), over.len()), (2, 2));
+    assert!((over[1].from_s - 50.0).abs() < 0.1, "{}", over[1].from_s);
+    let all = pages(&dir, &standard());
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    let named = |t: &str| all[1].iter().filter(|l| *l == t).count();
+    assert_eq!(["Dial Up", "Crown Down", "Dial Down"].map(named), [2, 2, 0]);
+}
+
+/// Of a take measured at two states of wind the page has the one the first
+/// page has.
+#[test]
+fn the_page_has_the_state_of_wind_the_first_has() {
+    let dir = take("states", &[SIX[0], SIX[1], SIX[0], SIX[1]], "{}");
+    let toml = dir.join(crate::take::MANIFEST);
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let mut parts = text.split("settle_s = 0.0\n");
+    let mut states = parts.next().unwrap().to_string();
+    for (wind, part) in ["0.0", "0.0", "24.0", "24.0"].into_iter().zip(parts) {
+        states += &format!("settle_s = 0.0\nwind_h = {wind}\n{part}");
+    }
+    std::fs::write(&toml, states).unwrap();
+    assert_eq!(over(&dir).0.len(), 4);
+    let sheet = laid(&dir, &standard());
+    let all = pages(&dir, &standard());
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    let band = |m: &&Mark| matches!(m, Mark::Block { colour, .. } if *colour == colour::MEASURED);
+    assert_eq!(
+        sheet.marks()[1].iter().filter(band).count(),
+        4,
+        "two in each"
+    );
+    for name in ["Dial Up", "Dial Down"] {
+        let on = |p: &[String]| p.iter().filter(|l| *l == name).count();
+        assert_eq!((on(&all[0]), on(&all[1])), (2, 2), "{name}");
+    }
+}
+
+/// A long wait in a test leaves each position a narrow stretch: its name
+/// keeps its words whole, and no two lie on each other or off the page.
+#[test]
+fn names_over_narrow_stretches_stay_whole_and_apart() {
+    const NAMES: [&str; 10] = [
+        "Dial Up",
+        "Dial Down",
+        "Crown Up",
+        "Crown Down",
+        "Crown Left",
+        "Crown Right",
+        "4:30 Down",
+        "7:30 Down",
+        "10:30 Down",
+        "1:30 Down",
+    ];
+    let stretch = |i: usize, from_s: f64| take_page::Stretch {
+        name: NAMES[i].into(),
+        over: OverTime {
+            from_s,
+            to_s: from_s + 60.0,
+            rate: vec![crate::session_doc::WindowValue {
+                from_s,
+                to_s: from_s + 10.0,
+                value: i as f64,
+            }],
+            amplitude: Vec::new(),
+        },
+    };
+    let shop = Shop::default();
+    for (count, wait_s) in [(6, 0.0), (6, 900.0), (10, 900.0), (10, 36_000.0)] {
+        let report = standard();
+        let title = example::title(&report);
+        let mut parts = example::parts(&report, PositionNames::Crown);
+        let Some(Part::Take(page)) = parts.last_mut() else {
+            panic!("the take's page");
+        };
+        // The wait is before the last.
+        let wait = |i: usize| if i + 1 == count { wait_s } else { 0.0 };
+        page.stretches = (0..count)
+            .map(|i| stretch(i, i as f64 * 60.0 + wait(i)))
+            .collect();
+        let sheet = draw(&title, &parts, &[], (&shop, None), Paper::A4);
+        let words: Vec<&str> = NAMES.iter().flat_map(|n| n.split(' ')).collect();
+        let boxes: Vec<(String, [f32; 4])> = (sheet.marks()[1].iter())
+            .filter_map(|m| match m {
+                Mark::Text { at, text, style } if text.split(' ').all(|w| words.contains(&w)) => {
+                    let w = sheet.width(text, *style);
+                    Some((text.clone(), [at.0, at.1 - 6.0, at.0 + w, at.1 + 6.0]))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut drawn: Vec<&str> = boxes.iter().flat_map(|b| b.0.split(' ')).collect();
+        let mut all: Vec<&str> = NAMES[..count].iter().flat_map(|n| n.split(' ')).collect();
+        (drawn.sort_unstable(), all.sort_unstable());
+        assert_eq!(drawn, all, "{wait_s}");
+        for (i, (text, a)) in boxes.iter().enumerate() {
+            assert!(
+                a[0] >= 0.0 && a[2] <= Paper::A4.size().0 - SIDE + 0.5,
+                "{text}"
+            );
+            for (other, b) in &boxes[..i] {
+                let apart = a[2] < b[0] || b[2] < a[0] || a[3] <= b[1] || b[3] <= a[1];
+                assert!(apart, "{wait_s}: {text} on {other}");
+            }
+        }
+    }
+}

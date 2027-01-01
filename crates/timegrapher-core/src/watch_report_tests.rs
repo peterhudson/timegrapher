@@ -650,6 +650,8 @@ fn the_example_follows_the_reports_ticks_and_the_shop() {
         }
         assert!(!has(&all, "Notes on this watch"), "{all:?}");
     }
+    report.take_pages = TakePages::Results;
+    assert!(has(&said(&report, Paper::A4), "Page 1 of 2"));
     // The shop's own paper over the region's.
     let a4 = Shop {
         paper: Some(Paper::A4),

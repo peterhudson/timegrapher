@@ -14,7 +14,7 @@ pub(super) struct TakePage {
     test: String,
     movement: String,
     averages: Averages,
-    stretches: Vec<Stretch>,
+    pub(super) stretches: Vec<Stretch>,
     /// The table of positions, where the first page hasn't it.
     table: Option<Table>,
     differences: Vec<[String; 2]>,
@@ -36,9 +36,9 @@ impl TakePage {
 }
 
 /// One position's part of the take.
-struct Stretch {
-    name: String,
-    over: OverTime,
+pub(super) struct Stretch {
+    pub(super) name: String,
+    pub(super) over: OverTime,
 }
 
 /// The page of the take `s` read, whose readings are `over`, one for each.
@@ -121,6 +121,8 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
 /// do, and the room left of it for its scale.
 const PLOT_ROWS: f32 = 5.0;
 const SCALE_W: f32 = 44.0;
+/// How high one line of a position's name over them is.
+const NAME_LINE: f32 = 14.0;
 
 /// The values of `kind` through the take, each drawn across the time it was
 /// read over and joined to the next only where they touch (math-standards
@@ -139,19 +141,15 @@ fn draw_over_time(l: &mut Layout, heading: &str, kind: SeriesKind, all: &[Stretc
     let (left, right) = (SIDE + SCALE_W, l.right());
     let plot_h = PLOT_ROWS * l.row;
     let x = |t: f64| left + (t / end_s) as f32 * (right - left);
-    let named: Vec<(f32, Vec<String>)> = (all.iter())
-        .map(|s| {
-            let (from, to) = (x(s.over.from_s), x(s.over.to_s));
-            let lines = l.sheet.wrapped(&s.name, (to - from).max(1.0), SMALL);
-            ((from + to) / 2.0, lines)
-        })
-        .collect();
-    let name_h = 14.0 * named.iter().map(|n| n.1.len()).max().unwrap_or(0) as f32;
+    let named = all
+        .iter()
+        .map(|s| (x(s.over.from_s), x(s.over.to_s), &s.name[..]));
+    let (named, name_h) = names_over(&l.sheet, named, l.right());
     l.heading(heading, name_h + 6.0 + plot_h + 24.0);
-    for (middle, lines) in &named {
-        for (i, line) in lines.iter().enumerate() {
-            let y = l.y + 14.0 * i as f32 + 7.0;
-            l.sheet.text_centred((*middle, y), line, SMALL);
+    for n in &named {
+        for (i, line) in n.lines.iter().enumerate() {
+            let y = l.y + n.top + NAME_LINE * i as f32 + NAME_LINE / 2.0;
+            l.sheet.text_centred((n.middle, y), line, SMALL);
         }
     }
     let top = l.y + name_h + 6.0;
@@ -187,6 +185,59 @@ fn draw_over_time(l: &mut Layout, heading: &str, kind: SeriesKind, all: &[Stretc
     }
     l.y = foot + 26.0;
     true
+}
+
+/// A position's name over its stretch, from `top` under the charts'
+/// heading.
+struct NameOver {
+    middle: f32,
+    top: f32,
+    lines: Vec<String>,
+}
+
+/// The names of `stretches`, each from and to across the page, none past
+/// `right`, and the height they take. A name has whole words, so one over a
+/// short stretch is wider than it; one that would lie on another goes a
+/// level up.
+fn names_over<'a>(
+    sheet: &Sheet,
+    stretches: impl Iterator<Item = (f32, f32, &'a str)>,
+    right: f32,
+) -> (Vec<NameOver>, f32) {
+    const APART: f32 = 6.0;
+    let wide = |words: &mut dyn Iterator<Item = &str>| {
+        words.map(|w| sheet.width(w, SMALL)).fold(0.0, f32::max)
+    };
+    // Each level's names, from and to, and how high it is; the first is
+    // next to the chart.
+    let mut levels: Vec<(Vec<(f32, f32)>, f32)> = Vec::new();
+    let mut placed = Vec::new();
+    for (from, to, name) in stretches {
+        let room = wide(&mut name.split_whitespace()).max(to - from);
+        let lines = sheet.wrapped(name, room, SMALL);
+        let half = wide(&mut lines.iter().map(String::as_str)) / 2.0;
+        let middle = ((from + to) / 2.0).min(right - half);
+        let own = (middle - half, middle + half);
+        let clear = |n: &(f32, f32)| n.1 + APART <= own.0 || own.1 + APART <= n.0;
+        let level = (levels.iter())
+            .position(|l| l.0.iter().all(clear))
+            .unwrap_or(levels.len());
+        if level == levels.len() {
+            levels.push((Vec::new(), 0.0));
+        }
+        let at = &mut levels[level];
+        at.0.push(own);
+        at.1 = at.1.max(NAME_LINE * lines.len() as f32);
+        placed.push((level, middle, lines));
+    }
+    let below = |level: usize| levels[..level].iter().map(|l| l.1 + APART).sum::<f32>();
+    let height = (below(levels.len()) - APART).max(0.0);
+    let over = |(level, middle, lines): (usize, f32, Vec<String>)| NameOver {
+        middle,
+        top: height - below(level) - levels[level].1,
+        lines,
+    };
+    (placed.into_iter().map(over).collect(), height)
 }
 
 /// The take's time under a chart that ends at `foot`, from its start to

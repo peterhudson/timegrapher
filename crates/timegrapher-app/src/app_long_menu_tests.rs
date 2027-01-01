@@ -329,6 +329,19 @@ fn a_menu_opened_before_a_longer_name_came_widens() {
                 .unwrap_or_else(|| panic!("{last}: {}", painted_text(&out)));
             assert_eq!(cut, !whole, "{size:?} {last}: {rect:?}");
             widths.push(rect.width());
+            // The menu round it, now and some frames later.
+            let menu = |out: &egui::FullOutput| {
+                let shapes = out.shapes.iter().map(|c| &c.shape);
+                let round = shapes.filter_map(|s| match s {
+                    egui::Shape::Rect(r) if r.rect.contains_rect(rect) => Some(r.rect.width()),
+                    _ => None,
+                });
+                let round = round.filter(|w| *w < size.x - 20.0);
+                round.fold(0.0, f32::max)
+            };
+            let first = menu(&out);
+            let later = menu(&w.pass(&mut draw, vec![]));
+            assert!(first > rect.width() && later == first, "{first} {later}");
             w.click(&mut draw, size.to_pos2() - Vec2::splat(20.0));
         }
         assert!(widths[0] < 60.0 && widths[2] > 280.0, "{widths:?}");
