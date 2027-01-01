@@ -254,6 +254,7 @@ impl TimegrapherApp {
             breaks: &breaks,
             masked: &saved.masked,
             lost: live.lost(),
+            temperature: &self.temperature_log(),
         });
         Some(r)
     }

@@ -21,6 +21,8 @@ pub(super) struct PaneView {
     pub(super) rate_guides: bool,
     /// Amplitude, rate and beat error drawn over the strip.
     pub(super) overlays: [bool; 3],
+    /// The temperature logged, drawn over it too (#739).
+    pub(super) strip_temperature: bool,
     /// The readings the Charts pane draws: rate, amplitude, beat error.
     pub(super) chart_series: [bool; 3],
     /// The charts drawn last frame: those turned on that had room. The
@@ -75,6 +77,8 @@ pub(super) struct PaneView {
     pub(super) reserve_hide_outliers: bool,
     /// The charts the Power Reserve, Positions and Complication panes draw (#1729).
     pub(super) reserve_series: [bool; 3],
+    /// The Power Reserve pane's chart of the temperature (#739).
+    pub(super) reserve_temperature: bool,
     pub(super) positions_series: [bool; 3],
     pub(super) complication_series: [bool; 3],
     /// Show the cumulative share instead of the probability plot.
@@ -137,6 +141,7 @@ impl Default for PaneView {
             rate_line: true,
             rate_guides: true,
             overlays: [true, false, false],
+            strip_temperature: true,
             chart_series: RATE_ONLY,
             charts_drawn: [true; 3],
             cursor_t: None,
@@ -157,6 +162,7 @@ impl Default for PaneView {
             complication_info: false,
             dist_series: RATE_ONLY,
             reserve_series: [true; 3],
+            reserve_temperature: true,
             reserve_hide_outliers: true,
             positions_series: [true; 3],
             complication_series: [true; 3],
@@ -217,10 +223,12 @@ impl PaneView {
             rate_line,
             rate_guides,
             overlays: self.overlays,
+            strip_temperature: self.strip_temperature,
             follow: self.follow,
             chart_series: self.chart_series,
             dist_series: self.dist_series,
             reserve_series: self.reserve_series,
+            reserve_temperature: self.reserve_temperature,
             reserve_hide_outliers: self.reserve_hide_outliers,
             positions_series: self.positions_series,
             complication_series: self.complication_series,
@@ -261,10 +269,12 @@ impl PaneView {
             rate_line,
             rate_guides,
             overlays,
+            strip_temperature,
             follow,
             chart_series,
             dist_series,
             reserve_series,
+            reserve_temperature,
             reserve_hide_outliers,
             positions_series,
             complication_series,
@@ -301,6 +311,8 @@ impl PaneView {
         (self.sound_opts, self.strip, self.readings_pinned) = (sound, strip, readings_pinned);
         (self.rate_line, self.rate_guides) = (rate_line, rate_guides);
         (self.overlays, self.follow) = (overlays, follow);
+        self.strip_temperature = strip_temperature;
+        self.reserve_temperature = reserve_temperature;
         (self.chart_series, self.dist_series) = (on(chart_series), on(dist_series));
         // A test pane's charts may all be off: its table and words stand
         // alone (#1852).
@@ -335,6 +347,12 @@ impl PaneView {
                 default_layout(self.strip.horizontal)
             }
         };
+    }
+
+    /// The Power Reserve pane's charts switched on.
+    pub(super) fn reserve_shown(&self) -> reserve::Shown {
+        let [rate, amplitude, beat_error] = self.reserve_series;
+        [rate, amplitude, beat_error, self.reserve_temperature]
     }
 
     /// Whether `pane` is shown: among the panes, or as a tab on an edge.

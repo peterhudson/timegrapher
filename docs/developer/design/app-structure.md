@@ -76,8 +76,8 @@ The view's content is the redesign in the guide's addendum, "The guide applied t
 
 - the list beside the watch;
 - the New Take group;
-- the takes table, with Open and "⋯" (it comes before Details, mark 11);
-- Details and Photos;
+- the takes table, with Open and "⋯";
+- the details, a box for each field, and Photos, left of the takes (#4833);
 - List Shows, and search that shows which field matched;
 - Edit Watch.
 
@@ -171,9 +171,9 @@ These mock-ups are the build target for the Watches view. They follow the guide'
 - **(6) The view's toolbar.** It sits at the top of the Watches card, as a pane's toolbar does: New Watch…, the search field, then Sort ▾ and List Shows ▾, each labelled. (The mock-up was drawn when the toolbar sat on a row of its own under the menus. That row has gone, #1000.)
 - **(7) "?"** sits at the right end of the view's toolbar, in the Actions zone. It is the view's help, and it is the only thing at that end.
 - **(8) The Settings gear** stays at the same x as on the Bench. The pane icons' room to its left stays empty (§7, menus).
-- **(9) Edit… and Add Photos…** are word buttons at the right of the watch's header. The header's caption carries the calibre, beat rate, lift and the fields List Shows picks, once.
+- **(9) Edit… and Add Photos…** are word buttons at the right of the watch's header. Since #4833 Add Photos… is at the right of the Photos title, and the header's caption carries the calibre, beat rate and lift alone: every field has its own box below it.
 - **(10) New Take** has three equal buttons with captions. Listen is the default and is blue. **Positions Test** and **Power Reserve Test** are the entry points for the two tests. Each one switches to the Bench and starts there (§3).
-- **(11) Takes come straight after New Take,** above Details and Photos. This changes the addendum's order. A watch's history is what the view is mostly opened for, so it should not sit below the fold at 1000 × 700. Details and Photos follow, and scroll.
+- **(11) Takes come straight after New Take,** above Details and Photos. This changes the addendum's order. A watch's history is what the view is mostly opened for, so it should not sit below the fold at 1000 × 700. Details and Photos follow, and scroll. Since #4833 the details and photos stand in a column of their own between the list and the takes, or take turns with the takes where both don't fit, so neither is below the other.
 - **(12) Open and "⋯"** sit at the right of the Takes title and act on the picked row.
 - **Width.** The watch's content stops at 1100 pt and doesn't stretch to fill a 2560 window. A wider table puts numbers too far from their dates. Approved as mocked (2026-10-25); the empty space to the right at 2560 may be revisited later, with the readings cards' width.
 
@@ -191,7 +191,7 @@ These mock-ups are the build target for the Watches view. They follow the guide'
 ![The Watches view at 1000 × 700, dark, marks 16 and 17](structure/wv-1000-dark.png)
 
 - **(16)** The whole toolbar still fits, with the search field at 200 pt. The list is 280 pt, and the watch takes the rest.
-- **(17)** The takes table keeps all seven columns, with 6 pt cell padding. Details and Photos are below it, reached by scrolling the watch side only. The list and the toolbar never scroll.
+- **(17)** The takes table keeps all seven columns, with 6 pt cell padding. The details and photos take turns with it in the one column, under "Details | Takes 12" (#4833). The list and the toolbar never scroll.
 
 **At 800 × 600, light: the list, searching**
 

@@ -133,8 +133,9 @@ pub struct Details {
     /// Notes, as typed; for `edit`, "" removes them.
     #[arg(long)]
     notes: Option<String>,
-    /// A field of the watch's, as LABEL=VALUE (repeatable): one it has is
-    /// set, one it hasn't is added as text, as Add Field does.
+    /// A field of the watch's, as LABEL=VALUE (repeatable). Every watch
+    /// has the same fields: a label not among them yet (Settings > General
+    /// in the app) joins them.
     #[arg(long = "field", value_name = "LABEL=VALUE", value_parser = parse_field)]
     fields: Vec<String>,
 }
@@ -340,11 +341,23 @@ fn done(action: &'static str, text: String) -> Done {
     }
 }
 
+/// Each `--field` of `d` in the fields every watch has: one filled in
+/// joined them as the watch was written, unless it had been removed.
+fn list_fields(lib: &mut Library, d: &Details) -> Result<(), String> {
+    for (label, value) in d.fields.iter().filter_map(|f| f.split_once('=')) {
+        if !value.trim().is_empty() && !lib.fields().iter().any(|f| library::same_field(f, label)) {
+            lib.add_field(label)?;
+        }
+    }
+    Ok(())
+}
+
 fn new(library: Option<&Path>, name: &str, d: &Details) -> Result<Done, String> {
     let mut lib = locked(Library::open_or_create(&root(library)?)?, false)?;
     let mut w = Watch::new(name);
     apply(&mut w, d)?;
     let dir = lib.add(&w)?;
+    list_fields(&mut lib, d)?;
     Ok(Done {
         watch: watch_now(&lib, &w.id),
         ..done("new", format!("added \"{}\" in {}", w.name, dir.display()))
@@ -368,6 +381,7 @@ fn edit(
     }
     apply(&mut w, d)?;
     lib.update(&w)?;
+    list_fields(&mut lib, d)?;
     Ok(Done {
         watch: watch_now(&lib, &w.id),
         ..done("edit", format!("saved \"{}\"", w.name))

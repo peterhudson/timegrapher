@@ -2,8 +2,8 @@
 output = "settings-general.png"
 
 # 1 Appearance, 2 Position Names, 3 Listening, 4 Headphones,
-# 5 Watches Folder, 6 More.
-marks = [[1, 230, 193], [2, 260, 476], [3, 1158, 193], [4, 1189, 387], [5, 1231, 533], [6, 1124, 721]]
+# 5 Watches Folder, 6 Fields on Every Watch, 7 More.
+marks = [[1, 230, 193], [2, 260, 476], [3, 1158, 193], [4, 1189, 387], [5, 1231, 533], [6, 1272, 721], [7, 1124, 839]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 

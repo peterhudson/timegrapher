@@ -215,7 +215,7 @@ fn the_power_reserve_line_before_a_run_wraps_and_holds_its_place() {
                     Some((1_000_000_000, 9_000_000_000)),
                     ("Current Position", ""),
                     ready,
-                    (false, [true; 3]),
+                    (false, [true; 4]),
                 );
             });
         });

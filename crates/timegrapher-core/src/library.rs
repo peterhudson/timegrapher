@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! Timegrapher Data/              the library
-//!   library.toml                 its format
+//!   library.toml                 its format, and the fields every watch has
 //!   Yacht-Master 42 replica/     one folder per watch
 //!     watch.toml                 its details
 //!     photos/
@@ -93,25 +93,6 @@ pub const POISE_TEST_FILE: &str = "poise-test.json";
 /// The library's folder name in the user's home folder, by default.
 pub const DEFAULT_NAME: &str = "Timegrapher Data";
 
-/// Fields a watch can be given beyond the standard ones, offered by Add
-/// Field; any can be picked or ignored, beside a field of the user's own.
-pub const SUGGESTED_FIELDS: [&str; 14] = [
-    "Make",
-    "Model",
-    "Reference",
-    "Serial Number",
-    "Year",
-    "Purchased",
-    "Purchase Price",
-    "Owner",
-    "Customer",
-    "Job Number",
-    "Received",
-    "Returned",
-    "Service History",
-    "Work Done",
-];
-
 /// `~/Timegrapher Data` on every system, or `None` with no home folder.
 pub fn default_location() -> Option<PathBuf> {
     let home = if cfg!(target_os = "windows") {
@@ -161,6 +142,13 @@ pub fn know_watches(root: &Path) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LibraryFile {
     format: u32,
+    /// The fields every watch has and those removed ([`fields`]): lists of
+    /// names. None in a library an earlier version made, which reads only
+    /// the format and leaves these alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fields: Option<toml::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed_fields: Option<toml::Value>,
 }
 
 /// What a field the user added holds.
@@ -360,11 +348,7 @@ impl Watch {
         if label.is_empty() {
             return Err("a field needs a label".into());
         }
-        match self
-            .fields
-            .iter_mut()
-            .find(|f| f.label.eq_ignore_ascii_case(label))
-        {
+        match self.fields.iter_mut().find(|f| same_field(&f.label, label)) {
             Some(f) => f.value = value.to_string(),
             None => self.fields.push(Field {
                 label: label.to_string(),
@@ -379,8 +363,7 @@ impl Watch {
     /// watch has none.
     pub fn remove_field(&mut self, label: &str) -> Result<(), String> {
         let before = self.fields.len();
-        self.fields
-            .retain(|f| !f.label.eq_ignore_ascii_case(label.trim()));
+        self.fields.retain(|f| !same_field(&f.label, label));
         if self.fields.len() == before {
             return Err(format!(
                 "\"{}\" has no field \"{}\"",
@@ -1128,6 +1111,8 @@ pub struct Library {
     /// Why this copy of the app can only read the library (another copy
     /// has it open, or its folder can't be written), else `None`.
     pub read_only: Option<String>,
+    /// The fields every watch has, as this scan found them.
+    fields: fields::Fields,
     /// The lock held while the library is open here, shared by clones.
     lock: Option<std::sync::Arc<fs::File>>,
     /// The last [`Library::take_over`] found the lock free.
@@ -1199,7 +1184,12 @@ impl Library {
             ));
         }
         fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
-        let text = toml::to_string(&LibraryFile { format: FORMAT }).map_err(|e| e.to_string())?;
+        let file = LibraryFile {
+            format: FORMAT,
+            fields: None,
+            removed_fields: None,
+        };
+        let text = toml::to_string(&file).map_err(|e| e.to_string())?;
         write_atomic(&root.join(LIBRARY_FILE), text.as_bytes())?;
         Library::open(root)
     }
@@ -1267,6 +1257,7 @@ impl Library {
             unsorted: unsorted_entry(root),
             unreadable: Vec::new(),
             read_only,
+            fields: fields::Fields::default(),
             lock,
             seen_free: false,
             adding: false,
@@ -1390,6 +1381,7 @@ impl Library {
         }
         self.watches
             .sort_by_key(|w| (w.watch.name.to_lowercase(), w.watch.name.clone()));
+        self.fields = fields::Fields::read(&self.root, self.watches.iter().map(|w| &w.watch));
         // A cache that can't be written is only slower next time.
         if let (None, Ok(b)) = (&self.read_only, serde_json::to_vec(&cache)) {
             let _ = write_atomic(&cache_path, &b);
@@ -1608,6 +1600,9 @@ impl Library {
             return Err(format!("There is already a watch called \"{name}\""));
         }
         let dir = now.dir.clone();
+        // The list is kept first, so a field whose last value is emptied
+        // stays in it. A list that can't be kept is found again.
+        let _ = self.keep_fields(self.fields.clone());
         watch.write(&dir)?;
         self.scan();
         Ok(())
@@ -3464,6 +3459,10 @@ pub fn set_lift(doc: &mut toml_edit::DocumentMut, lift: f64, known: bool) {
 #[path = "library_add.rs"]
 mod add;
 pub use add::{copy_add, free_bytes, no_room, AddPlan, ADD_SPARE_BYTES, STALE_ADD_S};
+
+#[path = "library_fields.rs"]
+mod fields;
+pub use fields::{same_field, FIRST_FIELDS, SUGGESTED_FIELDS};
 
 #[path = "library_reading.rs"]
 mod reading;

@@ -4,7 +4,8 @@
 //! where too few were read there is none, and nothing is filled in.
 
 use super::sensor::Sensor;
-use super::{Source, Temperature};
+use super::{tenth, Source, Temperature};
+use crate::session::RecordingEntry;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -19,6 +20,10 @@ pub(super) const ROW_S: f64 = 10.0;
 /// The fewest readings that make a figure: with 5 the median stands two
 /// stray ones (the ruling on #739).
 pub(super) const MIN_READINGS: usize = 5;
+
+/// The share of an hour that must be logged for it to have a figure (Norm
+/// 268's ruling on #739).
+const HOUR_SHARE: f64 = 0.9;
 
 /// The columns read and written: where a row's middle is, seconds of the
 /// take's sound, and the temperature, °C. A second channel's would be a
@@ -41,6 +46,21 @@ pub struct Log {
     rows: Vec<(f64, f64)>,
 }
 
+#[cfg(test)]
+impl Log {
+    /// For a test's take with no log.
+    pub(crate) const NONE_LOGGED: &'static Log = &Log { rows: Vec::new() };
+
+    /// A row each 10 s from 5 s on, none for a NaN.
+    pub(crate) fn of_rows(c: impl IntoIterator<Item = f64>) -> Log {
+        let rows = c.into_iter().zip(0..);
+        let rows = rows.map(|(c, i)| (f64::from(10 * i + 5), c));
+        Log {
+            rows: rows.filter(|r| r.1.is_finite()).collect(),
+        }
+    }
+}
+
 impl Log {
     /// The log in the take's folder `dir`; empty where there is none. Its
     /// times count from the take's start, so where the take's first hours
@@ -58,6 +78,36 @@ impl Log {
             }
             None => log.rows.clear(),
         }
+        log
+    }
+
+    /// The log of the sound an entry `e` of the take in `base` is read from
+    /// ([`crate::take::entry_sound`]), in that sound's own seconds: of
+    /// several files, of those that follow on in the one recording.
+    pub(crate) fn of_entry(base: &Path, e: &RecordingEntry) -> Log {
+        let files = crate::take::entry_sound(base, e).unwrap_or_default();
+        let Some(folder) = files.first().and_then(|f| f.parent()) else {
+            return Log::read(&super::folder(base, &e.file));
+        };
+        let mut log = Log::read(folder);
+        if log.is_empty() {
+            return log;
+        }
+        let place = |f: &std::path::PathBuf| {
+            let name = f.file_name()?.to_string_lossy();
+            crate::recorder::hour_in_take(folder, &name).filter(|_| f.parent() == Some(folder))
+        };
+        let Some((from, mut to)) = place(&files[0]) else {
+            return Log::default();
+        };
+        for next in files[1..].iter().map(place) {
+            match next {
+                Some((start, end)) if start == to => to = end,
+                _ => break,
+            }
+        }
+        log.rows.retain(|r| from <= r.0 && r.0 < to);
+        log.rows.iter_mut().for_each(|r| r.0 -= from);
         log
     }
 
@@ -100,8 +150,64 @@ impl Log {
         })
     }
 
+    /// The mean, °C to a tenth, over an hour of a run, or a round of one
+    /// (Norm 268's ruling on #739): of the rows whose middle is in it, each
+    /// counting the same. It is from sound second `from_s` to `to_s`, and
+    /// `span_s` long with what was paused in it, which was not logged. None
+    /// where the rows, and one more for its ends, are less than
+    /// [`HOUR_SHARE`] of it, or there are none.
+    pub(crate) fn mean(&self, (from_s, to_s): (f64, f64), span_s: f64) -> Option<f64> {
+        let own = (self.rows.iter()).filter(|r| from_s <= r.0 && r.0 < to_s);
+        let logged_s = (own.clone().count() + 1) as f64 * ROW_S;
+        let mean = crate::dsp::mean_of(own.map(|r| r.1))?;
+        (logged_s >= HOUR_SHARE * span_s).then(|| tenth(mean))
+    }
+
+    /// The temperature as a line's points from second `from_s` to `to_s`,
+    /// one each `step_s`, or half a row where that is less, so none is passed
+    /// over on a long strip: from the middle of one row to the next's where
+    /// that follows on, else the row's over its own 10 s. No value (NaN)
+    /// where nothing was logged, and across a pause, so the line breaks.
+    pub fn line(&self, from_s: f64, to_s: f64, step_s: f64) -> Vec<[f64; 2]> {
+        let step_s = step_s.min(ROW_S / 2.0);
+        let first = (from_s / step_s).ceil() as i64;
+        let last = (to_s / step_s).floor() as i64;
+        (first..=last)
+            .map(|k| k as f64 * step_s)
+            .map(|t| [t, self.at(t).unwrap_or(f64::NAN)])
+            .collect()
+    }
+
+    /// The temperature at second `t`, as [`Self::line`] draws it.
+    fn at(&self, t: f64) -> Option<f64> {
+        let i = self.rows.partition_point(|r| r.0 <= t);
+        let (before, after) = (i.checked_sub(1).map(|i| self.rows[i]), self.rows.get(i));
+        match (before, after) {
+            // The file's times are to a hundredth.
+            (Some(a), Some(b)) if b.0 - a.0 <= ROW_S + 0.05 => {
+                Some(a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0))
+            }
+            (a, b) => (a.iter().chain(b))
+                .find(|r| (r.0 - t).abs() <= ROW_S / 2.0)
+                .map(|r| r.1),
+        }
+    }
+
+    /// The same rows on another clock, `at` giving its second for each of
+    /// the take's sound: a session's, which its pauses move on.
+    pub fn on_clock(&self, at: impl Fn(f64) -> f64) -> Log {
+        Log {
+            rows: self.rows.iter().map(|&(t, c)| (at(t), c)).collect(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    /// How many rows it has.
+    pub fn len(&self) -> usize {
+        self.rows.len()
     }
 }
 

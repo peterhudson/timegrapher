@@ -1,5 +1,4 @@
 use super::*;
-use crate::library::{Field, FieldKind};
 
 /// A settings folder of the test's own, empty.
 fn folder(name: &str) -> PathBuf {
@@ -109,44 +108,25 @@ fn the_logo_is_a_copy_and_the_one_before_it_goes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A report's list offers Customer, what is filled in on any watch, and
-/// what is ticked though no watch has it now; and a field filled in later
-/// is offered unticked.
+/// A report prints its ticks among the fields every watch has, in their
+/// order. One added to them later isn't ticked; one taken off them isn't
+/// printed, and is once it is back.
 #[test]
 fn a_field_filled_in_later_is_offered_and_not_ticked() {
-    let watch = |fields: &[(&str, &str)]| {
-        let mut w = Watch::new("Explorer");
-        w.fields = (fields.iter())
-            .map(|(label, value)| Field {
-                label: label.to_string(),
-                kind: FieldKind::Text,
-                value: value.to_string(),
-            })
-            .collect();
-        w
-    };
     let mut report = Template::new("Summary");
     report.tick("Strap", true);
-    let watches = [
-        watch(&[("Lug Width", "20"), ("Year", ""), ("Job Number", "12")]),
-        watch(&[("job number", "13"), ("Purchase Price", "9100")]),
-    ];
-    let offered = fields_offered(&watches, &report);
-    let names = [
-        "Purchase Price",
-        "Customer",
-        "Job Number",
-        "Lug Width",
-        "Strap",
-    ];
-    assert_eq!(offered, names);
-    let ticked: Vec<&String> = offered.iter().filter(|f| report.ticks(f)).collect();
-    assert_eq!(ticked, ["Customer", "Strap"]);
-    assert_eq!(report.ticked_words(), "Customer, Strap, Take Note");
+    let words = |report: &Template, listed: &[&str]| {
+        let listed: Vec<String> = listed.iter().map(|f| f.to_string()).collect();
+        report.printing(&listed).ticked_words()
+    };
+    let all = ["Strap", "Job Number", "customer", "Lug Width"];
+    assert_eq!(words(&report, &all), "Strap, customer, Take Note");
+    assert_eq!(words(&report, &all[1..]), "customer, Take Note");
+    assert!(report.ticks("strap"), "for when it is back");
     report.tick("customer", false);
     report.tick("strap", false);
     report.take_note = false;
-    assert_eq!(report.ticked_words(), "None");
+    assert_eq!(words(&report, &all), "None");
 }
 
 /// Two copies of the app open: a change made in one is the only thing it

@@ -21,11 +21,11 @@ Its pages are across the top. **Stations** is in
 
 ## General
 
-![Settings at General, marks 1 to 6](images/settings-general.png)
+![Settings at General, marks 1 to 7](images/settings-general.png)
 
 The marks are the page's groups: 1 **Appearance**, 2 **Position Names**,
-3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below) and 6
-**More**. The picture has some switches off that are on in a new
+3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below), 6
+**Fields on Every Watch** (below) and 7 **More**. The picture has some switches off that are on in a new
 installation; the table says which start on.
 
 | Setting | What it does | Why you'd change it |
@@ -79,6 +79,22 @@ microphone or stand to different stations, the one saved last is kept.
 A change to a calibre the other copy has just renamed or deleted isn't
 kept, and Manage Calibres says so.
 
+### Fields on Every Watch
+
+Every watch has the same boxes on its page in the Watches view
+([chapter 22](22-watches-view.md)), and this is the list of them:
+**Customer**, **Job Number** and **Serial Number** to begin with.
+
+- **Add Field** gives every watch one more: a suggested one, such as
+  **Owner** or **Received**, or **Your Own…**, whose name you type.
+- **×** on a field takes its box off every watch, and the field out of the
+  search and **List Shows**. What you filled in is kept in each watch's
+  file, and comes back if you add the field again.
+
+If you filled in other fields with an earlier version, they are in the list
+already. The list is kept in the Watches folder, so it goes with your
+watches.
+
 ### If the Settings Can't Be Read
 
 If the app's settings file is damaged, the app moves it aside and never
@@ -103,7 +119,7 @@ can save; the first card is your shop. Every change is kept at once.
 | 2 | **Paper** | **Letter** or **A4**. It starts as the one your region uses. | When you print on the other. |
 | 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu once you have two reports. |
 | 4 | The small page | What the report prints, for an example watch. It changes as you change the card. | To see a report without saving one. |
-| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists every field your watches have filled in, the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
+| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists the fields every watch has (**General**, above), the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
 | 6 | **Table of Positions**, **Differences Between Positions** | Adds that part. | Off for a customer who wants only the averages and the chart. |
 
 Photos go two across on pages after the report. One that can't be read is

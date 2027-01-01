@@ -778,7 +778,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -o pipefail
-          cargo test --locked --release -p timegrapher-core --lib --test all -- --nocapture live::silence_tests::noise_after_the_watch_is_never_a_beat_found live::lost_rate_tests::a_real_watch_running_down_is_locked_on_to_at_its_own_rate_only amplitude_under_reach::a_faint_sound_far_before_a_real_unlock_keeps_the_reading scatter_stated::an_opened_take_states_no_scatter_of_half_a_beat_or_more 2>&1 | tee -a equivalence.txt
+          cargo test --locked --release -p timegrapher-core --lib --test all -- --nocapture live::silence_tests::noise_after_the_watch_is_never_a_beat_found live::lost_rate_tests::a_real_watch_running_down_is_locked_on_to_at_its_own_rate_only amplitude_under_reach::a_faint_sound_far_before_a_real_unlock_keeps_the_reading scatter_stated::an_opened_take_states_no_scatter_of_half_a_beat_or_more quiet_stretch::a_real_watchs_next_position_reads_as_it_does_alone 2>&1 | tee -a equivalence.txt
       # The #2496 reporter's R16 recipe through `record --power-reserve`
       # (#2531): it reads the smoke take shopvoices_28800_DU_14s, which the
       # engine check's --smoke fetch has brought, and skips without the

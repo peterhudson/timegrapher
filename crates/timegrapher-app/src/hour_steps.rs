@@ -13,7 +13,7 @@ use crate::strength::{self, Grid};
 use crate::theme;
 use eframe::egui;
 use timegrapher_core::chart_scale::axis_number;
-use timegrapher_core::power_reserve::OffSide;
+use timegrapher_core::power_reserve::{warmth, OffSide};
 use timegrapher_core::steadiness::SeriesKind;
 
 /// One hour's figure as drawn: its value, its words for the hover (its
@@ -33,7 +33,8 @@ pub struct Step {
 /// One chart: its measure, a step for each hour (none where the hour's
 /// figure isn't shown), and how its ticks are written.
 pub struct Chart {
-    pub kind: SeriesKind,
+    /// None for the temperature, which is no reading of the watch.
+    pub kind: Option<SeriesKind>,
     pub steps: Vec<Option<Step>>,
     pub unit: &'static str,
     /// A sign written on its ticks: a rate.
@@ -45,6 +46,18 @@ pub struct Chart {
     /// How many of its hours are off that scale, in core's words, for its
     /// title row; none when none are.
     pub off_words: Option<String>,
+}
+
+impl Chart {
+    pub fn title(&self) -> &'static str {
+        self.kind.map_or(warmth::CHART.0, SeriesKind::title)
+    }
+
+    /// The ink of its steps: its series' colour, or the grey of words.
+    fn ink(&self, pal: &theme::Palette) -> egui::Color32 {
+        self.kind
+            .map_or(pal.text_secondary, |k| series_colour(k, pal))
+    }
 }
 
 /// The hours' spans, `[from, to)` in hours since the run began, one for
@@ -261,7 +274,7 @@ fn one(
 ) -> (egui::Rect, Option<usize>) {
     use egui_plot::{Line, Plot, Polygon, VLine};
     let pal = theme::pal(ui);
-    let colour = series_colour(c.kind, pal);
+    let colour = c.ink(pal);
     let axis = c.axis;
     let grid = Grid::new(hour_marks, move |g| value_marks(g, axis, &[24.0, 21.0]));
     // Zero across where it lies inside the axis (Hugh on #1761).
@@ -270,7 +283,7 @@ fn one(
         _ => grid,
     };
     let mut plot = grid
-        .on(Plot::new(("hour steps", c.kind.title())))
+        .on(Plot::new(("hour steps", c.title())))
         .height(ui.available_height())
         .allow_drag(false)
         .allow_zoom(false)
@@ -310,11 +323,7 @@ fn one(
         }
         for (pts, grey) in runs(&c.steps, spans) {
             let ink = if grey { pal.text_tertiary } else { colour };
-            p.line(
-                Line::new(c.kind.title(), pts)
-                    .color(ink)
-                    .width(strength::DATA_W),
-            );
+            p.line(Line::new(c.title(), pts).color(ink).width(strength::DATA_W));
         }
         if let Some(&(a, b)) = hover.and_then(|h| spans.get(h)) {
             p.vline(
@@ -461,7 +470,7 @@ fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hove
     let name = painter.text(
         egui::pos2(frame.left(), y),
         egui::Align2::LEFT_CENTER,
-        c.kind.title(),
+        c.title(),
         font.clone(),
         pal.text_secondary,
     );
@@ -474,7 +483,7 @@ fn title_row(ui: &egui::Ui, band: egui::Rect, frame: egui::Rect, c: &Chart, hove
             None => "–".to_string(),
         };
         let ink = match c.steps.get(h).cloned().flatten() {
-            Some(s) if !s.grey => series_colour(c.kind, pal),
+            Some(s) if !s.grey => c.ink(pal),
             _ => pal.text_secondary,
         };
         let at = egui::pos2(end + 8.0, y);
