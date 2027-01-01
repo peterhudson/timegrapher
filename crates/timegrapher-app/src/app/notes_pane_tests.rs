@@ -346,7 +346,7 @@ fn with_a_take(name: &str) -> (Bench, PathBuf) {
 fn asks_for_a_report(b: &mut Bench, take: &Path) {
     let report = timegrapher_core::watch_report::store::Template::new("Summary");
     let to = b.base.join("report.pdf");
-    b.app.start_watch_report(take.into(), to, report);
+    b.app.start_watch_report(PathBuf::from(take), to, report);
     b.app.make_watch_reports();
 }
 

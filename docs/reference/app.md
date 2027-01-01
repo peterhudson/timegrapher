@@ -847,22 +847,36 @@ The **takes**, in this order:
   the row picked, **Open**, or a double click on the row, opens the run
   as one run-down (Open Run-Down, below; #3437). Open is greyed out while
   a bench runs the plan, then on a run with fewer than two Cycle takes,
-  its hover saying which; **…** is
-  for takes. Which takes go together is core's
+  its hover saying which; **…**
+  and a right-click give a report of its takes (below). Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
   watch, or added) is listed on its own.
+
+Rows are picked as files are (#1866): Ctrl-click (⌘ on a Mac) adds a row or
+takes it out, Shift-click picks every row shown from the last one clicked, a
+click alone goes back to one, and another watch clears them. A right-click on
+a picked row keeps the picks. With several picked, a plan's row counting as
+all its takes (core `plan::takes::covered`, each once, newest first), Open is
+greyed, the note column is empty, and the menu is one item, **Save Watch
+Report of <n> Takes**. A right-click on a watch in the list gives it for all
+the watch's takes. Those being recorded, or whose sound is being removed, are
+left out and counted under About the Readings; with none left the item is
+greyed, as it is on several in Unsorted Takes. One Positions Test prints its
+own page; anything else prints a list (core `watch_report/list.rs`), a line
+for each take with what its row shows and its ±, or why there are no figures,
+with the take's own lift angle or beat rate where the takes differ. A caveat
+that is not every take's names its take.
 
 Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed while its sound is being
 removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
+**Save Watch Report…** (the take as a PDF for the watch's owner,
 #1866, as the user's report in Settings › Reports has it; with two or more
 reports kept, **Save Watch Report** opens a list of their names in the
 order of their cards; opened in the computer's PDF viewer once saved;
-greyed on any other take and on
-one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
+greyed on one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,

@@ -287,6 +287,10 @@ impl TimegrapherApp {
         let mut show_unsorted = false;
         let mut unread = None;
         let writing = self.takes_writing();
+        let keeping = self.benches().find_map(|b| b.keeping.take_keep.as_ref());
+        let keeping = keeping.map(|(t, ..)| t.clone());
+        let reports = self.reports.names();
+        let mut act = None;
         let picked = match &self.library {
             Ok(Some(l)) => {
                 let shown = watches::shown(
@@ -323,6 +327,10 @@ impl TimegrapherApp {
                     shows.as_deref(),
                     &self.watches_view.watch_search,
                     &writing,
+                    |ui, e| {
+                        let busy = (&writing[..], keeping.as_deref());
+                        act = watches::watch_menu(ui, e, busy, &reports).or(act.take());
+                    },
                 );
                 unread = watches::unread_lines(ui, &l.unreadable);
                 // How many the search hid.
@@ -376,6 +384,29 @@ impl TimegrapherApp {
         if let Some(id) = picked {
             self.list_pick(id);
         }
+        self.take_action(act);
+    }
+
+    /// The rows picked in `e`'s takes, each a take's folder or a plan run's
+    /// file, the last one clicked first. One set by anything but a click in
+    /// the list is picked alone.
+    pub(super) fn rows_picked(&self, e: &library::WatchEntry) -> Vec<PathBuf> {
+        let last = &self.bench.keeping.take_picked;
+        let (watch, several) = &self.watches_view.several;
+        if *watch != e.watch.id || several.first() != last.as_ref() {
+            return last.iter().cloned().collect();
+        }
+        let there = |p: &&PathBuf| {
+            !timegrapher_core::plan::takes::covered(e, std::slice::from_ref(p)).is_empty()
+        };
+        several.iter().filter(there).cloned().collect()
+    }
+
+    /// Pick `rows`, the last one clicked first.
+    fn pick_rows(&mut self, rows: Vec<PathBuf>) {
+        self.bench.keeping.take_picked = rows.first().cloned();
+        let watch = self.watches_view.shown().watch.unwrap_or_default();
+        self.watches_view.several = (watch, rows);
     }
 
     /// A watch picked in the Watches view's list, or just added there.
@@ -468,6 +499,13 @@ impl TimegrapherApp {
     /// The watch's takes: the title row with Open and "…", then the table.
     fn watch_takes_section(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
         self.take_add_row(ui, &e.watch.id);
+        // Another watch's several go as it is left.
+        if self.watches_view.several.0 != e.watch.id {
+            let (_, of) = std::mem::take(&mut self.watches_view.several);
+            if of.len() > 1 && of.first() == self.bench.keeping.take_picked.as_ref() {
+                self.bench.keeping.take_picked = None;
+            }
+        }
         let (others, writable) = match &self.library {
             Ok(Some(l)) => (
                 l.watches
@@ -498,7 +536,7 @@ impl TimegrapherApp {
         let on_show = self.take_on_show();
         let held = self.take_held();
         let writing = self.takes_writing();
-        let picked = self.bench.keeping.take_picked.clone();
+        let picked = self.rows_picked(e);
         let now_unix = plan_run::plan_clock();
         let plans_running = self.plans_running(now_unix);
         let reports = self.reports.names();
@@ -507,7 +545,8 @@ impl TimegrapherApp {
             writable,
             keeping,
             unsorted: e.watch.id.is_empty(),
-            picked: picked.as_deref(),
+            picked: picked.first().map(PathBuf::as_path),
+            also: picked.get(1..).unwrap_or_default(),
             on_show: on_show.as_deref(),
             held: held.as_deref(),
             writing: &writing,
@@ -530,14 +569,24 @@ impl TimegrapherApp {
     /// Do what was asked of a take in the Watches view's list.
     pub(super) fn take_action(&mut self, act: Option<watches::TakeAction>) {
         match act {
-            Some(watches::TakeAction::Pick(dir)) => self.bench.keeping.take_picked = Some(dir),
+            Some(watches::TakeAction::Pick(dir)) => self.pick_rows(vec![dir]),
+            Some(watches::TakeAction::PickMore(row)) => {
+                let e = self.open_group();
+                let mut rows = e.map_or_else(Vec::new, |e| self.rows_picked(&e));
+                match rows.iter().position(|r| *r == row) {
+                    Some(i) => drop(rows.remove(i)),
+                    None => rows.insert(0, row),
+                }
+                self.pick_rows(rows);
+            }
+            Some(watches::TakeAction::PickRows(rows)) => self.pick_rows(rows),
             Some(watches::TakeAction::ShowPlan { run, pick }) => {
                 if pick.is_some() {
                     self.watches_view.plans_open.insert(run);
                 } else {
                     self.watches_view.plans_open.remove(&run);
                 }
-                self.bench.keeping.take_picked = pick;
+                self.pick_rows(pick.into_iter().collect());
             }
             Some(watches::TakeAction::OpenRun { run, pick }) => {
                 let found = self.shown_watch().and_then(|e| {
@@ -556,12 +605,12 @@ impl TimegrapherApp {
                     self.error(format!("Couldn't open {}: {err}", dir.display()));
                 }
             }
-            Some(watches::TakeAction::Report(take, report)) => {
-                self.ask_watch_report(take, &report);
+            Some(watches::TakeAction::Report(of, report)) => {
+                self.ask_watch_report(of, &report);
             }
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
             Some(watches::TakeAction::Note(take)) => {
-                self.bench.keeping.take_picked = Some(take);
+                self.pick_rows(vec![take]);
                 let v = &mut self.watches_view;
                 v.side = Some((v.shown(), Side::Note));
                 v.note_asked = true;

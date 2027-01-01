@@ -14,6 +14,8 @@ pub(super) struct Window {
     pub(super) tap: bool,
     /// How wide the window is, pt.
     pub(super) wide: f32,
+    /// The keys held down.
+    pub(super) held: egui::Modifiers,
 }
 
 impl Window {
@@ -23,6 +25,7 @@ impl Window {
             ctx: themed(),
             tap: false,
             wide: 1280.0,
+            held: egui::Modifiers::NONE,
         };
         w.app.setup_sheet = false;
         w.app.setup_tried = true;
@@ -37,7 +40,11 @@ impl Window {
     }
 
     pub(super) fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
-        let mut input = egui::RawInput { events, ..screen() };
+        let mut input = egui::RawInput {
+            events,
+            modifiers: self.held,
+            ..screen()
+        };
         let window = input.screen_rect.as_mut().unwrap();
         window.set_width(self.wide);
         eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut input);

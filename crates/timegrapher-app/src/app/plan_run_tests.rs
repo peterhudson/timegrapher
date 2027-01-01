@@ -6339,6 +6339,7 @@ fn a_take_a_waiting_plan_needs_cant_be_moved_or_deleted() {
             keeping: None,
             unsorted: false,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],

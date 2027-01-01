@@ -27,7 +27,7 @@ fn holds(e: &WatchEntry, g: &PlanGroup, dir: Option<&Path>) -> bool {
 }
 
 /// `g`'s run file, by which its row is picked.
-fn run_file(e: &WatchEntry, g: &PlanGroup) -> Option<PathBuf> {
+pub(super) fn run_file(e: &WatchEntry, g: &PlanGroup) -> Option<PathBuf> {
     timegrapher_core::plan::store::run_path(&e.dir, g.run(e).id()).ok()
 }
 
@@ -89,7 +89,11 @@ pub fn kept_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
 /// ([`kept_open`]), or holding the picked take (picked from outside the
 /// list, as the Bench's take is).
 pub fn shown_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
-    cx.plans_open.contains(g.run(e).id()) || kept_open(e, g, cx) || holds(e, g, cx.picked)
+    let holds = |d| holds(e, g, Some(d));
+    cx.plans_open.contains(g.run(e).id())
+        || kept_open(e, g, cx)
+        || cx.picked.is_some_and(holds)
+        || cx.also.iter().any(|d| holds(d))
 }
 
 /// The run's start, as a take's row gives its own ([`started_words`]).
@@ -165,7 +169,8 @@ pub fn indented(rect: egui::Rect, widths: &[f32], indent: f32) -> (egui::Rect, V
 /// A plan run's row: a click picks it and shows its takes, and a click on
 /// it picked hides them and drops the pick, except while [`kept_open`]; a
 /// double click opens the run as Open does (unless [`run_why`] says why
-/// not); a right-click does nothing, and "…" is for takes (#3437).
+/// not, #3437). Ctrl, Shift and a right-click are as on a take's row, the
+/// run counting as all its takes (#1866).
 pub fn plan_row(
     ui: &mut egui::Ui,
     e: &WatchEntry,
@@ -187,8 +192,9 @@ pub fn plan_row(
     let h = TAKE_ROW_H.max(name.size().y + 10.0);
     let (whole, r) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let rect = egui::Rect::from_min_size(whole.min, Vec2::new(w, TAKE_ROW_H));
-    let picked = is_picked(e, g, cx);
-    if picked {
+    let file = run_file(e, g);
+    let marked = file.as_deref().is_some_and(|f| cx.is_picked(f));
+    if marked {
         ui.painter().rect_filled(whole, 4.0, pal.control_active);
     } else if r.hovered() {
         ui.painter().rect_filled(whole, 4.0, pal.control_hover);
@@ -217,6 +223,21 @@ pub fn plan_row(
     started_tags(ui, rect, date_w, widths[0] - 28.0 - date_w, &tags);
     let names = crate::app::position::names(ui.ctx());
     let r = r.on_hover_text(words::group_hover(run, cx.now_unix, names));
+    let mut act = None;
+    if let Some(file) = &file {
+        r.context_menu(|ui| act = report::several_menu(ui, e, cx).filter(|_| marked));
+        if r.secondary_clicked() && !marked {
+            return Some(TakeAction::Pick(file.clone()));
+        }
+        let more = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+        if more && r.clicked() {
+            return Some(report::click(ui, e, cx, file.clone()));
+        }
+    }
+    if act.is_some() {
+        return act;
+    }
+    let picked = is_picked(e, g, cx) && cx.also.is_empty();
     if r.double_clicked() {
         return run_why(e, g, cx).is_none().then(|| open_run(e, g));
     }
@@ -226,7 +247,7 @@ pub fn plan_row(
     let hide = picked && shown_open(e, g, cx);
     Some(TakeAction::ShowPlan {
         run: run.id().to_string(),
-        pick: run_file(e, g).filter(|_| !hide),
+        pick: file.filter(|_| !hide),
     })
 }
 
