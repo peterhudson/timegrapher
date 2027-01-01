@@ -1156,6 +1156,45 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Auto picked is read where the half would stay as kept but for it, its
+    /// full-wind take gone, though the take doesn't hold the pick: a half of
+    /// this build taken at a wrong rate, and another build's (Norm 268 on
+    /// #4864).
+    #[test]
+    fn auto_picked_on_a_half_that_stays_as_kept_is_read() {
+        let dir = std::env::temp_dir().join(format!("otg-again-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let full = finished(&dir);
+        let mine = guided::FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(kept_by(&full, None))),
+            ..full.clone()
+        };
+        let wrong = guided::FullWind {
+            bph: Some(28_800),
+            positions: ["DU", "DD"].map(kept_row).to_vec(),
+            ..mine.clone()
+        };
+        for (half, bph) in [(wrong, "28800"), (kept_by(&mine, None), "21600")] {
+            std::fs::write(dir.join(guided::RESULTS_FILE), half.to_json()).unwrap();
+            let text = session(46.0, &["DU", "DD"]).replace("21600", bph);
+            std::fs::write(dir.join(timegrapher_core::take::MANIFEST), text).unwrap();
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            let stays = opened(&mut app, &dir).expect("its table");
+            assert_eq!(stays.positions, half.positions, "{bph}: as kept");
+            app.pick_bph(None);
+            read_through(&mut app);
+            let auto = app.positions_saved().expect("read on it");
+            assert_eq!(auto.bph, None, "{bph}");
+            for (now, set) in auto.positions.iter().zip(&full.positions) {
+                let (now, set) = (now.rate_s_per_day, set.rate_s_per_day.unwrap());
+                let now = now.expect("Auto's figures");
+                assert!((now - set).abs() < 0.5, "{bph}: {set} {now}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A test's results are read again where its take's calibre has another
     /// escapement now.
     #[test]
