@@ -307,7 +307,7 @@ pub(super) fn shape_read(
 }
 
 /// The entry `e` opened for this read of its take ([`take::OpenedOnce`]).
-fn open(
+pub(super) fn open(
     e: &RecordingEntry,
     c: &Ctx,
     settings: &take::EntrySettings,

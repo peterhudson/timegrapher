@@ -68,6 +68,17 @@ pub fn footer_text(typed: &str) -> String {
     typed.chars().map(&mut keep).collect()
 }
 
+/// What a report has of each take after its first page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakePages {
+    #[default]
+    None,
+    /// A page with its figures, its rate and amplitude through the take and
+    /// its test's results.
+    Results,
+}
+
 /// One of the user's reports: what it prints beside what every report
 /// does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,14 +94,18 @@ pub struct Template {
     #[serde(default)]
     pub take_note: bool,
     #[serde(default)]
+    pub take_photos: bool,
+    #[serde(default)]
     pub table: bool,
     #[serde(default)]
     pub differences: bool,
+    #[serde(default)]
+    pub take_pages: TakePages,
 }
 
 impl Template {
     /// A new report called `name`: the customer, the take's note and every
-    /// part of the page. Everything else is the user's to tick.
+    /// part of the first page. Everything else is the user's to tick.
     pub fn new(name: &str) -> Template {
         Template {
             name: name.to_string(),
@@ -98,9 +113,20 @@ impl Template {
             watch_notes: false,
             watch_photos: false,
             take_note: true,
+            take_photos: false,
             table: true,
             differences: true,
+            take_pages: TakePages::None,
         }
+    }
+
+    /// The reports the app starts with.
+    fn first() -> Vec<Template> {
+        let standard = Template {
+            take_pages: TakePages::Results,
+            ..Template::new("Standard")
+        };
+        vec![Template::new("Summary"), standard]
     }
 
     pub fn ticks(&self, label: &str) -> bool {
@@ -133,6 +159,7 @@ impl Template {
             (self.watch_notes, "Watch Notes"),
             (self.watch_photos, "Watch Photos"),
             (self.take_note, "Take Note"),
+            (self.take_photos, "Take Photos"),
         ];
         all.extend(rest.iter().filter(|r| r.0).map(|r| r.1));
         match all.is_empty() {
@@ -141,12 +168,20 @@ impl Template {
         }
     }
 
-    /// How long the report is: "1 page".
-    pub fn pages_words(&self) -> &'static str {
-        match self.watch_photos {
-            true => "1 page, then the watch's photos",
-            false => "1 page",
-        }
+    /// How long the report is: "1 page, then 1 for each take".
+    pub fn pages_words(&self) -> String {
+        let photos = match (self.watch_photos, self.take_photos) {
+            (true, true) => Some("the photos"),
+            (true, false) => Some("the watch's photos"),
+            (false, true) => Some("the take's photos"),
+            (false, false) => None,
+        };
+        let takes = match self.take_pages {
+            TakePages::None => None,
+            TakePages::Results => Some("1 for each take"),
+        };
+        let then = [takes, photos].into_iter().flatten();
+        (std::iter::once("1 page").chain(then).collect::<Vec<_>>()).join(", then ")
     }
 }
 
@@ -177,7 +212,7 @@ impl Default for ReportStore {
         ReportStore {
             schema: SCHEMA.to_string(),
             shop: Shop::default(),
-            reports: vec![Template::new("Summary")],
+            reports: Template::first(),
         }
     }
 }
@@ -188,7 +223,7 @@ pub fn path() -> Option<PathBuf> {
 }
 
 impl ReportStore {
-    /// The store file `p`; the one report the app starts with if it does
+    /// The store file `p`; the reports the app starts with if it does
     /// not exist.
     pub fn load_from(p: &Path) -> Result<ReportStore, String> {
         named_store::load(p, ReportStore::check)
@@ -245,12 +280,16 @@ impl ReportStore {
             (&mut kept.watch_notes, was.watch_notes, now.watch_notes),
             (&mut kept.watch_photos, was.watch_photos, now.watch_photos),
             (&mut kept.take_note, was.take_note, now.take_note),
+            (&mut kept.take_photos, was.take_photos, now.take_photos),
             (&mut kept.table, was.table, now.table),
             (&mut kept.differences, was.differences, now.differences),
         ] {
             if was != now {
                 *kept = now;
             }
+        }
+        if was.take_pages != now.take_pages {
+            kept.take_pages = now.take_pages;
         }
         Some(())
     }

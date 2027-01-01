@@ -1392,6 +1392,9 @@ fn report_item(ui: &mut egui::Ui, reports: &[String], refused: Option<&str>) -> 
 
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> Option<TakeAction> {
+    // One menu for every take, kept as wide as the first one's needed: an
+    // item longer in another's widens it, never breaks over two lines.
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
     let dir = e.take_dir(t);
     let mut act = None;
     let removing = being_removed(&dir, cx);

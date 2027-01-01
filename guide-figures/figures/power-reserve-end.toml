@@ -6,7 +6,7 @@ output = "power-reserve-end.png"
 actions = [["sleep", 600], ["scroll", 251, 700, 60], ["sleep", 3]]
 
 # 1 Info, 2 a grey beat error, 3 a grey amplitude.
-marks = [[1, 1166, 188], [2, 505, 710], [3, 505, 740]]
+marks = [[1, 1138, 188], [2, 505, 710], [3, 505, 740]]
 
 layout = "PowerReserve"
 

@@ -1,10 +1,10 @@
-# Chapter 24: Settings at Reports, a shop's details and one report. Both
+# Chapter 24: Settings at Reports, a shop's details and two reports. Both
 # are kept in reports.json.
 output = "settings-reports.png"
 
 # 1 Your Shop, 2 Paper, 3 the name, 4 the small page, 5 what is ticked,
-# 6 the switches.
-marks = [[1, 272, 204], [2, 178, 614], [3, 852, 205], [4, 860, 262], [5, 1110, 283], [6, 1155, 331]]
+# 6 the switches, 7 the pages for each take.
+marks = [[1, 272, 204], [2, 178, 614], [3, 852, 205], [4, 860, 262], [5, 1110, 283], [6, 1155, 331], [7, 1085, 427]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
@@ -15,6 +15,7 @@ schema = "timegrapher.reports/1"
 shop = { name = "Example Watch Repair", address = "101 Example Street, Vancouver BC", phone = "604 555 0142", email = "bench@example.com", website = "", footer = "Measured on our bench on the date shown. Example terms: repairs are guaranteed for 12 months from collection.", paper = "letter" }
 reports = [
     { name = "Summary", fields = ["Customer"], take_note = true, table = true, differences = true },
+    { name = "Standard", fields = ["Customer"], take_note = true, table = true, differences = true, take_pages = "results" },
 ]
 
 [wait]

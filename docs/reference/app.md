@@ -3660,16 +3660,24 @@ card has its name (changed in place, refused if another report has it), how
 many pages it makes, a small page drawn by core from the parts a report is
 drawn from (`watch_report::example`, of an example watch), **Fields, Notes
 and Photos** with what is ticked and **Choose…**, the switches **Table of
-Positions** and **Differences Between Positions**, **Duplicate**, and
-**Delete Report…** (asking first; greyed on the last report). Choose… lists
+Positions** and **Differences Between Positions**, **Pages for Each Take**
+(**None** or **Results**), **Duplicate**, and
+**Delete Report…** (asking first; greyed on the last report). The reports it
+starts with are Summary, with no such pages, and Standard, with Results. Choose… lists
 the fields every watch has, then the watch's **Notes** and
-**Photos**, then the take's **Note**; a new report starts with Customer and
+**Photos**, then the take's **Note** and **Photos**; a new report starts with Customer and
 the take's Note ticked, and a field added to a watch later starts unticked.
 What is ticked prints where it is filled in. A field removed from every
 watch leaves the list, the card and the report, and has its tick again
 once it is added back. A caveat on the readings
 prints whatever is off: with the table off, the reason a position is
-missing goes under About the Readings. Every change is kept at once in
+missing goes under About the Readings. With Results the take has a page
+(core `watch_report/take_page.rs`) after the first: the averages, the rate of
+each 10 s and the amplitude of each 2 s window its readings are taken from
+(`session_doc::over_time`), on the take's time and broken at every gap, the
+largest difference in rate within the horizontal and within the vertical
+positions, and the table and the differences where the first page hasn't
+them. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;
 one that can't be read is said so on the page, left as it was, and no
 report is made until it can.

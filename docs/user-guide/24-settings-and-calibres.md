@@ -107,20 +107,29 @@ folder, pick it again with **Choose Another…**.
 
 ## Reports
 
-![Settings at Reports: Your Shop's card and a report's, marks 1 to 6](images/settings-reports.png)
+![Settings at Reports: Your Shop's card and two reports', marks 1 to 7](images/settings-reports.png)
 
 What **Save Watch Report** prints
 ([chapter 22](22-watches-view.md)). Each card is a report you
-can save; the first card is your shop. Every change is kept at once.
+can save; the first card is your shop. You start with **Summary**, one
+page, and **Standard**, the same page and then one for the take. Every
+change is kept at once.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Your Shop** | Your logo (a PNG or JPEG), name, address, phone, email and website at the top of every page, and **Footer Text** at the foot. An empty field is left out. | So the owner knows who tested the watch, and your terms. |
 | 2 | **Paper** | **Letter** or **A4**. It starts as the one your region uses. | When you print on the other. |
-| 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu once you have two reports. |
+| 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu. |
 | 4 | The small page | What the report prints, for an example watch. It changes as you change the card. | To see a report without saving one. |
-| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists the fields every watch has (**General**, above), the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
+| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists the fields every watch has (**General**, above), the watch's notes and photos, and the take's. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
 | 6 | **Table of Positions**, **Differences Between Positions** | Adds that part. | Off for a customer who wants only the averages and the chart. |
+| 7 | **Pages for Each Take** | **Results** adds a page for the take after the first: its averages again, its rate and its amplitude over the whole take, and the results the first page doesn't have. Those are the largest difference in rate between the horizontal positions and between the vertical ones, and the table or the differences where you have them off. **None** leaves the first page alone. | For an owner who wants to see how steady each position was. |
+
+On the take's page each position has a grey band for the time it was
+measured. The rate is drawn for every 10 seconds and the amplitude for every
+2. A gap in the line is where no whole step could be read: between two
+positions, round a stretch you masked, and often at a position's start and
+end.
 
 Photos go two across on pages after the report. One that can't be read is
 left out, and the status bar names it.

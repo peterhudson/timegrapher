@@ -1192,6 +1192,95 @@ fn a_watch_report_is_offered_on_a_positions_test() {
     assert_eq!(act, Some(TakeAction::Report(dir, "Summary".into())));
 }
 
+/// "Save Watch Report" stays on one line, its arrow after it, in a menu
+/// first opened on a take with no list of reports, and narrower for it.
+#[test]
+fn the_list_of_reports_stays_on_one_line_in_a_menu_opened_before() {
+    let base = std::env::temp_dir().join(format!("tg-menu-line-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut e = one_take();
+    e.dir = base.clone();
+    let dir = e.take_dir(&e.takes[0]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readings = TakeReadings::default();
+    let names = ["Summary", "Standard"].map(String::from);
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        reports: &names,
+        now_unix: 0.0,
+    };
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    // The texts after a click at `at`: each with its place and lines.
+    let click = |at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let moved = egui::Event::PointerMoved(at);
+        let mut texts = Vec::new();
+        for events in [
+            vec![moved],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+            vec![],
+        ] {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.menu_button("More", |ui| take_menu(ui, &e, &e.takes[0], &cx));
+                });
+            });
+            let shapes = out.shapes.into_iter().map(|c| c.shape);
+            let found = shapes.filter_map(|s| match s {
+                egui::Shape::Text(s) => Some((
+                    s.galley.text().to_string(),
+                    s.galley.rect.translate(s.pos.to_vec2()),
+                    s.galley.rows.len(),
+                )),
+                _ => None,
+            });
+            texts = found.collect::<Vec<_>>();
+        }
+        texts
+    };
+    let away = egui::pos2(900.0, 700.0);
+    let more = click(away)[0].1.center();
+    let first = click(more);
+    assert!(
+        first.iter().any(|t| t.0 == "Save Watch Report…"),
+        "{first:?}"
+    );
+    click(away);
+    let results = timegrapher_core::library::POSITIONS_TEST_FILE;
+    std::fs::write(dir.join(results), "{}").unwrap();
+    let then = click(more);
+    let _ = std::fs::remove_dir_all(&base);
+    let at = then.iter().position(|t| t.0 == "Save Watch Report");
+    let (_, words, lines) = &then[at.unwrap_or_else(|| panic!("{then:?}"))];
+    assert_eq!(*lines, 1, "{then:?}");
+    let arrow = (then.iter())
+        .find(|t| t.0 == egui::containers::menu::SubMenuButton::RIGHT_ARROW)
+        .unwrap_or_else(|| panic!("{then:?}"));
+    assert!(words.right() <= arrow.1.left(), "{then:?}");
+}
+
 /// With two reports or more the item is a list of their names, in the order
 /// of their cards, and the one picked is the one made (#1866).
 #[test]
