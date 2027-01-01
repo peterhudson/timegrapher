@@ -5,7 +5,7 @@
 //! closes, to turn back where the take is held.
 
 use super::*;
-use crate::app::e_stop::tests::{hear, heard, listening, open_reads, press_esc, wait};
+use crate::app::e_stop::tests::{hear, heard, listening, open_reads, press_esc, wait, GIVES_UP};
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::stand_turn::tests::{OPENER, UNREADY};
 use crate::app::stand_turn::{Drive, TestStand};
@@ -350,7 +350,7 @@ impl Drive for Exclusive {
         self.log.push(format!("turn {name}"));
         if let Some((go, stops)) = self.slow.take() {
             let began = std::time::Instant::now();
-            while !go.load(Ordering::SeqCst) && began.elapsed().as_secs() < 20 {
+            while !go.load(Ordering::SeqCst) && began.elapsed() < GIVES_UP {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             if stops {
