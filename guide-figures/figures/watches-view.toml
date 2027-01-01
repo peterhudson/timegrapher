@@ -4,15 +4,17 @@ output = "watches-view.png"
 # 1 New Watch…, 2 search, 3 Sort, 4 List Shows, 5 Unsorted Takes, 6 a
 # watch's row, picked, 7 the watch's header, 8 Edit…, 9 the fields,
 # 10 Edit Fields…, 11 Notes on This Watch, 12 Photos, 13 New Take,
-# 14 Takes with Open and …, 15 a take, picked, 16 the columns.
+# 14 Takes with Open and …, 15 a take, picked, 16 the columns,
+# 17 Note on This Take.
 marks = [[1, 125, 108], [2, 285, 108], [3, 440, 108], [4, 605, 108], [5, 247, 164],
          [6, 230, 260], [7, 560, 160], [8, 696, 147], [9, 455, 222], [10, 465, 364],
-         [11, 522, 392], [12, 428, 495], [13, 852, 166], [14, 1625, 276], [15, 925, 427],
-         [16, 845, 318]]
+         [11, 522, 392], [12, 428, 495], [13, 852, 166], [14, 847, 352], [15, 925, 427],
+         [16, 847, 394], [17, 1625, 166]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 283, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40], ["click", 976, 359], ["sleep", 2]]
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40], ["click", 976, 371], ["sleep", 2],
+           ["click", 1552, 232], ["type", "New mainspring and crown gasket."], ["click", 976, 371], ["sleep", 2]]
 
 [wait]
 at_least = 20
