@@ -3,6 +3,7 @@
 
 use super::*;
 use library::{Library, Watch, WatchEntry};
+use watches_view::Side;
 
 /// The width a label has beside its box, pt; a longer one is cut.
 const LABEL_W: f32 = 120.0;
@@ -79,19 +80,31 @@ impl TimegrapherApp {
         }
     }
 
-    /// Details or Takes, where there isn't room for both: a watch opens on
-    /// its takes. Whether Details is picked.
-    pub(super) fn details_or_takes(&mut self, ui: &mut egui::Ui, e: &WatchEntry) -> bool {
-        let id = Some(&e.watch.id);
-        let mut details = self.watches_view.details_of.as_ref() == id;
+    /// The columns of the page of `e` that don't stand beside its takes,
+    /// and its takes, as a choice: the one to show here. A page opens on its
+    /// takes.
+    pub(super) fn side_choice(&mut self, ui: &mut egui::Ui, e: &WatchEntry) -> Side {
+        let v = &mut self.watches_view;
         let takes = format!("Takes {}", e.takes.len());
-        let choices = [
-            (true, "Details", "This watch's fields, notes and photos"),
-            (false, takes.as_str(), "This watch's takes, and New Take"),
-        ];
-        ui.horizontal(|ui| theme::segmented(ui, &mut details, &choices));
-        self.watches_view.details_of = id.filter(|_| details).cloned();
-        details
+        let mut choices = vec![(Side::Takes, takes.as_str(), "The takes, newest first")];
+        if !v.details_beside && !e.watch.id.is_empty() {
+            let hint = "This watch's fields, notes and photos";
+            choices.insert(0, (Side::Details, "Details", hint));
+        }
+        if !v.note_beside {
+            choices.push((Side::Note, "Note", "The picked take's note and photos"));
+        }
+        let picked = v.side.as_ref().map(|(_, side)| *side);
+        let here = picked.filter(|p| choices.iter().any(|(side, ..)| side == p));
+        let mut side = here.unwrap_or(Side::Takes);
+        if choices.len() > 1 {
+            let was = side;
+            ui.horizontal(|ui| theme::segmented(ui, &mut side, &choices));
+            if side != was {
+                v.side = Some((v.shown(), side));
+            }
+        }
+        side
     }
 
     /// The watch's fields, notes and photos.

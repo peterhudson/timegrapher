@@ -126,6 +126,18 @@ fn the_takes_page_has_what_the_first_hasnt() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
+/// A level of pages this version doesn't know prints what None does.
+#[test]
+fn a_later_versions_level_prints_no_page_for_the_take() {
+    let dir = take("later", &SIX, "{}");
+    let later = Template {
+        take_pages: TakePages::Later("everything".into()),
+        ..Template::new("Summary")
+    };
+    assert_eq!(pages(&dir, &later), pages(&dir, &Template::new("Summary")));
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
 /// A test of the two dial positions alone has one largest difference, which
 /// the first page gives.
 #[test]

@@ -28,7 +28,7 @@ pub(super) fn take_row(
     let dir = e.take_dir(t);
     let picked = cx.picked == Some(dir.as_path());
     let means = positions_means(&dir);
-    // A note goes under the figures, wrapped in full (#2222).
+    // A note's first line goes under the figures (#2222, #4833).
     let note = (t.notes.as_deref())
         .map(|n| crate::take_note::note_galley(ui, n, w - 12.0 - indent, pal.text_secondary));
     let note_h = note.as_ref().map_or(0.0, |g| g.size().y + 4.0);

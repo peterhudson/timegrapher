@@ -1367,6 +1367,17 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
             "{item}: {texts:?}"
         );
     }
+    // Its note can be written as it records (#4832).
+    let (act, _) = menu_after(&e, &recording, "Note…", true);
+    assert_eq!(act, Some(TakeAction::Note(dir.clone())));
+    let locked = TakesContext {
+        writable: false,
+        ..cx(false)
+    };
+    let (act, _) = menu_after(&e, &locked, "Note…", true);
+    assert_eq!(act, None);
+    let (_, texts) = menu_after(&e, &locked, "Note…", false);
+    assert!(has(&texts, ONLY_READS), "{texts:?}");
     let (act, _) = menu_after(&e, &stopped, "Keep Analysis Only…", true);
     assert_eq!(act, Some(TakeAction::KeepAnalysis(dir.clone())));
     let (act, _) = menu_after(&e, &stopped, "Delete…", true);
