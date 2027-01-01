@@ -55,7 +55,7 @@ alike. The readings use them all.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **Draw Over the Strip** | Three switches: the rate (magenta), amplitude (violet, on at first) and beat error (amber) readings drawn as lines over the dots, each on its own scale, written at the right (above the strip with Direction set to Down). | To see at a glance whether a wobble in the rate comes with a dip in amplitude. |
+| 1 | **Draw Over the Strip** | Four switches: the rate (magenta), amplitude (violet, on at first) and beat error (amber) readings, and the take's temperature (grey, on at first), drawn as lines over the dots, each on its own scale, written at the right (above the strip with Direction set to Down). See [Temperature](#temperature). | To see at a glance whether a wobble in the rate comes with a dip in amplitude, or with the room warming. |
 | 2 | **Width** | How much time fits across: from ±0.1 ms to ±60 s, typed or picked. | Narrow (±1 ms) to see a good watch's beat error; wide to keep a drifting watch from wrapping. |
 | 3 | **Length** | How much time fits along: picked from 10 s to three days; typed (`45`, `5 min`, `2h`, `1:30:00`) or zoomed, from 2 s up to 80 hours. Zooming with the wheel stops at round lengths and at the take's own length. | Short to follow the last few seconds; long to see a whole take. |
 | 4 | **Fit** | Shows the whole take along the strip, and keeps growing with it. | To see everything at once. Zooming, looking back or clicking a moment on the Charts turns it off; changing the width leaves it on. See [Fit](#fit). |
@@ -89,6 +89,23 @@ can turn them on over an opened take.
   missing.
 - **On Still Paper** Fit is greyed. Its hover says "The paper is still, so
   there's nothing to fit".
+
+## Temperature
+
+![A made-up take of 10 minutes with all four lines on: the sensor was unplugged from 3:20 to 4:50, and the grey line breaks there](images/paper-strip-temperature.png)
+
+The thermometer switch draws the temperature logged in the take as a grey
+line, on an axis named **Temp. (°C)**. The line breaks where nothing was
+logged, as when the sensor was unplugged. Its scale always covers at least
+2 °C, so a room that stays within a few tenths draws as a nearly flat line.
+
+- **Greyed:** nothing was logged in the take, so there is no line, and the
+  other lines keep the room. A figure you typed in is one value for the
+  whole take, so it has no line either; it shows on the Listen card.
+- **To log it** you need a USB temperature sensor
+  ([chapter 5](05-the-readings-cards.md#temperature)).
+
+The temperature is only shown: no reading is corrected for it.
 
 ## Time of Day
 

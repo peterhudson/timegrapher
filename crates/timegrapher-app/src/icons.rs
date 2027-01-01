@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 83] = [
+const ALL: [Icon; 84] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -91,6 +91,7 @@ const ALL: [Icon; 83] = [
     Icon::ServoStand,
     Icon::OnDrawing,
     Icon::HideOutliers,
+    Icon::Temperature,
     Icon::TakeNotes,
 ];
 
@@ -403,6 +404,8 @@ fn drawing(icon: Icon) -> &'static str {
         // A level line with an arrow leaving it: the hours far off the rest
         // go off the scale.
         Icon::HideOutliers => r#"<path d="M3 15h9V6M9 8.5L12 5l3 3.5M16 15h5M3 20h18"/>"#,
+        // A thermometer and its marks: the temperature logged.
+        Icon::Temperature => timegrapher_core::icons::TEMPERATURE,
         // A pencil on a page of writing.
         Icon::TakeNotes => {
             r#"<path d="M19 11V5.5A1.5 1.5 0 0 0 17.5 4h-12A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M7.5 8.5h8M7.5 12h5M13 20l.6-2.8 6-6 2.2 2.2-6 6z"/>"#

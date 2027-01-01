@@ -16,7 +16,7 @@ use crate::be_angle;
 use crate::csv;
 use crate::figure_text::{base_digits, fixed_text, pm_text};
 use crate::poise;
-use crate::power_reserve::Results;
+use crate::power_reserve::{warmth, Results};
 use crate::session::{self, Position, PositionValue, Reading, SourcedFigures};
 use crate::stop::table::PositionsFigures;
 use crate::temperature::{self, Given};
@@ -115,7 +115,8 @@ pub fn line(cells: &[String], sep: char) -> String {
 }
 
 /// A Power Reserve run ([`Results`]) of `watch`: the run, then after a
-/// blank line its hours.
+/// blank line its hours, with a last column of their temperature where any
+/// was logged (#739).
 pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
     let mut out = String::new();
     let line = |cells: &[String]| line(cells, sep);
@@ -133,7 +134,8 @@ pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
         out += &line(&["Hours".into(), w]);
     }
     out += "\n";
-    out += &line(&[
+    let warm = warmth::logged(&r.hours);
+    let mut heads = vec![
         "Hour".into(),
         "Length (s)".into(),
         "Rate (s/d)".into(),
@@ -142,11 +144,13 @@ pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
         "Beat error from".into(),
         format!("{} (deg)", be_angle::NAME),
         "Read (s)".into(),
-    ]);
+    ];
+    heads.extend(warm.then(|| "Temperature (°C)".into()));
+    out += &line(&heads);
     // Core's figure rule, plain: no plus, an ASCII minus, never "-0".
     let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
     for h in &r.hours {
-        out += &line(&[
+        let mut cells = vec![
             // Where its row starts: whole, or a round's own (#4637).
             h.start_s
                 .map_or_else(|| h.hour.to_string(), |s| fixed_text(s / 3600.0, 2)),
@@ -160,7 +164,9 @@ pub fn power_reserve(r: &Results, watch: &str, sep: char) -> String {
             h.be_angle().map_or_else(String::new, |a| a.number()),
             // Empty where its share is a dash.
             num(h.read_share().map(|_| h.read_s), 0),
-        ]);
+        ];
+        cells.extend(warm.then(|| num(h.temperature_c, 1)));
+        out += &line(&cells);
     }
     if let Some(n) = crate::power_reserve::estimate_note(&r.hours) {
         out += "\n";

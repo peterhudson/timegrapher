@@ -4,7 +4,9 @@
 //! is one take's: the next goes back to the sensor.
 
 use super::*;
+use std::borrow::Cow;
 use timegrapher_core::session::Position as CorePosition;
+use timegrapher_core::temperature::log::Log;
 use timegrapher_core::temperature::sensor::{Now, Sensor, Status};
 use timegrapher_core::temperature::{self, Given, Source, Temperature};
 
@@ -135,6 +137,20 @@ impl TimegrapherApp {
                 }
             }
         }
+    }
+
+    /// The temperature logged over the take on show, or the session's so
+    /// far, on the clock its panes are on: an opened take's sound, else the
+    /// session's time, pauses and all.
+    pub(super) fn temperature_log(&self) -> Cow<'_, Log> {
+        if self.take_on_show().is_some() {
+            return Cow::Borrowed(&self.bench.take.take_temperature);
+        }
+        let session = &self.bench.session;
+        let log = (session.recorder.as_ref()).map(|r| r.temperature_log());
+        Cow::Owned(log.map_or_else(Log::default, |log| {
+            log.on_clock(|s| session.elapsed_of(s).unwrap_or(s))
+        }))
     }
 
     /// The sensor as it is now, where the field shows its live figure:

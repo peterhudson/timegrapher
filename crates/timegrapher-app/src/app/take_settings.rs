@@ -93,6 +93,9 @@ pub(super) struct TakeSettings {
     /// `None` for a session heard here, whose readings go by the clock
     /// kept for the input.
     pub(super) take_breaks: Option<Vec<timegrapher_core::breaks::Break>>,
+    /// The temperature logged with an opened take, empty for any other
+    /// ([`TimegrapherApp::temperature_log`]).
+    pub(super) take_temperature: timegrapher_core::temperature::log::Log,
     /// The recordings the take on show is joined from; none where it is
     /// one (core's `take_context::recordings`). Cleared with its breaks.
     pub(super) recordings: Vec<timegrapher_core::session::Recording>,
@@ -163,6 +166,7 @@ impl Default for TakeSettings {
             take_clock_source: None,
             take_usb_not_used: None,
             take_breaks: None,
+            take_temperature: Default::default(),
             recordings: Vec::new(),
             take_unlisted: None,
             brush: None,

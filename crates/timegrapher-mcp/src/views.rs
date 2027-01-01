@@ -241,6 +241,7 @@ fn icons() -> Value {
     })
     .collect();
     m.insert("info".into(), json!(icons::INFO));
+    m.insert("temperature".into(), json!(icons::TEMPERATURE));
     m.insert("mesh".into(), json!(icons::MESH));
     m.insert("width".into(), json!(icons::WIDTH));
     Value::Object(m)
@@ -439,7 +440,7 @@ pub const RESERVE_KEY: &str = "timegrapher/reserve";
 pub fn reserve_view(doc: &Value) -> Option<Value> {
     use timegrapher_core::figure_text::fixed_text;
     use timegrapher_core::position_line::{bare, unit_of};
-    use timegrapher_core::power_reserve::{Hour, Results};
+    use timegrapher_core::power_reserve::{warmth, Hour, Results};
     use timegrapher_core::steadiness::SeriesKind;
     let run = Results::from_json(&doc.get("power_reserve")?.to_string()).ok()?;
     if run.hours.is_empty() {
@@ -447,7 +448,7 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
     }
     // Core's rules for the run's charts, the app's too (#1761): each
     // hour's figure, its grey and the axis.
-    let series: Vec<Value> = [
+    let mut series: Vec<Value> = [
         SeriesKind::Rate,
         SeriesKind::Amplitude,
         SeriesKind::BeatError,
@@ -476,6 +477,22 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
         json!({ "series": k, "title": k.title(), "unit": unit_of(k), "axis": scale.map(|s| s.axis), "off_words": off_words, "steps": steps })
     })
     .collect();
+    // The temperature logged, where any was (#739).
+    if let Some(axis) = warmth::axis(&run.hours) {
+        let step = |h: &Hour| {
+            json!({
+                "value": h.temperature_c,
+                "text": h.temperature_hover(),
+                "figure": h.temperature_text(),
+                "band": null,
+                "grey": false,
+                "off": null,
+            })
+        };
+        let steps: Vec<Value> = run.hours.iter().map(step).collect();
+        let (title, unit, _) = warmth::CHART;
+        series.push(json!({ "series": "temperature", "title": title, "unit": unit, "axis": axis, "off_words": null, "steps": steps }));
+    }
     let hours: Vec<Value> = run
         .hours
         .iter()
@@ -1948,6 +1965,7 @@ mod tests {
             amplitude_deg: Some(280.0),
             beat_error_ms: Some(-0.4),
             beat_error_source: None,
+            temperature_c: None,
             caveats,
             read_s: 1800.0,
             bph: Some(28_800),
@@ -2021,6 +2039,21 @@ mod tests {
         assert!(v["grey_key"].is_null());
         assert!(v["hours_words"].is_null(), "a run in one position");
         assert!(reserve_view(&json!({})).is_none());
+        // No temperature logged, no series of it; logged, a fourth, with
+        // no figure in an hour that has none (#739).
+        assert_eq!(v["series"].as_array().unwrap().len(), 3);
+        let mut warm = unlock.clone();
+        (warm.hours[0].temperature_c, warm.hours[2].temperature_c) = (Some(22.5), Some(22.7));
+        let v = reserve_view(&json!({ "power_reserve": warm })).expect("a model");
+        let t = &v["series"][3];
+        assert_eq!(
+            (&t["series"], &t["unit"]),
+            (&json!("temperature"), &json!("°C"))
+        );
+        assert_eq!(t["steps"][0]["figure"], "22.5");
+        assert_eq!(t["steps"][2]["text"], "22.7 °C");
+        assert!(t["steps"][1]["value"].is_null());
+        assert!(t["axis"][1].as_f64().unwrap() - t["axis"][0].as_f64().unwrap() >= 2.0);
         // A run through two positions says what its hours are the mean
         // of; one kept before they were (#3430) shows none of its hours.
         let mut cycled = json!({ "power_reserve": unlock });

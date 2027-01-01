@@ -266,7 +266,7 @@ impl TimegrapherApp {
     /// it drew it. While it is read, the pane says so and nothing else.
     pub(super) fn run_down_pane(&mut self, ui: &mut eframe::egui::Ui) -> bool {
         let v = &self.bench.panes_view;
-        let charts = (v.reserve_series, v.reserve_hide_outliers);
+        let charts = (v.reserve_shown(), v.reserve_hide_outliers);
         let Some(caption) = self.run_down_caption().map(str::to_string) else {
             return false;
         };

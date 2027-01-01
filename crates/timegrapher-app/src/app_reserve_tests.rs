@@ -1060,7 +1060,7 @@ fn a_power_reserve_test_runs_in_the_cards_position() {
                 None,
                 (app.bench.test.position_card_title, ""),
                 true,
-                (false, [true; 3]),
+                (false, [true; 4]),
             );
         });
     });

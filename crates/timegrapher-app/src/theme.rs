@@ -2895,6 +2895,7 @@ pub enum Icon {
     OnDrawing,
     /// Leave outlying hours off the Power Reserve charts' scale (#4520).
     HideOutliers,
+    Temperature,
     /// The Notes pane (#4832).
     TakeNotes,
 }

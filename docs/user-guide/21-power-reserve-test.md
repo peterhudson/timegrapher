@@ -20,12 +20,12 @@ View menu.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **Series** (three icons) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts left on share the room; with all three off, the table stands alone. | To give one chart the whole height, or the table the whole pane. |
+| 1 | **Series** (four icons) | Turns each chart on or off: Rate, Amplitude, Beat Error, Temperature. The charts left on share the room; with all of them off, the table stands alone. Temperature is greyed when nothing was logged in the run. | To give one chart the whole height, or the table the whole pane. |
 | 2 | **Hide Outliers** | Scales each chart to the run. Hours far off it, such as the last ones before the watch stops, are marked at the chart's edge with a bar and an arrow, and that chart's title row counts them: "Off the scale: 1 h". The table keeps every figure. On unless switched off; greyed when no hour is far off the rest ("No hour here is far off the rest"). | Off, to see every hour on the scale, though a few wild ones can flatten the rest. |
 | 3 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. With no position known yet it reads "Runs in the position set on the Current Position card"; while a test runs, "Runs in Dial Up (DU)". | Set the position on the card before you start. |
 | 4 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23): tens of MB (megabytes), which every pane still reads, but which can't be measured again. Fixed while a test runs. | A run of 40 hours or more is a large file. Before a test, hover the line in the empty pane for the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. With too little room for that, a warning says so. |
 | 5 | **New Test** | Sets the test up on a clear Bench and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** then takes its place. | To start a run. |
-| 6 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column and a "BE Angle (deg)" column. | For a spreadsheet or a service record. |
+| 6 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column, a "BE Angle (deg)" column and, where it was logged, a "Temperature (°C)" column. | For a spreadsheet or a service record. |
 | 7 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. This pane has no **Export…** or **Save as Text…**. |
 | 8 | **i** (Info) | Opens the Info panel: the run in full ("No beat heard since 17 Nov 22:42" when it ended that way), where the take is kept, the beats' pauses, and what grey means in the table. | For the whole story behind the title's short form. |
 
@@ -173,6 +173,20 @@ lift angle through the amplitude, so a lift angle 7% off makes it 7%
 off; the ms does not. It is grey where its beat error or amplitude is,
 and a dash where there is no amplitude. [M5](m5-beat-error.md) says
 more.
+
+![A made-up run of 4.5 hours with the temperature logged, but for 18 minutes of its third hour](images/power-reserve-temperature.png)
+
+**Temperature.** When a USB temperature sensor logged the run
+([chapter 5](05-the-readings-cards.md#temperature)), a fourth chart under
+the beat error shows the temperature against the same hours, and the table
+has a **Temp.** (°C) column before Read. Each hour's figure is the mean of
+what was logged in it. It needs nine tenths of the hour logged; with less,
+or with none, the table shows a dash and the chart a gap. Masking a stretch
+of sound takes nothing away from it. The chart's scale always covers at
+least 2 °C. Use it to see whether the rate moved as the room did: no
+reading is corrected for temperature. With nothing logged there is no chart
+and no column. A temperature typed in is one value for the whole take, so
+it isn't in the hours.
 
 **Gaps and dashes.** A rate or an amplitude read from under a tenth of the
 hour's windows isn't given at all: the cell shows a dash, and its chart

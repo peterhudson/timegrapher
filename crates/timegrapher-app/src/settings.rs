@@ -203,6 +203,8 @@ pub struct PaneSettings {
     pub rate_line: bool,
     pub rate_guides: bool,
     pub overlays: [bool; 3],
+    /// Whether the strip draws the temperature logged too (#739).
+    pub strip_temperature: bool,
     pub follow: bool,
     /// The readings the Charts and Distributions panes draw: rate,
     /// amplitude, beat error. The charts' Match Strip and the
@@ -213,6 +215,8 @@ pub struct PaneSettings {
     /// The charts the Power Reserve pane draws (#1729): all three until
     /// one is turned off.
     pub reserve_series: [bool; 3],
+    /// Whether it draws the temperature's chart too (#739).
+    pub reserve_temperature: bool,
     /// Whether they leave outlying hours off their scale (#4520).
     pub reserve_hide_outliers: bool,
     /// The Positions Test pane's charts (#1729), the same.
@@ -616,10 +620,12 @@ impl Default for PaneSettings {
             rate_line: true,
             rate_guides: true,
             overlays: [true, false, false],
+            strip_temperature: true,
             follow: false,
             chart_series: RATE_ONLY,
             dist_series: RATE_ONLY,
             reserve_series: [true; 3],
+            reserve_temperature: true,
             reserve_hide_outliers: true,
             positions_series: [true; 3],
             complication_series: [true; 3],
