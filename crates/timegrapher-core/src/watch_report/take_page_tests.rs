@@ -17,11 +17,11 @@ fn pages(dir: &Path, report: &Template) -> Vec<Vec<String>> {
     texts(&sheet).into_iter().map(text).collect()
 }
 
-fn laid(dir: &Path, report: &Template) -> Sheet {
+fn laid(dir: &Path, report: &Template) -> Sheet<'static> {
     let shop = Shop::default();
     let about = about(None, report, &shop);
     let (title, parts) = with_take(dir, about.names, |s, ctx| read(s, ctx, dir, &about)).unwrap();
-    draw(&title, &parts, &[], (&shop, None), about.paper)
+    draw(&title, &parts, &[], (&shop, None), about.paper, &[])
 }
 
 fn standard() -> Template {
@@ -228,7 +228,14 @@ fn the_takes_photos_come_after_the_watchs() {
         test: "Positions Test".into(),
     };
     let parts = [Part::TakePhotos(vec![picture(40, 30)])];
-    let both = draw(&title, &parts, &[picture(30, 40)], (&shop, None), Paper::A4);
+    let both = draw(
+        &title,
+        &parts,
+        &[picture(30, 40)],
+        (&shop, None),
+        Paper::A4,
+        &[],
+    );
     let pages = texts(&both);
     assert_eq!(pages.len(), 2);
     let heads = pages[1].iter().filter(|t| t.1.starts_with("Photos"));
@@ -342,7 +349,7 @@ fn names_over_narrow_stretches_stay_whole_and_apart() {
         page.stretches = (0..count)
             .map(|i| stretch(i, i as f64 * 60.0 + wait(i)))
             .collect();
-        let sheet = draw(&title, &parts, &[], (&shop, None), Paper::A4);
+        let sheet = draw(&title, &parts, &[], (&shop, None), Paper::A4, &[]);
         let words: Vec<&str> = NAMES.iter().flat_map(|n| n.split(' ')).collect();
         let boxes: Vec<(String, [f32; 4])> = (sheet.marks()[1].iter())
             .filter_map(|m| match m {

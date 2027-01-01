@@ -116,7 +116,7 @@ pub(super) fn parts(report: &Template, names: PositionNames) -> Vec<Part> {
     parts
 }
 
-fn averages() -> Averages {
+pub(super) fn averages() -> Averages {
     let average = |a: [&str; 3]| a.map(String::from);
     Averages {
         figures: [

@@ -371,6 +371,23 @@ fn a_letter_the_font_lacks_is_drawn_with_this_computers_font() {
     // The small page in Settings has no such font and the same places.
     let small = draw(&title, &parts, &[], (&shop, None), Paper::A4, &[]);
     assert_eq!(small.marks(), sheet.marks());
+    // And the watch's name on the take's page.
+    let title = Title {
+        watch: "Seiko 日秒".into(),
+        ..example::title(&Template::new(""))
+    };
+    let page = take_page::TakePage::new(&title, example::averages());
+    let parts = [Part::Take(Box::new(page))];
+    let sheet = draw(
+        &title,
+        &parts,
+        &[],
+        (&Shop::default(), None),
+        Paper::A4,
+        &spare,
+    );
+    assert!(sheet.missing.is_empty());
+    assert!(texts(&sheet)[1].iter().any(|t| t.1 == title.watch));
 }
 
 /// The file is named for the watch and the day of the test, and a name
