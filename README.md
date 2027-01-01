@@ -67,22 +67,23 @@ cargo build --release --locked -p timegrapher-cli # Linux: libasound2-dev
 ```
 Duration     600.0 s at 48000 Hz
 Beat rate    28800 bph, 4799 beats found (100.0% of those expected)
-Rate         +8.9 ± 0.2 s/d, corrected for the sound card's clock (19.3 ppm slow, from 8 USB lines in the recording, 0.1 ppm apart); +10.5 s/d on the card's clock
-Beat error   0.16 ± 0.01 ms (from the unlock; 0.26 ms from the drop)
-Jitter       209 us per beat (within 10 s windows)
-Rate spread  6.8 to 12.3 s/d (5th-95th percentile of 10 s windows)
-Amplitude    298 ± 0.6 deg (Tick 298, Tock 297; lift angle 52 deg)
+Rate         +8.9 ± 0.4 s/d, corrected for the sound card's clock (19.3 ppm slow, from 8 USB lines in the recording, 0.1 ppm apart); +10.5 s/d on the card's clock
+Beat error   0.16 ± 0.01 ms (from the unlock; 0.27 ms from the drop)
+Jitter       213 us per beat (within 10 s windows)
+Rate spread  6.1 to 11.5 s/d (5th-95th percentile of 10 s windows), corrected for the sound card's clock; 7.8 to 13.2 s/d on the card's clock
+Amplitude    298 ± 2 deg (Tick 298, Tock 297; lift angle 52 deg)
+Conditions   1 faint side left out
 Shape        Tick: sound 1 in 98%, sound 2 in 100% of 299 windows; 1-2 2.35 ms, 1-3 7.10 ms, level 1/3 0.07, tail 0.12
              Tock: sound 1 in 100%, sound 2 in 100% of 299 windows; 1-2 2.24 ms, 1-3 7.06 ms, level 1/3 0.16, tail 0.17
-             beat error from the unlock +0.17 ms in the first quarter, +0.14 ms in the last (75 windows each)
+             beat error from the unlock +0.17 ms in the first quarter, +0.14 ms in the last (73 windows each)
 Periodic components in timing:
      154.8 s  explains   10% of variance
      100.1 s  explains    9% of variance
        5.0 s  explains    7% of variance
 Periodic components in amplitude:
-      46.4 s  explains   26% of variance
-       5.0 s  explains   15% of variance
-     107.6 s  explains    7% of variance
+      46.4 s  explains   28% of variance
+       5.0 s  explains   16% of variance
+     108.1 s  explains    7% of variance
 ```
 
 Options: `--bph` (guessed if omitted), `--lift` (degrees),
