@@ -134,8 +134,9 @@ pub fn lost_text(gap_s: f64) -> String {
 }
 
 /// What the app and `record` both say at a [`Live::Glitch`].
-pub const GLITCH_TEXT: &str = "The computer fell behind reading this input for a moment, and \
-     some sound may be lost. That moment is left out as a break, and listening carries on.";
+pub const GLITCH_TEXT: &str = "The computer fell behind reading this input, or the microphone \
+     went for a moment, and some sound may be lost. That moment is left out as a break, and \
+     listening carries on.";
 
 /// A live block's offset, seconds: its arrival `at` (on the host clock,
 /// as Unix seconds) less `end_s`, the audio seconds up to its end. The one

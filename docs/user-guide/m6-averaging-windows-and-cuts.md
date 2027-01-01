@@ -72,7 +72,7 @@ gives no rate: a few seconds of beats give a rate several s/d out.
 | The app says | What it means | What to do |
 | --- | --- | --- |
 | "2 breaks in this stretch: a hole in the sound, such as when the computer slept, or a stumble where the beats stepped off together by more than 4 ms." | The hover of the chip **2 Breaks**. The reading is made of the pieces either side; none crosses a break. | Nothing, unless they keep coming: then look for knocks, a loose cable or a sleeping computer. |
-| "The computer fell behind reading this input for a moment, and some sound may be lost. That moment is left out as a break, and listening carries on." | The computer was too busy to take in all the sound. | If it repeats, close other programs. |
+| "The computer fell behind reading this input, or the microphone went for a moment, and some sound may be lost. That moment is left out as a break, and listening carries on." | The computer was too busy to take in all the sound, or the microphone was unplugged or taken away and came back. | If it repeats, close other programs. |
 | "1 pause this take's session.json lists shows no gap in its clock log, so no time is counted for it." | The take's two records of its pauses differ. The clock log is believed. | Nothing. |
 | "This take's session.json could not be read, so its breaks were read from the clock log instead, which can miss a pause that lost under 0.5 s." | The take's own list of pauses is missing or damaged. | The readings stand. A short pause can show as a jump. |
 
