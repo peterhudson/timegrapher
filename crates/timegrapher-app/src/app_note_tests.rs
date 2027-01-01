@@ -657,7 +657,9 @@ fn photos_picked_follow_a_take_that_moves() {
     }
     assert!(take_note::photos(&second).is_empty());
 
+    // The move has the list read again, and a take being read isn't deleted.
     p.w.click_words(SECOND);
+    p.read();
     p.adds_a_photo(|app| {
         app.answer_take_ask(watches::Ask::Delete {
             take: second.clone(),
