@@ -3668,7 +3668,9 @@ positions, and the table and the differences where the first page hasn't
 them. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;
 one that can't be read is said so on the page, left as it was, and no
-report is made until it can.
+report is made until it can. What a newer version of the app has added to the
+file stays in it, and a report with such a part says so under its name and
+prints the rest.
 **General** is in two columns from 1600 wide (Appearance and Position
 Names at the left, wide enough for four Position Names tiles where the
 right column keeps 600 points), one below, at most 1000 points wide and centred. **Appearance** is three tiles, **Auto**,

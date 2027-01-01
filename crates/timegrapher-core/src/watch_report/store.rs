@@ -3,11 +3,15 @@
 //! [`crate::named_store`] keeps a list. The shop's logo is a copy of its
 //! own beside it. The file holds the names of the fields a report prints,
 //! never what a watch has in them.
+//!
+//! What a later version of the app adds to it is kept as it was: a key this
+//! one doesn't know in `later`, a level of pages in [`TakePages::Later`].
 
 use super::Paper;
 use crate::library::{self, same_field};
 use crate::named_store::{self, Named};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +41,7 @@ const CUSTOMER: &str = "Customer";
 /// The shop, printed on every page of every report. An empty one is left
 /// out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(default)]
 pub struct Shop {
     /// Its logo's file in the settings folder.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +55,8 @@ pub struct Shop {
     /// None until it is chosen: the paper of the computer's region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paper: Option<Paper>,
+    #[serde(flatten)]
+    pub(super) later: Map<String, Value>,
 }
 
 /// The footer as typed or kept: past its most lines a new one goes on along the
@@ -69,7 +75,7 @@ pub fn footer_text(typed: &str) -> String {
 }
 
 /// What a report has of each take after its first page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TakePages {
     #[default]
@@ -77,12 +83,15 @@ pub enum TakePages {
     /// A page with its figures, its rate and amplitude through the take and
     /// its test's results.
     Results,
+    /// One of a later version of the app, by its word in the file: prints
+    /// none here.
+    #[serde(untagged)]
+    Later(String),
 }
 
 /// One of the user's reports: what it prints beside what every report
 /// does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Template {
     pub name: String,
     /// The fields of the watch's that are ticked, by label.
@@ -101,6 +110,8 @@ pub struct Template {
     pub differences: bool,
     #[serde(default)]
     pub take_pages: TakePages,
+    #[serde(flatten)]
+    pub(super) later: Map<String, Value>,
 }
 
 impl Template {
@@ -117,6 +128,7 @@ impl Template {
             table: true,
             differences: true,
             take_pages: TakePages::None,
+            later: Map::new(),
         }
     }
 
@@ -177,11 +189,17 @@ impl Template {
             (false, false) => None,
         };
         let takes = match self.take_pages {
-            TakePages::None => None,
+            TakePages::None | TakePages::Later(_) => None,
             TakePages::Results => Some("1 for each take"),
         };
         let then = [takes, photos].into_iter().flatten();
         (std::iter::once("1 page").chain(then).collect::<Vec<_>>()).join(", then ")
+    }
+
+    /// Said of a report with a part this version of the app doesn't know.
+    pub fn later_words(&self) -> Option<&'static str> {
+        let later = !self.later.is_empty() || matches!(self.take_pages, TakePages::Later(_));
+        later.then_some("Part of this report needs a newer version of Open Timegrapher")
     }
 }
 
@@ -199,12 +217,13 @@ impl Named for Template {
 
 /// The shop and every report kept, in the order of their cards.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReportStore {
     schema: String,
     #[serde(default)]
     pub shop: Shop,
     pub reports: Vec<Template>,
+    #[serde(flatten)]
+    later: Map<String, Value>,
 }
 
 impl Default for ReportStore {
@@ -213,6 +232,7 @@ impl Default for ReportStore {
             schema: SCHEMA.to_string(),
             shop: Shop::default(),
             reports: Template::first(),
+            later: Map::new(),
         }
     }
 }
@@ -289,7 +309,7 @@ impl ReportStore {
             }
         }
         if was.take_pages != now.take_pages {
-            kept.take_pages = now.take_pages;
+            kept.take_pages = now.take_pages.clone();
         }
         Some(())
     }

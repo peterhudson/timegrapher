@@ -407,8 +407,12 @@ fn report_card(
     let mut asked = None;
     settings_cards::card_frame(ui, w, |ui| {
         let name = (name_id(c, &report.name), &report.name[..], NAME_HINT);
-        let pages = report.pages_words();
-        asked = settings_cards::named_head(ui, w, Icon::Document, name, &pages, card.error)
+        let words = [
+            Some(report.pages_words()),
+            report.later_words().map(Into::into),
+        ];
+        let caption = words.into_iter().flatten().collect::<Vec<_>>().join("\n");
+        asked = settings_cards::named_head(ui, w, Icon::Document, name, &caption, card.error)
             .map(ReportAsk::Rename);
         let pad = egui::Margin::symmetric(CARD_PAD as i8, 12);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
@@ -463,15 +467,18 @@ fn report_rows(g: &mut theme::Group<'_>, report: &Template, ticked: &str) -> Opt
     let hint = "What the report has of each take after its first page";
     g.row("Pages for Each Take", theme::Caption::None, hint, |ui| {
         let choices = [
-            (TakePages::None, "None", "The first page alone"),
+            (&TakePages::None, "None", "The first page alone"),
             (
-                TakePages::Results,
+                &TakePages::Results,
                 "Results",
                 "A page with the take's averages, its rate and amplitude over the take, and \
                  the results that aren't on the first page",
             ),
         ];
-        theme::segmented(ui, &mut changed.take_pages, &choices);
+        let mut picked = &report.take_pages;
+        if theme::segmented(ui, &mut picked, &choices) {
+            changed.take_pages = picked.clone();
+        }
     });
     if changed != *report {
         asked = Some(ReportAsk::Changed(changed));
