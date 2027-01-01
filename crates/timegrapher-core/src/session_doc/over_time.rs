@@ -109,3 +109,56 @@ fn of(read: &EntryRead, began_s: f64) -> OverTime {
         amplitude,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reading with no rate figure, or no amplitude figure, has none
+    /// drawn of it either, and the other is drawn as before. Nothing is
+    /// drawn where another watch is heard.
+    #[test]
+    fn what_the_reading_leaves_out_is_not_drawn() {
+        let dir = std::env::temp_dir().join(format!("tg-over-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 25.0,
+            ..Default::default()
+        };
+        let sound = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
+        crate::audio::write_wav(&dir.join("take.wav"), &sound).unwrap();
+        let text = "bph = 28800\nlift = 52.0\n[[recording]]\nfile = \"take.wav\"\n\
+                    position = \"DU\"\nsettle_s = 0.0\n";
+        let m: crate::session::Manifest = toml::from_str(text).unwrap();
+        let settings = take::EntrySettings {
+            stream: Default::default(),
+            card_clock: false,
+            settle_s: None,
+        };
+        let correction = |_: &std::path::Path| Ok(None);
+        let e = &m.recordings[0];
+        let read = take::measure_entry(&dir, &m, e, &settings, take::usb, correction);
+        let mut read = read.unwrap_or_else(|_| panic!("no reading"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = of(&read, 0.0);
+        assert!(!both.rate.is_empty() && !both.amplitude.is_empty());
+        let rate = read.measurement.rate_s_per_day.take();
+        let no_rate = of(&read, 0.0);
+        assert!(no_rate.rate.is_empty() && no_rate.amplitude == both.amplitude);
+        read.measurement.rate_s_per_day = rate;
+        let deg = read.measurement.amplitude_deg.take();
+        let no_amplitude = of(&read, 0.0);
+        assert!(no_amplitude.amplitude.is_empty() && no_amplitude.rate == both.rate);
+        read.measurement.amplitude_deg = deg;
+        read.log.other_rates = vec![crate::other_rate::OtherRate {
+            bph: 21_600,
+            from_s: 10.5,
+            to_s: 14.5,
+        }];
+        let apart = of(&read, 0.0);
+        for (what, all) in [("rate", apart.rate), ("amplitude", apart.amplitude)] {
+            let over = all.iter().any(|w| w.from_s < 14.4 && w.to_s > 10.6);
+            assert!(!all.is_empty() && !over, "{what}: {all:?}");
+        }
+    }
+}

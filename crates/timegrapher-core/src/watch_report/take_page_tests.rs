@@ -177,10 +177,11 @@ fn no_line_joins_two_positions_or_crosses_a_mask() {
             .find(|(p, _)| holds(p, from) && holds(p, to));
         let (place, lines) = in_one.unwrap_or_else(|| panic!("{m:?}"));
         *lines += 1;
-        // The first position's 12 s, of its 25.
+        // The first position's 11 to 13 s, of its 25.
         let first = place[0] < SIDE + 60.0;
-        let masked = place[0] + place[2] * 12.0 / 25.0;
-        assert!(!first || to.0 < masked || from.0 > masked, "{m:?}");
+        let at = |s: f32| place[0] + place[2] * s / 25.0;
+        let clear = from.0.max(to.0) < at(11.1) || from.0.min(to.0) > at(12.9);
+        assert!(!first || clear, "{m:?}");
     }
     let lines: Vec<bool> = stretches.iter().map(|s| s.1 > 0).collect();
     let chart = [true, true, true, false, true, true];

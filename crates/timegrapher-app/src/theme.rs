@@ -3454,9 +3454,7 @@ pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
     let id = name_lacks(ui);
     let wider = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     ui.data_mut(|d| d.insert_temp(id, 0.0_f32));
-    if wider > 0.0 {
-        ui.set_max_width(ui.available_width() + wider);
-    }
+    ui.set_max_width(ui.available_width() + wider);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     // Each item on one line, the menu as wide as its longest and the bar:
     // a watch's name broke at its hyphen (#2129).
@@ -3533,11 +3531,11 @@ pub fn menu_name<'a>(
     let whole = item.intrinsic_size.map_or(0.0, |s| s.x);
     let cut = whole > item.rect.width();
     let widest = MENU_NAME_W + 2.0 * ui.spacing().button_padding.x;
-    let lacks = whole.min(widest) - item.rect.width();
+    let lacks = (whole.min(widest) - item.rect.width()).ceil();
     let id = name_lacks(ui);
     // Only a [`long_menu`] gives it.
     let most = ui.data(|d| d.get_temp::<f32>(id));
-    if let Some(most) = most.filter(|_| lacks > 0.5) {
+    if let Some(most) = most.filter(|_| lacks > 0.0) {
         ui.data_mut(|d| d.insert_temp(id, most.max(lacks)));
         ui.ctx().request_discard("a menu's name needs more room");
     }
