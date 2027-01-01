@@ -8,7 +8,12 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-/// A file that can't be read, one of a later version of the app or one
+/// A file of one report, with `more` in it.
+fn kept_with(more: &str) -> String {
+    format!(r#"{{"schema": "{SCHEMA}", "reports": [{{"name": "A", "fields": [], {more}}}]}}"#)
+}
+
+/// A file that can't be read, one of a later schema, one damaged or one
 /// changed by hand to lead out of its folder is said so and left as it was,
 /// whatever is asked.
 #[test]
@@ -23,7 +28,8 @@ fn a_file_that_cant_be_read_is_left_as_it_was() {
         r#"{"schema": "timegrapher.reports/2", "reports": []}"#.to_string(),
         format!(r#"{{"schema": "{SCHEMA}", "reports": []}}"#),
         format!(r#"{{"schema": "{SCHEMA}", "reports": [{report}, {report}]}}"#),
-        format!(r#"{{"schema": "{SCHEMA}", "reports": [{report}], "colour": 1}}"#),
+        kept_with(r#""table": "yes""#),
+        kept_with(r#""take_pages": 4"#),
         format!(
             r#"{{"schema": "{SCHEMA}", "shop": {{"logo": "../report-logo-1.png"}}, "reports": [{report}]}}"#
         ),
@@ -36,6 +42,83 @@ fn a_file_that_cant_be_read_is_left_as_it_was() {
     }
     let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
     assert_eq!(left.len(), 2, "a copy left behind: {left:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// What a later version of the app adds to the file stays in it whatever is
+/// changed here, and goes with a copy of its report. That report alone says
+/// so, and prints what this version knows of it.
+#[test]
+fn what_a_later_version_keeps_is_never_lost() {
+    let dir = folder("later");
+    let p = dir.join(STORE_FILE);
+    let text = r#"{"schema": "timegrapher.reports/1", "labels": {"size": [62, 29]},
+        "shop": {"name": "Example", "tax_number": "12"},
+        "reports": [{"name": "Full", "fields": ["Customer"], "table": true,
+            "take_pages": "everything", "spectrum": true},
+            {"name": "Summary", "fields": []}]}"#;
+    fs::write(&p, text).unwrap();
+    let full = ReportStore::load_from(&p).unwrap().reports[0].clone();
+    let mut known = full.clone();
+    (known.take_pages, known.later) = (TakePages::None, Map::new());
+    assert_eq!(full.pages_words(), known.pages_words());
+    let drawn = |r: &Template| {
+        let names = crate::watch_report::PositionNames::Crown;
+        crate::watch_report::example(r, &Shop::default(), None, Paper::A4, names)
+    };
+    assert_eq!(drawn(&full), drawn(&known));
+    assert!(full.later_words().is_some() && known.later_words().is_none());
+    known.take_pages = TakePages::Later("everything".into());
+    assert!(known.later_words().is_some(), "the level alone");
+
+    let logo = dir.join("logo.png");
+    fs::write(&logo, b"\x89PNG and the rest").unwrap();
+    let mut off = full.clone();
+    off.table = false;
+    ReportStore::update_at(&p, |s| {
+        s.change(&full, &off).unwrap();
+        s.duplicate("Full").unwrap();
+        let mut renamed = s.get("Full").unwrap().clone();
+        renamed.name = "Complete".into();
+        s.add();
+        s.save(renamed, Some("Full"))
+    })
+    .unwrap();
+    set_logo(&p, &logo).unwrap();
+    remove_logo(&p).unwrap();
+    let file = || serde_json::from_str::<Value>(&fs::read_to_string(&p).unwrap()).unwrap();
+    let now = file();
+    assert_eq!(now["labels"]["size"][1], 29);
+    assert_eq!(now["shop"]["tax_number"], "12");
+    for (i, name) in ["Complete", "Full copy"].into_iter().enumerate() {
+        let r = &now["reports"][i];
+        assert_eq!((&r["name"], &r["table"]), (&name.into(), &false.into()));
+        assert_eq!(
+            (&r["take_pages"], &r["spectrum"]),
+            (&"everything".into(), &true.into())
+        );
+    }
+    for other in ["Summary", NEW_REPORT_NAME] {
+        let s = ReportStore::load_from(&p).unwrap();
+        assert_eq!(s.get(other).unwrap().later_words(), None);
+    }
+
+    // A level picked here takes its place, and the key stays.
+    let (_, s) = ReportStore::update_at(&p, |s| {
+        let was = s.reports[0].clone();
+        let now = Template {
+            take_pages: TakePages::Results,
+            ..was.clone()
+        };
+        s.change(&was, &now).ok_or(String::new())
+    })
+    .unwrap();
+    assert!(s.reports[0].later_words().is_some(), "its key");
+    let r = &file()["reports"][0];
+    assert_eq!(
+        (&r["take_pages"], &r["spectrum"]),
+        (&"results".into(), &true.into())
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

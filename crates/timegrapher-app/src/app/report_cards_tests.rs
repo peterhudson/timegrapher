@@ -391,6 +391,36 @@ fn a_logo_is_taken_only_if_it_can_be_read() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A report with a part of a later version's says so on its card alone, with
+/// neither choice of pages picked; picking one takes that level's place, and
+/// the shop's card works.
+#[test]
+fn a_later_versions_report_says_so_on_its_card() {
+    let ctx = themed();
+    let (mut app, dir) = with_reports("later");
+    let path = dir.join("reports.json");
+    let text = r#"{"schema": "timegrapher.reports/1", "reports": [
+        {"name": "Full", "fields": [], "take_pages": "everything"},
+        {"name": "Summary", "fields": []}]}"#;
+    std::fs::write(&path, text).unwrap();
+    app.reports = Reports::at(Some(path.clone()));
+    app.shop_asked(ShopAsk::Text(|s| &mut s.name, "Example Repair".into()));
+    assert_eq!(kept(&app).shop.name, "Example Repair");
+    let words = kept(&app).reports[0].later_words().unwrap();
+    let out = frames(&mut app, &ctx, WIDE, 3, vec![]);
+    let text = painted_text(&out);
+    assert_eq!(text.matches(words).count(), 1, "{text}");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("\"everything\""), "{saved}");
+    let none = placed(&out, "None");
+    let first = none.iter().min_by(|a, b| a.left().total_cmp(&b.left()));
+    click(&mut app, &ctx, WIDE, first.unwrap().center());
+    assert_eq!(kept(&app).reports[0].take_pages, TakePages::None);
+    let text = painted_text(&frames(&mut app, &ctx, WIDE, 2, vec![]));
+    assert!(!text.contains(words), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A file that can't be read is said so, with no card to change it by, and
 /// is left as it was.
 #[test]
