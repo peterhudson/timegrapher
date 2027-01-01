@@ -2337,8 +2337,9 @@ the same, given to a tenth where nine tenths of the hour's `span_s` was
 logged, one 10 s row allowed for its ends (`temperature::log::HOUR_SHARE`).
 Time the take was paused counts as not logged, and a mask takes nothing
 away. Otherwise the table has a dash and the chart a gap. Its axis covers at
-least 2 °C, and it is never scaled by Hide Outliers. With nothing logged
-there is no chart and no column, and the toolbar's Temperature is greyed.
+least 2 °C, and it is never scaled by Hide Outliers. Where no hour
+has a figure there is no chart and no column, and the toolbar's Temperature
+is greyed.
 Hours kept in `power-reserve.json` before it have none until they are read
 again.
 **Save as CSV…** and **Copy** give the watch, the run and the table, with

@@ -25,7 +25,7 @@ pub const COLUMN: (&str, &str, &str) = (
 pub const TOO_LITTLE: &str = "Too little of this row's temperature was logged";
 
 /// Why there is no chart or column of it.
-pub const NONE: &str = "No temperature was logged with this run";
+pub const NONE: &str = "No hour here has enough temperature logged";
 
 /// `hours` of the run at `run`, each given the mean of what was logged in
 /// it ([`crate::temperature::log::Log::mean`]), or in the round its row is.

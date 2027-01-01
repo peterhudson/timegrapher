@@ -20,7 +20,7 @@ View menu.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **Series** (four icons) | Turns each chart on or off: Rate, Amplitude, Beat Error, Temperature. The charts left on share the room; with all of them off, the table stands alone. Temperature is greyed when nothing was logged in the run. | To give one chart the whole height, or the table the whole pane. |
+| 1 | **Series** (four icons) | Turns each chart on or off: Rate, Amplitude, Beat Error, Temperature. The charts left on share the room; with all of them off, the table stands alone. Temperature is greyed when no hour has enough of it logged. | To give one chart the whole height, or the table the whole pane. |
 | 2 | **Hide Outliers** | Scales each chart to the run. Hours far off it, such as the last ones before the watch stops, are marked at the chart's edge with a bar and an arrow, and that chart's title row counts them: "Off the scale: 1 h". The table keeps every figure. On unless switched off; greyed when no hour is far off the rest ("No hour here is far off the rest"). | Off, to see every hour on the scale, though a few wild ones can flatten the rest. |
 | 3 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. With no position known yet it reads "Runs in the position set on the Current Position card"; while a test runs, "Runs in Dial Up (DU)". | Set the position on the card before you start. |
 | 4 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23): tens of MB (megabytes), which every pane still reads, but which can't be measured again. Fixed while a test runs. | A run of 40 hours or more is a large file. Before a test, hover the line in the empty pane for the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. With too little room for that, a warning says so. |
@@ -184,8 +184,8 @@ what was logged in it. It needs nine tenths of the hour logged; with less,
 or with none, the table shows a dash and the chart a gap. Masking a stretch
 of sound takes nothing away from it. The chart's scale always covers at
 least 2 °C. Use it to see whether the rate moved as the room did: no
-reading is corrected for temperature. With nothing logged there is no chart
-and no column. A temperature typed in is one value for the whole take, so
+reading is corrected for temperature. When no hour has enough logged there is
+no chart and no column. A temperature typed in is one value for the whole take, so
 it isn't in the hours.
 
 **Gaps and dashes.** A rate or an amplitude read from under a tenth of the
