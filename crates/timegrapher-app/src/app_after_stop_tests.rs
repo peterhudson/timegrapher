@@ -287,7 +287,8 @@ fn guided_stopped_at(base: &Path, test: guided::Test, bph: Option<u32>) -> Timeg
     app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, base);
     app.change_bph(bph);
-    let mut test = test.timed(5.0, 40.0);
+    // Long enough for the ten clock lines a correction needs (#4851).
+    let mut test = test.timed(5.0, 55.0);
     test.bph_set = bph;
     app.bench.test.guided = Some(test);
     app.bench.session.set_settle_s(5.0);
@@ -1235,12 +1236,12 @@ fn a_take_copied_just_after_stop_has_the_hours_read_again_in_both() {
 #[test]
 fn a_paused_take_not_read_whole_counts_its_pause_once() {
     use timegrapher_core::usbclock::{LiveClock, UsbClock};
-    // The clock on show, and where it puts the 110 s session's end.
+    // The clock on show, and where it puts the 150 s session's end.
     let shown = |app: &mut TimegrapherApp| {
         app.bench_frame(true);
-        let clock = live_usb::reading_clock(app.bench.take.take_clock.as_ref(), false, None, 110.0);
-        let end_s = clock.as_ref().map_or(110.0, |c| c.map(110.0) - c.map(0.0));
-        assert!((end_s - 110.0).abs() < 0.1, "{end_s}");
+        let clock = live_usb::reading_clock(app.bench.take.take_clock.as_ref(), false, None, 150.0);
+        let end_s = clock.as_ref().map_or(150.0, |c| c.map(150.0) - c.map(0.0));
+        assert!((end_s - 150.0).abs() < 0.1, "{end_s}");
         clock.map(|c| c.ppm)
     };
     let from_log = |app: &TimegrapherApp| {
@@ -1255,7 +1256,7 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
             true => f64::from((k as u32 / 50).wrapping_mul(2_654_435_761) >> 16) / 65_536.0 * 0.2,
             false => 0.0,
         };
-        hear_late(&mut app, &tx, (0, 40), late);
+        hear_late(&mut app, &tx, (0, 60), late);
         let now = app.bench.recording.live.as_ref().unwrap().duration_s();
         app.bench.session.pause(now).unwrap().unwrap();
         app.bench.session.resume("test").unwrap();
@@ -1263,7 +1264,7 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
         live.skip(30.0);
         let now = live.duration_s();
         app.bench.session.resumed_at(now);
-        hear_late(&mut app, &tx, (40, 80), |k| 30.0 + late(k));
+        hear_late(&mut app, &tx, (60, 120), |k| 30.0 + late(k));
         app.stop();
         let ppm = shown(&mut app);
         if !loose {
@@ -1288,11 +1289,11 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
                 spread_ppm: 0.2,
             };
             let u = app.bench.recording.live_usb.as_mut().unwrap();
-            // Over all 80 s, so the app's own read of the first 60 s, in
+            // Over all 120 s, so the app's own read of the first 60 s, in
             // already or not, doesn't stand in its place.
             u.measured(LiveClock::Measured {
                 clock,
-                over_s: 80.0,
+                over_s: 120.0,
             });
             assert_eq!(shown(&mut app), Some(60.0), "the lines");
             assert!(from_log(&app), "with the log for its breaks");

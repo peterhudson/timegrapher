@@ -408,7 +408,9 @@ A clock log (`--clock`, or a recording's `clock` in its session file)
 under 10 entries or measured to a standard error over 20 ppm corrects
 nothing. It then only places its breaks, and the rates go on the
 correction given or stored for the input, as with no log, or stay on the
-card's clock when there is none. `session` gives that correction in
+card's clock when there is none. A log's entries in the first 3 s of sound
+and its last one only show breaks: they don't count towards the 10 or measure
+the card (#4851). `session` gives that correction in
 `clock_ppm` and names both in `clock_source`; `series` in `clock.ppm` and
 `clock.from`; `long` in `clock.ppm` and
 `input.settings.clock_correction`. Whichever was used, the fit's `withheld` gives `ppm`, `ppm_sd`, `points`, `span_s`

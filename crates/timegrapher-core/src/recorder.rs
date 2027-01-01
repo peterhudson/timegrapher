@@ -238,9 +238,8 @@ const CLOCK_EVERY_S: f64 = 10.0;
 /// Over the first seconds of a take the clock log gets a line every
 /// [`CLOCK_EARLY_EVERY_S`] instead, so a take of a few seconds still has
 /// the entries a clock fit needs ([`crate::clock::ClockFit`] wants three
-/// after it drops a stray one). Few enough that a log still reaches
-/// [`crate::clock::MIN_POINTS`] entries, where it may correct a rate,
-/// only after about a minute.
+/// after it drops a stray one). They show breaks, and never measure the
+/// card ([`crate::clock::ClockFit::of_take`]).
 pub const CLOCK_EARLY_S: f64 = 3.0;
 const CLOCK_EARLY_EVERY_S: f64 = 1.0;
 
