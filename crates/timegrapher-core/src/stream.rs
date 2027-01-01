@@ -3079,7 +3079,7 @@ mod tests {
     }
 
     /// The envelope windows kept are the good beats', over the whole take:
-    /// none for the faint beats of a quiet stretch (−20 dB, 20 to 30 s),
+    /// none for the faint beats of a quiet stretch (−20 dB, 20 to 24 s),
     /// and the beats after the first minute too, within the sample's
     /// budget.
     #[test]
@@ -3094,7 +3094,7 @@ mod tests {
         );
         let fs = a.sample_rate as f64;
         for (i, v) in a.samples.iter_mut().enumerate() {
-            if (20.0..30.0).contains(&(i as f64 / fs)) {
+            if (20.0..24.0).contains(&(i as f64 / fs)) {
                 *v *= 0.1;
             }
         }

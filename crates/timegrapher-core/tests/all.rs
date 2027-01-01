@@ -40,6 +40,7 @@ mod off_standard;
 mod period_wheel_harmonic;
 mod position_names;
 mod quiet_rate_heard_instead;
+mod quiet_stretch;
 mod quiet_track_slide;
 mod rate_given;
 mod read_as_recorded;

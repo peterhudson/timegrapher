@@ -78,7 +78,7 @@ Each word below means exactly this, everywhere: in the code, the docs, the app a
 
 | Term | Meaning | Where |
 |---|---|---|
-| **Beat** | One tick or tock found in the sound. It has a time (its drop, on audio seconds), a number (counted from the start, skipped beats included), and a quality (how well it matches the take's usual beat; about 1 for a typical beat). | `beats.rs:74` |
+| **Beat** | One tick or tock found in the sound. It has a time (its drop, on audio seconds), a number (counted from the start, skipped beats included), and a quality (how well it matches the usual beat of the sound about it; about 1 for a typical beat). | `beats.rs:74` |
 | **Good beat** | A beat with quality above 0.4. Only good beats are timed or measured. | `Beat::is_good` |
 | **Tick, Tock** | The even and the odd numbered beats: the watch's two sides. | `stream.rs:87` |
 | **Unlock, drop** | The first and last sounds of a beat. The time between them gives amplitude. | `amplitude.rs` |
