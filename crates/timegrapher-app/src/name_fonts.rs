@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui::mutex::Mutex;
 use eframe::egui::{self, Context, FontData, FontDefinitions, FullOutput, Shape};
-use timegrapher_core::system_fonts;
+use timegrapher_core::system_fonts::{self, SystemFont};
 
 use crate::theme;
 
@@ -91,9 +91,13 @@ fn find(ctx: &Context, found: &Mutex<Found>, mut lacking: BTreeSet<char>) {
     let mut found = found.lock();
     lacking.retain(|&c| !found.iter().any(|(_, f)| has(f, c)));
     let fonts = system_fonts::covering(&lacking);
-    if fonts.is_empty() {
-        return;
+    if !fonts.is_empty() {
+        draw_with(ctx, &mut found, fonts);
     }
+}
+
+/// Draw with `fonts` too from now on.
+fn draw_with(ctx: &Context, found: &mut Found, fonts: Vec<SystemFont>) {
     for f in fonts {
         // Kept until the app closes: egui copies a font it is lent for less.
         let mut data = FontData::from_static(Box::leak(f.data.into_boxed_slice()));
@@ -101,7 +105,7 @@ fn find(ctx: &Context, found: &Mutex<Found>, mut lacking: BTreeSet<char>) {
         let name = format!("system {} {}", found.len(), f.family);
         found.push((name, Arc::new(data)));
     }
-    ctx.set_fonts(theme::fonts(&found));
+    ctx.set_fonts(theme::fonts(found));
     ctx.request_repaint();
 }
 
@@ -140,6 +144,30 @@ mod tests {
         // The next pass starts the search, and the same letters start none.
         draw(&ctx, "時計 King Seiko 시계");
         assert_eq!(lacking(&ctx), "");
+    }
+
+    /// The next pass draws with a font found, beside one found before it.
+    #[test]
+    fn the_app_draws_with_a_font_found() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        draw(&ctx, "");
+        let mut found = Found::new();
+        for family in ["Yu Gothic", "Malgun Gothic"] {
+            let font = SystemFont {
+                family: family.into(),
+                data: theme::fonts(&[]).font_data["noto-cjk"].font.to_vec(),
+                index: 0,
+            };
+            draw_with(&ctx, &mut found, vec![font]);
+        }
+        assert!(draw(&ctx, "").is_zero(), "drawn again at once");
+        let used = ctx.fonts(|f| f.definitions().families.clone());
+        for (family, names) in used {
+            for name in ["system 0 Yu Gothic", "system 1 Malgun Gothic"] {
+                assert!(names.iter().any(|n| n == name), "{family:?}: {names:?}");
+            }
+        }
     }
 
     /// A font found is in every family, and leaves the app's own letters,

@@ -19,6 +19,7 @@ use crate::position_names::PositionNames;
 use crate::session::{mean_of_words, Position, PositionValue, Reading};
 use crate::session_doc::{positions_over, unread_lines, Options, Session};
 use crate::stop::table::{averages, OverStops, PositionsFigures};
+use crate::system_fonts::{self, SystemFont};
 use crate::take::{ClockApplied, ClockFrom};
 use crate::{position_line, text_report};
 use sheet::Sheet;
@@ -73,8 +74,8 @@ pub const JPEG_QUALITY: u8 = 88;
 /// A report made.
 pub struct Report {
     pub pdf: Vec<u8>,
-    /// Characters the page's font has no letter for, printed as an empty
-    /// box.
+    /// Characters neither the page's font nor any on this computer has a
+    /// letter for, printed as an empty box.
     pub missing: String,
     /// Each picture left out, and why it couldn't be read.
     pub unread: Vec<String>,
@@ -109,11 +110,30 @@ pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
         .filter_map(|p| read(p, PictureKind::Photo))
         .collect();
     let paper = about.shop.paper.unwrap_or(about.paper);
-    let sheet = draw(&title, &parts, &photos, (about.shop, logo), paper);
+    let drawn = |spare| {
+        draw(
+            &title,
+            &parts,
+            &photos,
+            (about.shop, logo.clone()),
+            paper,
+            spare,
+        )
+    };
+    let file = |sheet: &Sheet| {
+        let pdf = sheet.pdf(&format!("{} report", title.watch))?;
+        Some((pdf, sheet.missing.iter().collect()))
+    };
+    let own = drawn(&[]);
+    let spare = system_fonts::covering_in_a_file(&own.missing);
+    let with_spare = (!spare.is_empty()).then(|| file(&drawn(&spare))).flatten();
+    // A font of this computer's that can't be put in the file leaves boxes.
+    let made = with_spare.or_else(|| file(&own));
+    let (pdf, missing) = made.ok_or("its fonts don't read")?;
     Ok(Report {
-        missing: sheet.missing.iter().collect(),
+        pdf,
+        missing,
         unread,
-        pdf: sheet.pdf(&format!("{} report", title.watch)),
     })
 }
 
@@ -626,8 +646,8 @@ impl Letterhead {
 }
 
 /// The page being filled, from the top down.
-struct Layout {
-    sheet: Sheet,
+struct Layout<'a> {
+    sheet: Sheet<'a>,
     shop: Letterhead,
     /// Where the next thing goes, from the page's top.
     y: f32,
@@ -637,7 +657,7 @@ struct Layout {
     again: String,
 }
 
-impl Layout {
+impl Layout<'_> {
     fn right(&self) -> f32 {
         self.sheet.size().0 - SIDE
     }
@@ -696,14 +716,16 @@ impl Layout {
     }
 }
 
-fn draw(
+/// `spare`: fonts for the letters the page's own lacks.
+fn draw<'a>(
     title: &Title,
     parts: &[Part],
     photos: &[Arc<Picture>],
     (shop, logo): (&Shop, Option<Arc<Picture>>),
     paper: Paper,
-) -> Sheet {
-    let laid = |row| draw_parts(title, parts, (shop, logo.clone()), paper, row);
+    spare: &'a [SystemFont],
+) -> Sheet<'a> {
+    let laid = |row| draw_parts(title, parts, (shop, logo.clone()), paper, row, spare);
     let mut l = laid(ROW);
     // A few lines too many for the page close its rows up.
     if l.sheet.pages() > 1 {
@@ -718,14 +740,15 @@ fn draw(
 }
 
 /// The report but its photos and its footers, each row `row` high.
-fn draw_parts(
+fn draw_parts<'a>(
     title: &Title,
     parts: &[Part],
     (shop, logo): (&Shop, Option<Arc<Picture>>),
     paper: Paper,
     row: f32,
-) -> Layout {
-    let mut sheet = Sheet::new(paper);
+    spare: &'a [SystemFont],
+) -> Layout<'a> {
+    let mut sheet = Sheet::new(paper, spare);
     let shop = Letterhead::new(&sheet, shop, logo);
     let y = shop.draw(&mut sheet, TOP);
     let mut l = Layout {
