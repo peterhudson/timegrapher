@@ -111,7 +111,9 @@ change is kept at once.
 
 On the take's page each position has a grey band for the time it was
 measured. The rate is drawn for every 10 seconds and the amplitude for every
-2. A gap in the line is where nothing was measured.
+2. A gap in the line is where no whole step could be read: between two
+positions, round a stretch you masked, and often at a position's start and
+end.
 
 Photos go two across on pages after the report. One that can't be read is
 left out, and the status bar names it.

@@ -104,8 +104,8 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
     .map(|(heading, kind)| draw_over_time(l, heading, kind, &p.stretches));
     if drawn.contains(&true) {
         l.paragraph(
-            "Each step is the rate over 10 seconds, or the amplitude over 2. Nothing is drawn \
-             where nothing was measured.",
+            "Each step is the rate over 10 seconds, or the amplitude over 2. A gap is where no \
+             whole step could be read.",
             SMALL,
         );
     }
