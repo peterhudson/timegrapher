@@ -3449,9 +3449,13 @@ pub fn info_text(ui: &mut Ui, id: egui::Id, (caption, lines): (&str, &[String]),
 pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
     let margins = Frame::menu(ui.style()).total_margin().sum().y;
     let room = ui.ctx().content_rect().height() - margins;
-    // egui keeps a menu to the height it first opened at; this lets it
-    // grow, as when a watch is added.
+    // egui keeps a menu to the size it first opened at; this lets it
+    // grow, as when a watch is added or given a longer name.
     ui.set_max_height(room);
+    let id = name_lacks(ui);
+    let wider = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    ui.data_mut(|d| d.insert_temp(id, 0.0_f32));
+    ui.set_max_width(ui.available_width() + wider);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     // Each item on one line, the menu as wide as its longest and the bar:
     // a watch's name broke at its hyphen (#2129).
@@ -3511,6 +3515,12 @@ pub fn long_submenu(ui: &mut Ui, words: &str, items: impl FnOnce(&mut Ui)) -> Re
 /// opens from.
 pub const MENU_NAME_W: f32 = 300.0;
 
+/// Where a name in the menu `ui` is in leaves how much wider it needs the
+/// menu to be, for [`long_menu`] to give it.
+fn name_lacks(ui: &Ui) -> egui::Id {
+    egui::Id::new("menu name lacks").with(ui.layer_id())
+}
+
 /// A watch's `name` as an item of a menu, drawn by `item`: a very long one
 /// is cut short, and whole in its hover (#4434).
 pub fn menu_name<'a>(
@@ -3519,7 +3529,17 @@ pub fn menu_name<'a>(
     item: impl FnOnce(&mut Ui, egui::Atom<'a>) -> Response,
 ) -> Response {
     let item = item(ui, name.atom_max_width(MENU_NAME_W));
-    let cut = item.intrinsic_size.is_some_and(|s| s.x > item.rect.width());
+    let whole = item.intrinsic_size.map_or(0.0, |s| s.x);
+    let cut = whole > item.rect.width();
+    let widest = MENU_NAME_W + 2.0 * ui.spacing().button_padding.x;
+    let lacks = (whole.min(widest) - item.rect.width()).ceil();
+    let id = name_lacks(ui);
+    // Only a [`long_menu`] gives it.
+    let most = ui.data(|d| d.get_temp::<f32>(id));
+    if let Some(most) = most.filter(|_| lacks > 0.0) {
+        ui.data_mut(|d| d.insert_temp(id, most.max(lacks)));
+        ui.ctx().request_discard("a menu's name needs more room");
+    }
     match cut {
         true => item.on_hover_text(name),
         false => item,

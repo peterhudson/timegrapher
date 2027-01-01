@@ -1,10 +1,11 @@
-//! A report on a watch, for its owner: one Positions Test on one page, as a
+//! A report on a watch, for its owner: one Positions Test on one page, then
+//! on a page of its own where the report asks for it ([`take_page`]), as a
 //! PDF (#1866). Core reads the take as `timegrapher session` does
 //! ([`crate::session_doc`]), takes every figure from what the Positions Test
 //! table and the text report show, and draws the page; the caller only says
 //! where to save it.
 //!
-//! The page is a list of parts ([`Part`]), each drawn on its own with its
+//! A report is a list of parts ([`Part`]), each drawn on its own with its
 //! heading. A part the take has nothing for isn't in the list, nor one the
 //! user's report ([`Template`]) leaves out. A caveat is never left out.
 
@@ -17,7 +18,7 @@ use crate::figure_text::{base_digits, figure, figure_with_pm, pm_text, true_minu
 use crate::library::Watch;
 use crate::position_names::PositionNames;
 use crate::session::{mean_of_words, Position, PositionValue, Reading};
-use crate::session_doc::{positions_over, unread_lines, Options, Session};
+use crate::session_doc::{positions_over, unread_lines, Ctx, Options, Session};
 use crate::stop::table::{averages, OverStops, PositionsFigures};
 use crate::system_fonts::{self, SystemFont};
 use crate::take::{ClockApplied, ClockFrom};
@@ -25,7 +26,7 @@ use crate::{position_line, text_report};
 use sheet::Sheet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use store::{Shop, Template};
+use store::{Shop, TakePages, Template};
 
 /// What a report is made with, besides the take.
 pub struct About<'a> {
@@ -34,6 +35,8 @@ pub struct About<'a> {
     pub watch: Option<&'a Watch>,
     /// The watch's photos.
     pub photos: &'a [PathBuf],
+    /// The take's.
+    pub take_photos: &'a [PathBuf],
     /// Which of the user's reports it is.
     pub report: &'a Template,
     pub shop: &'a Shop,
@@ -91,11 +94,9 @@ pub fn file_name(name: &str, dir: &Path) -> String {
 
 /// The report on the Positions Test in the take folder `dir`.
 pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
-    let (title, parts) = with_session(dir, about.names, |s| {
-        (title(s, dir, about), parts(s, about.names, about.report))
-    })?;
+    let (title, mut parts) = with_take(dir, about.names, |s, ctx| read(s, ctx, dir, about))?;
     let mut unread = Vec::new();
-    let mut read = |path: &PathBuf, kind| {
+    let mut picture = |path: &PathBuf, kind| {
         let read = (about.read)(path, kind).map(Arc::new);
         // The logo is a copy under a name of the app's own.
         let name = match kind {
@@ -104,11 +105,19 @@ pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
         };
         read.map_err(|e| unread.push(format!("{name}: {e}"))).ok()
     };
-    let logo = about.logo.as_ref().and_then(|l| read(l, PictureKind::Logo));
-    let photos: Vec<_> = (about.photos.iter())
-        .filter(|_| about.report.watch_photos)
-        .filter_map(|p| read(p, PictureKind::Photo))
-        .collect();
+    let logo = about
+        .logo
+        .as_ref()
+        .and_then(|l| picture(l, PictureKind::Logo));
+    let mut all = |photos: &[PathBuf], wanted: bool| -> Vec<Arc<Picture>> {
+        let photos = photos.iter().filter(|_| wanted);
+        (photos.filter_map(|p| picture(p, PictureKind::Photo))).collect()
+    };
+    let photos = all(about.photos, about.report.watch_photos);
+    parts.push(Part::TakePhotos(all(
+        about.take_photos,
+        about.report.take_photos,
+    )));
     let paper = about.shop.paper.unwrap_or(about.paper);
     let drawn = |spare| {
         draw(
@@ -137,11 +146,23 @@ pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
     })
 }
 
+/// What is printed of the take `s` in `dir`, read in `ctx`: all of it but the
+/// photos.
+fn read(s: &Session, ctx: &Ctx, dir: &Path, about: &About) -> Result<(Title, Vec<Part>), String> {
+    let title = title(s, dir, about);
+    let mut parts = parts(s, about.names, about.report);
+    if about.report.take_pages == TakePages::Results {
+        let over = crate::session_doc::over_time(ctx, &s.readings)?;
+        parts.push(take_page::part(s, over, &title, about));
+    }
+    Ok((title, parts))
+}
+
 /// `make` of the take in `dir`, read as `timegrapher session` reads it.
-fn with_session<T>(
+fn with_take<T>(
     dir: &Path,
     names: PositionNames,
-    make: impl FnOnce(&Session) -> T,
+    make: impl FnOnce(&Session, &Ctx) -> Result<T, String>,
 ) -> Result<T, String> {
     let options = Options {
         position_names: names,
@@ -151,8 +172,8 @@ fn with_session<T>(
     };
     let quiet = |_: crate::session_doc::Said| {};
     let take = crate::session_doc::Take::open(&[dir.to_path_buf()], &options, &quiet)?;
-    let session = take.read(&options, serde_json::Value::Null, &quiet)?;
-    Ok(make(&session))
+    let ctx = take.ctx(&options, &quiet);
+    make(&take.read_in(&ctx, serde_json::Value::Null)?, &ctx)
 }
 
 /// When the take in `dir` began, in its recording computer's time as its
@@ -177,7 +198,7 @@ struct Title {
     test: String,
 }
 
-/// A part of the page under its title.
+/// A part of the report under its title.
 enum Part {
     Averages(Box<Averages>),
     Chart(Vec<Bar>),
@@ -185,6 +206,10 @@ enum Part {
     Differences(Vec<[String; 2]>),
     Notes(String),
     AboutReadings(Vec<String>),
+    /// On a page of its own.
+    Take(Box<take_page::TakePage>),
+    /// After everything else.
+    TakePhotos(Vec<Arc<Picture>>),
 }
 
 /// The three averages, and what is said under them.
@@ -275,12 +300,35 @@ fn shown(s: &Session) -> (Vec<Reading>, Vec<Position>) {
     (readings, rows)
 }
 
+/// The figures of the readings [`shown`].
+struct Shown {
+    readings: Vec<Reading>,
+    table: PositionsFigures,
+    averages: Averages,
+}
+
+impl Shown {
+    fn of(s: &Session, name: &dyn Fn(Position) -> String) -> Shown {
+        let (readings, rows) = shown(s);
+        let (_, list) = positions_over(s, &readings);
+        let figures = text_report::figures(&readings);
+        let table = crate::stop::table::positions_figures(&figures, &rows, list);
+        let averages = averages_part(averages(&figures, &rows, list), &readings, name);
+        Shown {
+            readings,
+            table,
+            averages,
+        }
+    }
+}
+
 fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
-    let (readings, rows) = shown(s);
-    let (_, list) = positions_over(s, &readings);
-    let figures = text_report::figures(&readings);
-    let table = crate::stop::table::positions_figures(&figures, &rows, list);
     let name = |p: Position| p.words_in(names);
+    let Shown {
+        readings,
+        table,
+        averages,
+    } = Shown::of(s, &name);
     let bars = (table.ix.positions.iter())
         .map(|v| Bar {
             name: name(v.position),
@@ -301,14 +349,7 @@ fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
     if !report.table {
         about.append(&mut left_out);
     }
-    let mut parts = vec![
-        Part::Averages(Box::new(averages_part(
-            averages(&figures, &rows, list),
-            &readings,
-            &name,
-        ))),
-        Part::Chart(bars),
-    ];
+    let mut parts = vec![Part::Averages(Box::new(averages)), Part::Chart(bars)];
     if report.table {
         parts.push(Part::Table(Table {
             rows: table.ix.positions.iter().map(|v| row(v, &name)).collect(),
@@ -513,6 +554,7 @@ mod colour {
     pub const GAINS: u32 = 0xb80c7e;
     pub const LOSES: u32 = 0xe39ac8;
     pub const LINK: u32 = 0x0b62c4;
+    pub const MEASURED: u32 = 0xf4f6f7;
 }
 
 const BODY: Style = style(13.0, colour::INK);
@@ -671,10 +713,15 @@ impl Layout<'_> {
         self.sheet.size().1 - self.shop.footer() - 8.0
     }
 
-    /// A new page, the shop, the watch and the test at its top.
-    fn next_page(&mut self) {
+    /// A new page, the shop at its top.
+    fn bare_page(&mut self) {
         self.sheet.add_page();
         self.y = self.shop.draw(&mut self.sheet, TOP);
+    }
+
+    /// A new page, the shop, the watch and the test at its top.
+    fn next_page(&mut self) {
+        self.bare_page();
         for line in self.sheet.wrapped(&self.again, self.width(), SMALL) {
             self.sheet.text((SIDE, self.y + LINE / 2.0), &line, SMALL);
             self.y += LINE;
@@ -734,7 +781,14 @@ fn draw<'a>(
             l = close;
         }
     }
-    draw_photos(&mut l, photos);
+    let of_take = parts.iter().filter_map(|p| match p {
+        Part::TakePhotos(photos) => Some(("Photos of the take", &photos[..])),
+        _ => None,
+    });
+    let groups: Vec<_> = (std::iter::once(("Photos of the watch", photos)).chain(of_take))
+        .filter(|(_, photos)| !photos.is_empty())
+        .collect();
+    draw_photos(&mut l, &groups);
     draw_footers(&mut l);
     l.sheet
 }
@@ -775,10 +829,16 @@ fn draw_parts<'a>(
                     l.paragraph(line, SMALL);
                 }
             }
+            Part::Take(_) | Part::TakePhotos(_) => {}
         }
     }
     let lines = |p: &Part| matches!(p, Part::Chart(bars) if bars.iter().any(|b| b.pm.is_some()));
     draw_key(&mut l, parts.iter().any(lines));
+    for p in parts {
+        if let Part::Take(p) = p {
+            take_page::draw(&mut l, p);
+        }
+    }
     l
 }
 
@@ -787,27 +847,30 @@ fn draw_parts<'a>(
 const PHOTO_GAP: f32 = 16.0;
 const PHOTO_H: f32 = 270.0;
 
-/// The watch's photos, two across, from a page of their own.
-fn draw_photos(l: &mut Layout, photos: &[Arc<Picture>]) {
-    if photos.is_empty() {
+/// Each of `groups`, photos under their heading, two across, all from a page
+/// of their own.
+fn draw_photos(l: &mut Layout, groups: &[(&str, &[Arc<Picture>])]) {
+    if groups.is_empty() {
         return;
     }
     l.next_page();
     l.y -= 16.0;
     let width = (l.width() - PHOTO_GAP) / 2.0;
-    for (i, pair) in photos.chunks(2).enumerate() {
-        let sizes: Vec<_> = pair.iter().map(|p| p.fitted((width, PHOTO_H))).collect();
-        let height = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
-        if i == 0 {
-            l.heading("Photos of the watch", height);
-        } else {
-            l.room(height);
+    for (heading, photos) in groups {
+        for (i, pair) in photos.chunks(2).enumerate() {
+            let sizes: Vec<_> = pair.iter().map(|p| p.fitted((width, PHOTO_H))).collect();
+            let height = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
+            if i == 0 {
+                l.heading(heading, height);
+            } else {
+                l.room(height);
+            }
+            for (k, (photo, size)) in pair.iter().zip(sizes).enumerate() {
+                let x = SIDE + (width + PHOTO_GAP) * k as f32;
+                l.sheet.picture((x, l.y), size, photo);
+            }
+            l.y += height + PHOTO_GAP;
         }
-        for (k, (photo, size)) in pair.iter().zip(sizes).enumerate() {
-            let x = SIDE + (width + PHOTO_GAP) * k as f32;
-            l.sheet.picture((x, l.y), size, photo);
-        }
-        l.y += height + PHOTO_GAP;
     }
 }
 
@@ -1013,6 +1076,7 @@ fn draw_footers(l: &mut Layout) {
 }
 
 mod example;
+mod take_page;
 
 pub use example::{example, Example};
 
