@@ -864,8 +864,9 @@ the watch's takes. Those being recorded, or whose sound is being removed, are
 left out and counted under About the Readings; with none left the item is
 greyed, as it is on several in Unsorted Takes. One Positions Test prints its
 own page; anything else prints a list (core `watch_report/list.rs`), a line
-for each take with what its row shows and its ±, or why there are no figures,
-with the take's own lift angle or beat rate where the takes differ. A caveat
+for each take with what its row shows and its ± (a Positions Test's are the
+averages of its own page, which one position alone has none of), or why there
+are no figures, with the take's own lift angle or beat rate where the takes differ. A caveat
 that is not every take's names its take.
 
 Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed while its sound is being
