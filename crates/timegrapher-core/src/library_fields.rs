@@ -109,11 +109,16 @@ impl Library {
         (SUGGESTED_FIELDS.into_iter()).filter(move |s| !holds(listed, s))
     }
 
-    /// `w` with the fields in the list alone, for what is made to be given
-    /// away: a removed one's value has no box to be seen or cleared in.
+    /// `w` with the fields in the list alone, called as they are there, for
+    /// what is made to be given away: a removed one's value has no box to be
+    /// seen or cleared in.
     pub fn with_listed_fields(&self, w: &Watch) -> Watch {
         let mut w = w.clone();
-        w.fields.retain(|f| holds(self.fields(), &f.label));
+        w.fields.retain_mut(|f| {
+            let name = self.fields().iter().find(|n| same_field(n, &f.label));
+            f.label = name.cloned().unwrap_or_default();
+            name.is_some()
+        });
         w
     }
 

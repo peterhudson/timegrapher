@@ -7,6 +7,7 @@
 use pdf_writer::types::{ActionType, AnnotationType, CidFontType, FontFlags, SystemInfo};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The app's own fonts (`crates/timegrapher-app/assets/fonts/README.md`).
 const REGULAR: &[u8] = include_bytes!("../../../timegrapher-app/assets/fonts/Inter-Regular.ttf");
@@ -16,7 +17,8 @@ const SEMIBOLD: &[u8] = include_bytes!("../../../timegrapher-app/assets/fonts/In
 const PT: f32 = 0.75;
 
 /// The paper a report is made for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Paper {
     Letter,
     A4,
@@ -106,6 +108,34 @@ pub enum Mark {
     },
     /// Filled: x, y, width and height.
     Block { place: [f32; 4], colour: u32 },
+    /// One of the report's pictures, by its number: x, y, width and height.
+    Picture { place: [f32; 4], picture: usize },
+}
+
+/// A picture on a page, the right way up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    /// Its width and height, pixels.
+    pub size: [u32; 2],
+    pub pixels: Pixels,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pixels {
+    /// Red, green and blue of each, from the top left: nothing is lost.
+    Rgb(Vec<u8>),
+    /// A JPEG file of three colours, which goes into the PDF as it is.
+    Jpeg(Vec<u8>),
+}
+
+impl Picture {
+    /// Its width and height, design pixels, as large as fits in `room`
+    /// with its shape kept.
+    pub fn fitted(&self, room: (f32, f32)) -> (f32, f32) {
+        let [w, h] = self.size.map(|n| n.max(1) as f32);
+        let scale = (room.0 / w).min(room.1 / h);
+        (w * scale, h * scale)
+    }
 }
 
 #[derive(Default)]
@@ -121,6 +151,7 @@ pub struct Sheet {
     /// Regular, then semibold.
     fonts: [Font; 2],
     pages: Vec<Page>,
+    pictures: Vec<Arc<Picture>>,
     current: usize,
     /// Characters asked for that the fonts have no letter for.
     pub missing: BTreeSet<char>,
@@ -135,6 +166,7 @@ impl Sheet {
                 Font::new(SEMIBOLD, "Inter-SemiBold"),
             ],
             pages: Vec::new(),
+            pictures: Vec::new(),
             current: 0,
             missing: BTreeSet::new(),
         };
@@ -166,9 +198,21 @@ impl Sheet {
     }
 
     /// What is drawn on each page.
-    #[cfg(test)]
     pub fn marks(&self) -> Vec<&[Mark]> {
         self.pages.iter().map(|p| &p.marks[..]).collect()
+    }
+
+    /// `picture`, `w` by `h`, its top left corner at `x`, `y`.
+    pub fn picture(&mut self, (x, y): (f32, f32), (w, h): (f32, f32), picture: &Arc<Picture>) {
+        let has = |p: &Arc<Picture>| Arc::ptr_eq(p, picture);
+        let n = self.pictures.iter().position(has).unwrap_or_else(|| {
+            self.pictures.push(picture.clone());
+            self.pictures.len() - 1
+        });
+        self.mark(Mark::Picture {
+            place: [x, y, w, h],
+            picture: n,
+        });
     }
 
     /// How wide `text` is in `style`.
@@ -318,6 +362,15 @@ impl Sheet {
                     c.rect(*x, up(y + h), *w, *h);
                     c.fill_nonzero();
                 }
+                Mark::Picture {
+                    place: [x, y, w, h],
+                    picture,
+                } => {
+                    c.save_state();
+                    c.transform([*w, 0.0, 0.0, *h, *x, up(y + h)]);
+                    c.x_object(Name(picture_name(*picture).as_bytes()));
+                    c.restore_state();
+                }
             }
         }
         c.finish().to_vec()
@@ -341,6 +394,9 @@ impl Sheet {
         for (font, id) in self.fonts.iter().zip(fonts) {
             write_font(&mut pdf, font, id, &mut next);
         }
+        let pictures: Vec<Ref> = (self.pictures.iter())
+            .map(|p| write_picture(&mut pdf, p, next()))
+            .collect();
         let (w, h) = (self.size.0 * PT, self.size.1 * PT);
         let mut kids = Vec::new();
         for page in &self.pages {
@@ -368,6 +424,11 @@ impl Sheet {
                 named.pair(name, font);
             }
             named.finish();
+            let mut named = resources.x_objects();
+            for (n, id) in pictures.iter().enumerate() {
+                named.pair(Name(picture_name(n).as_bytes()), id);
+            }
+            named.finish();
             resources.finish();
             p.finish();
             let body = deflated(&self.written(&page.marks));
@@ -385,6 +446,25 @@ impl Sheet {
 
 /// What the pages call the two fonts.
 const FONT_NAMES: [Name; 2] = [Name(b"Regular"), Name(b"Semibold")];
+
+/// What the pages call picture `n`.
+fn picture_name(n: usize) -> String {
+    format!("Picture{n}")
+}
+
+/// `picture` in the file as `id`.
+fn write_picture(pdf: &mut Pdf, picture: &Picture, id: Ref) -> Ref {
+    let (data, filter) = match &picture.pixels {
+        Pixels::Rgb(rgb) => (&deflated(rgb), Filter::FlateDecode),
+        Pixels::Jpeg(file) => (file, Filter::DctDecode),
+    };
+    let [w, h] = picture.size.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+    let mut image = pdf.image_xobject(id, data);
+    image.filter(filter);
+    image.width(w).height(h).bits_per_component(8);
+    image.color_space().device_rgb();
+    id
+}
 
 fn rgb(colour: u32) -> [f32; 3] {
     [16, 8, 0].map(|shift| ((colour >> shift) & 0xff) as f32 / 255.0)

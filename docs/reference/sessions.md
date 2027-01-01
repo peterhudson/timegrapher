@@ -15,7 +15,7 @@ The command prints a summary and writes `session_report/` next to the
 session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording, with a last column
 `complication` for a Complication Test's take, and `temperature_c` where
-a [temperature](#a-takes-temperature) was given), and the
+a [temperature](#a-takes-temperature) was logged or typed in), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
 read, no 45° stop was, or the take is a test of
@@ -240,6 +240,16 @@ key.
 
 ### A take's temperature
 
+A take the app records with a USB temperature sensor found (#739) has
+`temperature.csv` beside its sound: a comment line, the header
+`take_s,temperature_c`, then a row for each 10 s of the take, on the take's
+own clock (`take_s`, the middle of the 10 s, in seconds of its sound). The
+sensor is asked once a second. A row is the median of the readings in its
+10 s, to 0.01 °C, and there is one only where five or more were read: nothing
+is filled in, and the 10 s begin anew after a break. A second probe would be
+a further column: columns are read by name, and others are passed over.
+A take with no reading has no file. `record` doesn't log the sensor yet.
+
 A temperature typed in for a take, on the app's Listen card or with
 `record --temperature-c`, is in its `session.json` as
 `"typed_temperature_c": 22.5`: °C to a tenth, from -40 to 125 (#739). One
@@ -252,12 +262,14 @@ given one. A take whose session file lists folders, as `timegrapher record`
 writes it, has each folder's own, and one typed on it in the app goes into
 each of them.
 
-It is one take's, and no figure is changed by it. Core `temperature` reads
+It is one take's, and no figure is changed by it. Where a take has both, the
+logged one is given. Core `temperature` reads
 and writes it for every surface: a reading's `temperature` in the JSON
-(`source` `typed`, `low_c` and `high_c`, and for a take where some readings
+(`source` `logged` or `typed`, `low_c` and `high_c`, to a tenth: of a logged
+one the lowest and highest rows whose middle is in the reading's stretch, and for a take where some readings
 have none, `readings`: how many have one, and how many there are), the last column of
 `positions-report.csv` and of `readings.csv`, and one line in core's words,
-"Temperature: 22.5 °C, typed in.", under the app's Positions Test table, in
+"Temperature: 22.4 to 22.9 °C." or "Temperature: 22.5 °C, typed in.", under the app's Positions Test table, in
 the CSV's notes, in the text output and as `report.temperature`. Where the
 readings' takes differ it gives the lowest and highest, and where some have
 none, how many it is of. The plain-text reports and `report.html` don't
@@ -749,10 +761,9 @@ Each reading is:
   does;
 - beat error measured from the unlock, as tg and bench timegraphers do
   (median of the 2 s windows); this is the value the report shows first.
-  The beat error from the drop (from a line fitted through each stretch's
-  beats or, from 35 min heard, the mean of lines through short slices of it) is
-  shown beside it, and used when no unlock is found. Both are shown as a
-  size. Which beat is longer is not shown: Tick is the side that comes
+  The beat error from the drop (the mean of lines fitted through short
+  slices of each stretch's beats) is shown beside it, and used when no
+  unlock is found. Both are shown as a size. Which beat is longer is not shown: Tick is the side that comes
   late over the first few seconds, or the first beat heard where the beat
   error is nearer zero than 0.1 ms, so a take starts positive.
   `summary.json` keeps the signed values;

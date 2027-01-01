@@ -55,6 +55,16 @@ pub struct Tucked {
     pub shown: bool,
 }
 
+impl Tucked {
+    /// The Notes pane where it starts: on the right (#4832).
+    pub const NOTES: Tucked = Tucked {
+        pane: Pane::Notes,
+        edge: Edge::Right,
+        size: None,
+        shown: true,
+    };
+}
+
 /// The pane that is out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Out {
@@ -185,6 +195,20 @@ impl Tucks {
             }
         }
         t
+    }
+
+    /// The tucked panes of a layout never changed: Notes, on the right.
+    pub(super) fn starting() -> Self {
+        let mut t = Self::default();
+        t.tuck_notes();
+        t
+    }
+
+    /// The Notes pane, hidden among the panes, tucked where it starts.
+    pub(super) fn tuck_notes(&mut self) {
+        if self.of(Pane::Notes).is_none() {
+            self.kept.push(Tucked::NOTES);
+        }
     }
 
     pub(super) fn kept(&self) -> Vec<Tucked> {

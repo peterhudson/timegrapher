@@ -427,6 +427,7 @@ fn measure_all(
                         .filter_map(|e| e.reference.as_ref())
                         .all(|r| r.same_clock_as(false)),
                     opened: take::OpenedOnce::of(base, m),
+                    temperature: Default::default(),
                 };
                 let r = if let Some(p) = provenance {
                     session_cmd::read_one_with_context(&m.recordings[i], &ctx).map(

@@ -1,7 +1,8 @@
 //! A temperature typed in for a take (#739): `record --temperature-c` keeps
 //! it, `session` and `watches show` give the same figure back and say it was
 //! typed in, a take without one reads as it always has, and it stays with
-//! the take when it is moved or kept as its analysis.
+//! the take when it is moved or kept as its analysis. One a sensor logged is
+//! given the same way.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -178,4 +179,46 @@ fn copy(from: &Path, to: &Path) {
     for e in fs::read_dir(from).unwrap().flatten() {
         fs::copy(e.path(), to.join(e.file_name())).unwrap();
     }
+}
+
+/// One a sensor logged beside the sound (#739) reads the same on every
+/// surface: each reading's lowest and highest, said as measured, never as
+/// typed in, in place of one typed for the same take.
+#[test]
+fn a_logged_temperature_reads_the_same_on_every_surface() {
+    let (d, wav) = scratch("logged");
+    let root = d.join("Timegrapher Data");
+    Library::create(&root)
+        .unwrap()
+        .add(&Watch::new("Pepsi"))
+        .unwrap();
+    let root = root.to_str().unwrap();
+    let to = ["--watch", "Pepsi", "--library", root];
+    let first = record(&wav, &to, "DU", &["--temperature-c", "19"]);
+    let take = PathBuf::from(first["take"].as_str().unwrap());
+    let rows = "take_s,temperature_c\n5.00,22.41\n15.00,22.93\n25.00,22.55\n";
+    fs::write(take.join("temperature.csv"), rows).unwrap();
+
+    let logged = json!({"source": "logged", "low_c": 22.4, "high_c": 22.9});
+    let line = "Temperature: 22.4 to 22.9 °C.";
+    assert_eq!(shown(root, "Pepsi")["temperature"], logged);
+    let said = text(&run(&["watches", "show", "Pepsi", "--library", root]));
+    assert!(said.contains(line), "{said}");
+
+    let session = take.parent().unwrap();
+    let at = session.to_str().unwrap();
+    let v = doc(&["session", at, "--json"]);
+    assert_eq!(v["readings"][0]["temperature"], logged);
+    assert_eq!(v["report"]["temperature"], line);
+    let csv = v["csv_reports"][0]["text"].as_str().unwrap();
+    assert!(
+        csv.contains(line) && csv.contains(",22.4 to 22.9\n"),
+        "{csv}"
+    );
+    let said = text(&run(&["session", at]));
+    assert!(said.contains(&format!("\n{line}\n")), "{said}");
+    let readings = session.join(timegrapher_core::take::REPORT_DIR);
+    let readings = fs::read_to_string(readings.join("readings.csv")).unwrap();
+    assert!(readings.trim_end().ends_with(",22.4 to 22.9"), "{readings}");
+    let _ = fs::remove_dir_all(&d);
 }

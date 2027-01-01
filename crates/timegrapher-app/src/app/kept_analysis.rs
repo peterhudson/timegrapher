@@ -529,6 +529,7 @@ impl TimegrapherApp {
     /// session has left it behind for its parts.
     fn kept_in_place(&mut self, u: Unwritten, dir: PathBuf) {
         if !self.is_recording(&u.recording) {
+            self.left_note_to(&u.recording, &dir);
             // Already gone when it held no parts yet.
             let gone = std::fs::remove_dir_all(&u.recording);
             if let (Err(e), true) = (gone, u.recording.exists()) {
@@ -536,6 +537,7 @@ impl TimegrapherApp {
             }
             return;
         }
+        self.note_saved_in(&dir);
         self.bench
             .session
             .mark_saved(u.total_s, dir.clone(), u.metadata);
@@ -971,6 +973,7 @@ impl TimegrapherApp {
                 }) {
                     self.read_test_again(&dir, Streamed::No);
                 }
+                self.note_copied_to(&dir);
                 self.bench.keeping.analysis_kept_to = Some((dir, job.total_s));
             }
             Err(e) => self.error(format!("Keeping the analysis failed: {e}")),

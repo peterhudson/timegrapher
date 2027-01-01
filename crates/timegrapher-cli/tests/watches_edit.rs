@@ -1,7 +1,7 @@
 //! `watches new|edit|add-take|move-take|note|keep-analysis-only|
 //! delete-take|add-photos|delete-photo` make the app's Watches changes, and only
 //! `add-take` works while the app has the library open.
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use timegrapher_core::library::{Library, TAKES};
@@ -858,7 +858,22 @@ fn a_takes_note_is_written_shown_and_removed() {
         ),
         "{text}"
     );
-    // Without text, it goes.
+    // Its photos, by file name (#4832).
+    assert_eq!(show(&base, "Pepsi")["takes"][0]["photos"], json!([]));
+    assert!(!text.contains("Photos:"), "{text}");
+    let photos = Path::new(&t).join("photos");
+    std::fs::create_dir(&photos).unwrap();
+    for name in ["Movement.JPG", "Dial.png"] {
+        std::fs::write(photos.join(name), "an image").unwrap();
+    }
+    let named = json!(["Dial.png", "Movement.JPG"]);
+    assert_eq!(show(&base, "Pepsi")["takes"][0]["photos"], named);
+    let text = String::from_utf8(run(&base, &["watches", "show", "Pepsi"]).stdout).unwrap();
+    assert!(
+        text.contains("\n      Photos: Dial.png, Movement.JPG\n      Folder: "),
+        "{text}"
+    );
+    // Without text, the note goes.
     let out = run(&base, &["watches", "note", &t]);
     assert!(out.status.success());
     assert_eq!(

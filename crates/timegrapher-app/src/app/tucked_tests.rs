@@ -16,6 +16,13 @@ struct Window {
 
 const DT: f64 = 0.05;
 
+/// The app as it starts, but for the Notes pane's tab on the right.
+fn none_tucked() -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.panes_view.tucks = Tucks::default();
+    app
+}
+
 impl Window {
     fn new(app: TimegrapherApp, size: (f32, f32)) -> Window {
         let ctx = egui::Context::default();
@@ -33,8 +40,7 @@ impl Window {
     }
 
     fn at_start() -> Window {
-        let app = TimegrapherApp::with_devices(Vec::new(), None);
-        Window::new(app, (1280.0, 820.0))
+        Window::new(none_tucked(), (1280.0, 820.0))
     }
 
     fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
@@ -307,8 +313,7 @@ fn a_tab_landing_under_the_pointer_stays_in() {
 /// as for one among the others: pressed, they hide its tab.
 #[test]
 fn a_tucked_panes_icon_hides_its_tab() {
-    let app = TimegrapherApp::with_devices(Vec::new(), None);
-    let mut w = Window::new(app, (1000.0, 700.0));
+    let mut w = Window::new(none_tucked(), (1000.0, 700.0));
     w.ctx.all_styles_mut(|s| {
         s.interaction.tooltip_delay = 0.0;
         s.interaction.show_tooltips_only_when_still = false;
@@ -610,7 +615,7 @@ fn a_tucked_pane_is_hidden_and_shown_as_a_tab() {
     );
     assert!(w.places().iter().all(|(p, _)| *p != Pane::Scope));
     w.app.run_menu_command(&ctx, MenuCommand::ResetPanes);
-    assert_eq!(w.tucked(), []);
+    assert_eq!(w.tucked(), [(Pane::Notes, Edge::Right)], "as at the start");
     assert!(pane_visible(
         &w.app.bench.panes_view.panes.tiles,
         Pane::Scope
@@ -649,7 +654,7 @@ fn a_pane_out_keeps_the_size_it_is_dragged_to() {
     let kept = w.app.settings();
     let kept = serde_json::to_string(&kept).unwrap();
     let kept: Settings = serde_json::from_str(&kept).unwrap();
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut app = none_tucked();
     app.add_station();
     assert_eq!(app.add_bench(1), Some(1));
     app.bench.panes_view.restore(kept.view);
@@ -802,3 +807,43 @@ fn side_tabs_leave_the_profile_room_at_800_by_600() {
 
 #[path = "edge_dock_tests.rs"]
 mod edge_dock;
+
+/// Notes starts tucked on the right: at the first start, after Reset
+/// Panes, and in a layout from a build without it, whose own tucked panes
+/// stay (#4832). Put away since, it stays away.
+#[test]
+fn notes_starts_tucked_on_the_right() {
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut w = Window::new(app, (1000.0, 700.0));
+    assert_eq!(w.tucked(), [(Pane::Notes, Edge::Right)]);
+    assert!(w.tab(Pane::Notes).x > 960.0);
+    w.click(w.tab(Pane::Notes));
+    w.rest(0.2);
+    assert_eq!(w.out(), Some(Pane::Notes));
+    w.app.show_pane(Pane::Notes, false);
+    let restored = |view: crate::settings::PaneSettings| {
+        let mut v = pane_view::PaneView::default();
+        v.restore(view);
+        let kept = v.tucks.kept();
+        (kept.iter().map(|t| (t.pane, t.shown))).collect::<Vec<_>>()
+    };
+    assert_eq!(restored(w.app.settings().view), [(Pane::Notes, false)]);
+    // From before it: Scope tucked, and no Notes anywhere.
+    let mut old = none_tucked();
+    old.tuck(Pane::Scope, Edge::Bottom);
+    let mut view = old.settings().view;
+    let tree = view.panes.as_mut().unwrap();
+    let notes = tree.tiles.find_pane(&Pane::Notes).unwrap();
+    tree.remove_recursively(notes);
+    assert_eq!(restored(view), [(Pane::Scope, true), (Pane::Notes, true)]);
+    // A layout with Notes docked that says nothing of the edges keeps it.
+    let mut docked = none_tucked();
+    docked.show_pane(Pane::Notes, true);
+    let mut json = serde_json::to_value(docked.settings()).unwrap();
+    json.as_object_mut()
+        .unwrap()
+        .remove("panes_tucked")
+        .unwrap();
+    let kept: Settings = serde_json::from_value(json).unwrap();
+    assert_eq!(restored(kept.view), []);
+}

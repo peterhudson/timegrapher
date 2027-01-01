@@ -427,7 +427,13 @@ fn track_slides(
     // A slow average of each side's match, for the beat window's floor.
     let mut typical = [level.unwrap_or(0.0); 2];
     // A slow average of the match halfway between beats, where a watch
-    // is silent: the noise, measured only while the track holds.
+    // is silent: the noise. It is measured half a beat after each beat, and
+    // once the track is lost half a beat before each span's highest peak,
+    // so a loud noise over, the watch is told from the noise now, not from
+    // that one (#4787): after a peak of the noise, the watch's first beat
+    // back may be. A noise that much louder while lost ([`NEW_NOISE`]) is a
+    // new one, taken at once: learnt slowly, a noise that starts in the
+    // quiet after the watch stops passed for beats.
     let mut noise: Option<f32> = None;
     // Where the track was carried off the watch ([`Slide`]).
     let mut slide = Slide::carrying(carried);
@@ -545,11 +551,6 @@ fn track_slides(
             }
             out.push((t, v, k, !rescued, false));
             misses = 0;
-            let (w, mid) = (0.01 * fs, t + 0.5 * per);
-            if mid + w < n as f64 {
-                let m = rms(&x[(mid - w) as usize..(mid + w) as usize]);
-                noise = Some(noise.map_or(m, |o| 0.95 * o + 0.05 * m));
-            }
             let ty = &mut typical[side(k)];
             *ty = if *ty > 0.0 { 0.95 * *ty + 0.05 * v } else { v };
         } else {
@@ -557,6 +558,15 @@ fn track_slides(
                 out.push((t, v, k, false, true));
             }
             misses += 1;
+        }
+        let held = take && !weak;
+        let (w, mid) = (0.01 * fs, t + if held { 0.5 } else { -0.5 } * per);
+        if (held || lost) && mid >= w && mid + w < n as f64 {
+            let m = rms(&x[(mid - w) as usize..(mid + w) as usize]);
+            noise = Some(match noise {
+                Some(o) if !lost || m < NEW_NOISE * o => 0.95 * o + 0.05 * m,
+                _ => m,
+            });
         }
         k += 1;
         // Predict beat k from the same side's last beat once there are
@@ -643,6 +653,13 @@ const TRACK_FLOOR: f32 = 0.25;
 /// noise's strongest points, which give a rate tens of s/d out. Every
 /// beat of the stored takes clears it; at 6 a few on the Dandong do not.
 const CLEAR: f32 = 4.0;
+
+/// How many times the noise so far a noise must be, once the track is lost,
+/// to be a new one, taken at once (#4787). Measured on 336 made runs of
+/// 45 minutes, loud noise over six takes (Norm 268): at 2 a stopped watch
+/// was heard running half an hour longer in one; with no limit, a watch
+/// 20 dB down over a quiet stand lost four beats in ten.
+const NEW_NOISE: f32 = 1.5;
 
 /// Faint peaks in a row, each where its beat is due (or, for a lost
 /// track, each a beat after the last), that are the watch heard more

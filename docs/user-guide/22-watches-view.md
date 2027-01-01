@@ -152,11 +152,13 @@ Right-click a take, or press **…** over the table.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Save Watch Report…**: a Positions Test as a PDF for the watch's
   owner, on one page unless there is a lot to say. It has the watch's
-  name, calibre, beat rate and lift angle, its **Customer** field, the
-  average rate, amplitude and beat error, each position in a chart and a
-  table, and the take's note. No other field is on it, and not the watch's
-  own notes; nor is **Customer** once you have removed it in Settings. The page is Letter or A4, as your computer's
-  region uses. Greyed out on any other take.
+  name, calibre, beat rate and lift angle, the average rate, amplitude
+  and beat error, and each position in a chart, then what you choose for
+  that report in **Settings › Reports**
+  ([chapter 24](24-settings-and-calibres.md#reports)), where your shop's
+  name and logo are too. With two or more reports there, pick one from the
+  list that opens. The report opens in your PDF viewer once it is saved.
+  Greyed out on any other take.
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).
 - **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
@@ -171,7 +173,8 @@ Right-click a take, or press **…** over the table.
 - **Note…**: a note of your own on the take, such as work done on the
   watch or the room it was in. Type it in **Take Note** (Return starts a
   new line) and press **Save**. It shows under the take's figures, and
-  goes with the take when it is moved. Save it empty to remove it.
+  goes with the take when it is moved. Save it empty to remove it. It is the
+  same note as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)).
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle

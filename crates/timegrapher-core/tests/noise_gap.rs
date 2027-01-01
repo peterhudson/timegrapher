@@ -13,7 +13,7 @@ use timegrapher_core::live::{
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::session;
 use timegrapher_core::stream::{analyze_samples, BeatLog, StreamConfig};
-use timegrapher_core::synth::{generate, SynthConfig};
+use timegrapher_core::synth::{generate, Rng, SynthConfig};
 
 /// Where the gap starts, s, and how long it is.
 const GAP_FROM_S: f64 = 15.0;
@@ -379,4 +379,84 @@ fn a_short_burst_in_the_noise_after_a_watch_is_no_watch_on_main() {
     })
     .concat();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Noise far louder than the watch, from 60 s to 100 s, without a pause or
+/// half of each second, is over well inside the 47 s the file is read in at
+/// a time. The watch is read again within 5 s, not only from the next 47 s
+/// on, and no beats are found in a silence in its place (#4787).
+#[test]
+fn a_watch_is_read_again_soon_after_loud_noise() {
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 160.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let fs = f64::from(audio.sample_rate);
+    let at = |s: f64| (s * fs) as usize;
+    let peak = audio.samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let good = |audio: &Audio| {
+        let log = saved_log(audio, Some(28_800));
+        let there = |t: f64| (105.0..140.0).contains(&t);
+        (log.beats.iter())
+            .filter(|b| b.is_good() && there(b.time))
+            .count()
+    };
+    for on_s in [1.0, 0.5] {
+        let mut noisy = audio.clone();
+        let mut rng = Rng::new(4787);
+        let span = &mut noisy.samples[at(60.0)..at(100.0)];
+        for (i, v) in span.iter_mut().enumerate() {
+            if (i as f64 / fs).fract() < on_s {
+                *v += 2.8 * peak * rng.normal() as f32;
+            }
+        }
+        // The watch stopped under the noise: only its hiss is left after it.
+        let mut stopped = noisy.clone();
+        for v in &mut stopped.samples[at(100.0)..] {
+            *v = 1e-3 * peak * rng.normal() as f32;
+        }
+        // 8 beats a second.
+        let n = good(&noisy);
+        assert!(n >= 275, "{n} of 280 beats after the noise, {on_s} s on");
+        let n = good(&stopped);
+        assert!(n <= 5, "{n} beats in a silence, {on_s} s on");
+    }
+}
+
+/// A watch that stops at 60 s, then a loud noise that starts in the quiet
+/// at 100 s, 110 s or 120 s: the noise is not read as beats while its
+/// level is being learnt (#4787). Of 480, 400 and 320 beats due, some of
+/// the noise's peaks still pass (59, 47 and 47); learnt slowly, its level
+/// let 125, 147 and 89 pass.
+#[test]
+fn loud_noise_after_a_watch_stops_is_no_beats() {
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 160.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let at = |s: f64| (s * f64::from(audio.sample_rate)) as usize;
+    let peak = audio.samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let mut rng = Rng::new(4787);
+    let mut n = Vec::new();
+    for from in [100.0, 110.0, 120.0] {
+        let mut stopped = audio.clone();
+        for v in &mut stopped.samples[at(60.0)..] {
+            *v = 1e-3 * peak * rng.normal() as f32;
+        }
+        for v in &mut stopped.samples[at(from)..] {
+            *v += peak * rng.normal() as f32;
+        }
+        let log = saved_log(&stopped, Some(28_800));
+        let good = log.beats.iter().filter(|b| b.is_good() && b.time > 61.0);
+        n.push(good.count());
+    }
+    assert!(n.iter().all(|&n| n <= 75), "{n:?} beats in the noise");
 }
