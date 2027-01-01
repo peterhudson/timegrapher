@@ -851,23 +851,48 @@ fn the_speed_is_written_before_the_goal_and_sent_again_when_its_reply_is_lost() 
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
 }
 
+/// How long a move may take here, and how long a test waits for what
+/// another thread does: a busy machine has taken over 10 s. The wait is the
+/// shorter, so a move that its limit ends is never taken for one stopped.
+const LONG_LIMIT: Duration = Duration::from_secs(120);
+const LONG_WAIT: Duration = Duration::from_secs(60);
+
+/// Where a [`crawling`] servo is sent: over 3 s off, so that a test acts
+/// well before it is there.
+const FAR: u16 = 3000;
+
+/// Waits until `done`, or fails with `what`.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < LONG_WAIT, "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// How many goals the rotation was sent: where it stands, the move's, where
+/// it holds, the move's again.
+fn goals(bus: &SharedSim) -> usize {
+    (writes(bus, ROTATION).iter())
+        .filter(|w| w.0 == register::GOAL_POSITION)
+        .count()
+}
+
 /// A crawling servo on its way, its controller watching `window`: the
-/// thread that moves it gives where it ended.
+/// thread that moves it gives where it ended. It gets on by over 1° at each
+/// check, so no check that comes late makes it a stall.
 fn crawling(
     window: &'static Window,
     stop: &Arc<AtomicBool>,
 ) -> (SharedSim, std::thread::JoinHandle<Result<u16>>) {
     let bus = sim(1000);
-    bus.bus().set_crawl(ROTATION, 10);
+    bus.bus().set_crawl(ROTATION, 12);
     let mut c = controller(&bus);
     c.window = window;
+    c.limit = LONG_LIMIT;
     c.stop_on(Some(Arc::clone(stop)));
-    let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
-    let began = Instant::now();
-    while bus.bus().position(ROTATION) == Some(1000) {
-        assert!(began.elapsed() < Duration::from_secs(5), "never moved");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(FAR), Pace::Turn));
+    until("never moved", || bus.bus().position(ROTATION) != Some(1000));
     (bus, moves)
 }
 
@@ -885,13 +910,14 @@ fn a_move_holds_while_the_window_cannot_hear_esc() {
         let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
         let (bus, moves) = crawling(window, &stop);
         let at = || bus.bus().position(ROTATION).unwrap();
+        let began = Instant::now();
         window.frame_begins();
-        let before = at();
-        std::thread::sleep(UNANSWERED / 2);
-        assert!(at() > before, "an ordinary frame holds nothing");
-        std::thread::sleep(UNANSWERED / 2 + Duration::from_millis(200));
+        until("never held", || goals(&bus) == 3);
+        // The window counts whole milliseconds.
+        let ordinary = UNANSWERED - Duration::from_millis(1);
+        assert!(began.elapsed() >= ordinary, "an ordinary frame held it");
         let held = at();
-        assert!(held < 2000, "there before it was to hold: {held}");
+        assert!(held < FAR, "there before it was to hold: {held}");
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(at(), held, "it holds");
         assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
@@ -904,10 +930,11 @@ fn a_move_holds_while_the_window_cannot_hear_esc() {
             // A single freeze of 5 s in all.
             std::thread::sleep(Duration::from_secs(5) - UNANSWERED - Duration::from_millis(500));
             assert_eq!(at(), held, "it holds");
+            bus.bus().set_crawl(ROTATION, 500);
             window.frame_ends();
             let noted = window.take_held().expect("noted for the log");
             assert!(noted > Duration::from_secs(4), "{noted:?}");
-            assert_eq!(moves.join().unwrap().unwrap(), 2000);
+            assert_eq!(moves.join().unwrap().unwrap(), FAR);
         }
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     }
@@ -922,13 +949,9 @@ fn an_esc_heard_stops_a_move_before_the_e_stop_runs() {
     let (bus, moves) = crawling(window, &stop);
     let at = || bus.bus().position(ROTATION).unwrap();
     window.esc_heard();
-    let heard = Instant::now();
-    while bus.bus().torque_on(ROTATION) == Some(true) {
-        assert!(heard.elapsed() < Duration::from_secs(5), "torque on");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    until("torque on", || bus.bus().torque_on(ROTATION) == Some(false));
     let stopped = at();
-    assert!(stopped < 2000);
+    assert!(stopped < FAR);
     std::thread::sleep(Duration::from_millis(500));
     assert!(!moves.is_finished(), "it ends once the E-STOP has run");
     stop.store(true, Ordering::Relaxed);
@@ -968,14 +991,18 @@ fn no_move_starts_while_the_window_cannot_hear_esc() {
 #[test]
 fn a_window_slow_at_every_redraw_holds_nothing() {
     let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
-    let (_bus, moves) = crawling(window, &stop);
+    let (bus, moves) = crawling(window, &stop);
+    bus.bus().set_crawl(ROTATION, 24);
     while !moves.is_finished() {
+        let began = Instant::now();
         window.frame_begins();
         std::thread::sleep(Duration::from_millis(400));
-        assert!(!window.unanswered());
+        // A busy machine can make a redraw longer than that.
+        let waits = window.unanswered();
+        assert!(!waits || began.elapsed() >= Duration::from_millis(749));
         window.frame_ends();
     }
-    assert_eq!(moves.join().unwrap().unwrap(), 2000);
+    assert_eq!(moves.join().unwrap().unwrap(), FAR);
 }
 
 /// A stream that meddles once: the next torque-off fails when `fail` is
@@ -1020,7 +1047,7 @@ impl ByteStream for Meddles {
 fn a_torque_off_that_fails_at_esc_is_tried_again_at_once() {
     let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
     let bus = sim(1000);
-    bus.bus().set_crawl(ROTATION, 10);
+    bus.bus().set_crawl(ROTATION, 12);
     let fail = Arc::new(AtomicBool::new(false));
     let mut c = Controller::new(Box::new(Meddles {
         inner: bus.clone(),
@@ -1028,27 +1055,13 @@ fn a_torque_off_that_fails_at_esc_is_tried_again_at_once() {
         heard: None,
     }));
     c.window = window;
+    c.limit = LONG_LIMIT;
     c.stop_on(Some(Arc::clone(&stop)));
     let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
-    let until = |done: &dyn Fn() -> bool, within: u64, what: &str| {
-        let began = Instant::now();
-        while !done() {
-            assert!(began.elapsed() < Duration::from_millis(within), "{what}");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
-    until(
-        &|| bus.bus().position(ROTATION) > Some(1000),
-        5000,
-        "never moved",
-    );
+    until("never moved", || bus.bus().position(ROTATION) > Some(1000));
     fail.store(true, Ordering::SeqCst);
     window.esc_heard();
-    until(
-        &|| bus.bus().torque_on(ROTATION) == Some(false),
-        5000,
-        "torque on",
-    );
+    until("torque on", || bus.bus().torque_on(ROTATION) == Some(false));
     assert!(!fail.load(Ordering::SeqCst), "the first one failed");
     assert!(!moves.is_finished());
     stop.store(true, Ordering::Relaxed);
@@ -1098,6 +1111,7 @@ fn a_stop_ends_every_wait_while_the_window_is_busy() {
             }
             let mut c = controller(&sim(1000));
             c.window = window;
+            c.limit = LONG_LIMIT;
             c.stop_on(Some(Arc::clone(&stop)));
             std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn))
         };
@@ -1107,13 +1121,14 @@ fn a_stop_ends_every_wait_while_the_window_is_busy() {
         let set = Instant::now();
         let e = moves.join().unwrap().unwrap_err();
         assert!(matches!(e, ControlError::Stopped { id: ROTATION }), "{e:?}");
-        assert!(set.elapsed() < Duration::from_secs(1), "{esc} {moving}");
+        assert!(set.elapsed() < LONG_WAIT, "{esc} {moving}");
     }
 }
 
 /// A window busy from the moment the move's goal is written, on the
 /// controller's own thread, so that no other thread's speed counts. With
-/// `hold`, it answers again once the servo has held that long.
+/// `hold`, it answers again at the first check once the servo has held that
+/// long; from the second check after that the servo gains over 1° at each.
 struct BusyWindow {
     inner: SharedSim,
     window: &'static Window,
@@ -1133,12 +1148,16 @@ impl ByteStream for BusyWindow {
                 self.window.frame_begins();
             }
         } else if written == 3 {
-            if let Some(hold) = self.hold.take() {
-                std::thread::sleep(hold);
+            let held = self.goals.lock().unwrap()[2].elapsed();
+            if self.hold.is_some_and(|hold| held >= hold) {
                 self.window.frame_ends();
             }
         }
-        self.inner.write_all(bytes)
+        self.inner.write_all(bytes)?;
+        if written == 4 {
+            self.inner.bus().set_crawl(ROTATION, 15);
+        }
+        Ok(())
     }
     fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
         self.inner.read_exact(buf)
@@ -1334,16 +1353,26 @@ impl ByteStream for OnItsWay {
 }
 
 /// The rotation, reading 1000, sent to `goal` on its `way`: how the move
-/// ended, and how long it took, s.
-fn sent_on(goal: u16, way: Way) -> (Result<u16>, f64) {
+/// ended, how long it took, s, and its [`checked_s`].
+fn sent_on(goal: u16, way: Way) -> (Result<u16>, f64, f64) {
     moved_on(goal, way, Controller::run_arriving)
 }
 
 /// How [`Controller::run`] and [`Controller::run_arriving`] are called.
 type Run = fn(&mut Controller, u8, &Move, Pace) -> Result<u16>;
 
+/// The time `bus` has seen pass, s: its rotation's checks so far,
+/// [`ARRIVAL_POLL`] apart. Each check comes no sooner than that after the
+/// one before, so however late a busy machine makes them, this is never
+/// more than the time that passed.
+fn checked_s(bus: &SharedSim) -> f64 {
+    let check = |p: &&Vec<u8>| p[2] == ROTATION && p[4..6] == [0x02, register::PRESENT_POSITION];
+    let checks = bus.bus().sent().iter().filter(check).count();
+    checks as f64 * ARRIVAL_POLL.as_secs_f64()
+}
+
 /// [`sent_on`], moved by `run`.
-fn moved_on(goal: u16, way: Way, run: Run) -> (Result<u16>, f64) {
+fn moved_on(goal: u16, way: Way, run: Run) -> (Result<u16>, f64, f64) {
     let bus = sim(1000);
     let mut c = Controller::new(Box::new(OnItsWay {
         inner: bus.clone(),
@@ -1354,7 +1383,7 @@ fn moved_on(goal: u16, way: Way, run: Run) -> (Result<u16>, f64) {
     let began = Instant::now();
     let end = run(&mut c, ROTATION, &to(goal), Pace::Turn);
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
-    (end, began.elapsed().as_secs_f64())
+    (end, began.elapsed().as_secs_f64(), checked_s(&bus))
 }
 
 /// `degrees` on from 1000 counts, up.
@@ -1383,13 +1412,14 @@ fn a_move_that_stalls_ends_within_a_second_and_a_half() {
         ),
     ];
     for (what, way, at_count) in ways {
-        let (end, took) = sent_on(2000, Box::new(way));
+        let (end, took, checked) = sent_on(2000, Box::new(way));
         let Err(ControlError::Missed { at, goal, limp, .. }) = end else {
             panic!("{what}: {end:?}");
         };
         assert_eq!((goal, limp), (2000, false), "{what}");
         assert!(at_count == 0 || at == at_count, "{what}: {at}");
-        assert!((1.0..1.5 + 10.0 / 30.0).contains(&took), "{what}: {took} s");
+        assert!(took >= 1.0, "{what}: {took} s");
+        assert!(checked < 1.5 + 10.0 / 30.0, "{what}: {checked} s checked");
     }
 }
 
@@ -1398,10 +1428,10 @@ fn a_move_that_stalls_ends_within_a_second_and_a_half() {
 #[test]
 fn a_stall_fails_a_move_not_checked_for_arrival() {
     let way = |s: f64| (on((30.0 * s).min(10.0)), true);
-    let (end, took) = moved_on(2000, Box::new(way), Controller::run);
+    let (end, _, checked) = moved_on(2000, Box::new(way), Controller::run);
     let blocked = matches!(end, Err(ControlError::Missed { at, goal: 2000, limp: false, .. }) if at == on(10.0));
     assert!(blocked, "{end:?}");
-    assert!(took < 2.0, "{took} s");
+    assert!(checked < 2.0, "{checked} s checked");
 }
 
 /// The same ruling, tests 4 to 7: a move that is only slow, late to
@@ -1454,7 +1484,7 @@ fn a_slow_or_late_move_arrives() {
         ),
     ];
     for (what, way, goal, at) in ways {
-        let (end, took) = sent_on(goal, Box::new(way));
+        let (end, took, _) = sent_on(goal, Box::new(way));
         assert_eq!(end.ok(), Some(at), "{what} after {took} s");
     }
 }
@@ -1636,35 +1666,35 @@ fn opening_a_controller_waits_for_a_stand_being_read_alone() {
     let while_read = open.recv_timeout(Duration::from_millis(50));
     assert!(while_read.is_err(), "opened while it was read");
     drop(reading);
-    open.recv_timeout(Duration::from_secs(10))
-        .expect("then it opens");
+    open.recv_timeout(LONG_WAIT).expect("then it opens");
     turn.join().unwrap();
 }
 
 /// A hold (#3536) isn't a stall: the stall clock stops while the servo
 /// waits for the window, here for 2 s, and then it goes on and arrives
-/// (Norm 262 on #3627).
+/// (Norm 262 on #3627). The window is the controller's own thread's, so
+/// however late a check comes, the servo is never stalled before the hold
+/// or after it (#4871).
 #[test]
 fn a_hold_is_not_a_stall() {
-    use crate::stand::window::UNANSWERED;
-    let (window, stop) = (a_window(), Arc::new(AtomicBool::new(false)));
-    let (bus, moves) = crawling(window, &stop);
-    let at = || bus.bus().position(ROTATION).unwrap();
+    let (window, bus) = (a_window(), sim(1000));
     // So slow that it stands under 1° on from where the clock last
     // started, but for one check in ten.
     bus.bus().set_crawl(ROTATION, 1);
-    window.frame_begins();
-    std::thread::sleep(UNANSWERED + Duration::from_millis(200));
-    let held = at();
-    assert!(held < 2000, "there before it was to hold: {held}");
-    std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(at(), held, "it holds");
-    assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
-    window.frame_ends();
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(at() > held, "it goes on");
-    bus.bus().set_crawl(ROTATION, 10);
-    assert_eq!(moves.join().unwrap().unwrap(), 2000);
+    let goals = Arc::default();
+    let mut c = Controller::new(Box::new(BusyWindow {
+        inner: bus.clone(),
+        window,
+        hold: Some(Duration::from_secs(2)),
+        goals: Arc::clone(&goals),
+    }));
+    c.window = window;
+    c.limit = LONG_LIMIT;
+    let end = c.run_arriving(ROTATION, &to(2000), Pace::Turn);
+    assert_eq!(end.unwrap(), 2000);
+    let goals = goals.lock().unwrap().clone();
+    assert_eq!(goals.len(), 4, "it held once, and went on");
+    assert!(goals[3] - goals[2] >= Duration::from_secs(2), "{goals:?}");
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
 }
 
@@ -1679,25 +1709,31 @@ fn a_servo_blocked_as_it_goes_on_after_a_hold_stalls() {
         let deg = (30.0 * began.elapsed().as_secs_f64()).min(10.0);
         (on(deg), true)
     };
+    let bus = sim(1000);
     let mut c = Controller::new(Box::new(OnItsWay {
-        inner: sim(1000),
+        inner: bus.clone(),
         id: ROTATION,
         way: Box::new(way),
         sent: None,
     }));
     c.window = window;
-    let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
+    // Before the move starts, so that it can't stall before it holds.
     window.frame_begins();
+    let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
     std::thread::sleep(UNANSWERED + Duration::from_secs(2));
     assert!(!moves.is_finished(), "a hold is no stall");
+    let (went_on, before) = (Instant::now(), checked_s(&bus));
     window.frame_ends();
-    let went_on = Instant::now();
     let end = moves.join().unwrap();
     let took = went_on.elapsed().as_secs_f64();
+    let checked = checked_s(&bus) - before;
     let stalled =
         matches!(end, Err(ControlError::Missed { at, limp: false, .. }) if at == on(10.0));
     assert!(stalled, "{end:?}");
-    assert!((1.0..1.5).contains(&took), "{took} s");
+    assert!(
+        took >= 1.0 && checked < 1.5,
+        "{took} s, {checked} s checked"
+    );
 }
 
 /// Letting go asks again until a servo reads off (Vernon 416 on

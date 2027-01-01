@@ -5,6 +5,7 @@
 //! the hand, and Stop stops a move where it is.
 
 use super::*;
+use crate::app::e_stop::tests::{wait, GIVES_UP, WAIT};
 use crate::app::tests::{queued_capture, synthetic};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -229,7 +230,7 @@ impl Drive for Fake {
             let began = Instant::now();
             // Long enough to outlast Stop Test keeping the take: a stop is
             // what ends it, not the time.
-            while !stop.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(120) {
+            while !stop.load(Ordering::Relaxed) && began.elapsed() < GIVES_UP {
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.log.lock().unwrap().push("stopped".into());
@@ -237,10 +238,7 @@ impl Drive for Fake {
         }
         if let Some((at, release)) = &self.hold {
             let began = Instant::now();
-            while stop == *at
-                && !release.load(Ordering::Relaxed)
-                && began.elapsed() < Duration::from_secs(120)
-            {
+            while stop == *at && !release.load(Ordering::Relaxed) && began.elapsed() < GIVES_UP {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -366,10 +364,7 @@ impl Drop for Gone {
 fn follow_until(app: &mut TimegrapherApp, t: f64, done: impl Fn(&TimegrapherApp) -> bool) {
     let began = Instant::now();
     while !done(app) {
-        assert!(
-            began.elapsed() < Duration::from_secs(5),
-            "the stand never answered"
-        );
+        assert!(began.elapsed() < WAIT, "the stand never answered");
         app.follow_stand_at(Some(t));
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -672,7 +667,7 @@ fn stop_test_stops_a_move_part_way() {
     }));
     let began = Instant::now();
     while log.lock().unwrap().is_empty() {
-        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(began.elapsed() < WAIT);
         std::thread::sleep(Duration::from_millis(1));
     }
     app.stop_test();
@@ -680,7 +675,7 @@ fn stop_test_stops_a_move_part_way() {
     // held (Vernon 244 on #3052).
     let began = Instant::now();
     while log.lock().unwrap().len() < 2 {
-        assert!(began.elapsed() < Duration::from_secs(2), "the move went on");
+        assert!(began.elapsed() < WAIT, "the move went on");
         std::thread::sleep(Duration::from_millis(1));
     }
     let first = format!("turn {}", guided::ORDER[0].core().code());
@@ -689,10 +684,7 @@ fn stop_test_stops_a_move_part_way() {
     // blames no stand (Vernon 333 on #3238).
     let began = Instant::now();
     while app.bench.test.stand.is_some() {
-        assert!(
-            began.elapsed() < Duration::from_secs(2),
-            "the thread went on"
-        );
+        assert!(began.elapsed() < WAIT, "the thread went on");
         app.follow_stand_at(None);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -777,7 +769,7 @@ fn a_test_on_a_station_whose_stand_isnt_plugged_in_stops_before_it_begins() {
     assert!(app.bench.test.stand.is_some(), "{:?}", app.message);
     let began = Instant::now();
     while app.bench.test.stand.is_some() {
-        assert!(began.elapsed() < Duration::from_secs(5), "never followed");
+        assert!(began.elapsed() < WAIT, "never followed");
         app.poll();
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -984,13 +976,12 @@ fn stop_test_before_a_refused_start_comes_in_blames_no_stand() {
     let test = guided::Test::new().timed(0.5, 2.0);
     let (mut app, _gone) = bench_with(test, stand, "stop-refused-start");
     follow_until(&mut app, 100.0, |a| !moving(a));
-    let mut t = 100.0;
-    while !log.lock().unwrap().iter().any(|l| l == "start") {
-        assert!(t < 102.0, "no reading start was asked");
-        t += 0.05;
-        app.follow_stand_at(Some(t));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // Settled, the reading's start is asked, and nothing followed since.
+    let t = 101.0;
+    app.follow_stand_at(Some(t));
+    wait("no reading start was asked", || {
+        log.lock().unwrap().iter().any(|l| l == "start")
+    });
     // The refusal is on its way, not yet taken in.
     app.stop_test();
     follow_until(&mut app, t, |a| a.bench.test.stand.is_none());
@@ -1365,16 +1356,13 @@ fn a_move_stopped_part_way_leaves_the_stand_not_known() {
     assert_eq!(app.stand_doing(), Some(StandDoing::Turning));
     let began = Instant::now();
     while log.lock().unwrap().is_empty() {
-        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(began.elapsed() < WAIT);
         std::thread::sleep(Duration::from_millis(1));
     }
     app.stop_test();
     let began = Instant::now();
     while app.bench.test.stand.is_some() {
-        assert!(
-            began.elapsed() < Duration::from_secs(2),
-            "the thread went on"
-        );
+        assert!(began.elapsed() < WAIT, "the thread went on");
         app.follow_stand_at(None);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -1395,7 +1383,7 @@ fn a_turn_let_go_before_it_starts_leaves_nothing_turning() {
     let opening = Arc::clone(&stop);
     let mut stand = TestStand::with(stop, Arc::clone(&motion), move || {
         let began = Instant::now();
-        while !opening.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(5) {
+        while !opening.load(Ordering::Relaxed) && began.elapsed() < GIVES_UP {
             std::thread::sleep(Duration::from_millis(1));
         }
         Err("let go while opening".into())
@@ -1427,7 +1415,7 @@ fn a_turn_asked_of_a_stand_that_has_failed_leaves_nothing_turning() {
     stand.visit_ends();
     let began = Instant::now();
     while !stand.ended() {
-        assert!(began.elapsed() < Duration::from_secs(5), "it goes on");
+        assert!(began.elapsed() < WAIT, "it goes on");
         std::thread::sleep(Duration::from_millis(1));
     }
     stand.turn(StandPosition::H9.into());
@@ -1607,7 +1595,7 @@ fn a_reserve_cycle_thrown_away_leaves_the_card_where_the_stand_is() {
     let _gone = begun(&mut app, "reserve");
     let began = Instant::now();
     while app.reserve_stand_follow(1.0) {
-        assert!(began.elapsed() < Duration::from_secs(5), "never there");
+        assert!(began.elapsed() < WAIT, "never there");
         std::thread::sleep(Duration::from_millis(1));
     }
     let first = Position::of_core(StandPosition::ALL[0]).unwrap();
@@ -1637,7 +1625,7 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
         app.pick_position(Position::CrownDown);
         let began = Instant::now();
         while app.bench.test.card_turn.is_some() {
-            assert!(began.elapsed() < Duration::from_secs(5), "never there");
+            assert!(began.elapsed() < WAIT, "never there");
             app.follow_card_turn();
             std::thread::sleep(Duration::from_millis(1));
         }
