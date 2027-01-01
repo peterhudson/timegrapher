@@ -350,10 +350,12 @@ impl GapWatch {
     }
 
     fn give(&mut self, l: Live, out: &mut Vec<Live>) {
-        if matches!(l, Live::Dropped(_)) {
+        if matches!(l, Live::Dropped(_) | Live::Glitch) {
             // The recorder logs the first block after a break; the line
             // before it stays the reference until then, since the lost
-            // frames already count as audio (#1051).
+            // frames already count as audio (#1051). A glitch's own loss
+            // is out of the line from then on, so no later rise counts it
+            // again (#4788).
             self.relog = true;
         }
         out.push(l);
