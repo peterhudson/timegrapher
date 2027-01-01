@@ -168,7 +168,7 @@ fn what_is_written_before_listen_goes_with_the_next_take() {
     let row = &lib.find("Pepsi").unwrap().takes[0];
     assert_eq!(row.notes.as_deref(), Some("New mainspring.\nLoud room"));
 
-    // Changed elsewhere, Take Note or the CLI, it is read again.
+    // Changed elsewhere, as by the CLI, it is read again.
     take_note::set_take_notes(&first, "Changed").unwrap();
     b.app.scan_library();
     assert_eq!(b.app.bench.note.words, "Changed");
@@ -361,12 +361,11 @@ fn report_ends(b: &mut Bench, take: &Path) {
 
 /// A watch report asked for as the last words are typed waits for them, and
 /// for what holds the take, before it reads the take (#1866): whether the
-/// take is still on its bench or not.
+/// take is still on its bench, or its note is the Watches view's.
 #[test]
 fn a_report_has_the_last_words_typed() {
-    for leaves in [false, true] {
+    for in_watches in [false, true] {
         let (mut b, take) = with_a_take("report");
-        b.types("New mainspring");
         let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
         let held = AnalysisSave {
             rx,
@@ -374,10 +373,17 @@ fn a_report_has_the_last_words_typed() {
             cancel: Default::default(),
             total_s: 1.0,
         };
-        b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
-        if leaves {
-            b.app.note_leaves();
+        if in_watches {
+            b.app.new_session();
+            b.app.note_tick();
         }
+        b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+        b.app.with_note_of(&take, |a| {
+            let n = &mut a.bench.note;
+            n.words = "New mainspring".into();
+            (n.dirty, n.typed) = (true, Some(Instant::now()));
+        });
+        assert_eq!(b.app.watches_view.note.waits(), in_watches);
         asks_for_a_report(&mut b, &take);
         assert_eq!(in_file(&take), None);
         b.app.bench.keeping.take_keep = None;

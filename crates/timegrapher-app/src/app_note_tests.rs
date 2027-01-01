@@ -373,6 +373,41 @@ fn photos_go_on_the_picked_take() {
     assert!(take_note::photos(&p.first).is_empty());
 }
 
+/// The note is read again with the watches, as the CLI may have changed it;
+/// words typed since stay.
+#[test]
+fn the_note_is_read_again_but_never_over_words_typed() {
+    let mut p = Pepsi::new("again", 1900.0);
+    p.read();
+    p.w.click_words(SECOND);
+    take_note::set_take_notes(&p.second, "By the CLI").unwrap();
+    p.w.app.scan_library();
+    assert_eq!(p.shows(), "By the CLI");
+    p.types("Serviced");
+    p.w.app.scan_library();
+    p.w.settle();
+    assert_eq!(p.shows(), "Serviced");
+    let take = p.second.clone();
+    p.until(&take, Some("Serviced"));
+}
+
+/// A photo dropped on the Bench's Notes pane is the Bench's, whatever take
+/// is picked in Watches.
+#[test]
+fn a_photo_dropped_on_the_bench_is_not_the_picked_takes() {
+    let mut p = Pepsi::new("bench-drop", 1900.0);
+    p.read();
+    p.w.click_words(FIRST);
+    let photo = p.base.join("Dial.jpg");
+    std::fs::write(&photo, "a photo").unwrap();
+    p.w.app.watches_view.view = View::Bench;
+    p.w.app.notes_drawn = true;
+    assert!(p.w.app.drop_photos(&[photo]));
+    assert!(p.w.app.note_alone(), "the Bench's, kept for its next take");
+    p.w.app.note_tick();
+    assert!(take_note::photos(&p.first).is_empty());
+}
+
 /// A copy of the app that can only read the watches shows the note and takes
 /// nothing typed.
 #[test]
