@@ -39,7 +39,7 @@ fn a_file_that_cant_be_read_is_left_as_it_was() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// With no file there is one report, Summary. New Report, Duplicate, a
+/// With no file there are two reports, Summary and Standard. New Report, Duplicate, a
 /// rename and Delete are kept as made; a name another has is refused, and
 /// so is deleting the last.
 #[test]
@@ -49,14 +49,20 @@ fn reports_are_kept_and_the_last_one_stays() {
     let names =
         |s: &ReportStore| -> Vec<String> { s.reports.iter().map(|r| r.name.clone()).collect() };
     let start = ReportStore::load_from(&p).unwrap();
-    assert_eq!(names(&start), ["Summary"]);
+    assert_eq!(names(&start), ["Summary", "Standard"]);
     let (_, s) = ReportStore::update_at(&p, |s| {
         s.duplicate("Summary");
         s.add();
         Ok(s.add())
     })
     .unwrap();
-    let all = ["Summary", "Summary copy", "New Report", "New Report 2"];
+    let all = [
+        "Summary",
+        "Summary copy",
+        "Standard",
+        "New Report",
+        "New Report 2",
+    ];
     assert_eq!(names(&s), all);
     assert_eq!(ReportStore::load_from(&p).unwrap(), s);
     let twice = Template::new(" summary ");
@@ -66,8 +72,8 @@ fn reports_are_kept_and_the_last_one_stays() {
     let unnamed = ReportStore::update_at(&p, |s| s.save(Template::new(" "), Some("Summary")));
     assert!(unnamed.is_err());
     let (last, s) = ReportStore::update_at(&p, |s| {
-        all[..3].iter().try_for_each(|n| s.remove(n))?;
-        Ok(s.remove(all[3]))
+        all[..4].iter().try_for_each(|n| s.remove(n))?;
+        Ok(s.remove(all[4]))
     })
     .unwrap();
     assert_eq!(last.unwrap_err(), KEEP_ONE);
@@ -149,10 +155,40 @@ fn a_change_leaves_what_another_copy_changed() {
     let mut all = Template::new("Summary");
     all.tick("Strap", true);
     (all.take_note, all.table) = (false, false);
-    assert_eq!(s.reports, [all]);
+    assert_eq!(s.reports[0], all);
     s.reports[0].name = "For the Owner".into();
     assert_eq!(change(&mut s, |r| r.table = false), None);
-    assert_eq!(s.reports.len(), 1);
+    assert_eq!(s.reports.len(), 2);
+}
+
+/// The reports the app starts with are as the spec has them: one page, and
+/// one with a page for each take. The take's pages and its photos are kept
+/// as they are picked, and a report kept before there were any has neither.
+#[test]
+fn the_takes_pages_and_photos_are_kept_as_picked() {
+    let mut s = ReportStore::default();
+    let [summary, standard] = &s.reports[..] else {
+        panic!("{:?}", s.reports);
+    };
+    assert_eq!(summary, &Template::new("Summary"));
+    assert_eq!(summary.pages_words(), "1 page");
+    assert_eq!(standard.pages_words(), "1 page, then 1 for each take");
+    assert_eq!(standard.ticked_words(), "Customer, Take Note");
+    let was = summary.clone();
+    let mut now = was.clone();
+    (now.take_pages, now.take_photos) = (TakePages::Results, true);
+    s.change(&was, &now).unwrap();
+    assert_eq!(s.reports[0], now);
+    assert_eq!(now.ticked_words(), "Customer, Take Note, Take Photos");
+    let long = "1 page, then 1 for each take, then the take's photos";
+    assert_eq!(now.pages_words(), long);
+    now.watch_photos = true;
+    assert!(now.pages_words().ends_with(", then the photos"));
+    let text = serde_json::to_string(&now).unwrap();
+    assert_eq!(serde_json::from_str::<Template>(&text).unwrap(), now);
+    let before: Template = serde_json::from_str(r#"{"name": "Old", "fields": []}"#).unwrap();
+    assert_eq!(before.take_pages, TakePages::None);
+    assert!(!before.take_photos);
 }
 
 /// The footer leaves the page room for the report, and loses nothing typed.

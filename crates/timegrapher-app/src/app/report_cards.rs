@@ -9,7 +9,7 @@ use super::report_page::{Logo, Page};
 use super::settings_cards::{self, CARD_GAP, CARD_PAD};
 use super::*;
 use timegrapher_core::watch_report::store::{
-    self, ReportStore, Template, KEEP_ONE, NEW_REPORT_NAME,
+    self, ReportStore, TakePages, Template, KEEP_ONE, NEW_REPORT_NAME,
 };
 use timegrapher_core::watch_report::Paper;
 
@@ -376,6 +376,8 @@ fn printed_list(ui: &mut egui::Ui, offered: &[String], report: &mut Template) {
     head(ui, "On Each Take");
     ui.checkbox(&mut report.take_note, "Note")
         .on_hover_text("The take's note");
+    ui.checkbox(&mut report.take_photos, "Photos")
+        .on_hover_text("The take's photos, on pages of their own after the report");
 }
 
 /// What a report's card draws besides the report.
@@ -406,7 +408,7 @@ fn report_card(
     settings_cards::card_frame(ui, w, |ui| {
         let name = (name_id(c, &report.name), &report.name[..], NAME_HINT);
         let pages = report.pages_words();
-        asked = settings_cards::named_head(ui, w, Icon::Document, name, pages, card.error)
+        asked = settings_cards::named_head(ui, w, Icon::Document, name, &pages, card.error)
             .map(ReportAsk::Rename);
         let pad = egui::Margin::symmetric(CARD_PAD as i8, 12);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
@@ -458,6 +460,19 @@ fn report_rows(g: &mut theme::Group<'_>, report: &Template, ticked: &str) -> Opt
             theme::switch(ui, on).on_hover_text(hint);
         });
     }
+    let hint = "What the report has of each take after its first page";
+    g.row("Pages for Each Take", theme::Caption::None, hint, |ui| {
+        let choices = [
+            (TakePages::None, "None", "The first page alone"),
+            (
+                TakePages::Results,
+                "Results",
+                "A page with the take's averages, its rate and amplitude over the take, and \
+                 the results that aren't on the first page",
+            ),
+        ];
+        theme::segmented(ui, &mut changed.take_pages, &choices);
+    });
     if changed != *report {
         asked = Some(ReportAsk::Changed(changed));
     }

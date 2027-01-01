@@ -293,6 +293,62 @@ fn a_menu_opened_before_a_watch_was_added_grows() {
     }
 }
 
+/// A name longer than any the menu first opened with is whole in it the
+/// next time, as a watch named later is, up to the widest a name runs
+/// (#4845).
+#[test]
+fn a_menu_opened_before_a_longer_name_came_widens() {
+    let later = "Omega Speedmaster Professional";
+    let very = "A watch with a long name, ".repeat(4);
+    for size in [LOW, Vec2::new(800.0, 700.0)] {
+        let mut w = Window::new(size);
+        let mut widths = Vec::new();
+        for (names, whole) in [
+            (vec!["Diver"], true),
+            (vec!["Diver", later], true),
+            (vec!["Diver", &very], false),
+        ] {
+            let others = names.iter().map(|n| (n.to_string(), n.to_string()));
+            let others: Vec<_> = others.collect();
+            let mut draw = |ui: &mut egui::Ui| {
+                move_to(ui, &others);
+            };
+            let out = w.pass(&mut draw, vec![]);
+            let button = w.shown(&out, "Move To").unwrap();
+            let out = w.click(&mut draw, button);
+            let last = names.last().unwrap();
+            let (rect, cut) = (out.shapes.iter())
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == *last => {
+                        let at = t.galley.rect.translate(t.pos.to_vec2());
+                        let seen = c.clip_rect.expand(1.0).contains_rect(at);
+                        Some((at, t.galley.elided || !seen))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{last}: {}", painted_text(&out)));
+            assert_eq!(cut, !whole, "{size:?} {last}: {rect:?}");
+            widths.push(rect.width());
+            // The menu round it, now and some frames later.
+            let menu = |out: &egui::FullOutput| {
+                let shapes = out.shapes.iter().map(|c| &c.shape);
+                let round = shapes.filter_map(|s| match s {
+                    egui::Shape::Rect(r) if r.rect.contains_rect(rect) => Some(r.rect.width()),
+                    _ => None,
+                });
+                let round = round.filter(|w| *w < size.x - 20.0);
+                round.fold(0.0, f32::max)
+            };
+            let first = menu(&out);
+            let later = menu(&w.pass(&mut draw, vec![]));
+            assert!(first > rect.width() && later == first, "{first} {later}");
+            w.click(&mut draw, size.to_pos2() - Vec2::splat(20.0));
+        }
+        assert!(widths[0] < 60.0 && widths[2] > 280.0, "{widths:?}");
+        assert!(widths[2] <= theme::MENU_NAME_W + 1.0, "{widths:?}");
+    }
+}
+
 /// A long name stays on its one line, as a short one does.
 #[test]
 fn a_long_name_stays_on_one_line() {
