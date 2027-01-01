@@ -223,12 +223,9 @@ fn choose_ticks_what_the_report_prints() {
     let text = painted_text(&out);
     assert!(text.contains("Customer, Take Note"), "{text}");
     assert!(!text.contains("Lug Width"), "{text}");
-    let right = placed(&out, "Choose…").last().unwrap().right();
-    let row = placed(&out, "Table of Positions")
-        .last()
-        .unwrap()
-        .center()
-        .y;
+    // Summary's card is the first; the logo has a Choose… before it.
+    let right = placed(&out, "Choose…")[1].right();
+    let row = placed(&out, "Table of Positions")[0].center().y;
     click(&mut app, &ctx, WIDE, egui::pos2(right - 12.0, row));
     assert!(!kept(&app).reports[0].table, "switched off");
     app.report_asked("Summary", ReportAsk::Choose);
