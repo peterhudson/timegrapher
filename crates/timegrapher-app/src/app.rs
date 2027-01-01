@@ -1733,6 +1733,8 @@ pub struct TimegrapherApp {
     /// The stands found for Settings › Stations, and the look or wiggle
     /// running (#3030).
     stands: stand_row::Stands,
+    /// The computer's temperature sensor (#739).
+    probe: temperature::Probe,
     /// The E-STOP holding stands until All Clear (#3285).
     e_stop: Option<e_stop::EStop>,
     /// Esc pressed this frame, caught before egui read the input.
@@ -2084,6 +2086,7 @@ impl TimegrapherApp {
             position_names: Default::default(),
             stations: vec![Station::default()],
             stands: Default::default(),
+            probe: Default::default(),
             e_stop: None,
             esc_pressed: false,
             esc_let_go: Default::default(),
@@ -3278,6 +3281,7 @@ impl TimegrapherApp {
         crate::pump::timed("charts' readings", || self.take_reads_shown(ctx));
         self.compare_with_each_frame(ctx);
         self.read_temperature();
+        self.sensor_faults();
         let pal = theme::palette(ctx.style().visuals.dark_mode);
         let bar = egui::Frame::new().fill(pal.window);
         egui::TopBottomPanel::top("menus")
