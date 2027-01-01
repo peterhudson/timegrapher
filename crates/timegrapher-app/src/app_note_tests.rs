@@ -100,14 +100,15 @@ impl Pepsi {
         }
     }
 
-    /// Every take's figures read, so that nothing holds one.
+    /// Every take's figures read, none still asked for, so that nothing holds
+    /// one.
     fn read(&mut self) {
         let began = Instant::now();
         let takes = [self.first.clone(), self.second.clone()];
         self.w.settle();
         while takes
             .iter()
-            .any(|t| self.w.app.watches_view.take_readings.being_read(t))
+            .any(|t| self.w.app.watches_view.take_readings.asked_under(t))
         {
             assert!(began.elapsed().as_secs() < 30, "still reading");
             self.w.frame(Vec::new());
@@ -340,6 +341,32 @@ fn quit_asks_about_a_note_that_cant_be_written() {
     let there = take_note::read_take_notes(&p.first);
     assert_eq!(there.as_deref(), Some("Serviced"));
     assert!(!p.w.app.quit_asks_next(), "nothing to ask");
+}
+
+/// Quit asks about a tab's own first, then about the note no tab has; also
+/// about words typed just now, not yet tried.
+#[test]
+fn quit_asks_about_the_bench_then_the_note() {
+    let mut p = Pepsi::new("both", 1900.0);
+    p.read();
+    p.w.click_words(FIRST);
+    std::fs::write(p.first.join(MANIFEST), "not a session file [").unwrap();
+    let photo = p.base.join("Dial.jpg");
+    std::fs::write(&photo, "a photo").unwrap();
+    p.w.app.watches_view.view = View::Bench;
+    p.w.app.notes_drawn = true;
+    assert!(p.w.app.drop_photos(&[photo]), "the Bench's");
+    p.w.app.watches_view.view = View::Watches;
+    p.w.settle();
+    p.types("Serviced");
+    for next in [Confirm::Quit, Confirm::QuitNotes] {
+        assert!(p.w.app.confirm.is_some() || p.w.app.quit_asks_next());
+        assert_eq!(p.w.app.confirm, Some(next));
+        assert!(!p.w.app.may_close);
+        p.w.settle();
+        p.w.click_words("Quit Without Saving");
+    }
+    assert!(p.w.app.may_close);
 }
 
 /// A take deleted with words just typed on it takes them with it: nothing
