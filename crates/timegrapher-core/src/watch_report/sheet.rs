@@ -106,7 +106,12 @@ impl<'a> Font<'a> {
         units * 1000.0 / f32::from(self.face.units_per_em())
     }
 
+    /// A box has the room of a Chinese character: the small page in Settings
+    /// is laid out with boxes, and the app paints it with the letters.
     fn advance(&self, glyph: u16) -> f32 {
+        if glyph == 0 {
+            return 1000.0;
+        }
         let id = ttf_parser::GlyphId(glyph);
         self.milli(f32::from(self.face.glyph_hor_advance(id).unwrap_or(0)))
     }

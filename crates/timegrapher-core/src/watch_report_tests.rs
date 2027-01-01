@@ -358,6 +358,9 @@ fn a_letter_the_font_lacks_is_drawn_with_this_computers_font() {
     let sheet = draw(&title, &parts, &[], (&shop, None), Paper::A4, &spare);
     assert!(sheet.missing.is_empty());
     inside(&sheet, FOOTER);
+    // The small page in Settings has no such font and the same places.
+    let small = draw(&title, &parts, &[], (&shop, None), Paper::A4, &[]);
+    assert_eq!(small.marks(), sheet.marks());
 }
 
 /// The file is named for the watch and the day of the test, and a name
