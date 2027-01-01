@@ -159,6 +159,8 @@ pub struct TakeContext {
     /// moved by its recording's offset, in order and merged where they
     /// meet ([`crate::session::masked_spans`]).
     pub masked: Vec<(f64, f64)>,
+    /// The temperature logged as it was recorded (#739), in take seconds.
+    pub temperature: crate::temperature::log::Log,
     /// Each session entry's window, in the session file's order.
     pub entries: Vec<EntryWindow>,
     /// For a take kept as its analysis alone, the Tick Tock profiles it
@@ -455,6 +457,7 @@ impl TakeContext {
             unlisted: opened.unlisted,
             files,
             masked: crate::session::masked_spans(&masked),
+            temperature: crate::temperature::log::Log::of_entry(base, &entry),
             entries,
             profiles: opened.kept.map(|k| k.profiles),
             unkept: opened.unkept,

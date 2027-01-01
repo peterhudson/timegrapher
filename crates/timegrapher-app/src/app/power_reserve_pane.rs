@@ -2,6 +2,7 @@
 
 use super::take_io::NO_SOUND;
 use super::*;
+use timegrapher_core::power_reserve::warmth;
 
 /// The Power Reserve pane's Info button (#1528).
 const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, the beats' \
@@ -32,11 +33,23 @@ impl TimegrapherApp {
         let help = help::power_reserve(self.bench.test.position_card_title);
         let help: Vec<&str> = help.iter().map(String::as_str).collect();
         let mut info = self.bench.panes_view.reserve_info;
-        let outliers = self.reserve_has_outliers();
+        let (hours, so_far) = self.reserve_hours_shown();
+        let shown = self.bench.panes_view.reserve_shown();
+        let outliers = reserve::has_outliers(hours, so_far, shown);
+        let warm = warmth::logged(hours);
         theme::pane_toolbar_info(ui, title, &help, (&mut info, RESERVE_INFO_HINT), |ui| {
             // The quantities first, at the left, as on every pane that
             // plots them; all off leaves the table (#1852).
             steady::chart_switches(ui, &mut self.bench.panes_view.reserve_series);
+            theme::tool_switch_unless(
+                ui,
+                theme::Icon::Temperature,
+                theme::pal(ui).text_secondary,
+                warmth::CHART.0,
+                &mut self.bench.panes_view.reserve_temperature,
+                warmth::CHART.2,
+                (!warm).then_some(warmth::NONE),
+            );
             theme::tool_switch_unless(
                 ui,
                 theme::Icon::HideOutliers,
@@ -52,22 +65,20 @@ impl TimegrapherApp {
         self.bench.panes_view.reserve_info = info;
     }
 
-    /// Whether a chart the pane draws has an hour far off the rest, on a
-    /// run-down, a run in progress or an ended one alike (#4520).
-    fn reserve_has_outliers(&self) -> bool {
-        let shown = self.bench.panes_view.reserve_series;
-        let (hours, so_far) = if self.bench.test.run_down.is_some() {
-            (self.run_down_read().map(|s| &s.hours), false)
-        } else {
-            let t = self.bench.test.reserve.as_ref();
-            let running = t.is_some_and(|t| t.running());
-            let hours = t.and_then(|t| match running {
-                true => Some(&t.so_far),
-                false => t.results.as_ref().map(|r| &r.hours),
-            });
-            (hours, running)
-        };
-        hours.is_some_and(|h| reserve::has_outliers(h, so_far, shown))
+    /// The hours the pane shows, a run-down's, a run in progress's or an
+    /// ended one's, and whether the run goes on.
+    fn reserve_hours_shown(&self) -> (&[power_reserve::Hour], bool) {
+        if self.bench.test.run_down.is_some() {
+            return (self.run_down_read().map_or(&[], |s| &s.hours), false);
+        }
+        let t = self.bench.test.reserve.as_ref();
+        match t.filter(|t| t.running()) {
+            Some(t) => (&t.so_far, true),
+            None => {
+                let results = t.and_then(|t| t.results.as_ref());
+                (results.map_or(&[], |r| &r.hours), false)
+            }
+        }
     }
 
     /// Whether the pane holds a Power Reserve Test, under way or ended,
@@ -529,7 +540,7 @@ impl TimegrapherApp {
         }
         if first_chart {
             let h = self.bench.test.reserve.as_ref().map_or(0.0, |t| {
-                reserve::run_h(&t.so_far, true, self.bench.panes_view.reserve_series)
+                reserve::run_h(&t.so_far, true, self.bench.panes_view.reserve_shown())
             });
             grow_row(
                 &mut self.bench.panes_view.panes.tiles,
@@ -600,6 +611,7 @@ impl TimegrapherApp {
         let (log, fit, breaks) = self.reserve_inputs()?;
         let masked = self.bench.take.masked.clone();
         let lost = self.sound_lost();
+        let temperature = self.temperature_log().into_owned();
         let visits = self.reserve_visits().unwrap_or_default().to_vec();
         let t = self.bench.test.reserve.as_ref()?;
         let (cycle, pauses) = (t.cycle.clone(), t.heard.silences());
@@ -610,6 +622,7 @@ impl TimegrapherApp {
                 breaks: &breaks,
                 masked: &masked,
                 lost: &lost,
+                temperature: &temperature,
             };
             let rounds = cycle.as_ref().and_then(|c| c.rounds(&pauses));
             let hours = power_reserve::hours_of_run(&sound, run, from, &visits, rounds.as_ref());
@@ -626,7 +639,7 @@ impl TimegrapherApp {
         let test = self.bench.test.reserve.as_ref();
         let own = test.and_then(|t| t.results.as_ref()).map(|r| &r.hours);
         if let Some(hours) = self.run_down_read().map(|s| &s.hours).or(own) {
-            let h = reserve::run_h(hours, false, self.bench.panes_view.reserve_series);
+            let h = reserve::run_h(hours, false, self.bench.panes_view.reserve_shown());
             grow_row(
                 &mut self.bench.panes_view.panes.tiles,
                 Pane::PowerReserve,
@@ -667,6 +680,7 @@ impl TimegrapherApp {
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
             self.bench.take.take_breaks.clone(),
         );
+        let temperature = self.temperature_log().into_owned();
         let codes: Vec<&'static str> = self
             .bench
             .session
@@ -711,6 +725,7 @@ impl TimegrapherApp {
                 breaks: &breaks,
                 masked: &by_hand,
                 lost: live.lost(),
+                temperature: &temperature,
             };
             let r = match take.as_deref() {
                 None => power_reserve::from_long_take_so_far(
@@ -754,6 +769,7 @@ impl TimegrapherApp {
             }
             let (log, fit, breaks) = self.reserve_inputs()?;
             let (masked, lost) = (self.bench.take.masked.clone(), self.sound_lost());
+            let temperature = self.temperature_log().into_owned();
             return Some(Box::new(move || {
                 r.read_hours(&power_reserve::Sound {
                     log: &log,
@@ -761,6 +777,7 @@ impl TimegrapherApp {
                     breaks: &breaks,
                     masked: &masked,
                     lost: &lost,
+                    temperature: &temperature,
                 });
                 Some(r)
             }));
@@ -774,6 +791,7 @@ impl TimegrapherApp {
         let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
         let masked = take.masked.clone();
+        let temperature = self.temperature_log().into_owned();
         Some(Box::new(move || {
             let log = steady::log_masked(&live, &masked)?;
             let opened = take_breaks.is_some();
@@ -785,6 +803,7 @@ impl TimegrapherApp {
                 breaks: &breaks,
                 masked: &masked,
                 lost: live.lost(),
+                temperature: &temperature,
             });
             Some(r)
         }))
@@ -862,13 +881,14 @@ impl TimegrapherApp {
                     breaks: &breaks,
                     masked: &self.bench.take.masked,
                     lost: &self.sound_lost(),
+                    temperature: &self.temperature_log(),
                 });
             }
             r.wind_s = wind_s;
         }
         let h = results
             .as_ref()
-            .map(|r| reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series));
+            .map(|r| reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_shown()));
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.results = results;
             t.read_on = Some(read_on);
@@ -1199,7 +1219,7 @@ impl TimegrapherApp {
         };
         let watch = self.bench.take.watch.trim().to_string();
         // Its charts at a readable height, never a sliver under the strip.
-        let shown = self.bench.panes_view.reserve_series;
+        let shown = self.bench.panes_view.reserve_shown();
         if let Some(least) = reserve::least_h(self.bench.test.reserve.as_ref(), shown) {
             let above = ui.cursor().top() - self.bench.panes_view.pane_top;
             self.bench

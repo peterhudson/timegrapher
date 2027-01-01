@@ -176,7 +176,8 @@ For colour-blind viewers (protan and deutan), light mode is worst: Rate and Tock
    - edges (Unlock, Drop, Peak): solid grey lines coming down from their names above the plot, each with a short solid white bar across the curve where it meets it;
    - the three sounds: hollow grey rings on the curve, each with a dotted grey leader down to its name below the plot (section 11);
    - wheel lines: dotted, in tertiary grey;
-   - masks: grey hatching; the grid: separator grey.
+   - masks: grey hatching; the grid: separator grey;
+   - temperature (#739): a solid line or step in the secondary-text grey, as it is no reading of the watch.
 2. **Pane icons are neutral grey.** A pane's icon lights in the accent while the pane is shown. The Paper Strip's pink goes, and so does pink.
 3. **Status lives on an icon, never on a plot.** The words beside it stay in text colour.
    - **Bad:** red (`#ff453a` dark, `#d70015` light), on a failure icon only.

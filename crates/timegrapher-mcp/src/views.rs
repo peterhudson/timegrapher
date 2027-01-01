@@ -241,6 +241,7 @@ fn icons() -> Value {
     })
     .collect();
     m.insert("info".into(), json!(icons::INFO));
+    m.insert("temperature".into(), json!(icons::TEMPERATURE));
     m.insert("mesh".into(), json!(icons::MESH));
     m.insert("width".into(), json!(icons::WIDTH));
     Value::Object(m)
@@ -439,7 +440,7 @@ pub const RESERVE_KEY: &str = "timegrapher/reserve";
 pub fn reserve_view(doc: &Value) -> Option<Value> {
     use timegrapher_core::figure_text::fixed_text;
     use timegrapher_core::position_line::{bare, unit_of};
-    use timegrapher_core::power_reserve::{Hour, Results};
+    use timegrapher_core::power_reserve::{warmth, Hour, Results};
     use timegrapher_core::steadiness::SeriesKind;
     let run = Results::from_json(&doc.get("power_reserve")?.to_string()).ok()?;
     if run.hours.is_empty() {
@@ -447,7 +448,7 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
     }
     // Core's rules for the run's charts, the app's too (#1761): each
     // hour's figure, its grey and the axis.
-    let series: Vec<Value> = [
+    let mut series: Vec<Value> = [
         SeriesKind::Rate,
         SeriesKind::Amplitude,
         SeriesKind::BeatError,
@@ -476,6 +477,22 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
         json!({ "series": k, "title": k.title(), "unit": unit_of(k), "axis": scale.map(|s| s.axis), "off_words": off_words, "steps": steps })
     })
     .collect();
+    // The temperature logged, where any was (#739).
+    if let Some(axis) = warmth::axis(&run.hours) {
+        let step = |h: &Hour| {
+            json!({
+                "value": h.temperature_c,
+                "text": h.temperature_hover(),
+                "figure": h.temperature_text(),
+                "band": null,
+                "grey": false,
+                "off": null,
+            })
+        };
+        let steps: Vec<Value> = run.hours.iter().map(step).collect();
+        let (title, unit, _) = warmth::CHART;
+        series.push(json!({ "series": "temperature", "title": title, "unit": unit, "axis": axis, "off_words": null, "steps": steps }));
+    }
     let hours: Vec<Value> = run
         .hours
         .iter()
@@ -1948,6 +1965,7 @@ mod tests {
             amplitude_deg: Some(280.0),
             beat_error_ms: Some(-0.4),
             beat_error_source: None,
+            temperature_c: None,
             caveats,
             read_s: 1800.0,
             bph: Some(28_800),
@@ -2033,6 +2051,33 @@ mod tests {
         let v = reserve_view(&cycled).expect("a model");
         let words = v["hours_words"].as_str().unwrap();
         assert!(words.contains("mean of 2 positions"), "{words}");
+    }
+
+    /// A temperature logged is a fourth series, with no figure in an hour
+    /// that has none; with none logged there are three (#739).
+    #[test]
+    fn the_reserve_view_has_the_temperature_where_logged() {
+        let series = |logged: [Option<f64>; 3]| {
+            let hours = logged.iter().zip(0..).map(|(c, hour)| {
+                json!({ "hour": hour, "span_s": 3600.0, "rate_s_per_day": 1.0, "amplitude_deg": 280.0,
+                    "beat_error_ms": 0.4, "caveats": [], "read_s": 3600.0, "bph": 28800, "temperature_c": c })
+            });
+            let run = json!({ "schema": timegrapher_core::power_reserve::SCHEMA, "started_utc": "",
+                "position": "DU", "sound_kept": true, "ending": "stopped", "first_beat_s": 0.0,
+                "last_beat_s": 10800.0, "run_s": 10800.0, "hours": hours.collect::<Vec<_>>() });
+            let v = reserve_view(&json!({ "power_reserve": run })).expect("a model");
+            v["series"].as_array().unwrap().clone()
+        };
+        assert_eq!(series([None; 3]).len(), 3);
+        let t = &series([Some(22.5), None, Some(22.7)])[3];
+        assert_eq!(
+            (&t["series"], &t["unit"]),
+            (&json!("temperature"), &json!("°C"))
+        );
+        assert_eq!(t["steps"][0]["figure"], "22.5");
+        assert_eq!(t["steps"][2]["text"], "22.7 °C");
+        assert!(t["steps"][1]["value"].is_null());
+        assert_eq!(t["axis"], json!([21.5, 24.0, 0.5]));
     }
 
     /// A run shown by round (#4637): each row at its own start and in core's

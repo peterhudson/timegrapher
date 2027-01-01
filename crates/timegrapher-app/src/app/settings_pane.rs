@@ -1115,6 +1115,7 @@ impl TimegrapherApp {
     ) {
         if breaks.is_none() {
             self.bench.take.recordings = Vec::new();
+            self.bench.take.take_temperature = Default::default();
         }
         self.bench.take.take_breaks = breaks;
         self.bench.take.take_unlisted = unlisted;

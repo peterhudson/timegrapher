@@ -246,6 +246,7 @@ fn the_results_copy_as_a_table() {
         rate_se: None,
         amplitude_se: None,
         beat_error_se: None,
+        temperature_c: None,
         caveats: Vec::new(),
         read_s: 90.0,
         bph: Some(28_800),
@@ -422,7 +423,7 @@ fn an_hour_from_the_drop_is_marked_and_says_so() {
                     None,
                     ("Position", "Pepsi"),
                     true,
-                    (false, [false; 3]),
+                    (false, [false; 4]),
                 );
             });
         });
@@ -525,7 +526,7 @@ fn thin_figures_are_grey_and_keyed() {
                     None,
                     ("Position", "Pepsi"),
                     true,
-                    (false, [false; 3]),
+                    (false, [false; 4]),
                 );
             });
         });
@@ -599,7 +600,7 @@ fn drawn_texts(ctx: &egui::Context, t: &Test, info: bool) -> Vec<(String, Option
                     None,
                     ("Position", "Pepsi"),
                     true,
-                    (info, [true; 3]),
+                    (info, [true; 4]),
                 );
             });
         });
@@ -647,7 +648,7 @@ fn a_titles_hover_shows_over_its_name_and_its_unit() {
                     None,
                     ("Position", "Pepsi"),
                     true,
-                    (false, [true; 3]),
+                    (false, [true; 4]),
                 );
             });
         })
@@ -756,7 +757,7 @@ fn title_drawn(t: &Test, w: f32) -> (usize, bool) {
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let words = ("Position", "Pepsi");
-                pane(ui, Some(t), None, words, true, (false, [true; 3]));
+                pane(ui, Some(t), None, words, true, (false, [true; 4]));
             });
         });
         found = out.shapes.iter().find_map(|c| match &c.shape {
@@ -1018,6 +1019,7 @@ fn a_finished_runs_charts_take_the_panes_height() {
                 rate_se: None,
                 amplitude_se: None,
                 beat_error_se: None,
+                temperature_c: None,
                 caveats: Vec::new(),
                 read_s: 3500.0,
                 bph: Some(28_800),
@@ -1045,7 +1047,7 @@ fn a_finished_runs_charts_take_the_panes_height() {
                         None,
                         ("Position", "Pepsi"),
                         true,
-                        (false, [true; 3]),
+                        (false, [true; 4]),
                     );
                 });
             });
@@ -1129,6 +1131,7 @@ fn a_short_panes_run_scrolls_to_its_last_hour_and_opens_at_its_top() {
                     rate_se: None,
                     amplitude_se: None,
                     beat_error_se: None,
+                    temperature_c: None,
                     caveats: Vec::new(),
                     read_s: 3500.0,
                     bph: Some(28_800),
@@ -1167,7 +1170,7 @@ fn a_short_panes_run_scrolls_to_its_last_hour_and_opens_at_its_top() {
                         None,
                         ("Position", "Pepsi"),
                         true,
-                        (false, [true; 3]),
+                        (false, [true; 4]),
                     );
                 }
             });
@@ -1264,7 +1267,7 @@ fn every_chart_off_leaves_the_table_and_line() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let t = finished_run(5);
-    let texts = |shown: [bool; 3]| {
+    let texts = |shown: Shown| {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
@@ -1284,8 +1287,8 @@ fn every_chart_off_leaves_the_table_and_line() {
         texts
     };
     let rates = |t: &[String]| t.iter().filter(|s| *s == "Rate").count();
-    let all = texts([true; 3]);
-    let none = texts([false; 3]);
+    let all = texts([true; 4]);
+    let none = texts([false; 4]);
     assert!(
         rates(&all) >= 2,
         "the table's heading and the chart's: {all:?}"
@@ -1293,7 +1296,7 @@ fn every_chart_off_leaves_the_table_and_line() {
     assert_eq!(rates(&none), 1, "the table's heading alone: {none:?}");
     assert!(none.iter().any(|s| s == "0–1 h"), "{none:?}");
     // All off, the room asked is the table's alone, under the charts'.
-    let (charts, table) = (least_h(Some(&t), [true; 3]), least_h(Some(&t), [false; 3]));
+    let (charts, table) = (least_h(Some(&t), [true; 4]), least_h(Some(&t), [false; 4]));
     assert!(
         table.is_some_and(|table| charts.is_some_and(|c| table < c)),
         "{charts:?} {table:?}"
@@ -1313,7 +1316,7 @@ fn the_pane_holds_no_more_than_it_shows() {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let top = ui.cursor().top();
-                    pane(ui, t, free, ("Position", ""), true, (false, [true; 3]));
+                    pane(ui, t, free, ("Position", ""), true, (false, [true; 4]));
                     h = ui.cursor().top() - top - ui.spacing().item_spacing.y;
                 });
             });
@@ -1370,6 +1373,7 @@ fn a_running_test_shows_its_hours_so_far() {
         rate_se: None,
         amplitude_se: None,
         beat_error_se: None,
+        temperature_c: None,
         caveats: Vec::new(),
         read_s: span_s - 100.0,
         bph: Some(28_800),
@@ -1397,7 +1401,7 @@ fn a_running_test_shows_its_hours_so_far() {
                         None,
                         ("Position", "Pepsi"),
                         true,
-                        (false, [true; 3]),
+                        (false, [true; 4]),
                     );
                 });
             });
@@ -1447,6 +1451,7 @@ fn a_run_without_a_whole_hour_shows_its_table_whole_and_no_chart() {
         rate_se: None,
         amplitude_se: None,
         beat_error_se: None,
+        temperature_c: None,
         caveats: Vec::new(),
         read_s: span_s - 10.0,
         bph: Some(28_800),
@@ -1474,7 +1479,7 @@ fn a_run_without_a_whole_hour_shows_its_table_whole_and_no_chart() {
                             None,
                             ("Position", ""),
                             true,
-                            (false, [true; 3]),
+                            (false, [true; 4]),
                         );
                     });
             });
@@ -1506,7 +1511,7 @@ fn a_run_without_a_whole_hour_shows_its_table_whole_and_no_chart() {
         r.hours = vec![part(None, 120.0)];
     }
     for (t, row) in [(&live, "0–0.1 h"), (&ended, "0–0.1 h")] {
-        let least = least_h(Some(t), [true; 3]).expect("room for its row");
+        let least = least_h(Some(t), [true; 4]).expect("room for its row");
         let shown = texts(t, least);
         assert!(
             shown.iter().any(|s| s == row),
@@ -1521,7 +1526,7 @@ fn a_run_without_a_whole_hour_shows_its_table_whole_and_no_chart() {
         for h in &mut r.hours {
             h.amplitude_deg = None;
         }
-        let kinds = charted_kinds(&r.hours, [true; 3]);
+        let kinds = charted_kinds(&r.hours, [true; 4]);
         assert_eq!(kinds, [SeriesKind::Rate, SeriesKind::BeatError]);
     }
     let shown = texts(&gap, 900.0);
@@ -1541,24 +1546,24 @@ fn a_run_without_a_whole_hour_shows_its_table_whole_and_no_chart() {
 /// line and table alone, nothing empty under them.
 #[test]
 fn the_pane_grows_for_charts_only_where_it_draws_one() {
-    let table_alone = |h: &[power_reserve::Hour]| run_h(h, false, [false; 3]);
+    let table_alone = |h: &[power_reserve::Hour]| run_h(h, false, [false; 4]);
     let mut run = finished_run(3);
     let hours = &mut run.results.as_mut().expect("run").hours;
-    assert!(run_h(hours, false, [true; 3]) > table_alone(hours));
+    assert!(run_h(hours, false, [true; 4]) > table_alone(hours));
     // No amplitude read: the Amplitude chart alone draws nothing.
     for h in hours.iter_mut() {
         h.amplitude_deg = None;
     }
     assert_eq!(
-        run_h(hours, false, [false, true, false]),
+        run_h(hours, false, [false, true, false, false]),
         table_alone(hours)
     );
     // Ended inside its first hour, or running in it: no chart.
     hours.truncate(1);
     hours[0].span_s = 120.0;
     assert!(!hours[0].whole());
-    assert_eq!(run_h(hours, false, [true; 3]), table_alone(hours));
-    assert_eq!(run_h(hours, true, [true; 3]), table_alone(hours));
+    assert_eq!(run_h(hours, false, [true; 4]), table_alone(hours));
+    assert_eq!(run_h(hours, true, [true; 4]), table_alone(hours));
 }
 
 /// A run of half a minute charts 0 h to 1 h, each hour named once,
@@ -1581,6 +1586,7 @@ fn a_short_runs_chart_names_each_hour_once() {
         rate_se: None,
         amplitude_se: None,
         beat_error_se: None,
+        temperature_c: None,
         caveats: Vec::new(),
         read_s: 30.0,
         bph: Some(28_800),
@@ -1619,7 +1625,7 @@ fn charts(ui: &mut egui::Ui, hours: &[power_reserve::Hour], h: f32, hover: Optio
         .iter()
         .map(|h| (f64::from(h.hour), f64::from(h.hour) + h.span_s / 3600.0))
         .collect();
-    let made = reserve_charts(hours, [true; 3], true);
+    let made = reserve_charts(hours, [true; 4], true);
     let refs: Vec<&hour_steps::Chart> = made.iter().collect();
     let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), h));
     hour_steps::stack(ui, rect, &refs, &spans, hover, |i| {
@@ -1643,6 +1649,7 @@ fn whole_hours(rates: &[f64]) -> Vec<power_reserve::Hour> {
             rate_se: None,
             amplitude_se: None,
             beat_error_se: None,
+            temperature_c: None,
             caveats: Vec::new(),
             read_s: 3500.0,
             bph: Some(28_800),
@@ -1709,7 +1716,7 @@ fn a_hovered_hour_shows_in_the_table_and_the_charts() {
                         None,
                         ("Position", "Pepsi"),
                         true,
-                        (false, [true; 3]),
+                        (false, [true; 4]),
                     );
                 });
             }));
@@ -1802,6 +1809,7 @@ fn the_two_charts_put_each_hour_at_the_same_x() {
             rate_se: None,
             amplitude_se: None,
             beat_error_se: None,
+            temperature_c: None,
             caveats: Vec::new(),
             read_s: 3500.0,
             bph: Some(28_800),
@@ -1846,6 +1854,55 @@ fn the_two_charts_put_each_hour_at_the_same_x() {
     }
     for want in ["−12.3 s/d", "247°", "0.40 ms", "5–6 h · read 97%"] {
         assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
+    }
+}
+
+/// An hour with too little temperature logged is a gap in its chart and a
+/// dash in its row, which says why; a run with none logged has the charts and
+/// columns it always had (#739).
+#[test]
+fn a_gap_in_the_temperature_breaks_its_chart_and_dashes_its_row() {
+    let mut t = finished_run(5);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let drawn = |t: &Test| -> Vec<String> {
+        let cells = drawn_texts(&ctx, t, false).into_iter();
+        cells.map(|c| c.0).collect()
+    };
+    let none = t.results.clone().unwrap().hours;
+    assert_eq!(reserve_charts(&none, [true; 4], true).len(), 3);
+    assert_eq!(hour_columns(&none), HOUR_COLUMNS);
+    assert!(labelled_rows((&none, None)).iter().all(|r| r.len() == 6));
+    assert!(!drawn(&t).iter().any(|s| s.contains("Temp")));
+    for h in &mut t.results.as_mut().unwrap().hours {
+        h.temperature_c = (h.hour != 2).then(|| 22.5 + 0.1 * f64::from(h.hour));
+    }
+    let hours = &t.results.as_ref().unwrap().hours;
+    let made = reserve_charts(hours, [false, false, false, true], true);
+    assert_eq!(made.len(), 1);
+    assert_eq!((made[0].title(), made[0].unit), ("Temperature", "°C"));
+    let steps: Vec<Option<&str>> = (made[0].steps.iter())
+        .map(|s| s.as_ref().map(|s| &s.hover[..]))
+        .collect();
+    let at = ["22.5 °C", "22.6 °C", "", "22.8 °C", "22.9 °C"];
+    assert_eq!(steps, at.map(|s| Some(s).filter(|s| !s.is_empty())));
+    let [lo, hi, _] = made[0].axis.unwrap();
+    assert!(hi - lo >= 2.0 && lo <= 22.5 && hi >= 22.9, "{lo} {hi}");
+    assert_eq!(reserve_charts(hours, [true; 4], true).len(), 4);
+    assert_eq!(
+        reserve_charts(hours, [true, true, true, false], true).len(),
+        3
+    );
+    // Before Read, the last.
+    let names: Vec<&str> = hour_columns(hours).iter().map(|c| c.0).collect();
+    assert_eq!(names[5..], ["Temp.", "Read"]);
+    let rows = labelled_rows((hours, None));
+    assert_eq!(rows[1][5], ("22.6".to_string(), None));
+    let why = Some((warmth::TOO_LITTLE.to_string(), false));
+    assert_eq!(rows[2][5], ("–".to_string(), why));
+    let texts = drawn(&t);
+    for s in ["Temperature", "Temp.", "22.6"] {
+        assert!(texts.iter().any(|t| t == s), "{s}: {texts:?}");
     }
 }
 
@@ -1925,6 +1982,7 @@ fn a_run_by_round_names_its_rounds_and_its_part_round() {
         rate_se: None,
         amplitude_se: None,
         beat_error_se: None,
+        temperature_c: None,
         caveats: Vec::new(),
         read_s: if read { 7200.0 } else { 0.0 },
         bph: Some(28_800),
@@ -1963,7 +2021,7 @@ fn a_run_by_round_names_its_rounds_and_its_part_round() {
         (charted_hours(&hours, true), charted_hours(&hours, false)),
         (4, 5)
     );
-    let chart = &reserve_charts(&hours, [true, false, false], false)[0];
+    let chart = &reserve_charts(&hours, [true, false, false, false], false)[0];
     let drawn: Vec<bool> = chart.steps.iter().map(Option::is_some).collect();
     assert_eq!(drawn, [true, false, false, true, false]);
     // Over a run-down's own words, these hovers stay.
@@ -2043,6 +2101,7 @@ fn a_visit_left_out_keeps_the_running_rows_whole() {
                 breaks: &[],
                 masked: &[],
                 lost: &[],
+                temperature: &Default::default(),
             };
             let at = power_reserve::ReadAt {
                 lift_deg: 52.0,

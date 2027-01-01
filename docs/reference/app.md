@@ -2315,8 +2315,8 @@ is in tenths of an hour, "2–2.4 h", never 2.0 or the next whole hour (Hugh on
 the charts gain a point as each hour is whole and show from the first whole
 hour, ended or not; a run with none shows its table alone, the pane keeping
 room for its rows. A figure no hour has (no amplitude read) draws no chart
-(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude and
-Beat Error, on to begin with and kept in Settings, scales each chart to the
+(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude,
+Beat Error and Temperature, on to begin with and kept in Settings, scales each chart to the
 run (#4520, core `power_reserve::chart_scale`): its axis is that of the hours
 joined to the body of the run by the rule the Distributions pane uses (core
 `dsp::joined_range`), each measure on its own. Hours off that scale are
@@ -2345,7 +2345,7 @@ its whole 10 s readings cover (core `clean`). The table starts at the
 charts' plot edge, their value labels alone in the margin to its left, is
 no wider than the plots (scrolling sideways when it would be), and gives
 the units in its titles: Rate (s/d), Amplitude (°), Beat Error (ms),
-**BE Angle** (°) and Read (%), the figures right-aligned and written by
+**BE Angle** (°), Temp. (°C) where any was logged, and Read (%), the figures right-aligned and written by
 core `figure_text`. BE Angle (#1576) is the hour's beat error as an angle
 of the balance's swing, amplitude × π × bph/7200 × beat error (core
 `be_angle`, `Hour::be_angle`): it stays the same as the amplitude falls,
@@ -2359,9 +2359,22 @@ beat errors: from the drop, or source not recorded." in the Info panel
 (and in the Beat Error title's hover), and every beat error's hover names
 its source (core `session::beat_error_source_label`). Each title's hover
 shows over its whole cell, name and unit.
+**Temperature** (#739, core `power_reserve::warmth`) is the fourth chart,
+under the beat error, a step an hour in the secondary-text grey, and the
+table's Temp. column: the mean of the rows logged in the hour, each counting
+the same, given to a tenth where nine tenths of the hour's `span_s` was
+logged, one 10 s row allowed for its ends (`temperature::log::HOUR_SHARE`).
+Time the take was paused counts as not logged, and a mask takes nothing
+away. Otherwise the table has a dash and the chart a gap. Its axis covers at
+least 2 °C, and it is never scaled by Hide Outliers. Where no hour
+has a figure there is no chart and no column, and the toolbar's Temperature
+is greyed.
+Hours kept in `power-reserve.json` before it have none until they are read
+again.
 **Save as CSV…** and **Copy** give the watch, the run and the table, with
 a "Beat error from" column (unlock or drop; empty when not recorded, as
-for a figure not measured) and a "BE Angle (deg)" column. The take
+for a figure not measured), a "BE Angle (deg)" column and, where any was
+logged, a "Temperature (°C)" column. The take
 is kept in the picked watch's history, named by its local start time and
 "Power Reserve", with
 `power-reserve.json` beside the standard files; with Analysis Only its
@@ -2558,7 +2571,8 @@ through, time under noise that may have hidden it not counted), `times` (below) 
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. In a run turned through positions each also has `mean_of`
+when not read, and `temperature_c`, the mean logged in the hour (°C, to a
+tenth), left out where too little was logged (#739). In a run turned through positions each also has `mean_of`
 (`positions`, and `rounds`, how many whole rounds it is the mean of: 0 in a part
 round or an hour with none, where `read_s` says nothing). A run shown by round
 (#4637) has a row a round in `hours[]`: `start_s`, true seconds from the first
@@ -2966,8 +2980,8 @@ recording, it shows the last beats, read from the recording. Only the few second
 the recording: a WAV seeks there and a FLAC is searched by its frame
 headers (`span.rs`). No crosshair, as on the other sound plots.
 
-**Paper Strip.** Its toolbar runs, left to right: Rate, Amplitude and Beat
-Error (Draw Over the Strip, below); Width and Length, each one field with
+**Paper Strip.** Its toolbar runs, left to right: Rate, Amplitude, Beat
+Error and Temperature (Draw Over the Strip, below); Width and Length, each one field with
 its presets under its ▾, then Fit; Centre and Auto-Centre; Rate Line and
 Parallel Guides; the Mask tool (scissors) and the Position Brush;
 Direction and Still Paper; and Export. One dot per beat, tick and tock in two colours. Across
@@ -2994,7 +3008,14 @@ that comes with a dip in amplitude shows at a glance. The lines use
 readings spaced a four-hundredth of the strip's length apart (about 4.5 s
 on a 30-minute strip, never closer than half a second), or the
 recording's own when those are no more than twice as far apart, and
-break only where the readings do.
+break only where the readings do. The fourth, **Temperature** (on by
+default, #739), is the temperature logged in the take (core
+`temperature::log::Log::line`), in the neutral secondary-text grey on an axis
+named "Temp." with "(°C)" under it, over at least 2 °C
+(`temperature::LEAST_SPAN_C`). It breaks where nothing was logged. With
+nothing logged the switch is greyed and the strip keeps the axis's room. The
+log is in seconds of the take's sound; on a take still on the Bench, whose
+strip counts its pauses too, it is put on the strip's time.
 Running **across** (the default), time goes left to right with the newest
 beats on the right, and early is up, with the strip above the charts.
 Running **down**, as on tg, the newest beats are at the top, a watch on

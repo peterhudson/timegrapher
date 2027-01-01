@@ -1075,7 +1075,7 @@ impl TimegrapherApp {
 
     /// Show the run `r`, its hours read again, with room for its charts.
     pub(super) fn old_hours_read(&mut self, r: power_reserve::Results) {
-        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_shown());
         let (outdated, read_on) = (self.reserve_outdated(), self.reserve_reads_on());
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.results = Some(r);

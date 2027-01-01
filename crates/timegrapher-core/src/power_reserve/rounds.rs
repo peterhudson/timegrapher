@@ -16,6 +16,7 @@
 //!   that quantity. An hour with no round, and a part round, has no figure.
 
 use super::cycle::{left_out, measured, settlings, Cycle, Cycled};
+use super::warmth::with_temperature;
 use super::{grid, Hour, Pause, Sound, Visit};
 use crate::clean::Cuts;
 use crate::cores::on_every_core;
@@ -377,7 +378,8 @@ pub(super) fn hours(
     };
     if rounds.by_round {
         let rows = rounds.rows(&cuts, (first_s, last_s));
-        return on_every_core(rows.get(from as usize..).unwrap_or_default(), |row| {
+        let rows = rows.get(from as usize..).unwrap_or_default();
+        let hours = on_every_core(rows, |row| {
             let read = row.round.iter();
             let read: Vec<_> = read
                 .map(|r| round_read(sound, &masked, &stops, r))
@@ -386,16 +388,19 @@ pub(super) fn hours(
             let hour = (row.from_s / 3600.0).floor() as u32;
             mean(&read, Some(row.from_s), hour, span_s)
         });
+        return with_temperature(hours, sound, &cuts, (first_s, last_s));
     }
     let closed = rounds.closed();
-    on_every_core(&grid(&cuts, first_s, last_s, from), |&(hour, ta, tb)| {
+    let grid = grid(&cuts, first_s, last_s, from);
+    let hours = on_every_core(&grid, |&(hour, ta, tb)| {
         let read: Vec<Vec<Read>> = closed
             .iter()
             .filter(|r| hour_of(&cuts, first_s, r) == Some(hour))
             .map(|r| round_read(sound, &masked, &stops, r))
             .collect();
         mean(&read, None, hour, tb - ta)
-    })
+    });
+    with_temperature(hours, sound, &cuts, (first_s, last_s))
 }
 
 /// Each visit of `round` read by the one core reading over its measured
@@ -532,6 +537,7 @@ fn hour_from(rounds: &[Vec<Read>], hour: u32, span_s: f64, bph: u32) -> Hour {
         rate_se,
         amplitude_se,
         beat_error_se,
+        temperature_c: None,
         caveats,
         // A round reaches past the hour that holds its middle.
         read_s: read_s.min(span_s),

@@ -30,6 +30,10 @@ const TYPED_KEY: &str = "typed_temperature_c";
 /// than any room a watch is timed in, so only a slip is refused.
 pub const TYPED_RANGE_C: std::ops::RangeInclusive<f64> = -40.0..=125.0;
 
+/// The least a chart's scale of it spans, °C (the spec on #739), so that a
+/// steady room's tenths don't look like a swing.
+pub const LEAST_SPAN_C: f64 = 2.0;
+
 /// Where a temperature came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
