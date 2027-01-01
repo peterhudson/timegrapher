@@ -163,15 +163,16 @@ fn a_plain_takes_figures_are_its_rows_and_say_what_they_are_of() {
     let named = all[1].iter().filter(|t| *t == "Dial Up").count();
     assert_eq!(named, 2, "over each chart once");
 
-    // Long enough for a ±, which the row in Watches doesn't show.
+    // Long enough for the ± of an amplitude and a beat error, which the row in
+    // Watches doesn't show; a rate's takes 5 minutes.
     let long = beside(
         &test,
         "2026-12-18 10.00 Dial Up",
-        &[("DU", Some(3.0)); 8],
+        &[("DU", Some(3.0)); 4],
         None,
     );
     let all = pages(&[long], &about);
-    for cell in after(&all[0], "Dial Up, 3 min", 3) {
+    for cell in &after(&all[0], "Dial Up, 2 min", 3)[1..] {
         assert!(cell.contains(" ± "), "{cell}");
     }
 

@@ -108,7 +108,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         watch_heard: true,
     };
     let dir = PathBuf::from("watch/test");
-    let hover = |t: &Take| {
+    let hover = |t: &Take, mean_of: Option<usize>| {
         let readings = TakeReadings::known([(dir.clone(), TakeReading::Read(Ok(read.clone())))]);
         let cx = TakesContext {
             others: &[],
@@ -126,9 +126,9 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             reports: &[],
             now_unix: 0.0,
         };
-        take_hover(t, &cx, &dir, None, readings.reading(&dir), Names::Crown)
+        take_hover(t, &cx, &dir, mean_of, readings.reading(&dir), Names::Crown)
     };
-    let h = hover(&take);
+    let h = hover(&take, None);
     // A take not listened to (no session.json start) had no figures live
     // at Stop, so says nothing of them (Hugh 5 on #2075).
     assert!(!h.contains(super::AT_STOP_LINE), "{h}");
@@ -138,7 +138,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         started_utc: Some("2026-11-19T16:00:00Z".into()),
         ..take.clone()
     };
-    let said = hover(&listened);
+    let said = hover(&listened, None);
     assert!(
         said.contains(&format!(" 0.03 ms\n{}", super::AT_STOP_LINE)),
         "{said}"
@@ -153,37 +153,13 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         positions: vec!["DU".into()],
         ..take.clone()
     };
-    let h = hover(&one);
+    let h = hover(&one, None);
     assert!(
         h.contains("\nThe whole take after settling: \u{2212}12.8 s/d"),
         "{h}"
     );
     // A Positions Test's figures are its mean, said apart.
-    let readings = TakeReadings::known([(dir.clone(), TakeReading::Read(Ok(read.clone())))]);
-    let cx = TakesContext {
-        others: &[],
-        writable: true,
-        keeping: None,
-        unsorted: false,
-        picked: None,
-        also: &[],
-        on_show: None,
-        held: None,
-        writing: &[],
-        readings: &readings,
-        plans_open: &crate::watches::NO_PLANS_OPEN,
-        plans_running: &[],
-        reports: &[],
-        now_unix: 0.0,
-    };
-    let h = take_hover(
-        &take,
-        &cx,
-        &dir,
-        Some(2),
-        readings.reading(&dir),
-        Names::Crown,
-    );
+    let h = hover(&take, Some(2));
     assert!(!h.contains("after settling"), "{h}");
 }
 

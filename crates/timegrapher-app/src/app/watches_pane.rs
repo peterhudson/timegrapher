@@ -287,8 +287,7 @@ impl TimegrapherApp {
         let mut show_unsorted = false;
         let mut unread = None;
         let writing = self.takes_writing();
-        let keeping = self.benches().find_map(|b| b.keeping.take_keep.as_ref());
-        let keeping = keeping.map(|(t, ..)| t.clone());
+        let keeping = (self.benches()).find_map(|b| Some(b.keeping.take_keep.as_ref()?.0.clone()));
         let reports = self.reports.names();
         let mut act = None;
         let picked = match &self.library {
