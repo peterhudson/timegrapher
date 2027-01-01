@@ -284,7 +284,7 @@ fn the_small_page_follows_the_paper_and_the_names() {
     let ctx = themed();
     let (mut app, dir) = with_reports("follows");
     app.shop_asked(ShopAsk::Paper(Paper::Letter));
-    let mut page = |app: &mut TimegrapherApp| {
+    let page = |app: &mut TimegrapherApp| {
         let text = painted_text(&frames(app, &ctx, WIDE, 3, vec![]));
         (app.reports.pages[0].size().unwrap(), text)
     };
