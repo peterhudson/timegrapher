@@ -824,7 +824,8 @@ removed),
 Linux),
 **Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
 #1866, on Letter or A4 by the computer's region; of the watch's
-fields only Customer is on it; greyed on any other take and on
+fields only Customer is on it, and not once it is removed from every
+watch; greyed on any other take and on
 one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was

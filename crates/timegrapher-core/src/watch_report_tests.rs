@@ -100,7 +100,7 @@ fn the_page_has_the_tables_averages_and_only_the_customers_name() {
     watch.notes = Some("Bought cheap".into());
     watch.fields = vec![
         field("Purchase Price", "9100"),
-        field("Customer", "A. Rossi"),
+        field("customer", "A. Rossi"),
     ];
     let (page, table) = page_and_table(&dir, Some(&watch));
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());

@@ -41,12 +41,14 @@ impl TimegrapherApp {
         }));
     }
 
-    /// The watch `take` is filed under; none for one in Unsorted Takes.
+    /// The watch `take` is filed under, with the fields its page shows: a
+    /// removed one's value has no box to be seen or cleared in. None for a
+    /// take in Unsorted Takes.
     fn watch_filed(&self, take: &Path) -> Option<library::Watch> {
-        match &self.library {
-            Ok(Some(l)) => Some(l.watch_of(take)?.watch.clone()),
-            _ => None,
-        }
+        let Ok(Some(l)) = &self.library else {
+            return None;
+        };
+        Some(l.with_listed_fields(&l.watch_of(take)?.watch))
     }
 
     /// Make the report on `take` and save it as `to`, once what the take
@@ -216,6 +218,34 @@ mod tests {
             "{said}"
         );
         assert!(taken.join("inside").is_dir());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A field removed from every watch is off its report too, and back on
+    /// it once it is added again.
+    #[test]
+    fn a_report_has_the_fields_of_the_watchs_page() {
+        let base = std::env::temp_dir().join(format!("tg-report-fields-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut lib = library::Library::create(&base).unwrap();
+        let mut w = library::Watch::new("Explorer");
+        w.fill_field("customer", "", "A. Rossi").unwrap();
+        let take = lib.add(&w).unwrap().join(library::TAKES).join("1");
+        std::fs::create_dir_all(&take).unwrap();
+        drop(lib);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(base.clone()));
+        for (listed, printed) in [(true, 1), (false, 0), (true, 1)] {
+            if let Ok(Some(l)) = &mut app.library {
+                let _ = match listed {
+                    true => l.add_field("Customer"),
+                    false => l.remove_field("Customer"),
+                };
+            }
+            let w = app.watch_filed(&take).unwrap();
+            assert_eq!(w.field_values("Customer").count(), printed);
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

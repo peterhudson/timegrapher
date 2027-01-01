@@ -208,7 +208,7 @@ fn a_row_shows_the_field_it_was_found_by() {
 /// Words that couldn't be written while the folder was away are, with no
 /// one going back to their box: once other words are written, or as the
 /// app ends. Until then they show in their box, also once a field above it
-/// is removed or the window is too narrow for three columns.
+/// is removed.
 #[test]
 fn words_that_couldnt_be_written_are_tried_again() {
     type Then = fn(&mut Window);
@@ -431,5 +431,32 @@ fn settings_changes_the_fields_of_every_watch() {
     assert!(says(&mut w));
     w.frame(vec![egui::Event::Text("2".into())]);
     assert!(!says(&mut w), "the name was changed");
+    w.key(egui::Key::A, egui::Modifiers::COMMAND);
+    w.frame(vec![egui::Event::Text("strap".into())]);
+    w.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(says(&mut w), "refused again");
+    w.app.open_settings(Tab::General);
+    assert!(!says(&mut w), "Settings was opened afresh");
+    w.click(typed);
+    w.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(says(&mut w));
+    let cross = |w: &mut Window, field| on_top(w, field).right_center() + egui::vec2(12.0, 0.0);
+    let at = cross(&mut w, "Job Number");
+    w.click(at);
+    assert_eq!(fields(&w), ["Serial Number", "Customer", "Strap"]);
+    assert!(!says(&mut w), "another change was made");
+    // A × that can't be written is said there too, until one is.
+    let away = base.with_extension("away");
+    let _ = std::fs::remove_dir_all(&away);
+    std::fs::rename(&base, &away).unwrap();
+    let at = cross(&mut w, "Strap");
+    w.click(at);
+    let why = w.app.watches_view.fields_refused.clone().expect("refused");
+    assert!(painted_text(&w.frame(Vec::new())).contains(&why));
+    assert_eq!(fields(&w).len(), 3);
+    std::fs::rename(&away, &base).unwrap();
+    w.click(at);
+    assert_eq!(w.app.watches_view.fields_refused, None);
+    assert_eq!(fields(&w), ["Serial Number", "Customer"]);
     let _ = std::fs::remove_dir_all(base);
 }

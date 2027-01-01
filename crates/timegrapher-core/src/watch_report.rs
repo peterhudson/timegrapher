@@ -155,11 +155,9 @@ fn title(s: &Session, dir: &Path, about: &About) -> Title {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")];
-    let fields = about.watch.map_or(&[][..], |w| &w.fields);
     for label in PRINTED_FIELDS {
-        let filled = |f: &&crate::library::Field| f.label == label && !f.value.trim().is_empty();
-        let field = fields.iter().find(filled);
-        details.extend(field.map(|f| format!("{label}: {}", f.value.trim())));
+        let value = about.watch.and_then(|w| w.field_values(label).next());
+        details.extend(value.map(|v| format!("{label}: {}", v.trim())));
     }
     let run = readings
         .iter()

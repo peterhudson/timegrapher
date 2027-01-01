@@ -155,7 +155,7 @@ Right-click a take, or press **…** over the table.
   name, calibre, beat rate and lift angle, its **Customer** field, the
   average rate, amplitude and beat error, each position in a chart and a
   table, and the take's note. No other field is on it, and not the watch's
-  own notes. The page is Letter or A4, as your computer's
+  own notes; nor is **Customer** once you have removed it in Settings. The page is Letter or A4, as your computer's
   region uses. Greyed out on any other take.
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).

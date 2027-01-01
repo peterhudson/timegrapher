@@ -109,6 +109,14 @@ impl Library {
         (SUGGESTED_FIELDS.into_iter()).filter(move |s| !holds(listed, s))
     }
 
+    /// `w` with the fields in the list alone, for what is made to be given
+    /// away: a removed one's value has no box to be seen or cleared in.
+    pub fn with_listed_fields(&self, w: &Watch) -> Watch {
+        let mut w = w.clone();
+        w.fields.retain(|f| holds(self.fields(), &f.label));
+        w
+    }
+
     /// Give every watch the field `name`, at the end of the list. One
     /// removed before comes back with what was filled in.
     pub fn add_field(&mut self, name: &str) -> Result<(), String> {
