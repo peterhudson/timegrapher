@@ -794,7 +794,8 @@ struct Layout<'a> {
     y: f32,
     /// How high a row of the chart or a table is.
     row: f32,
-    /// The watch and the test, said again at the top of a further page.
+    /// The watch and the test, or the takes, said again at the top of a
+    /// further page.
     again: String,
 }
 

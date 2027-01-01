@@ -203,11 +203,12 @@ Takes**. To report on every take of a watch, right-click the watch in the
 list.
 
 The report lists the takes, newest first: when each was taken, what it was
-and for how long, and its rate, amplitude and beat error, each with its ±. A
-take with no figures says why. What you ticked for the report is printed for
-every take, its note under its line. With **Pages for Each Take** at
-**Results**, the takes' own pages follow in the same order; a Power Reserve
-Test and a Complication Test have only their line.
+and for how long, and its rate, amplitude and beat error, with their ± where
+the take is long enough for one. A take with no figures says why. What you
+ticked for the report is printed for every take, its note under its line.
+With **Pages for Each Take** at **Results**, the takes' own pages follow in
+the same order; a Power Reserve Test, a Complication Test and a take with no
+figures have only their line.
 
 One take that isn't a Positions Test is saved the same way, as a list of
 one. A take still being recorded, or whose sound is being removed, is left

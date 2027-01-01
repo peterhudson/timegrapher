@@ -35,9 +35,11 @@ impl TakePage {
     }
 
     /// With the charts of the take `s`, whose readings are `over`, one for
-    /// each. Recordings of one position that follow one another, as a take
+    /// each. Recordings of one position with no time between them, as a take
     /// kept as a file every ten minutes has, are one stretch of it.
     pub(super) fn over(mut self, s: &Session, over: Vec<OverTime>, names: PositionNames) -> Self {
+        // A file begins where the one before it ended, to within this.
+        const APART_S: f64 = 1.0;
         // The readings shown are some of the take's, in its order.
         let (shown, _) = crate::session::report_states(&s.readings);
         let over = (s.readings.iter().zip(over))
@@ -45,7 +47,7 @@ impl TakePage {
         for (r, over) in over {
             let name = r.position.words_in(names);
             match self.stretches.last_mut() {
-                Some(last) if last.name == name => {
+                Some(last) if last.name == name && over.from_s - last.over.to_s < APART_S => {
                     last.over.to_s = over.to_s;
                     last.over.rate.extend(over.rate);
                     last.over.amplitude.extend(over.amplitude);
@@ -98,6 +100,9 @@ pub(super) struct Stretch {
 
 pub(super) fn draw(l: &mut Layout, p: &TakePage) {
     l.bare_page();
+    // Its further pages are headed as its own, not as the report.
+    let again = format!("{} · {}", p.watch, p.test);
+    let again = std::mem::replace(&mut l.again, again);
     l.paragraph(&p.watch, SECONDARY);
     l.y += 2.0;
     let test = semibold(20.0);
@@ -126,6 +131,7 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
     if !p.differences.is_empty() {
         draw_differences(l, &p.differences);
     }
+    l.again = again;
 }
 
 /// How high a chart's plot is, in the page's rows, so it closes up as they

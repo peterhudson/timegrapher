@@ -28,13 +28,38 @@ struct Listed {
     page: Option<take_page::TakePage>,
 }
 
+impl Listed {
+    fn new(
+        dir: &Path,
+        take: String,
+        figures: Result<[String; 3], String>,
+        under: Vec<String>,
+    ) -> Listed {
+        let date = started(dir).map(|t| t.format("%-d %b %Y, %-I:%M %P").to_string());
+        Listed {
+            line: Line {
+                date: date.unwrap_or_else(|| NONE.into()),
+                take,
+                figures,
+                under,
+            },
+            movement: None,
+            watch: None,
+            said: Vec::new(),
+            page: None,
+        }
+    }
+}
+
 /// The title and the parts of the report on `takes`, newest first, all but
 /// their photos. They are read one at a time.
 pub(super) fn read(takes: &[PathBuf], about: &About) -> Result<(Title, Vec<Part>), String> {
     let mut all = Vec::new();
     for dir in takes {
-        let take = crate::library::read_take(dir, 0)?;
-        all.push(listed(&take, dir, about));
+        all.push(match crate::library::read_take(dir, 0) {
+            Ok(take) => listed(&take, dir, about),
+            Err(why) => Listed::new(dir, NONE.into(), Err(unread(&why, dir)), Vec::new()),
+        });
     }
     let common = [0, 1, 2].map(|i| {
         let mut each = all.iter().filter_map(|t| Some(&t.movement.as_ref()?[i]));
@@ -83,30 +108,40 @@ fn listed(take: &Take, dir: &Path, about: &About) -> Listed {
     let note = take.notes.as_deref().map(str::trim);
     let note = note.filter(|n| about.report.take_note && !n.is_empty());
     under.extend(note.map(String::from));
-    let mut listed = Listed {
-        line: Line {
-            date: started(dir).map_or_else(
-                || NONE.into(),
-                |t| t.format("%-d %b %Y, %-I:%M %P").to_string(),
-            ),
-            take: name,
-            figures: Err(String::new()),
-            under,
-        },
-        movement: None,
-        watch: None,
-        said: Vec::new(),
-        page: None,
-    };
+    let mut listed = Listed::new(dir, name, Err(String::new()), under);
     let read = with_take(dir, about.names, |s, ctx| {
         fill(&mut listed, (take, test, dir), (s, ctx), about)
     });
     if let Err(why) = read {
         // The reason alone, where the take has nothing to read.
         let why = crate::library::measured(dir).err().unwrap_or(why);
-        listed.line.figures = Err(capital(&why.replace(&format!("{}/", dir.display()), "")));
+        listed.line.figures = Err(unread(&why, dir));
     }
     listed
+}
+
+/// `why` the take in `dir` can't be read, for the watch's owner: its first
+/// line, each file of the take's in it by its name alone, without the folders
+/// of this computer before it, also where its session file names it outside
+/// `dir`.
+fn unread(why: &str, dir: &Path) -> String {
+    let mut why = why.lines().next().unwrap_or_default().to_string();
+    let m = crate::library::manifest_of(dir).unwrap_or_default();
+    let named = (m.recordings.iter()).flat_map(|r| r.clock.iter().chain([&r.file]));
+    let mut folders = vec![dir.to_path_buf()];
+    for file in named.map(|f| dir.join(f)) {
+        folders.extend(file.parent().map(Path::to_path_buf));
+        // One that is a folder is read file by file.
+        folders.push(file);
+    }
+    // The longest first: one in another would leave the rest of its path.
+    folders.sort_by_key(|f| std::cmp::Reverse(f.as_os_str().len()));
+    for folder in folders {
+        for slash in ['/', std::path::MAIN_SEPARATOR] {
+            why = why.replace(&format!("{}{slash}", folder.display()), "");
+        }
+    }
+    capital(&why)
 }
 
 /// `listed` with what the take's session `s`, read in `ctx`, gives.
@@ -140,16 +175,20 @@ fn fill(
             let all = &Position::UPRIGHT;
             Shown::over(self::shown(s).0, all, all, &name)
         }
-        None => match whole(s, take, dir, &name)? {
-            Ok(shown) => shown,
-            Err(why) => {
-                listed.line.figures = Err(why);
-                return Ok(());
-            }
-        },
+        None => whole(s, take, dir, &name)?,
     };
+    if let Some(why) = why_none(&shown.readings, &name) {
+        listed.line.figures = Err(why);
+        return Ok(());
+    }
     let of = [shown.of.rate, shown.of.amplitude, shown.of.beat_error];
-    listed.line.figures = Ok(cells(of.map(|f| (f.mean, f.mean_se))));
+    listed.line.figures = match of.iter().any(|f| f.mean.is_some()) {
+        true => Ok(cells(of.map(|f| (f.mean, f.mean_se)))),
+        false => {
+            let measured = shown.table.ix.positions.len();
+            Err(capital(&mean_of_words(of[0].stops, measured, false)))
+        }
+    };
     let uncorrected = shown.averages.beside_rate.map(|_| UNCORRECTED.to_string());
     listed.said.extend(shown.averages.under.iter().cloned());
     listed.said.extend(uncorrected);
@@ -171,27 +210,54 @@ fn fill(
     Ok(())
 }
 
+/// Why `readings` give no figure between them, each position's reason with
+/// its name where they aren't all one; nothing where there is a figure. One
+/// reading alone gives none with no run of beats ([`Measurement::no_run`]).
+///
+/// [`Measurement::no_run`]: crate::session::Measurement::no_run
+fn why_none(readings: &[Reading], name: &dyn Fn(Position) -> String) -> Option<String> {
+    use crate::measure::{no_run_text, waiting_text, Caveat};
+    let mut all: Vec<(String, String)> = Vec::new();
+    for r in readings {
+        let m = &r.measurement;
+        let figures = [m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms];
+        let short = (m.caveats.iter()).find(|c| matches!(c, Caveat::ShortSpan { .. }));
+        let why = match short.and_then(|c| c.long(None)) {
+            _ if !m.watch_heard => crate::session::no_regular_beat_in(m, r.bph_set),
+            _ if m.no_run() && readings.len() == 1 => {
+                format!("Beats were heard, but {}", no_run_text())
+            }
+            _ if figures.iter().any(Option::is_some) => return None,
+            _ if m.awaiting => waiting_text(),
+            _ if m.no_run() => format!("Beats were heard, but {}", no_run_text()),
+            short => short?,
+        };
+        all.push((name(r.position), why));
+    }
+    let first = all.first()?.1.clone();
+    if all.iter().all(|(_, why)| *why == first) {
+        return Some(first);
+    }
+    let each = all
+        .iter()
+        .map(|(position, why)| format!("{position}: {why}"));
+    Some(each.collect::<Vec<_>>().join("; "))
+}
+
 /// The figures of a take that no test made, as its row in Watches has them
-/// ([`crate::library::reading`]), or why it has none.
+/// ([`crate::library::reading`]).
 fn whole(
     s: &Session,
     take: &Take,
     dir: &Path,
     name: &dyn Fn(Position) -> String,
-) -> Result<Result<Shown, String>, String> {
+) -> Result<Shown, String> {
     let (position, m) = crate::library::measured(dir)?;
     let position = position.as_deref().and_then(Position::parse);
     let of_it = |r: &&Reading| position.is_none_or(|p| r.position == p);
     let Some(last) = s.readings.iter().rev().find(of_it) else {
         return Err("no reading of its last position".into());
     };
-    if !m.watch_heard {
-        return Ok(Err(crate::session::no_regular_beat_in(&m, last.bph_set)));
-    }
-    if m.no_run() {
-        let why = crate::measure::no_run_text();
-        return Ok(Err(format!("Beats were heard, but {why}")));
-    }
     let reading = Reading {
         measurement: m,
         ..last.clone()
@@ -223,12 +289,12 @@ fn whole(
     };
     let names = ["Rate", "Amplitude", "Beat Error"];
     let readings = vec![reading];
-    Ok(Ok(Shown {
+    Ok(Shown {
         table: PositionsFigures::of(ix),
         averages: headed(headline(names, &of), under, &readings, name),
         of,
         readings,
-    }))
+    })
 }
 
 /// "Dial Up, 20 min".
@@ -346,8 +412,12 @@ pub(super) fn draw(l: &mut Layout, lines: &[Line]) {
             l.sheet.wrapped(w, l.right() - figures_x, SECONDARY)
         });
         let more = take.len().max(why.len()).saturating_sub(1) as f32 * LINE;
-        let under = if line.under.is_empty() { 0.0 } else { LINE };
-        if l.room(l.row + more + under) {
+        let under = (line.under.iter())
+            .flat_map(|t| l.sheet.wrapped(t, l.right() - take_x, SMALL))
+            .collect::<Vec<_>>();
+        // A take and the first lines under it are on one page.
+        let first = under.len().min(4) as f32 * LINE;
+        if l.room(l.row + more + first) {
             head(l);
         }
         l.rule(colour::LIGHT_RULE);
@@ -363,14 +433,12 @@ pub(super) fn draw(l: &mut Layout, lines: &[Line]) {
             l.sheet.text_right((*x, y), t, BODY);
         }
         l.y += l.row + more;
-        for text in &line.under {
-            for t in l.sheet.wrapped(text, l.right() - take_x, SMALL) {
-                if l.room(LINE) {
-                    head(l);
-                }
-                l.sheet.text((take_x, l.y + LINE / 2.0 - 3.0), &t, SMALL);
-                l.y += LINE;
+        for t in &under {
+            if l.room(LINE) {
+                head(l);
             }
+            l.sheet.text((take_x, l.y + LINE / 2.0 - 3.0), t, SMALL);
+            l.y += LINE;
         }
     }
 }
@@ -387,6 +455,6 @@ pub(super) fn line(i: usize) -> Line {
             )),
             _ => Ok(["+1.0 ± 0.2", "280° ± 3°", "0.10 ± 0.01"].map(String::from)),
         },
-        under: vec![format!("Note {i}")],
+        under: ["Lift", "Note"].map(|t| format!("{t} {i}")).to_vec(),
     }
 }

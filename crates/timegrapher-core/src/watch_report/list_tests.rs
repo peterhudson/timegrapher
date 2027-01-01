@@ -23,6 +23,12 @@ fn add(dir: &Path, top: &str) {
     std::fs::write(&toml, format!("{top}\n{text}")).unwrap();
 }
 
+fn edit(dir: &Path, change: impl Fn(&str) -> String) {
+    let toml = dir.join(crate::take::MANIFEST);
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, change(&text)).unwrap();
+}
+
 /// Every text of the report on `takes`, page by page, in the order drawn.
 fn pages(takes: &[PathBuf], about: &About) -> Vec<Vec<String>> {
     let (title, parts) = list::read(takes, about).unwrap();
@@ -163,6 +169,21 @@ fn a_plain_takes_figures_are_its_rows_and_say_what_they_are_of() {
     let named = all[1].iter().filter(|t| *t == "Dial Up").count();
     assert_eq!(named, 2, "over each chart once");
 
+    // With time between them that nobody read, they are two stretches.
+    let apart = beside(
+        &test,
+        "2026-12-16 11.00 Dial Up",
+        &[("DU", Some(9.0)); 3],
+        None,
+    );
+    edit(&apart, |t| {
+        let each: Vec<&str> = t.split("\n[[recording]]").collect();
+        [each[0], each[1], each[3]].join("\n[[recording]]")
+    });
+    let all = pages(&[apart], &about);
+    let named = all[1].iter().filter(|t| *t == "Dial Up").count();
+    assert_eq!(named, 4, "over each chart twice: {all:?}");
+
     // Long enough for the ± of an amplitude and a beat error, which the row in
     // Watches doesn't show; a rate's takes 5 minutes.
     let long = beside(
@@ -292,7 +313,8 @@ fn the_takes_left_out_are_counted() {
 }
 
 /// A list longer than the page runs on to the next with its headings again,
-/// every line once, none under the footer.
+/// every line once, none under the footer, and a take's line is on one page
+/// with what is under it.
 #[test]
 fn a_long_list_runs_on_with_its_headings() {
     let title = example::title(&Template::new(""));
@@ -311,6 +333,122 @@ fn a_long_list_runs_on_with_its_headings() {
             for t in [format!("Take {i}"), format!("Note {i}")] {
                 assert_eq!(all.iter().filter(|l| **l == &t).count(), 1, "{t}");
             }
+            let on = |t: &str| pages.iter().position(|p| p.iter().any(|l| l.1 == t));
+            let take = on(&format!("Take {i}"));
+            assert_eq!(take, on(&format!("Lift {i}")), "{i}");
+            assert_eq!(take, on(&format!("Note {i}")), "{i}");
         }
     }
+}
+
+/// Why a take can't be read names its file and none of this computer's
+/// folders: the page is for the watch's owner. So also of a file its session
+/// file names outside its folder, by a path from the root or back out of it,
+/// and of a clock log.
+#[test]
+fn no_folder_of_this_computer_is_printed() {
+    let test = take("folders", &SIX[..1], r#"{"stops": ["DU"]}"#);
+    let top = test.parent().unwrap().display().to_string();
+    let (report, shop) = (Template::new("Summary"), Shop::default());
+    let about = about(None, &report, &shop);
+    let away = format!("{top}/Private Customers/where.wav");
+    for (i, (from, to)) in [
+        ("take.wav", "gone.wav"),
+        ("take.wav", "sound/gone.wav"),
+        ("take.wav", "../Private Customers/gone.wav"),
+        ("take.wav", &away),
+        (
+            "settle_s = 0.0",
+            "settle_s = 0.0\nclock = \"../Private Customers/log.csv\"",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad = beside(
+            &test,
+            &format!("2026-12-0{} 10.00 Bad", i + 1),
+            &SIX[..1],
+            None,
+        );
+        let toml = bad.join(crate::take::MANIFEST);
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(&toml, text.replace(from, to)).unwrap();
+        let text = pages(&[test.clone(), bad], &about).concat().join("\n");
+        let file = ["gone.wav", "where.wav", "log.csv"].map(|f| text.to_lowercase().contains(f));
+        assert!(file.contains(&true), "{to}: the file isn't named: {text}");
+        for folder in [&top, "Private Customers", "sound/"] {
+            assert!(!text.contains(folder), "{to}: {folder} in {text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(test.parent().unwrap());
+}
+
+/// A take too short to read, a test's or not, and one whose session file is
+/// damaged have their line with the reason in place of the figures, no page
+/// of their own, and nothing under About the Readings. The others print.
+#[test]
+fn a_take_with_nothing_to_read_says_why_and_has_no_page() {
+    let test = take("short", &SIX[..1], r#"{"stops": ["DU"]}"#);
+    let short = |t: &str| t.replace("end_s = 25.0", "end_s = 4.0");
+    let plain = beside(&test, "2026-12-01 10.00 Dial Up", &SIX[..1], None);
+    edit(&plain, short);
+    let poise = beside(
+        &test,
+        "2026-12-02 10.00 Poise",
+        &SIX[..1],
+        Some(POISE_TEST_FILE),
+    );
+    edit(&poise, short);
+    let damaged = beside(&test, "2026-12-03 10.00 Damaged", &SIX[..1], None);
+    edit(&damaged, |t| format!("bph = = 1\n{t}"));
+    let shop = Shop::default();
+    let report = Template {
+        take_pages: TakePages::Results,
+        ..Template::new("Standard")
+    };
+    let all = pages(
+        &[test.clone(), damaged, poise, plain],
+        &about(None, &report, &shop),
+    );
+    assert_eq!(all.len(), 2, "the one read has a page: {all:#?}");
+    let text = all[0].join("\n");
+    let why = "The sound is under the 10 s needed";
+    assert_eq!(text.matches(why).count(), 2, "{text}");
+    assert!(text.contains("3 Dec 2026, 10:00 am"), "{text}");
+    assert!(text.contains("Session.toml: "), "{text}");
+    // A test of one position has its page, and no average.
+    let one = "One position measured is too few for a mean";
+    assert_eq!(after(&all[0], "Positions Test", 1).concat(), one);
+    // The one that can't be opened doesn't say what it is of.
+    assert_eq!(all[0].iter().filter(|t| *t == NONE).count(), 1, "{text}");
+    let _ = std::fs::remove_dir_all(test.parent().unwrap());
+}
+
+/// A take's page that runs on says whose it is at the top of its further
+/// pages, not what the report is of; the photos after it have the report's.
+#[test]
+fn a_takes_further_pages_are_headed_as_its_own() {
+    let title = |test: &str, details: &str| Title {
+        watch: "Explorer".into(),
+        details: vec![details.into()],
+        test: test.into(),
+    };
+    let own = title("Poise, 14 December", &"Calibre 1016 ".repeat(1200));
+    let page = take_page::TakePage::new(&own, example::averages());
+    let parts = [Part::Take(Box::new(page))];
+    let photo = Arc::new(Picture {
+        size: [4, 3],
+        pixels: Pixels::Jpeg(b"a photo".to_vec()),
+    });
+    let of_all = title("6 takes", "");
+    let shop = Shop::default();
+    let sheet = draw(&of_all, &parts, &[photo], (&shop, None), Paper::Letter, &[]);
+    let pages = texts(&sheet);
+    assert!(pages.len() > 3, "{}", pages.len());
+    let (photos, further) = pages[2..].split_last().unwrap();
+    for page in further {
+        assert_eq!(page[0].1, "Explorer · Poise, 14 December");
+    }
+    assert_eq!(photos[0].1, "Explorer · 6 takes");
 }
