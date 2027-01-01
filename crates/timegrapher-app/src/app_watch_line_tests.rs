@@ -663,6 +663,9 @@ fn list_shows_is_kept_between_runs() {
         l.add_field("Strap").unwrap();
     }
     assert_eq!(app.list_shows(), Some("Strap"));
+    app.watches_view.watch_list_shows = Some("strap".into());
+    assert_eq!(app.list_shows(), Some("Strap"), "whatever its capitals");
+    app.watches_view.watch_list_shows = Some("Strap".into());
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.apply_settings(app.settings());
     assert_eq!(

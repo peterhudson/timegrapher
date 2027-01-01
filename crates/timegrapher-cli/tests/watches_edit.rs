@@ -1031,5 +1031,13 @@ fn a_field_set_is_one_every_watch_has() {
     let edit = [&edit[..], &["--field", "Customer="]].concat();
     ok(&base, &edit);
     assert_eq!(fields(), [&first[1..], &["strap"]].concat());
+    let mut lib = Library::open(&base.join("lib")).unwrap();
+    lib.remove_field("strap").unwrap();
+    drop(lib);
+    ok(
+        &base,
+        &["watches", "new", "Batman", "--field", "Strap=NATO"],
+    );
+    assert_eq!(fields(), [&first[1..], &["Strap"]].concat());
     let _ = std::fs::remove_dir_all(&base);
 }

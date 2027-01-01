@@ -7,10 +7,6 @@ use library::{Library, Watch, WatchEntry};
 /// The width a label has beside its box, pt; a longer one is cut.
 const LABEL_W: f32 = 120.0;
 
-/// What a value with no label is called: only an earlier version could
-/// keep one.
-const NO_NAME: &str = "No Name";
-
 /// Words typed in one of a watch's boxes and not yet in its file.
 #[derive(Debug, Clone)]
 pub(super) struct Typed {
@@ -23,8 +19,6 @@ pub(super) struct Typed {
     /// What the watch had there.
     was: String,
     text: String,
-    /// The box was drawn since the words were last looked at.
-    drawn: bool,
     /// They couldn't be written: tried again once the box is typed in or
     /// picked again, other words are written, or the app ends.
     failed: bool,
@@ -111,12 +105,8 @@ impl TimegrapherApp {
         watches::panel(ui, |ui| {
             let all = boxes(&listed, &e.watch);
             for (i, (name, was)) in all.iter().enumerate() {
-                // By its name, so that it is the same box once a field above
-                // it is removed.
                 let nth = all[..i].iter().filter(|(n, _)| n == name).count();
-                ui.push_id((name, nth), |ui| {
-                    self.field_row(ui, &e.watch, name, was, locked)
-                });
+                self.field_row(ui, &e.watch, (name, nth), was, locked);
             }
             edit_fields = inline_action(ui, "Edit Fields…")
                 .on_hover_text("Choose the fields every watch has, in Settings > General")
@@ -159,16 +149,16 @@ impl TimegrapherApp {
         }
     }
 
-    /// The field `name`'s row: its label, then its box.
+    /// The row of the `nth` box of the field `name`: its label, then its box.
     fn field_row(
         &mut self,
         ui: &mut egui::Ui,
         w: &Watch,
-        name: &str,
+        (name, nth): (&str, usize),
         was: &str,
         locked: Option<&str>,
     ) {
-        let shown = if name.is_empty() { NO_NAME } else { name };
+        let shown = watches::field_name(name);
         ui.horizontal(|ui| {
             let size = Vec2::new(LABEL_W, theme::CONTROL_H);
             let label = ui
@@ -181,7 +171,7 @@ impl TimegrapherApp {
                     },
                 )
                 .inner;
-            self.detail_box(ui, w, Some(name), was, locked)
+            self.detail_box(ui, w, Some((name, nth)), was, locked)
                 .labelled_by(label.id);
         });
     }
@@ -193,11 +183,12 @@ impl TimegrapherApp {
         &mut self,
         ui: &mut egui::Ui,
         w: &Watch,
-        field: Option<&str>,
+        field: Option<(&str, usize)>,
         was: &str,
         locked: Option<&str>,
     ) -> egui::Response {
-        let id = ui.id().with(("watch detail", &w.id, field));
+        // The same box wherever it is drawn, and whatever is above it.
+        let id = egui::Id::new(("watch detail", &w.id, field));
         let typed = &mut self.watches_view.typed;
         let held = typed.iter().position(|t| t.id == id);
         let mut text = held.map_or(was, |i| typed[i].text.as_str()).to_string();
@@ -213,15 +204,13 @@ impl TimegrapherApp {
             typed.push(Typed {
                 id,
                 watch: w.id.clone(),
-                field: field.map(str::to_string),
+                field: field.map(|(name, _)| name.to_string()),
                 was: was.to_string(),
                 text: text.clone(),
-                drawn: true,
                 failed: false,
             });
         }
         if let Some(t) = typed.iter_mut().find(|t| t.id == id) {
-            t.drawn = true;
             t.failed &= !(r.changed() || r.gained_focus());
             t.text = text;
         }
@@ -236,7 +225,7 @@ impl TimegrapherApp {
     pub(super) fn keep_details(&mut self, on: Option<egui::Id>) {
         let mut wrote = false;
         for mut t in std::mem::take(&mut self.watches_view.typed) {
-            let in_hand = on == Some(t.id) && std::mem::take(&mut t.drawn);
+            let in_hand = on == Some(t.id);
             if !in_hand && !t.failed && t.text != t.was {
                 match self.write_detail(&t) {
                     Ok(()) => wrote = true,

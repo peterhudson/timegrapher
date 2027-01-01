@@ -121,6 +121,8 @@ pub fn shown<'a>(lib: &'a Library, search: &str, sort: Sort) -> Vec<&'a WatchEnt
                     .chain(w.calibre.as_deref())
                     .chain(w.notes.as_deref())
                     .chain(lib.fields().iter().flat_map(|f| w.field_values(f)))
+                    // One an earlier version kept with no name.
+                    .chain(w.field_values(""))
                     .any(|s| s.to_lowercase().contains(&key))
         })
         .collect();
@@ -362,10 +364,20 @@ fn found_by(w: &Watch, listed: &[String], key: &str) -> Option<String> {
     if key.is_empty() || has(&w.name) || w.calibre.as_deref().is_some_and(has) {
         return None;
     }
-    listed.iter().find_map(|label| {
+    (listed.iter().map(String::as_str).chain([""])).find_map(|label| {
         let value = w.field_values(label).find(|v| has(v))?;
-        Some(format!("{label}: {value}"))
+        Some(format!("{}: {value}", field_name(label)))
     })
+}
+
+/// What the field `label` is called. Only an earlier version could keep a
+/// value with no label.
+pub fn field_name(label: &str) -> &str {
+    if label.is_empty() {
+        "No Name"
+    } else {
+        label
+    }
 }
 
 /// The list: one row per watch, led by its first photo when any watch

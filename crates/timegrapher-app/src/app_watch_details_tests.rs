@@ -132,6 +132,10 @@ fn words_that_cant_be_written_stay_in_their_box() {
     );
     assert!(bad);
     assert_eq!(w.shows(CUSTOMER), "R. Hughes");
+    // Said once, not at every frame.
+    w.app.message = None;
+    w.settle();
+    assert_eq!(w.app.message, None);
     std::fs::rename(&away, &dir).unwrap();
     w.click_field(CUSTOMER);
     w.click_field(JOB);
@@ -139,10 +143,72 @@ fn words_that_cant_be_written_stay_in_their_box() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A watch an earlier version gave one field twice, and a value with no
+/// name, has a box for each, written alone. The search finds them all; a
+/// removed field's it doesn't.
+#[test]
+fn an_earlier_versions_values_each_have_a_box() {
+    let base = two_watches("earlier");
+    let mut lib = Library::open(&base).unwrap();
+    let mut w = lib.watches[0].watch.clone();
+    for (label, value) in [("customer", "Grace"), ("", "Loose")] {
+        w.fields.push(library::Field {
+            label: label.into(),
+            kind: library::FieldKind::Text,
+            value: value.into(),
+        });
+    }
+    lib.update(&w).unwrap();
+    let found = |lib: &Library, words| watches::shown(lib, words, watches::Sort::Name).len();
+    assert_eq!(["ada", "grace", "loose"].map(|t| found(&lib, t)), [1; 3]);
+    lib.remove_field("Customer").unwrap();
+    assert_eq!(["ada", "grace", "loose"].map(|t| found(&lib, t)), [0, 0, 1]);
+    lib.add_field("Customer").unwrap();
+    drop(lib);
+    // Customer is last of the list now: the search, two fields, then it.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(base.clone()));
+    app.watches_view.view = View::Watches;
+    let id = watch(&app, "Alpha").id;
+    app.pick_watch(&id);
+    let mut w = Window::new(app);
+    w.wide = 1500.0;
+    w.settle();
+    assert_eq!([3, 4, 5].map(|i| w.shows(i)), ["Ada", "Grace", "Loose"]);
+    assert!(painted_text(&w.frame(Vec::new())).contains("No Name"));
+    w.app.watches_view.watch_search = "loose".into();
+    assert!(painted_text(&w.frame(Vec::new())).contains("No Name: Loose"));
+    w.app.watches_view.watch_search.clear();
+    w.type_in(4, "Hopper");
+    w.click_field(1);
+    assert_eq!(kept(&base, "Alpha", "Customer"), ["Ada", "Hopper"]);
+    w.type_in(5, " ");
+    w.click_field(1);
+    assert!(kept(&base, "Alpha", "").is_empty());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A watch the search finds by a field alone shows that field under its
+/// name in the list, in place of its calibre.
+#[test]
+fn a_row_shows_the_field_it_was_found_by() {
+    let base = two_watches("found");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(base.clone()));
+    app.watches_view.watch_search = "ada".into();
+    let ctx = themed();
+    let words = painted_text(&drawn(&mut app, &ctx, 1000.0));
+    assert!(words.contains("Customer: Ada"), "{words}");
+    app.watches_view.watch_search = "alpha".into();
+    let words = painted_text(&drawn(&mut app, &ctx, 1000.0));
+    assert!(!words.contains("Customer: Ada"), "{words}");
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Words that couldn't be written while the folder was away are, with no
 /// one going back to their box: once other words are written, or as the
 /// app ends. Until then they show in their box, also once a field above it
-/// is removed.
+/// is removed or the window is too narrow for three columns.
 #[test]
 fn words_that_couldnt_be_written_are_tried_again() {
     type Then = fn(&mut Window);
@@ -179,6 +245,11 @@ fn words_that_couldnt_be_written_are_tried_again() {
         }
         w.settle();
         assert_eq!(w.shows(JOB), "S-1", "{how}: its box, one up");
+        w.app.watches_view.details_of = Some(watch(&w.app, "Alpha").id);
+        w.wide = 1000.0;
+        w.settle();
+        assert!(!w.app.watches_view.details_beside);
+        assert_eq!(w.shows(JOB), "S-1", "{how}: in a narrow window");
         then(&mut w);
         assert_eq!(kept(&base, "Alpha", "Serial Number"), ["S-1"], "{how}");
         drop(w);
@@ -338,6 +409,14 @@ fn settings_changes_the_fields_of_every_watch() {
     w.frame(vec![egui::Event::Text("Strap".into())]);
     w.key(egui::Key::Enter, egui::Modifiers::NONE);
     assert_eq!(fields(&w)[3], "Strap");
+    // Left with nothing typed, its box goes and nothing is said.
+    w.click_words("Add Field ⏷");
+    w.click_words("Your Own…");
+    w.frame(Vec::new());
+    assert!(w.app.watches_view.own_field.is_some());
+    w.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(w.app.watches_view.own_field, None);
+    assert_eq!(w.app.message, None);
     // One already there is refused where it is typed, until it is changed.
     w.click_words("Add Field ⏷");
     w.click_words("Your Own…");
