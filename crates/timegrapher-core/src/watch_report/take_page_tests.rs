@@ -308,7 +308,8 @@ fn the_page_has_the_state_of_wind_the_first_has() {
 }
 
 /// A long wait in a test leaves each position a narrow stretch: its name
-/// keeps its words whole, and no two lie on each other or off the page.
+/// keeps its words whole, and no two lie on each other, on the chart or off
+/// the page.
 #[test]
 fn names_over_narrow_stretches_stay_whole_and_apart() {
     const NAMES: [&str; 10] = [
@@ -365,7 +366,13 @@ fn names_over_narrow_stretches_stay_whole_and_apart() {
         drawn.sort_unstable();
         all.sort_unstable();
         assert_eq!(drawn, all, "{wait_s}");
+        let band = sheet.marks()[1].iter().find_map(|m| match m {
+            Mark::Block { place, colour } if *colour == colour::MEASURED => Some(place[1]),
+            _ => None,
+        });
+        let chart = band.unwrap();
         for (i, (text, a)) in boxes.iter().enumerate() {
+            assert!(a[3] <= chart, "{wait_s}: {text} on the chart");
             assert!(
                 a[0] >= 0.0 && a[2] <= Paper::A4.size().0 - SIDE + 0.5,
                 "{text}"
