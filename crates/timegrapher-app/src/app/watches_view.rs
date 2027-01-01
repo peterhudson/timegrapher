@@ -50,6 +50,8 @@ pub(super) struct WatchesView {
     pub(super) note: notes_pane::Note,
     /// Note… was pressed: the note's box takes the keyboard.
     pub(super) note_asked: bool,
+    /// The take Add Photos… was pressed for, while its dialog is open.
+    pub(super) photos_for: Option<std::path::PathBuf>,
     /// The takes asked to move while they were saved or read, each with
     /// the last watch asked for (by its id): moved once that ends (#3311,
     /// #3678).
@@ -106,6 +108,7 @@ impl Default for WatchesView {
             reports: Vec::new(),
             note: notes_pane::Note::default(),
             note_asked: false,
+            photos_for: None,
             moves_waiting: Vec::new(),
             filings_waiting: Vec::new(),
             take_readings: watches::TakeReadings::default(),

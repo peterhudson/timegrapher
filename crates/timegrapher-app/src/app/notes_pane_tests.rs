@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::tests::{painted_text, themed};
+use crate::app::typed_fields_tests::picked;
 use egui::Event;
 
 /// A library with the watch Pepsi, and the app on it.
@@ -665,4 +666,35 @@ fn photos_dropped_go_on_the_note() {
     let _ = ctx.run(crate::app::tests::screen(), |ctx| b.app.panels(ctx));
     assert!(b.app.drop_photos(&photos));
     assert_eq!(b.app.bench.note.adding, photos);
+}
+
+/// Photos picked in the pane go on the take they were asked for: the next
+/// one, one whose first sound came while the dialog was open, and one saved
+/// meanwhile, before another began (#4863).
+#[test]
+fn photos_picked_in_the_pane_go_on_their_take() {
+    let mut b = Bench::new("picked");
+    let [side, dial, back] = ["Side.jpg", "Dial.jpg", "Back.jpg"].map(|n| b.photo(n));
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.app.ask_photos(None);
+    picked(&mut b.app, side, |_| {});
+    b.app.ask_photos(None);
+    b.hears("live", 20);
+    b.app.note_tick();
+    picked(&mut b.app, dial, |_| {});
+    b.app.ask_photos(b.app.bench.note.home.clone());
+    b.stops();
+    let first = b.saved();
+    assert_eq!(names(&first), ["Dial.jpg", "Side.jpg"]);
+
+    b.app.new_session();
+    b.hears("next", 20);
+    b.app.note_tick();
+    picked(&mut b.app, back, |_| {});
+    b.app.note_tick();
+    b.stops();
+    assert_ne!(b.saved(), first);
+    assert_eq!(names(&first), ["Back.jpg", "Dial.jpg", "Side.jpg"]);
+    assert!(names(&b.saved()).is_empty());
 }
