@@ -670,7 +670,7 @@ impl TimegrapherApp {
             let other = (0..self.bench_count())
                 .find(|&i| i != shown && self.with_bench(i, loses) == Some(true));
             let Some(i) = other else {
-                return false;
+                return self.quit_asks_of_notes();
             };
             self.show_bench(i);
         }

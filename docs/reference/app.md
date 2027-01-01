@@ -2871,7 +2871,8 @@ crash's Unsaved Take Found bring both along. Written before Listen, they wait
 in the window and go with the take that starts next; a new take's box is
 empty. While the take can't be written (it is being saved, read, copied, or
 having its sound removed) the words wait and are written after; a write that
-fails says "Couldn't save the take's note: …" and is tried again. The box is
+fails says "Couldn't save the take's note: …" and is tried again;
+quitting before it is written asks first. The box is
 greyed out, with the reason, on a recording that is no take (a sound file
 opened by itself) and on a read-only copy.
 

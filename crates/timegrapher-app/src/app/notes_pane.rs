@@ -394,6 +394,68 @@ impl TimegrapherApp {
         }
     }
 
+    /// What Quit says of each note no bench has that couldn't be written.
+    fn notes_failed_text(&self) -> Option<String> {
+        let notes = std::iter::once(&self.watches_view.note).chain(&self.notes_owed);
+        let said: Vec<String> = notes
+            .filter(|n| n.failed.is_some() && n.waits())
+            .filter_map(|n| {
+                let (what, _) = named(n.dirty, !n.adding.is_empty());
+                let take = file_name(n.home.as_ref()?);
+                Some(format!(
+                    "The {what} of \"{take}\" couldn't be written to the take and will be \
+                     thrown away."
+                ))
+            })
+            .collect();
+        (!said.is_empty()).then(|| said.join("\n"))
+    }
+
+    /// Ask before quitting about those, once no tab has anything to ask
+    /// (#4862), each tried again first. Returns whether it asks.
+    pub(super) fn quit_asks_of_notes(&mut self) -> bool {
+        self.write_owed(true);
+        let asks = self.notes_failed_text().is_some();
+        if asks {
+            self.watches_view.view = View::Watches;
+            self.confirm = Some(Confirm::QuitNotes);
+        }
+        asks
+    }
+
+    /// The question, until they are written or let go.
+    pub(super) fn quit_notes_dialog(&mut self, ctx: &egui::Context) {
+        let Some(text) = self.notes_failed_text() else {
+            self.confirm = None;
+            return self.confirmed(Confirm::QuitNotes, ctx);
+        };
+        let mut choice = None;
+        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = dialogs::confirm_title(&Confirm::QuitNotes);
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(text);
+            ui.add_space(8.0);
+            let buttons = [
+                DialogButton::new(Role::Default, "Save", ""),
+                DialogButton::new(Role::Destructive, dialogs::QUIT_UNSAVED, ""),
+                DialogButton::new(Role::Cancel, "Cancel", ""),
+            ];
+            choice = theme::dialog_buttons(ui, &buttons);
+        });
+        match choice {
+            // Carried on above once they are written.
+            Some(0) => self.write_owed(true),
+            Some(1) => {
+                self.confirm = None;
+                self.confirmed(Confirm::QuitNotes, ctx);
+            }
+            Some(_) => self.confirm = None,
+            None => {}
+        }
+    }
+
     /// As the app goes, every bench done with: what still waits is written,
     /// tried for a short while where its take is being read.
     pub(super) fn notes_at_exit(&mut self) {

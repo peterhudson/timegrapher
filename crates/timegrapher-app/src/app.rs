@@ -424,6 +424,8 @@ enum Confirm {
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
     Quit,
+    /// Quit, over a note no tab has, which couldn't be written into its take.
+    QuitNotes,
     /// Start listening to the microphone, over a recording whose masks changed.
     Microphone,
     /// Quick Listen: a new session on the microphone, with no watch.

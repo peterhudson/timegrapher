@@ -298,6 +298,50 @@ fn a_note_that_cant_be_written_says_so_and_stays() {
     p.until(&take, Some("Serviced"));
 }
 
+/// Quit asks about words typed in Watches that couldn't be written, also
+/// once another take is picked (#4862): Cancel keeps them, Save writes them
+/// once it can, and only Quit Without Saving lets them go.
+#[test]
+fn quit_asks_about_a_note_that_cant_be_written() {
+    let mut p = Pepsi::new("quit", 1900.0);
+    p.read();
+    p.w.click_words(FIRST);
+    let file = p.first.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, "not a session file [").unwrap();
+    p.types("Serviced");
+    let lost = "The note of \"2026-12-01 09.00 Dial Up\" couldn't be written to the take and will \
+                be thrown away.";
+    let asks = |p: &mut Pepsi| {
+        assert!(p.w.app.quit_asks_next());
+        p.w.settle();
+        let drawn = p.lines().join(" ");
+        assert!(drawn.contains(lost), "{drawn}");
+    };
+    for to in [FIRST, SECOND] {
+        p.w.click_words(to);
+        asks(&mut p);
+        p.w.click_words("Cancel");
+        assert!(p.w.app.confirm.is_none() && !p.w.app.may_close);
+    }
+    asks(&mut p);
+    p.w.click_words("Save");
+    assert!(
+        p.w.app.confirm.is_some() && !p.w.app.may_close,
+        "still can't"
+    );
+    p.w.click_words("Quit Without Saving");
+    assert!(std::mem::take(&mut p.w.app.may_close));
+    asks(&mut p);
+    std::fs::write(&file, text).unwrap();
+    p.w.click_words("Save");
+    p.w.settle();
+    assert!(p.w.app.may_close && p.w.app.confirm.is_none());
+    let there = take_note::read_take_notes(&p.first);
+    assert_eq!(there.as_deref(), Some("Serviced"));
+    assert!(!p.w.app.quit_asks_next(), "nothing to ask");
+}
+
 /// A take deleted with words just typed on it takes them with it: nothing
 /// says they couldn't be saved.
 #[test]
