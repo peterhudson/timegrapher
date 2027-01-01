@@ -400,6 +400,62 @@ fn a_report_has_the_last_words_typed() {
     }
 }
 
+/// A report of several takes waits for what holds any of them, for the words
+/// typed on it and for what it lacks to be saved, not only the newest's, and
+/// has its photos.
+#[test]
+fn a_report_of_several_waits_for_each_of_them() {
+    let (mut b, take) = with_a_take("report-several");
+    let newest = b.base.join("2026-12-31 09.00 Dial Up");
+    crate::app::plus_menu_tests::a_take(&newest);
+    std::fs::create_dir_all(take.join("photos")).unwrap();
+    (image::RgbImage::new(20, 40).save(take.join("photos/Dial.png"))).unwrap();
+    let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+    let held = AnalysisSave {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        total_s: 1.0,
+    };
+    b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+    b.app.with_note_of(&take, |a| {
+        let n = &mut a.bench.note;
+        n.words = "New mainspring".into();
+        (n.dirty, n.typed) = (true, Some(Instant::now()));
+    });
+    let of = crate::watches::ReportOf {
+        takes: [newest, take.clone()].to_vec(),
+        left_out: 0,
+    };
+    let mut report = timegrapher_core::watch_report::store::Template::new("Summary");
+    report.take_photos = true;
+    let to = b.base.join("report.pdf");
+    b.app
+        .start_watch_report(of.clone(), to.clone(), report.clone());
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take), None);
+    b.app.bench.keeping.take_keep = None;
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
+    report_ends(&mut b, &take);
+    let pdf = std::fs::read(&to).unwrap();
+    assert!(pdf.windows(6).any(|w| w == b"/Image"), "its photo");
+
+    // A lift angle not saved yet is in the file before the report reads it.
+    b.app.set_lift(44.0);
+    assert!(b.app.metadata_unsaved());
+    std::fs::remove_file(&to).unwrap();
+    b.app.start_watch_report(of, to.clone(), report);
+    for _ in 0..200 {
+        b.app.make_watch_reports();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!to.exists() && b.app.report_reading_under(&take), "waits");
+    b.app.wait_for_save();
+    report_ends(&mut b, &take);
+    assert!(!b.app.metadata_unsaved() && to.is_file());
+}
+
 /// A photo that can't be put in the take doesn't keep a report of it
 /// waiting, and is still there to be tried again.
 #[test]

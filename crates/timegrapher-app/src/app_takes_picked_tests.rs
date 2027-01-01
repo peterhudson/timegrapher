@@ -182,6 +182,10 @@ fn a_plans_row_is_its_takes_each_once() {
     t.click(&row(5), more);
     assert_eq!(t.days(), [5, 3, 2]);
     assert!(t.draws(PICK_A_TAKE));
+    // A click goes back to that row, as on a take's.
+    t.click(PLAN, egui::Modifiers::NONE);
+    assert_eq!(t.days(), [3, 2]);
+    t.click(&row(5), more);
     t.right_click(PLAN);
     assert_eq!(t.days(), [5, 3, 2]);
     assert!(!t.draws("Delete…"), "a menu of one item");

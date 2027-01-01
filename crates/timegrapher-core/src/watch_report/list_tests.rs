@@ -142,6 +142,72 @@ fn the_list_has_each_takes_own_figures_or_why_it_has_none() {
     let _ = std::fs::remove_dir_all(test.parent().unwrap());
 }
 
+/// A take with no figures says why in their place: a Positions Test with no
+/// beat in any position, a Power Reserve Test, which says how
+/// its run ended too, a Complication Test, and a take whose beats are in no
+/// run long enough to read.
+#[test]
+fn a_take_without_figures_says_why_in_their_place() {
+    let test = take("why", &[("DU", None), ("DD", None)], "{}");
+    let reserve = beside(&test, "2026-12-14 08.00 Reserve", &SIX[..1], None);
+    let results = serde_json::json!({
+        "schema": crate::power_reserve::SCHEMA, "started_utc": "2026-12-14T16:00:00Z",
+        "position": "DU", "sound_kept": true, "ending": "by_hand",
+        "first_beat_s": 0.1, "last_beat_s": 24.0, "run_s": 23.9,
+    });
+    let file = reserve.join(crate::power_reserve::FILE);
+    std::fs::write(file, results.to_string()).unwrap();
+    let marked = |dir: &Path, each: &[&str]| {
+        let toml = dir.join(crate::take::MANIFEST);
+        let text = std::fs::read_to_string(&toml).unwrap();
+        let mut parts = text.split("settle_s = 0.0\n");
+        let mut made = parts.next().unwrap().to_string();
+        for (extra, part) in each.iter().zip(parts) {
+            made += &format!("settle_s = 0.0\n{extra}\n{part}");
+        }
+        std::fs::write(&toml, made).unwrap();
+    };
+    let complication = beside(
+        &test,
+        "2026-12-13 08.00 Complication",
+        &[("DU", Some(3.0)); 3],
+        None,
+    );
+    let stretches = ["off", "on", "off"].map(|s| format!("complication = \"{s}\""));
+    marked(&complication, &stretches.each_ref().map(|s| &s[..]));
+    let broken = beside(
+        &test,
+        "2026-12-12 08.00 Dial Up",
+        &[("DU", Some(3.0))],
+        None,
+    );
+    let no_run = "masked = [[3.0, 6.0], [9.0, 12.0], [15.0, 18.0], [21.0, 24.0]]";
+    marked(&broken, &[no_run]);
+    let (report, shop) = (Template::new("Summary"), Shop::default());
+    let takes = [test.clone(), reserve, complication, broken];
+    let list = pages(&takes, &about(None, &report, &shop)).concat();
+    let reserve = list.iter().find(|t| t.starts_with("Power Reserve"));
+    let reserve = reserve.unwrap_or_else(|| panic!("{list:?}"));
+    let why = |take: &str| after(&list, take, 1)[0].clone();
+    assert!(
+        why("Positions Test").starts_with("No regular beat"),
+        "{list:?}"
+    );
+    assert_eq!(
+        after(&list, reserve, 2),
+        ["Read hour by hour, so no one figure", "Stopped by hand"]
+    );
+    assert_eq!(
+        why("Complication Test"),
+        "Read with the complication off and on"
+    );
+    assert!(
+        why("Dial Up, 25 s").starts_with("Beats were heard, but"),
+        "{list:?}"
+    );
+    let _ = std::fs::remove_dir_all(test.parent().unwrap());
+}
+
 /// A take whose recordings follow one another in one position is read whole,
 /// as Watches reads it, and is one stretch on its page. Of one in two
 /// positions, the page says which its figures are of.
@@ -156,6 +222,7 @@ fn a_plain_takes_figures_are_its_rows_and_say_what_they_are_of() {
     let about = about(None, &report, &shop);
     let stops = [("DU", Some(9.0)), ("DU", Some(-9.0))];
     let twice = beside(&test, "2026-12-16 10.00 Dial Up", &stops, None);
+    add(&twice, "card_ppm_fast = 50.0");
     let all = pages(std::slice::from_ref(&twice), &about);
     let rate = crate::library::reading(&twice).unwrap().rate_s_per_day;
     assert!(rate.unwrap().abs() < 8.0, "both read together: {rate:?}");
@@ -166,6 +233,10 @@ fn a_plain_takes_figures_are_its_rows_and_say_what_they_are_of() {
     };
     assert!((shown - rate.unwrap()).abs() < 1.0, "{shown} {rate:?}");
     assert!(all[0].contains(&"1 take, 16 December 2026".to_string()));
+    for page in &all {
+        let said = |t: &String| t.starts_with("The rate is corrected by");
+        assert!(page.iter().any(said), "{page:?}");
+    }
     let named = all[1].iter().filter(|t| *t == "Dial Up").count();
     assert_eq!(named, 2, "over each chart once");
 
@@ -203,6 +274,20 @@ fn a_plain_takes_figures_are_its_rows_and_say_what_they_are_of() {
     for page in pages(&[two], &about) {
         assert!(page.contains(&said.to_string()), "{page:?}");
     }
+    let _ = std::fs::remove_dir_all(test.parent().unwrap());
+}
+
+/// A position of a listed test that was too short to read is said.
+#[test]
+fn a_listed_tests_position_not_read_is_said() {
+    let stops = [("DU", Some(3.0)), ("DD", Some(3.0)), ("CD", Some(3.0))];
+    let test = take("unread", &stops, "{}");
+    let other = beside(&test, "2026-10-30 10.47 Dial Up", &SIX[..1], None);
+    edit(&test, |t| t.replace("end_s = 75.0", "end_s = 54.0"));
+    let (report, shop) = (Template::new("Summary"), Shop::default());
+    let text = pages(&[test.clone(), other], &about(None, &report, &shop)).concat();
+    let said = |t: &String| t.contains("Crown Down") && t.contains("10 s needed");
+    assert!(text.iter().any(said), "{text:#?}");
     let _ = std::fs::remove_dir_all(test.parent().unwrap());
 }
 
@@ -310,6 +395,21 @@ fn the_takes_left_out_are_counted() {
         assert!(made(1) != made(0), "{takes:?}");
     }
     let _ = std::fs::remove_dir_all(test.parent().unwrap());
+}
+
+/// A take's length is to the minute, and to the second under one.
+#[test]
+fn a_takes_length_is_to_the_minute() {
+    let said = [
+        (25.4, "25 s"),
+        (59.7, "1 min"),
+        (1499.0, "25 min"),
+        (3599.0, "1 h 00 min"),
+        (67.5 * 3600.0, "67 h 30 min"),
+    ];
+    for (s, words) in said {
+        assert_eq!(list::length(s), words);
+    }
 }
 
 /// A list longer than the page runs on to the next with its headings again,

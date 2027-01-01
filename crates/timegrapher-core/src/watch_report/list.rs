@@ -318,12 +318,12 @@ fn positions_and_length(take: &Take, names: PositionNames) -> String {
 }
 
 /// A take's length to the minute, or to the second under one.
-fn length(s: f64) -> String {
-    let m = (s / 60.0).round() as u64;
-    match m {
-        _ if s < 60.0 => format!("{s:.0} s"),
-        0..60 => format!("{m} min"),
-        _ => format!("{} h {:02} min", m / 60, m % 60),
+pub(super) fn length(s: f64) -> String {
+    let m = (s / 60.0).round();
+    match m as u64 {
+        _ if s.round() < 60.0 => format!("{s:.0} s"),
+        m @ 0..60 => format!("{m} min"),
+        _ => crate::power_reserve::run_text(m * 60.0),
     }
 }
 
