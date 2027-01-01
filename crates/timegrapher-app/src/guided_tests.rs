@@ -1683,6 +1683,30 @@ fn the_text_report_is_cores() {
     assert!(text.contains("Against the Full-Wind Test"), "{text}");
 }
 
+/// A test's results name the build that read them, and a half set against
+/// another build's says the two versions can differ (#4859).
+#[test]
+fn a_half_set_against_another_builds_results_says_so() {
+    let mut t = Test::new();
+    t.readings = Some(six_readings());
+    let full = t.kept(&About::default()).unwrap();
+    assert!(full.engine.is_some());
+    assert_eq!(full.engine, engine(), "as its file says");
+    for (by, said) in [(engine(), false), (None, true)] {
+        let mut half = Test::after(FullWind {
+            engine: by,
+            ..full.clone()
+        });
+        half.readings = Some(six_readings());
+        let texts = drawn(&half, Phase::Finished, None);
+        assert!(texts
+            .iter()
+            .any(|(t, _)| t.starts_with("Full Wind Against")));
+        let drawn = texts.iter().any(|(t, _)| t == session::TWO_VERSIONS);
+        assert_eq!(drawn, said);
+    }
+}
+
 /// An opened 24 hour half's saved results are saved and copied as the
 /// pane shows them (#1706): the CSV holds the pane's table and the
 /// full-wind test against it, as the test's own export did, and the text
