@@ -446,15 +446,16 @@ fn settings_changes_the_fields_of_every_watch() {
     assert_eq!(fields(&w), ["Serial Number", "Customer", "Strap"]);
     assert!(!says(&mut w), "another change was made");
     // A × that can't be written is said there too, until one is.
-    let away = base.with_extension("away");
-    let _ = std::fs::remove_dir_all(&away);
-    std::fs::rename(&base, &away).unwrap();
+    // Only the file: Windows moves no folder whose lock the app holds.
+    let file = base.join(library::LIBRARY_FILE);
+    let away = file.with_extension("away");
+    std::fs::rename(&file, &away).unwrap();
     let at = cross(&mut w, "Strap");
     w.click(at);
     let why = w.app.watches_view.fields_refused.clone().expect("refused");
     assert!(painted_text(&w.frame(Vec::new())).contains(&why));
     assert_eq!(fields(&w).len(), 3);
-    std::fs::rename(&away, &base).unwrap();
+    std::fs::rename(&away, &file).unwrap();
     w.click(at);
     assert_eq!(w.app.watches_view.fields_refused, None);
     assert_eq!(fields(&w), ["Serial Number", "Customer"]);
