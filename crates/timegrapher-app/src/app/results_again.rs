@@ -1162,8 +1162,10 @@ pub(super) mod tests {
     /// #4864).
     #[test]
     fn auto_picked_on_a_half_that_stays_as_kept_is_read() {
-        let dir = std::env::temp_dir().join(format!("otg-again-auto-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let base = std::env::temp_dir().join(format!("otg-again-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // No other test's take beside it.
+        let dir = base.join("half");
         let full = finished(&dir);
         let mine = guided::FullWind {
             wind_h: Some(24.0),
@@ -1192,7 +1194,7 @@ pub(super) mod tests {
                 assert!((now - set).abs() < 0.5, "{bph}: {set} {now}");
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A test's results are read again where its take's calibre has another
