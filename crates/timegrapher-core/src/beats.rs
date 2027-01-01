@@ -1187,6 +1187,10 @@ pub(crate) struct ReadOn {
     /// Whether listening reads on, a few beats at a time, with the beat it
     /// has locked on to ([`typical_peak`]).
     pub locked: bool,
+    /// Whether a template is cut from the beats found: a quiet stretch's
+    /// are then not graded by their own, which would mix its sound into
+    /// the one the louder stretch is timed on ([`grade_quiet_stretches`]).
+    pub for_template: bool,
 }
 
 /// Find every beat by correlating with a given template, on sound that
@@ -1213,6 +1217,7 @@ pub(crate) fn detect_carried(
         level,
         carried,
         locked,
+        for_template,
     }: ReadOn,
 ) -> (Vec<Beat>, Option<f32>, Option<Carried>) {
     let beat = 3600.0 / bph as f64;
@@ -1276,7 +1281,9 @@ pub(crate) fn detect_carried(
         b.quality /= typical;
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
-    grade_quiet_stretches(&mut beats, beat);
+    if !for_template {
+        grade_quiet_stretches(&mut beats, beat);
+    }
     // A slid beat is never good ([`Slide`]), unless keeping its side on
     // one sound moved it back onto the line, where the watch's beat is.
     let slid: Vec<bool> = beats
