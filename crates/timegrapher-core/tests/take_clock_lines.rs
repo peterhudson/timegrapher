@@ -66,6 +66,24 @@ fn late_lines_at_a_takes_ends_do_not_tilt_its_clock() {
     }
 }
 
+/// A pause in the middle parts the log, or has the fit made again where it
+/// is too short to show: the late lines at the start still don't count.
+#[test]
+fn late_lines_at_the_start_do_not_tilt_a_paused_takes_clock() {
+    for gap_s in [0.3, 30.0] {
+        let mut pairs = lines(17, 20.0, |x| if x < 5.0 { 5.0 } else { 0.0 });
+        for q in pairs.iter_mut().filter(|q| q.0 > 60.0) {
+            q.1 += gap_s;
+        }
+        let mut fit = ClockFit::for_rates(&pairs).unwrap();
+        let audio_s = 60.0;
+        fit.place_breaks(&[Break { audio_s, gap_s }]);
+        assert!(fit.corrects(), "{gap_s} s: {fit:?}");
+        assert!((fit.ppm - 20.0).abs() < 1.0, "{gap_s} s: {} ppm", fit.ppm);
+        assert_eq!(fit.breaks.len(), 1, "{fit:?}");
+    }
+}
+
 /// The lines at the ends don't make up the number a correction needs.
 #[test]
 fn a_take_needs_ten_of_its_10_s_lines_to_be_corrected() {

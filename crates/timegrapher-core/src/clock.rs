@@ -417,12 +417,13 @@ fn from_origin(pairs: &[Entry]) -> Result<(Vec<Entry>, Entry), ClockError> {
 
 /// The audio seconds, from `origin_s`, of the entries of a take's log that
 /// measure its card, `p` all its entries: the recorder's 10 s lines, each
-/// the least late block of its 10 s. The lines of the first
-/// [`CLOCK_EARLY_S`] and the last one, which Stop writes, are blocks as they
-/// came, all at the ends, where a few ms late tilts a short log by tens of
-/// ppm (Norm 274's ruling on #4851). Everything where fewer than three
-/// measure: too few for a line, so the log is read whole for its breaks and
-/// corrects nothing. And everything in a log that isn't a take's.
+/// the least late block of its 10 s, and the two either side of a pause.
+/// The lines of the first [`CLOCK_EARLY_S`] and the last one, which Stop
+/// writes, are blocks as they came, all at the ends, where a few ms late
+/// tilts a short log by tens of ppm (Norm 274's ruling on #4851). Everything
+/// where fewer than three measure: too few for a line, so the log is read
+/// whole for its breaks and corrects nothing. And everything in a log that
+/// isn't a take's.
 fn measuring(p: &[Entry], origin_s: f64, of_take: bool) -> Range<f64> {
     let ten_s = CLOCK_EARLY_S + 1e-9 - origin_s..p[p.len() - 1].0;
     if of_take && measured(p, &ten_s).len() >= 3 {
@@ -887,9 +888,10 @@ impl ClockFit {
         Self::fit_at(pairs, &[], &[], true, &[], false)
     }
 
-    /// [`ClockFit::new`] for a take's log: only its 10 s lines measure the
-    /// card. Those of its first [`CLOCK_EARLY_S`] and its last, which Stop
-    /// writes, show breaks alone (#4851).
+    /// [`ClockFit::new`] for a take's log: only its 10 s lines, and the two
+    /// either side of a pause, measure the card. Those of its first
+    /// [`CLOCK_EARLY_S`] and its last, which Stop writes, show breaks alone
+    /// (#4851).
     pub fn of_take(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
         Self::fit_at(pairs, &[], &[], true, &[], true)
     }
