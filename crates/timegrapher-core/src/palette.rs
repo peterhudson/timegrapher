@@ -26,6 +26,19 @@ impl Rgb {
     pub fn css(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
+
+    /// The colour `part` of the way, 0 to 1 (clamped), from this one to
+    /// `other`.
+    pub(crate) fn toward(self, other: Rgb, part: f64) -> Rgb {
+        let part = part.clamp(0.0, 1.0);
+        let mix =
+            |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * part).round() as u8;
+        Rgb {
+            r: mix(self.r, other.r),
+            g: mix(self.g, other.g),
+            b: mix(self.b, other.b),
+        }
+    }
 }
 
 /// The colours of one theme.
@@ -89,6 +102,12 @@ pub struct Palette {
     /// opacities over the pane.
     pub case_face_opacity: f32,
     pub case_line_opacity: f32,
+    /// A whole-sphere test's pictures (#3064): a position with no reading,
+    /// the lines between the ball's tiles, and the outline of its marked
+    /// tile.
+    pub sphere_unread: Rgb,
+    pub sphere_seam: Rgb,
+    pub sphere_outline: Rgb,
 }
 
 const fn rgb(hex: u32) -> Rgb {
@@ -137,6 +156,9 @@ pub const DARK: Palette = Palette {
     // Hugh's #262629 face and #2e2e32 outline on the #232326 pane.
     case_face_opacity: 0.015,
     case_line_opacity: 0.052,
+    sphere_unread: rgb(0x46494f),
+    sphere_seam: rgb(0x2c2e34),
+    sphere_outline: rgb(0x141414),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -177,6 +199,9 @@ pub const LIGHT: Palette = Palette {
     // the way to the grid, the outline about two thirds.
     case_face_opacity: 0.022,
     case_line_opacity: 0.06,
+    sphere_unread: rgb(0x82807e),
+    sphere_seam: rgb(0x595c63),
+    sphere_outline: rgb(0x141414),
 };
 
 impl Palette {
@@ -271,6 +296,28 @@ pub fn viridis(t: f32) -> Rgb {
         g: mix(1),
         b: mix(2),
     }
+}
+
+/// A whole-sphere test's rates (#3064), from the slowest end of its scale
+/// to the fastest: blue, through grey at the average, to red. The same in
+/// both themes, and as the fifty positions article drew them.
+const RATE_COLOURS: [Rgb; 7] = [
+    rgb(0x184fa0),
+    rgb(0x468cde),
+    rgb(0x9ec2ec),
+    rgb(0xefefef),
+    rgb(0xf4aca4),
+    rgb(0xe6504e),
+    rgb(0xa61a24),
+];
+
+/// A rate's colour on a whole-sphere test's scale: -1 is its slowest end,
+/// 0 its middle and 1 its fastest end (clamped).
+pub(crate) fn rate_colour(at: f64) -> Rgb {
+    let steps = RATE_COLOURS.len() - 1;
+    let x = (at.clamp(-1.0, 1.0) + 1.0) / 2.0 * steps as f64;
+    let i = (x as usize).min(steps - 1);
+    RATE_COLOURS[i].toward(RATE_COLOURS[i + 1], x - i as f64)
 }
 
 /// The time colour map: [`viridis`] with its OKLab lightness rescaled

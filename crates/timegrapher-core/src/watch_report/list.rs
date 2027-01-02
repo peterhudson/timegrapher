@@ -188,6 +188,11 @@ fn fill(
     let shown = match test {
         _ if take.is_power_reserve() => {
             listed.line.figures = Err("Read hour by hour, so no one figure".into());
+            let pages = about.report.take_pages == TakePages::Results;
+            listed.page = s.power_reserve.as_ref().filter(|_| pages).map(|run| {
+                let title = page_title(listed, s, own, (dir, "Power Reserve"), about);
+                reserve_page::page(&title, run, &s.readings, about.names)
+            });
             return Ok(());
         }
         Some(TakeTest::Complication) => {
@@ -232,12 +237,7 @@ fn fill(
     listed.said.extend(shown.said(s, &name));
     if about.report.take_pages == TakePages::Results {
         let over = crate::session_doc::over_time(ctx, &s.readings)?;
-        let title = Title {
-            watch: watch_name(about, s.watch),
-            details: vec![in_a_line(own)],
-            test: dated(listed.line.take.clone(), dir),
-            temperature: listed.temperature.clone(),
-        };
+        let title = page_title(listed, s, own, (dir, &listed.line.take), about);
         let page = take_page::TakePage::new(&title, shown.averages).over(s, over, about.names);
         listed.page = Some(match test {
             Some(_) => page.results(&shown.table, [true; 2], about.names),
@@ -245,6 +245,22 @@ fn fill(
         });
     }
     Ok(())
+}
+
+/// The top of the own page of the take in `dir`, called `name`, of `movement`.
+fn page_title(
+    listed: &Listed,
+    s: &Session,
+    movement: [Option<String>; 3],
+    (dir, name): (&Path, &str),
+    about: &About,
+) -> Title {
+    Title {
+        watch: watch_name(about, s.watch),
+        details: vec![in_a_line(movement)],
+        test: dated(name.into(), dir),
+        temperature: listed.temperature.clone(),
+    }
 }
 
 /// Why `readings` give no figure between them, each position's reason with

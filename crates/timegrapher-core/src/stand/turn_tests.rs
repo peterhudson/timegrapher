@@ -10,11 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
+use crate::sphere::up_side;
 use crate::stand::controller::tests::OnItsWay;
 use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
-use crate::stand::geometry::{Direction, Limits, COUNTS_PER_TURN};
+use crate::stand::geometry::{
+    Direction, Limits, COUNTS_PER_TURN, ROTATION_LIMITS_DEG, TILT_LIMITS_DEG,
+};
 use crate::stand::port::{ControllerKey, SharedSim};
 use crate::stand::store::StandSettings;
 use crate::stop::Stop;
@@ -694,6 +697,44 @@ fn typed_angles_turn_the_stand_as_typed() {
     assert_ne!(arrived.position, Position::H9);
     t.begin_reading().unwrap();
     assert_eq!(t.end_reading().unwrap().position, again);
+}
+
+/// A stand with the reference limits reaches every position of the
+/// whole-sphere test's lists (#3064), a leaning one at its own angles and
+/// not a whole turn away, and holds the watch there with the side up that
+/// [`up_side`] gives. Planned only: turning the simulated stand to them
+/// all takes 40 s.
+#[test]
+fn the_reference_stand_reaches_every_position_of_the_sphere_test() {
+    let [low, high] = ROTATION_LIMITS_DEG;
+    let [away, toward] = TILT_LIMITS_DEG;
+    let stand = Stand::new(
+        axis(Role::Rotation, Direction::Forward, low, high),
+        axis(Role::Tilt, Direction::Forward, away, toward),
+    )
+    .unwrap();
+    for stop in crate::sphere::tests::LISTS.iter().flat_map(|l| l.stops()) {
+        let Some(at) = placed_pose(&stand, &stop) else {
+            panic!("{stop:?} is out of reach");
+        };
+        let at = Angles {
+            tilt_deg: at.tilt_deg,
+            rotation_deg: at.rotation_deg,
+        };
+        let [to_3, to_12, out] = up_side(at);
+        assert!(
+            near(posed(at, [to_3, -out, to_12]), [0.0, 0.0, 1.0]),
+            "{stop:?}"
+        );
+        if stop.position().is_none() {
+            let typed = target(&stand, &stop).unwrap();
+            assert!((at.tilt_deg - typed.tilt_deg).abs() < 1e-9, "{stop:?}");
+            assert!(
+                (at.rotation_deg - typed.rotation_deg).abs() < 1e-9,
+                "{stop:?}"
+            );
+        }
+    }
 }
 
 /// Typed angles the limits miss move nothing, and the refusal names the
