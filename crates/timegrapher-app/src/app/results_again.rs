@@ -1218,184 +1218,206 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Another clock correction stored for a test's input since, or none any
-    /// more, is in its table, its row and Compare With, as on the Rate card;
-    /// not for a take whose own clock log measures the card. A 24 hour half
-    /// and its full-wind test each go by their own, and both stay as kept
-    /// where one of them has to be read again and can't be (#4872).
-    #[test]
-    fn a_correction_stored_since_is_in_a_tests_results() {
+    /// Run `test`, named `name`, in a child process with a settings folder of
+    /// its own, where the clock corrections are.
+    fn on_its_own_corrections(name: &str, test: impl FnOnce()) {
         const MARKER: &str = "OTG_CORRECTION_SINCE";
-        if std::env::var_os(MARKER).is_none() {
-            // The corrections are in the settings folder: one of its own, in
-            // a child test process.
-            let name = format!("otg-again-correction-{}", std::process::id());
-            let root = std::env::temp_dir().join(name);
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).unwrap();
-            let path = module_path!().split_once("::").unwrap().1;
-            let name = "a_correction_stored_since_is_in_a_tests_results";
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
-                .env(MARKER, "1")
-                .env("TIMEGRAPHER_CONFIG_DIR", &root)
-                .output()
-                .unwrap();
-            let out = String::from_utf8_lossy(&output.stdout);
-            let err = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{out}\n{err}");
-            assert!(out.contains("1 passed"), "{out}");
-            std::fs::remove_dir_all(root).unwrap();
-            return;
+        if std::env::var_os(MARKER).is_some() {
+            return test();
         }
-        let settings = clockstore::config_dir().unwrap();
-        let store = |ppm: Option<f64>| {
-            let mut s = clockstore::ClockStore::default();
-            if let Some(ppm) = ppm {
-                let fit = timegrapher_core::clock::ClockFit::fixed(ppm, 1500.0);
-                let at = "2026-12-20T10:00:00Z".into();
-                s.set(clockstore::DeviceClock::from_fit(
-                    "USB Mic", &fit, at, "set",
-                ));
-            }
-            s.save_to(&settings.join("clocks.json")).unwrap();
-        };
-        let base = settings.join("sound");
-        let root = base.join("Timegrapher Data");
+        let root = std::env::temp_dir().join(format!("otg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = module_path!().split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+            .env(MARKER, "1")
+            .env("TIMEGRAPHER_CONFIG_DIR", &root)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{out}\n{err}");
+        assert!(out.contains("1 passed"), "{out}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Store `ppm` for the input "USB Mic", or nothing.
+    fn store_correction(ppm: Option<f64>) {
+        let mut s = clockstore::ClockStore::default();
+        if let Some(ppm) = ppm {
+            s.set(clockstore::DeviceClock {
+                device: "USB Mic".into(),
+                id: None,
+                port: None,
+                ppm,
+                ppm_sd: None,
+                span_s: 0.0,
+                measured_utc: "2026-12-20T10:00:00Z".into(),
+                source: "set".into(),
+            });
+        }
+        s.save_to(&clockstore::path().unwrap()).unwrap();
+    }
+
+    fn keep(dir: &Path, f: &guided::FullWind) {
+        std::fs::write(dir.join(guided::RESULTS_FILE), f.to_json()).unwrap();
+    }
+
+    /// Takes recorded on "USB Mic" in a watch of a library in the settings
+    /// folder: a full-wind test and its 24 hour half, with what they keep, and
+    /// a test with a clock log of its own that measures the card. And an app
+    /// on that library.
+    fn on_a_usb_mic() -> (TimegrapherApp, [PathBuf; 3], [guided::FullWind; 3]) {
+        let root = clockstore::config_dir().unwrap().join("Timegrapher Data");
         let mut lib = library::Library::create(&root).unwrap();
         lib.add(&library::Watch::new("Kermit")).unwrap();
         let takes = lib.find("Kermit").unwrap().dir.join(library::TAKES);
         drop(lib);
-        let [first, second, logged] = ["full", "half", "logged"].map(|n| {
+        let dirs = ["full", "half", "logged"].map(|n| {
             let dir = takes.join(n);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("session.json"), r#"{"device": "USB Mic"}"#).unwrap();
             dir
         });
-        let keep = |dir: &Path, f: &guided::FullWind| {
-            std::fs::write(dir.join(guided::RESULTS_FILE), f.to_json()).unwrap();
-        };
-        let mut full = finished(&first);
+        let [first, second, logged] = &dirs;
+        let mut full = finished(first);
         full.began_unix -= 24.0 * 3600.0;
-        keep(&first, &full);
+        keep(first, &full);
         let half = guided::FullWind {
             wind_h: Some(24.0),
             against: Some(Box::new(full.clone())),
-            ..finished(&second)
+            ..finished(second)
         };
-        keep(&second, &half);
-        // One with a clock log of its own that measures the card.
-        finished(&logged);
+        keep(second, &half);
+        finished(logged);
         let mut log = String::from("unix_s,frames\n");
         for k in 1..=11 {
             log += &format!("{},{}\n", 1_700_000_000 + k * 7, k * 7 * 48_000);
         }
         std::fs::write(logged.join("clock.csv"), log).unwrap();
-        let manifest = logged.join(timegrapher_core::take::MANIFEST);
-        let text =
-            session(46.0, &["DU", "DD"]).replace("position =", "clock = \"clock.csv\"\nposition =");
-        std::fs::write(manifest, text).unwrap();
-        keep(&logged, &read_own(&logged, None).unwrap());
-
+        let with_log = "clock = \"clock.csv\"\nposition =";
+        let text = session(46.0, &["DU", "DD"]).replace("position =", with_log);
+        std::fs::write(logged.join(timegrapher_core::take::MANIFEST), text).unwrap();
+        let own_log = read_own(logged, None).unwrap();
+        keep(logged, &own_log);
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root));
-        let row = |f: &guided::FullWind| Some(PoiseRow::Positions(watches::test_summary(f)));
-        let rates = |f: &guided::FullWind| -> Vec<f64> {
-            let rows = f
-                .positions
-                .iter()
-                .chain(&f.against.as_ref().unwrap().positions);
-            rows.map(|r| r.rate_s_per_day.unwrap()).collect()
-        };
-        assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
-        let ctx = egui::Context::default();
-        let compared = |app: &mut TimegrapherApp| {
-            let began = Instant::now();
-            loop {
-                app.compare_with_each_frame(&ctx);
-                if app.bench.test.compare_take.is_none() {
-                    break app.bench.test.guided_earlier.clone().expect("compared");
-                }
-                assert!(began.elapsed().as_secs() < 300, "never read");
-                std::thread::sleep(std::time::Duration::from_millis(5));
+        (app, dirs, [full, half, own_log])
+    }
+
+    /// Compare With's results, once read.
+    fn compared(app: &mut TimegrapherApp) -> guided::FullWind {
+        let began = Instant::now();
+        loop {
+            app.compare_with_each_frame(&egui::Context::default());
+            if app.bench.test.compare_take.is_none() {
+                break app.bench.test.guided_earlier.clone().expect("compared");
             }
-        };
-        app.compare_with_results(first.clone(), compare_take::Results::File);
-        assert_eq!(compared(&mut app), full);
-        store(Some(50.0));
-        let compared = compared(&mut app);
-        assert_eq!(
-            [&first, &second, &logged].map(|d| outdated(d)),
-            [true, true, false]
-        );
-        let now = opened(&mut app, &second).expect("read again");
-        // 50 ppm fast: every rate 4.32 s/d higher, in both halves.
-        for (now, was) in rates(&now).iter().zip(rates(&half)) {
-            assert!((now - was - 4.32).abs() < 0.01, "{was} {now}");
+            assert!(began.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(!now.full_wind_unread);
-        assert_eq!(now.against.as_deref(), Some(&compared), "Compare With");
-        assert_eq!(row_of(&mut app, &second), row(&now));
-        assert_eq!(kept(&second).unwrap(), half, "its file");
-        // Kept with it, and forgotten since.
-        let alone = read_own(&first, None).unwrap();
-        keep(&first, &alone);
-        assert!(!outdated(&first), "read with it");
-        store(None);
-        assert!(outdated(&first), "forgotten");
-        assert!(!outdated(&second), "as it was kept");
-        assert_eq!(read_own(&first, None).as_ref(), Ok(&full), "put back");
-        // The full-wind half alone read with it: that one is read again.
-        let mixed = guided::FullWind {
-            against: Some(Box::new(alone)),
-            ..half.clone()
-        };
-        keep(&second, &mixed);
-        assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
-        // With an hour of the full-wind test gone both stay as kept, and with
-        // all of its take.
-        keep(&second, &half);
-        keep(&first, &full);
-        store(Some(50.0));
-        let as_kept = guided::FullWind {
-            full_wind_unread: true,
-            ..half.clone()
-        };
-        let about = r#"{"device": "USB Mic", "segments": ["take_part01-001.wav",
-            "take_part01-002.wav"]}"#;
-        std::fs::write(first.join("session.json"), about).unwrap();
-        assert!(recorder::some_sound_gone(&first));
-        assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
-        std::fs::rename(&first, base.join("elsewhere")).unwrap();
-        assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
-        assert_eq!(row_of(&mut app, &second), row(&half));
-        // A half that doesn't rest on one holds the other back no more than
-        // the other way round: the full-wind test's own log set its rate, and
-        // its take is gone.
-        let own_log = kept(&logged).unwrap();
-        let on_log = guided::FullWind {
-            against: Some(Box::new(own_log.clone())),
-            ..half.clone()
-        };
-        keep(&second, &on_log);
-        std::fs::rename(&logged, base.join("logged")).unwrap();
-        let alone = opened(&mut app, &second).expect("read again");
-        assert_eq!(alone.positions, now.positions);
-        assert_eq!(alone.against, on_log.against, "as kept");
-        // The half's own log set its rate, and the full-wind test's didn't.
-        std::fs::rename(base.join("logged"), &logged).unwrap();
-        std::fs::rename(base.join("elsewhere"), &first).unwrap();
-        std::fs::write(first.join("session.json"), r#"{"device": "USB Mic"}"#).unwrap();
-        let logs = guided::FullWind {
-            wind_h: Some(24.0),
-            against: Some(Box::new(full)),
-            ..own_log.clone()
-        };
-        keep(&logged, &logs);
-        let logs = opened(&mut app, &logged).expect("read again");
-        assert_eq!(logs.positions, own_log.positions);
-        assert_eq!(logs.against, now.against);
-        drop(app);
+    }
+
+    /// Another clock correction stored for a test's input since, or none any
+    /// more, is in its table, its row and Compare With, as on the Rate card;
+    /// not for a take whose own clock log measures the card (#4872).
+    #[test]
+    fn a_correction_stored_since_is_in_a_tests_results() {
+        on_its_own_corrections("a_correction_stored_since_is_in_a_tests_results", || {
+            let (mut app, [first, second, logged], [full, half, _]) = on_a_usb_mic();
+            let row = |f: &guided::FullWind| Some(PoiseRow::Positions(watches::test_summary(f)));
+            assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
+            app.compare_with_results(first.clone(), compare_take::Results::File);
+            assert_eq!(compared(&mut app), full);
+            store_correction(Some(50.0));
+            let full_now = compared(&mut app);
+            let due = [&first, &second, &logged].map(|d| outdated(d));
+            assert_eq!(due, [true, true, false]);
+            let now = opened(&mut app, &second).expect("read again");
+            // 50 ppm fast: every rate 4.32 s/d higher, in both halves.
+            for (now, was) in [(&now, &half), (&full_now, &full)] {
+                for (now, was) in now.positions.iter().zip(&was.positions) {
+                    let (now, was) = (now.rate_s_per_day.unwrap(), was.rate_s_per_day.unwrap());
+                    assert!((now - was - 4.32).abs() < 0.01, "{was} {now}");
+                }
+            }
+            assert_eq!(now.against.as_deref(), Some(&full_now));
+            assert!(!now.full_wind_unread);
+            assert_eq!(row_of(&mut app, &second), row(&now));
+            assert_eq!(kept(&second).unwrap(), half, "its file");
+            // Kept with one, changed and then forgotten.
+            keep(&first, &full_now);
+            assert!(!outdated(&first), "read with it");
+            store_correction(Some(40.0));
+            assert!(outdated(&first), "changed");
+            store_correction(None);
+            assert!(outdated(&first), "forgotten");
+            assert!(!outdated(&second), "as it was kept");
+            assert_eq!(read_own(&first, None), Ok(full));
+        });
+    }
+
+    /// Each half of a 24 hour test goes by the correction its own rates rest
+    /// on: both stay as kept where one that has to be read again can't be, and
+    /// one that rests on none holds the other back no more than it is read
+    /// again itself (Norm 268 on #4872).
+    #[test]
+    fn each_half_is_read_again_by_its_own_correction() {
+        on_its_own_corrections("each_half_is_read_again_by_its_own_correction", || {
+            let (mut app, [first, second, logged], [full, half, own_log]) = on_a_usb_mic();
+            let row = |f: &guided::FullWind| Some(PoiseRow::Positions(watches::test_summary(f)));
+            let aside = |dir: &Path| dir.with_file_name("aside").join("take");
+            std::fs::create_dir_all(aside(&first).parent().unwrap()).unwrap();
+            store_correction(Some(50.0));
+            let now = opened(&mut app, &second).expect("read again");
+            assert_ne!(now.positions, half.positions);
+            // The full-wind half alone kept with it: as is.
+            store_correction(None);
+            let mixed = guided::FullWind {
+                against: now.against.clone(),
+                ..half.clone()
+            };
+            keep(&second, &mixed);
+            assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
+            // An hour of the full-wind test gone, and then all of its take.
+            store_correction(Some(50.0));
+            keep(&second, &half);
+            let as_kept = guided::FullWind {
+                full_wind_unread: true,
+                ..half.clone()
+            };
+            let about = first.join("session.json");
+            let hours = r#"{"device": "USB Mic", "segments": ["take_part01-001.wav", "2.wav"]}"#;
+            std::fs::write(&about, hours).unwrap();
+            assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
+            std::fs::write(&about, r#"{"device": "USB Mic"}"#).unwrap();
+            std::fs::rename(&first, aside(&first)).unwrap();
+            assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
+            assert_eq!(row_of(&mut app, &second), row(&half));
+            std::fs::rename(aside(&first), &first).unwrap();
+            // The full-wind test's own log set its rate, its take gone.
+            let on_log = Some(Box::new(own_log.clone()));
+            let against_log = guided::FullWind {
+                against: on_log.clone(),
+                ..half.clone()
+            };
+            keep(&second, &against_log);
+            std::fs::rename(&logged, aside(&logged)).unwrap();
+            let alone = opened(&mut app, &second).expect("read again");
+            assert_eq!((alone.positions, alone.against), (now.positions, on_log));
+            std::fs::rename(aside(&logged), &logged).unwrap();
+            // And the half's own.
+            let half_on_log = guided::FullWind {
+                wind_h: Some(24.0),
+                against: Some(Box::new(full)),
+                ..own_log.clone()
+            };
+            keep(&logged, &half_on_log);
+            let alone = opened(&mut app, &logged).expect("read again");
+            assert_eq!(alone.positions, own_log.positions, "as it was");
+            assert_eq!(alone.against, now.against);
+        });
     }
 
     /// Auto picked is read where the half would stay as kept but for it, its
