@@ -35,7 +35,8 @@ the Save menu. Beyond it:
 
 **Sound not yet saved** waits in a folder of the app's own, which the
 system doesn't clear. If the app is stopped without asking (a crash, a
-logout, a shutdown), a test's unsaved sound, or a Power Reserve Test's
+logout, a shutdown), a test's unsaved sound, a Quick Listen's longer
+than 5 min, or a Power Reserve Test's
 analysis kept with Analysis Only (chapter 21), is offered at the next
 start (after a logout or shutdown, only if over 5 s): the status bar
 shows **Unsaved Take Found…**:

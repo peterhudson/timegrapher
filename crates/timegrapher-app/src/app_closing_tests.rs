@@ -257,6 +257,7 @@ fn a_quick_listen_over_five_minutes_is_asked_about() {
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(more_s, 3)).unwrap();
         let dir = r.dir().to_path_buf();
+        assert_eq!(app.quit_loses(), asks, "listening, {more_s}");
         app.stop_listening();
         assert!((app.unsaved_s() - 3.0 - more_s as f64).abs() < 1e-6);
         assert_eq!(app.quit_loses(), asks, "{more_s}");
@@ -268,6 +269,27 @@ fn a_quick_listen_over_five_minutes_is_asked_about() {
             let (_, said) = app.confirm_says(&Confirm::QuickListen, None, false, false);
             assert!(said.contains("This Quick Listen's 5:01 of sound"), "{said}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Quick Listen still listening on show, under 5 min as Quit asks nothing
+/// of it and over by the time the quit goes on, held by the question about
+/// a note, is kept for the next start (#4788).
+#[test]
+fn a_quick_listen_grown_while_a_quit_waited_is_kept() {
+    for (more_s, kept) in [(1, false), (60, true)] {
+        let (mut app, base, _capture) = listening(&format!("close-quick-grew-{more_s}"));
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(287, 3)).unwrap();
+        assert!(!app.quit_loses(), "4:50 isn't asked about");
+        // As Quit Without Saving answers the question about the note.
+        app.may_close = true;
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(more_s, 290)).unwrap();
+        let dir = r.dir().to_path_buf();
+        eframe::App::on_exit(&mut app, None);
+        assert_eq!(dir.exists(), kept, "{more_s}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

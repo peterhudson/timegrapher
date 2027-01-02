@@ -812,8 +812,8 @@ const SAVE_MARKS_HINT: &str = "Save the masked stretches and the positions to th
      recording.";
 const QUICK_LISTEN_HINT: &str = "Listen: the watch on the microphone, with no watch picked \
      first. Each Listen is a new take. It isn't kept unless Save keeps it, in one of your \
-     watches or in a folder: listening again or quitting lets it go without asking, unless it has a \
-     note or photos.";
+     watches or in a folder: listening again or quitting lets it go without asking, unless it is \
+     longer than 5 min or has a note or photos.";
 const STOP_HINT: &str = "Stop listening and let go of the microphone. Everything so far stays \
      on show, and the strip can be dragged back through it. A take of a watch is saved into it.";
 const POSITION_HINT: &str = "The position the watch is in. Changing it while listening marks a \
@@ -3560,15 +3560,18 @@ impl eframe::App for TimegrapherApp {
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
         self.keep_details_at_exit();
-        // What a bench not on show holds goes only by its own answer at Close
-        // (#4091), else it is kept for the next start to offer back (#1862).
+        // What a bench holds goes only by its own answer at Close (#4091),
+        // else it is kept for the next start to offer back (#1862): one on
+        // show may have gone on listening since nothing of it was asked
+        // about (#4788).
         let shown = self.shown_at;
+        let exit = |a: &mut Self| {
+            a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
+        };
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
-            self.with_bench(i, |a| {
-                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
-            });
+            self.with_bench(i, exit);
         }
-        self.bench_exit(self.may_close);
+        exit(self);
         self.notes_at_exit();
         self.file_when_read(true);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);

@@ -359,9 +359,9 @@ impl TimegrapherApp {
                 } else if watch.is_some() {
                     self.new_take(NewTake::Listen, false);
                 } else {
-                    // Asks only about what isn't Quick Listen's: changed
-                    // masks on a recording opened, a watch's unsaved
-                    // details.
+                    // Asks about what isn't Quick Listen's (changed masks on
+                    // a recording opened, a watch's unsaved details), and
+                    // about one longer than 5 min (#4788).
                     self.quick_listen(false);
                 }
             }

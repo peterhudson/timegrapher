@@ -507,6 +507,7 @@ fn quitting_keeps_a_bench_not_on_shows_sound() {
             .unwrap()
         })
         .collect();
+    app.bench.keeping.quit_answered = Some(true);
     app.may_close = true;
     eframe::App::on_exit(&mut app, None);
     let there: Vec<bool> = dirs.iter().map(|d| d.exists()).collect();

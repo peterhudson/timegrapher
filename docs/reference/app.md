@@ -522,7 +522,7 @@ microphone without picking or adding a watch first, for a watch handed
 over the counter: it clears the take's name, shows **Unsorted Takes** in the
 Watches view and starts a new session. It asks first only about what
 isn't Quick Listen's: changed masks on a recording opened, or a watch's
-unsaved details. Over a recording opened with nothing unsaved, Listen
+unsaved details; and about an unsaved Quick Listen longer than 5 min (#4788). Over a recording opened with nothing unsaved, Listen
 (a watch's take or a Quick Listen) asks **Close the recording and
 listen?**, since it closes it (#2108). One icon starts and stops it; there
 is no pause, and listening again starts a new take. Its take is not kept
