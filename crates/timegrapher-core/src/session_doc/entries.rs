@@ -172,7 +172,7 @@ impl LeftOut {
     /// where the entry keeps only its end, its start saved equal to it
     /// ([`take::reads_nothing`]), never "at 13 s" (Hugh 102 on #2159);
     /// "from 0 s" where no end is known.
-    fn span(&self) -> String {
+    pub(crate) fn span(&self) -> String {
         let s = |t: f64| fixed_text(t, 0);
         match self.end_s {
             Some(end) if end == self.start_s => format!("to {} s", s(end)),

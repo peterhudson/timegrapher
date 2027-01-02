@@ -3,6 +3,7 @@
 //! none. A take's figures are its row's in Watches, with their ±.
 
 use super::*;
+use crate::figure_text::figure_minus;
 use crate::library::{Take, TakeTest};
 
 /// One take's line.
@@ -197,11 +198,27 @@ fn fill(
         }
         Some(TakeTest::Complication) => {
             listed.line.figures = Err("Read with the complication off and on".into());
-            listed.said.extend(s.report.test_note.clone());
+            let note = s.report.test_note.as_deref();
+            listed.said.extend(note.map(figure_minus));
+            listed.said.extend(s.left_out.iter().map(|l| {
+                let of = l.position.map(|p| p.label_in(about.names));
+                let of = of.unwrap_or_else(|| l.file.clone());
+                text_report::left_out_line(&format!("{of}, {}", l.span()), &l.why)
+            }));
             for r in &s.readings {
                 let label = r.name_in(about.names);
                 let said = text_report::conditions(&label, r.bph_set, &r.measurement);
                 listed.said.extend(said);
+            }
+            // As on every page with figures, of what those are from.
+            let of_test = (s.readings.iter()).filter(|r| r.complication.is_some());
+            listed.temperature = temperature_of(&of_test.cloned().collect::<Vec<_>>());
+            let coaxial = text_report::estimate_note(&s.readings);
+            listed.said.extend(coaxial.map(String::from));
+            let pages = about.report.take_pages == TakePages::Results;
+            if let Some(results) = s.report.complication.as_ref().filter(|_| pages) {
+                let title = page_title(listed, s, own, (dir, &listed.line.take), about);
+                listed.page = complication_page::page(&title, (s, ctx), results, about.names)?;
             }
             return Ok(());
         }
