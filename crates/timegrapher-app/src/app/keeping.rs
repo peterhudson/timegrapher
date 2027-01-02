@@ -22,6 +22,8 @@ pub(super) struct Keeping {
     pub(super) take_keep: Option<(PathBuf, String, AnalysisSave)>,
     /// A take being copied into a watch by Keep in a Watch… (#1970).
     pub(super) take_add: Option<take_add::TakeAdd>,
+    /// A saved take being read to export its JSON document.
+    pub(super) positions_json: Option<positions_test::PositionsJsonSave>,
     /// Where Move Library… is asking to move it to.
     pub(super) library_move_ask: Option<PathBuf>,
     /// Move Watches… was refused: why is shown under its button in
@@ -96,6 +98,7 @@ impl Default for Keeping {
             keep_back: None,
             take_keep: None,
             take_add: None,
+            positions_json: None,
             library_move_ask: None,
             move_refused: false,
             save_dir: home.join("Timegrapher recordings").display().to_string(),

@@ -457,6 +457,43 @@ fn a_report_of_several_waits_for_each_of_them() {
     assert!(!b.app.metadata_unsaved() && to.is_file());
 }
 
+/// Saving JSON immediately after typing writes the note before the worker
+/// reads the saved take, rather than leaving its last words out.
+#[test]
+fn a_positions_json_save_has_the_last_words_typed() {
+    let take = crate::app::opened_test_tests::take("json-note", &[("DU", 28_800)], true);
+    let output = take.with_extension("json");
+    let _ = std::fs::remove_file(&output);
+    let mut app = crate::app::tests::reopened(&take);
+    app.free_table(&egui::Context::default()).expect("a table");
+    app.note_tick();
+    let words = "New mainspring";
+    let n = &mut app.bench.note;
+    n.words = words.into();
+    (n.dirty, n.typed) = (true, Some(Instant::now()));
+    assert_eq!(in_file(&take), None);
+    assert_eq!(app.no_positions_json_export(true), None);
+    app.positions_json_asked();
+    let app = std::sync::Mutex::new(app);
+    assert!(crate::pick::answer(&app, |_, pick| {
+        assert_eq!(pick, Pick::Save);
+        vec![output.clone()]
+    }));
+    let mut app = app.into_inner().unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    while app.bench.keeping.positions_json.is_some() {
+        assert!(Instant::now() < until, "waits for ever");
+        app.poll_positions_json();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();
+    assert_eq!(document["notes"], words);
+    assert_eq!(in_file(&take).as_deref(), Some(words));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(take);
+}
+
 /// A photo that can't be put in the take doesn't keep a report of it
 /// waiting, and is still there to be tried again.
 #[test]

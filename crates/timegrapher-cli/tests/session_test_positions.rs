@@ -342,3 +342,82 @@ fn one_core_call_gives_the_document_the_plain_command_prints() {
     assert_eq!(core["readings"].as_array().map(Vec::len), Some(2));
     assert_eq!(core, printed);
 }
+
+#[path = "../../timegrapher-app/src/app/positions_json_export.rs"]
+mod positions_json_export;
+
+/// The actual app's worker and the actual CLI agree, without touching the
+/// take even if the file chooser points into it.
+#[test]
+fn app_json_export_matches_the_plain_command_and_preserves_the_take() {
+    use std::collections::BTreeMap;
+    fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut snapshot = BTreeMap::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                snapshot.extend(files(&path));
+            } else {
+                snapshot.insert(path.clone(), std::fs::read(path).unwrap());
+            }
+        }
+        snapshot
+    }
+    let read = [("DD", 3.0), ("6D", -1.0)];
+    let root = take("app-json", &read);
+    results(&root, &read, Value::Null);
+    let dir = root.0.join("take");
+    let before = files(&dir);
+    let destination = root.0.join("export.json");
+    let result = positions_json_export::write_saved_positions_json;
+    result(&dir, &destination, json!({"name": "synthetic app"})).unwrap();
+    for output in [dir.join("export.json"), dir.join("session.toml")] {
+        assert!(result(&dir, &output, Value::Null).is_err());
+    }
+    #[cfg(unix)]
+    {
+        let linked = root.0.join("linked");
+        std::os::unix::fs::symlink(&dir, &linked).unwrap();
+        assert!(result(&dir, &linked.join("export.json"), Value::Null).is_err());
+        let linked_file = root.0.join("linked.json");
+        std::os::unix::fs::symlink(dir.join("session.toml"), &linked_file).unwrap();
+        assert!(result(&dir, &linked_file, Value::Null).is_err());
+    }
+    assert!(
+        files(&dir) == before,
+        "The app export changed the saved take"
+    );
+    // The plain command writes its own report folder even with --json.
+    // Compare after proving the GUI did not write anything in the take.
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("XDG_DATA_HOME", root.0.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.0.join("config"))
+        .args(["session", dir.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(destination).unwrap()).unwrap();
+    assert_eq!(saved["readings"].as_array().map(Vec::len), Some(2));
+    printed.as_object_mut().unwrap().remove("software");
+    saved.as_object_mut().unwrap().remove("software");
+    assert_eq!(saved, printed);
+}
+
+#[test]
+fn app_json_export_explains_a_missing_position_in_app_words() {
+    let root = take("app-json-no-position", &[("DD", 0.0)]);
+    let dir = root.0.join("take");
+    let manifest = dir.join("session.toml");
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, saved.replace("position = \"DD\"\n", "")).unwrap();
+    let destination = root.0.join("export.json");
+    let why = positions_json_export::write_saved_positions_json(&dir, &destination, Value::Null)
+        .unwrap_err();
+    assert!(
+        why.contains("Mark its position in Open Timegrapher"),
+        "{why}"
+    );
+    assert!(!why.contains("timegrapher session --init"), "{why}");
+    assert!(!destination.exists());
+}

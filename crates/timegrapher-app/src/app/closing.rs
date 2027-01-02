@@ -10,6 +10,8 @@ pub(super) enum Written {
     Take,
     /// A take, copied into a watch.
     Copy,
+    /// The Positions Test session document being exported.
+    Json,
     /// The Watches folder, moved.
     Watches,
     /// A watch report, made and saved.
@@ -30,6 +32,11 @@ impl Written {
                 "Open Timegrapher closes once the take is copied.",
                 "The copy carries on",
             ],
+            Self::Json => [
+                "Saving JSON…",
+                "Open Timegrapher closes once the Positions Test is exported.",
+                "The export carries on",
+            ],
             Self::Watches => [
                 "Moving Your Watches…",
                 "Open Timegrapher closes once they are moved.",
@@ -47,7 +54,8 @@ impl Written {
 impl TimegrapherApp {
     /// What is still being written on any tab, the one on show first, and
     /// how far it is: a move of the Watches folder, then a save, then a copy
-    /// into a watch, then a watch report. A take still recorded into on another tab isn't one:
+    /// into a watch, then JSON, then a watch report. A take still recorded into
+    /// on another tab isn't one:
     /// quitting stops it, and saves it whole ([`Self::bench_exit`]).
     pub(super) fn written(&self) -> Option<(Written, Option<(u64, u64)>)> {
         if self.library_moving.is_some() {
@@ -64,6 +72,9 @@ impl TimegrapherApp {
         let add = self.benches().find_map(|b| b.keeping.take_add.as_ref());
         if let Some(a) = add {
             return Some((Written::Copy, Some(a.progress())));
+        }
+        if self.benches().any(|b| b.keeping.positions_json.is_some()) {
+            return Some((Written::Json, None));
         }
         (!self.watches_view.reports.is_empty()).then_some((Written::Report, None))
     }

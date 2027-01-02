@@ -3056,14 +3056,20 @@ fn a_positions_test_stopped_before_the_beat_is_found_stays_ended() {
             tools = theme::tools_drawn(&ctx);
         }
         assert!(
-            tools.iter().any(|k| k.ends_with("/Save as Text…")),
+            tools.iter().any(|k| k.ends_with("/Save Results")),
             "{case}: {tools:?}"
         );
+        // No measurements: the parent menu is greyed, so draw its actual
+        // items as the menu would, still disabled. In particular, 24 hours
+        // must be absent from the menu's body, not just from the toolbar.
+        let menu = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.positions_save_items(ui, false));
+        });
+        let items = super::tests::painted_text(&menu);
+        assert!(items.contains("Save as Text…"), "{case}: {items}");
         assert!(
-            !tools
-                .iter()
-                .any(|k| k.contains("Save Results for 24 Hours")),
-            "{case}: {tools:?}"
+            !items.contains("Save Results for 24 Hours"),
+            "{case}: {items}"
         );
         assert!(!drawn.contains("source not recorded"), "{case}: {drawn}");
         assert!(!drawn.contains("no mean"), "{case}: {drawn}");

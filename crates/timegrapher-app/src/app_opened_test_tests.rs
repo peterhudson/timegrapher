@@ -16,7 +16,7 @@ const EACH_S: f64 = 25.0;
 /// the watch in it, 28,800 bph set, in a folder of its own named for
 /// `name`; a Positions Test's where `test`, with its results file beside.
 /// A stop at 0 bph is silent.
-fn take(name: &str, stops: &[(&str, u32)], test: bool) -> PathBuf {
+pub(super) fn take(name: &str, stops: &[(&str, u32)], test: bool) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tg-opened-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1010,6 +1010,19 @@ fn an_opened_tests_files_are_named_by_its_take() {
     assert_eq!(name.as_deref(), saved.file_name().and_then(|n| n.to_str()));
 }
 
+/// Click an actual toolbar or menu hit target over three frames.
+fn click_positions_control(run: &impl Fn(Vec<egui::Event>) -> egui::FullOutput, pos: egui::Pos2) {
+    run(vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        run(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+}
+
 /// Save as CSV… and Save as Text… on an opened Positions Test offer the
 /// name with when its take began (#3908).
 #[test]
@@ -1020,6 +1033,7 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
     let take = saved.with_file_name("2026-01-02 03.04 Dial Up");
     // As the app renames: Windows may hold files just written for a moment.
     timegrapher_core::recorder::rename_settled(&saved, &take).unwrap();
+    let chosen = base.join(".").join("export.json");
     let app = reopened(&take);
     // Read before it is drawn: the window reads it in the background.
     app.free_table(&egui::Context::default()).expect("a table");
@@ -1034,36 +1048,81 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let mut app = app.lock().unwrap();
                 app.pane_tools(ui, Pane::PositionsTest);
                 app.positions_pane(ui);
             });
-        });
+        })
     };
-    for (button, ext) in [("/Save as CSV…", "csv"), ("/Save as Text…", "txt")] {
+    for (button, ext) in [
+        ("Save as CSV…", "csv"),
+        ("Save as Text…", "txt"),
+        ("Save as JSON…", "json"),
+    ] {
         run(vec![]);
         run(vec![]);
         let tools = theme::tools_drawn_at(&ctx);
-        let at = tools.iter().find(|(k, _)| k.ends_with(button));
-        let pos = at.expect(button).1.center();
-        run(vec![egui::Event::PointerMoved(pos)]);
-        for pressed in [true, false] {
-            run(vec![egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            }]);
-        }
+        let at = tools.iter().find(|(k, _)| k.ends_with("/Save Results"));
+        click_positions_control(&run, at.expect("Save Results").1.center());
+        run(vec![]);
+        let menu = run(vec![]);
+        let pos = menu
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == button => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {button} in Save Results"));
+        click_positions_control(&run, pos);
         let mut offered = String::new();
         assert!(crate::pick::answer(&app, |dialog, _| {
             offered = format!("{dialog:?}");
-            Vec::new()
+            if ext == "json" {
+                vec![chosen.clone()]
+            } else {
+                Vec::new()
+            }
         }));
         let name = format!("Positions Test 2026-01-02 03.04.{ext}");
         assert!(offered.contains(&name), "{offered}");
+    }
+    {
+        let mut app = app.lock().unwrap();
+        assert!(app.bench.keeping.positions_json.is_some());
+        assert_eq!(app.written(), Some((closing::Written::Json, None)));
+        assert!(app.repaint_every().is_some());
+        assert_eq!(
+            app.no_positions_json_export(true),
+            Some("Reading the saved take to save JSON…")
+        );
+        let began = std::time::Instant::now();
+        while app.bench.keeping.positions_json.is_some() && began.elapsed().as_secs() < 60 {
+            app.poll_positions_json();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.bench.keeping.positions_json.is_none());
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(base.join("export.json")).unwrap()).unwrap();
+        assert!(document["readings"].is_array());
+        assert_eq!(
+            app.message_here(),
+            Some((
+                format!("Saved the Positions Test as JSON to {}", chosen.display()),
+                false
+            ))
+        );
+        assert_eq!(app.no_positions_json_export(true), None);
+        app.bench.take.opened_masks = Some(Vec::new());
+        app.bench.take.masked.push((0.0, 1.0));
+        assert_eq!(
+            app.no_positions_json_export(true),
+            Some("Save the changes to the take first: JSON is written from the saved take")
+        );
     }
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1567,4 +1626,211 @@ fn an_opened_tests_positions_start_alike_on_either_clock_log() {
         let first = 0.02 * f64::from(i);
         assert_eq!(read(&format!("clock-{i}"), &log(first)), whole, "{first}");
     }
+}
+
+#[test]
+fn unsaved_positions_json_has_a_reason() {
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(
+        app.no_positions_json_export(false),
+        Some("Nothing measured yet")
+    );
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("Save the take first: JSON is written from the saved take")
+    );
+}
+
+/// A setting picked outside Watches changes what the table shows, not
+/// what the saved take contains. JSON must not promise those new figures.
+#[test]
+fn an_opened_take_with_a_different_lift_cannot_save_json() {
+    let dir = take("json-different-lift", &[("DU", 28800)], true);
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    assert_eq!(app.no_positions_json_export(true), None);
+    let before = std::fs::read(dir.join(MANIFEST)).unwrap();
+    app.set_lift(44.0);
+    app.free_table(&ctx).expect("a table at 44 degrees");
+    assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), before);
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("The settings differ from the saved take's: JSON is written from the saved take")
+    );
+    assert!(
+        app.no_export(true).is_none(),
+        "the shown table can still be saved"
+    );
+    app.set_lift(52.0);
+    app.free_table(&ctx).expect("a table at the saved lift");
+    assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Read the reopened take again after a setting pick.
+fn finish_json_settings_read(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while app.bench.recording.batch.is_some() {
+        assert!(std::time::Instant::now() < until, "still opening");
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.free_table(ctx).expect("a table at the picked settings");
+}
+
+/// A beat rate picked outside Watches changes only the shown reading.
+#[test]
+fn an_opened_take_with_a_different_beat_rate_cannot_save_json() {
+    let dir = take("json-different-beat-rate", &[("DU", 28_800)], true);
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    let before = std::fs::read(dir.join(MANIFEST)).unwrap();
+    assert_eq!(app.no_positions_json_export(true), None);
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.settings_now().bph, Some(21_600));
+    finish_json_settings_read(&mut app, &ctx);
+    assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), before);
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("The settings differ from the saved take's: JSON is written from the saved take")
+    );
+    assert!(app.no_export(true).is_none());
+    app.pick_bph(Some(28_800));
+    finish_json_settings_read(&mut app, &ctx);
+    assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A different calibre, even one with the same beat rate and lift, is
+/// not the saved take's calibre.
+#[test]
+fn an_opened_take_with_a_different_calibre_cannot_save_json() {
+    let dir = take("json-different-calibre", &[("DU", 28_800)], true);
+    let manifest = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("lift = 52.0", "lift = 50.0");
+    std::fs::write(&manifest, format!("calibre = \"ETA 2824-2\"\n{text}")).unwrap();
+    let before = std::fs::read(&manifest).unwrap();
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    assert_eq!(app.no_positions_json_export(true), None);
+    let original = app.settings_now();
+    app.pick_calibre("ETA 2836-2".into());
+    finish_json_settings_read(&mut app, &ctx);
+    let picked = app.settings_now();
+    assert_ne!(picked.calibre, original.calibre);
+    assert_eq!(picked.bph, original.bph);
+    assert_eq!(picked.lift, original.lift);
+    assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("The settings differ from the saved take's: JSON is written from the saved take")
+    );
+    assert!(app.no_export(true).is_none());
+    app.pick_calibre("ETA 2824-2".into());
+    finish_json_settings_read(&mut app, &ctx);
+    assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A take recorded on Auto is still read as recorded, not as a changed
+/// fixed beat rate.
+#[test]
+fn an_opened_take_recorded_on_auto_can_save_json() {
+    let dir = take("json-auto-rate", &[("DU", 28_800)], true);
+    let manifest = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("bph = 28800\n", "");
+    std::fs::write(&manifest, &text).unwrap();
+    let app = reopened(&dir);
+    app.free_table(&egui::Context::default()).expect("a table");
+    assert_eq!(read_manifest(&dir).unwrap().unwrap().0.bph, None);
+    assert_eq!(app.settings_now().bph, None);
+    assert_eq!(app.no_positions_json_export(true), None);
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The table's former names still name the same calibre, and a file
+/// without its own beat rate uses that calibre's. Neither is a changed pick.
+#[test]
+fn a_saved_calibre_former_name_and_inherited_rate_still_allow_json() {
+    let c = timegrapher_core::calibres::all()
+        .iter()
+        .find(|c| !c.former_names.is_empty() && c.bph == Some(28800) && c.escapement.is_none())
+        .expect("a renamed 28800 bph table calibre");
+    let dir = take("json-former-name", &[("DU", 28800)], true);
+    let manifest = dir.join(MANIFEST);
+    let kept = std::fs::read_to_string(&manifest).unwrap();
+    let text = kept.replace(
+        "bph = 28800\n",
+        &format!("calibre = {:?}\n", c.former_names[0]),
+    );
+    std::fs::write(&manifest, &text).unwrap();
+    let app = reopened(&dir);
+    app.free_table(&egui::Context::default()).expect("a table");
+    assert_eq!(app.bench.take.calibre, c.calibre);
+    assert_eq!(app.bench.take.bph, c.bph);
+    assert_eq!(app.no_positions_json_export(true), None);
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Wheels in a saved take name cycles in its document, not the table on
+/// show. The app only keeps the wheel settings for a user's own calibre.
+#[test]
+fn saved_wheels_with_a_table_calibre_or_no_calibre_still_allow_json() {
+    for (name, calibre) in [("table", "calibre = \"2824-2\"\n"), ("none", "")] {
+        let dir = take(
+            &format!("json-saved-wheels-{name}"),
+            &[("DU", 28_800)],
+            true,
+        );
+        let manifest = dir.join(MANIFEST);
+        let kept = std::fs::read_to_string(&manifest).unwrap();
+        let text = format!("{calibre}wheels = {{ \"escape wheel (20 teeth)\" = 5.0 }}\n{kept}");
+        std::fs::write(&manifest, &text).unwrap();
+        let (saved, _) = read_manifest(&dir).unwrap().unwrap();
+        assert!(!saved.wheels.is_empty());
+        let app = reopened(&dir);
+        app.free_table(&egui::Context::default()).expect("a table");
+        assert!(app.settings_now().wheels.is_empty());
+        assert_eq!(app.no_positions_json_export(true), None);
+        assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn save_results_and_copy_fit_a_976_point_positions_pane() {
+    let dir = take("json-toolbar-width", &[("DU", 28800)], true);
+    let mut app = reopened(&dir);
+    let ctx = themed();
+    app.free_table(&ctx).expect("a table");
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 820.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(976.0);
+                app.pane_tools(ui, Pane::PositionsTest);
+            });
+        });
+    }
+    let keys = theme::tools_drawn(&ctx);
+    for name in ["/Save Results", "/Copy"] {
+        assert!(keys.iter().any(|key| key.ends_with(name)), "{keys:?}");
+    }
+    assert!(!keys.iter().any(|key| key.ends_with("/…")), "{keys:?}");
+    let _ = std::fs::remove_dir_all(dir);
 }

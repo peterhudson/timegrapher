@@ -638,8 +638,8 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      positions stay."
             .into(),
         "## The 24 Hour Test".into(),
-        "1. Run the test just after winding, and keep its results with Save Results for 24 \
-     Hours…. Saving the session keeps them too, as positions-test.json."
+        "1. Run the test just after winding, and choose Save Results for 24 Hours… from Save \
+     Results. Saving the session keeps them too, as positions-test.json."
             .into(),
         "2. Leave the watch unwound and off the wrist. 24 hours later, without winding or \
      wearing it in between, set Wind to 24 Hours After and pick that test in Compare With."
@@ -654,6 +654,9 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      the mean rate Ie."
             .into(),
         "## Saving".into(),
+        "- Open Save Results for CSV, Text, JSON and, after a full-wind test with figures, \
+     Save Results for 24 Hours…. Copy stays beside it."
+            .into(),
         "- Save as CSV… and Copy write the watch's name, its calibre, beat rate and lift \
      angle, when the test began and its times, then the table."
             .into(),
@@ -664,11 +667,18 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- Save as Text… writes the same as a plain-text report, lined up to read, print or \
      send."
             .into(),
-        "- With no test on the Bench, all three write an opened take's This Take table, without a \
-     test's start and times."
+        "## Opened Takes".into(),
+        "- With no test on the Bench, Save as CSV…, Save as Text… and Copy write an opened \
+     take's This Take table, without a test's start and times."
             .into(),
         "- On an opened 24 hour half, all three write its saved table and the full-wind test \
      it's compared with."
+            .into(),
+        "## JSON".into(),
+        "- Save as JSON… reads the saved take's measurements and session details for another \
+     program. Save the take and its changes first; its settings must match those on show."
+            .into(),
+        "- The file can hold the owner's name, your notes and folder paths on this computer."
             .into(),
     ])
 });

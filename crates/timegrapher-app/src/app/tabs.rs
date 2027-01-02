@@ -1018,6 +1018,12 @@ impl TimegrapherApp {
     /// goes with it.
     pub(super) fn close_bench_now(&mut self, answered: bool) {
         let removing = self.station_removing.take();
+        if self.bench.keeping.positions_json.is_some() {
+            self.info_msg(
+                "Wait for the Positions Test JSON export to finish before closing its tab.".into(),
+            );
+            return;
+        }
         if self.bench_count() < 2 {
             return;
         }
