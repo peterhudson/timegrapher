@@ -139,8 +139,14 @@ pub(super) fn draw(l: &mut Layout, all: &Everything) {
 
 /// Each series' sentence, as its pane's Info has it, and its figures.
 fn draw_steadiness(l: &mut Layout, heading: &str, series: &[SeriesCheck]) {
-    l.heading(heading, 3.0 * LINE);
+    // Each sentence whole on one page, the first with its heading.
+    let high = |l: &Layout, s: &SeriesCheck| {
+        LINE * l.sheet.wrapped(&s.screen_headline, l.width(), BODY).len() as f32
+    };
+    let first = series.first().map_or(0.0, |s| high(l, s));
+    l.heading(heading, first);
     for s in series {
+        l.room(high(l, s));
         l.paragraph(&s.screen_headline, BODY);
         l.y += 3.0;
     }
@@ -178,6 +184,7 @@ fn draw_steadiness(l: &mut Layout, heading: &str, series: &[SeriesCheck]) {
         rows,
         left_out: Vec::new(),
     };
+    l.room(14.0 + l.row * (1 + table.rows.len()) as f32);
     draw_table(l, ["", &a, &b, &c], &table);
 }
 
@@ -250,7 +257,8 @@ const WHEEL_W: f32 = 0.4;
 
 /// The period search's cycles, each with its size, its share and its wheel.
 fn draw_cycles(l: &mut Layout, heading: &str, cycles: &[Cycle]) {
-    l.heading(heading, 2.0 * l.row);
+    // With the table's head and its first row.
+    l.heading(heading, 2.0 * l.row + LINE);
     if cycles.is_empty() {
         let level = false_alarm_level(LongConfig::default().false_alarm);
         let none = format!("None in the rate or the amplitude ({level}, held across the tests).");

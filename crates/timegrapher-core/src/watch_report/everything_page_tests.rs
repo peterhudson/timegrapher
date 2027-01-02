@@ -107,6 +107,9 @@ fn a_position_long_enough_has_its_tests_and_a_short_one_says_why() {
     let all = page.join(" ");
     assert!(all.contains("Heard: 1:00 in Dial Down."), "{all}");
     assert!(all.contains(" s (the fourth wheel), "), "{all}");
+    for other in ["complication", "timing swing"] {
+        assert!(!all.contains(other), "{all}");
+    }
     let rows = after(&page, "Wheel", 4);
     assert!(
         rows[0].starts_with("Rate, ") && rows[3] == "fourth wheel",
@@ -233,11 +236,9 @@ fn every_kind_of_report_has_it_for_each_take() {
     done(&first);
 }
 
-/// A run the stand turned is tested whole, with an isochronism for each
-/// position, each turn and its Settle left out.
-#[test]
-fn a_run_the_stand_turned_is_tested_whole() {
-    let dir = of("turned", &[("DU", 420.0)]);
+/// A run of 420 s the stand turned every 70 s.
+fn turned(name: &str) -> PathBuf {
+    let dir = of(name, &[("DU", 420.0)]);
     plain(&dir);
     edit(&dir, |t| {
         let whole = t.replace("take.wav", ".");
@@ -258,6 +259,14 @@ fn a_run_the_stand_turned_is_tested_whole() {
             "visits": visits, "pause_positions": [], "stopped_in": null, "lost_s": null},
     });
     std::fs::write(dir.join(crate::power_reserve::FILE), kept.to_string()).unwrap();
+    dir
+}
+
+/// A run the stand turned is tested whole, with an isochronism for each
+/// position, each turn and its Settle left out.
+#[test]
+fn a_run_the_stand_turned_is_tested_whole() {
+    let dir = turned("turned");
     let page = own(&[&dir], TakePages::Everything);
     done(&dir);
     for heading in [
@@ -276,4 +285,26 @@ fn a_run_the_stand_turned_is_tested_whole() {
     );
     let said = "The steadiness and the cycles are of every position together.";
     assert!(page.join(" ").contains(said), "{page:#?}");
+}
+
+/// A clock log's correction is in the tested rates once: in a position's,
+/// joined on its clock, and in a turned run's, which is not.
+#[test]
+fn the_tested_rates_are_on_the_takes_clock() {
+    let median = |dir: &Path| {
+        let page = own(&[dir], TakePages::Everything);
+        let median = after(&page, "Median", 1)[0].replace('−', "-");
+        median.parse::<f64>().unwrap()
+    };
+    for dir in [of("clock", &[("DU", 330.0)]), turned("turned-clock")] {
+        let before = median(&dir);
+        let row = |i: i32| format!("{},{}\n", i * 10, 1e9 + 10.005 * f64::from(i));
+        let log = "audio_s,unix_s\n".to_string() + &(0..=42).map(row).collect::<String>();
+        std::fs::write(dir.join("clock.csv"), log).unwrap();
+        edit(&dir, |t| t.to_string() + "clock = \"clock.csv\"\n");
+        let moved = median(&dir) - before;
+        done(&dir);
+        // 500 parts in a million of a day.
+        assert!((moved + 43.2).abs() < 1.5, "{moved}");
+    }
 }
