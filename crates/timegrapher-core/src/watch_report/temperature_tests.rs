@@ -92,6 +92,12 @@ fn a_tests_date_line_ends_with_its_temperature() {
     let sheet = draw(&title, &parts, &[], (&shop, None), Paper::Letter, &[]);
     let list = texts(&sheet).concat();
     assert!(list.iter().any(|t| t.1 == "22.4 to 22.9 °C"), "{list:#?}");
+    // And beside another test.
+    let kept = Some(POSITIONS_TEST_FILE);
+    let later = beside(&dir, "2026-12-16 21.25 Positions Test", &stops[..2], kept);
+    let two = pages(&[later, dir.clone()]).concat();
+    let line = "15 December 2026, 9:19 pm, 24 h after winding · 22.4 to 22.9 °C";
+    assert!(two.iter().any(|t| t == line), "{two:#?}");
     log(&dir, &[&full[..], &[22.4, 22.4]].concat());
     says(" · 22.4 °C (for 1 of 2 readings)");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
@@ -169,4 +175,33 @@ fn each_take_of_a_list_has_its_own_temperature_under_it() {
     let own = "28,800 bph · lift angle 50° · 21.0 °C (typed in)";
     assert!(all[2].iter().any(|t| t == own), "{all:#?}");
     let _ = std::fs::remove_dir_all(test.parent().unwrap());
+}
+
+/// A take that no test made has that of the position its figures are of, each
+/// time it was listed in it, in the list and on its own page: nothing where
+/// only another position's was logged.
+#[test]
+fn a_plain_takes_temperature_is_of_the_position_of_its_figures() {
+    let (up, down) = (("DU", Some(9.0)), ("CD", Some(4.0)));
+    let first = take("warm-plain", &SIX[..2], "{}");
+    let two = beside(&first, "2026-12-14 08.00 Two", &[up, down], None);
+    let three = beside(&first, "2026-12-13 08.00 Three", &[up, down, up], None);
+    let says = |dir: &PathBuf, temperature: &[&str]| {
+        for page in pages(std::slice::from_ref(dir)) {
+            let own = page.iter().filter(|t| t.contains("°C"));
+            let own: Vec<_> = own.map(|t| t.trim_start_matches(MOVEMENT)).collect();
+            let own: Vec<_> = own.iter().map(|t| t.trim_start_matches(" · ")).collect();
+            assert_eq!(own, temperature, "{page:#?}");
+        }
+    };
+    let logged = [20.0, 20.1, 22.0, 22.1, 22.2, 25.0, 25.1];
+    log(&two, &logged[..5]);
+    says(&two, &["22.0 to 22.2 °C"]);
+    log(&two, &logged[..2]);
+    says(&two, &[]);
+    log(&three, &logged);
+    says(&three, &["20.0 to 25.1 °C"]);
+    log(&three, &logged[..2]);
+    says(&three, &["20.0 to 20.1 °C (for 1 of 2 readings)"]);
+    let _ = std::fs::remove_dir_all(first.parent().unwrap());
 }

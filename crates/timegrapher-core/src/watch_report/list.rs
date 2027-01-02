@@ -207,10 +207,16 @@ fn fill(
         }
         None => whole(s, take, dir, &name)?,
     };
-    if test.is_some() {
+    listed.temperature = match test {
         // As on its own first page: of the readings shown.
-        listed.temperature = temperature_of(&shown.readings);
-    }
+        Some(_) => temperature_of(&shown.readings),
+        // Of the position its figures are of, each time it was listed in it.
+        None => {
+            let last = shown.readings.first().map(|r| r.position);
+            let of_last = s.readings.iter().filter(|r| Some(r.position) == last);
+            temperature_of(&of_last.cloned().collect::<Vec<_>>())
+        }
+    };
     if let Some(why) = why_none(&shown.readings, &name) {
         listed.line.figures = Err(why);
         return Ok(());
