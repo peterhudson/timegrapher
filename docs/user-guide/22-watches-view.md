@@ -212,8 +212,14 @@ positions that isn't a test has its last position's figures and its last
 position's temperature. What you
 ticked for the report is printed for every take, its note under its line.
 With **Pages for Each Take** at **Results**, the takes' own pages follow in
-the same order; a Power Reserve Test, a Complication Test and a take with no
-figures have only their line.
+the same order; a Complication Test and a take with no figures have only
+their line.
+
+A Power Reserve Test's page has how long the watch ran, its amplitude in the
+first hour and 24 hours after winding, and charts of each hour's rate, amplitude and, where
+it was logged, temperature, as the Power Reserve pane draws them with **Hide
+Outliers** on. Under them it says how the run ended and what limits its
+figures.
 
 Two Positions Tests print side by side instead, the earlier first and in
 grey: their averages, the rate in each position, the table and the
