@@ -550,6 +550,7 @@ fn painted(e: &WatchEntry, w: f32) -> Vec<(String, egui::Rect)> {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],

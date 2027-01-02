@@ -77,6 +77,26 @@ pub fn rows(e: &WatchEntry) -> Vec<TakesRow> {
     rows
 }
 
+/// The takes of `e` that the rows `picked` are of, by their places in
+/// [`WatchEntry::takes`], newest first and each once: a take's row, by its
+/// folder, is that take, and a plan run's, by the run's file, all of its.
+pub fn covered(e: &WatchEntry, picked: &[std::path::PathBuf]) -> Vec<usize> {
+    let is = |p: &std::path::Path| picked.iter().any(|x| x == p);
+    let mut of: Vec<usize> = Vec::new();
+    for row in rows(e) {
+        let (whole, takes) = match row {
+            TakesRow::Take(i) => (false, vec![i]),
+            TakesRow::Plan(g) => {
+                let file = super::store::run_path(&e.dir, g.run(e).id());
+                (file.is_ok_and(|f| is(&f)), g.takes)
+            }
+        };
+        of.extend((takes.into_iter()).filter(|&i| whole || is(&e.take_dir(&e.takes[i]))));
+    }
+    of.sort_unstable();
+    of
+}
+
 #[cfg(test)]
 #[path = "takes_tests.rs"]
 mod tests;

@@ -1,6 +1,6 @@
-//! A report on a watch, for its owner: one Positions Test on one page, then
-//! on a page of its own where the report asks for it ([`take_page`]), as a
-//! PDF (#1866). Core reads the take as `timegrapher session` does
+//! A report on a watch, for its owner, as a PDF (#1866): one Positions Test on
+//! one page, or any other takes as a list ([`list`]), then each on a page of
+//! its own where the report asks for it ([`take_page`]). Core reads the take as `timegrapher session` does
 //! ([`crate::session_doc`]), takes every figure from what the Positions Test
 //! table and the text report show, and draws the page; the caller only says
 //! where to save it.
@@ -19,7 +19,7 @@ use crate::library::Watch;
 use crate::position_names::PositionNames;
 use crate::session::{mean_of_words, Position, PositionValue, Reading};
 use crate::session_doc::{positions_over, unread_lines, Ctx, Options, Session};
-use crate::stop::table::{averages, OverStops, PositionsFigures};
+use crate::stop::table::{averages, ListFigures, OverStops, PositionsFigures};
 use crate::system_fonts::{self, SystemFont};
 use crate::take::{ClockApplied, ClockFrom};
 use crate::{position_line, text_report};
@@ -28,14 +28,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::{Shop, TakePages, Template};
 
-/// What a report is made with, besides the take.
+/// What a report is made with, besides its takes.
 pub struct About<'a> {
     /// The watch as the library has it now; the take's own name for it
     /// where it is in none.
     pub watch: Option<&'a Watch>,
     /// The watch's photos.
     pub photos: &'a [PathBuf],
-    /// The take's.
+    /// The takes', each in its take's folder.
     pub take_photos: &'a [PathBuf],
     /// Which of the user's reports it is.
     pub report: &'a Template,
@@ -84,17 +84,37 @@ pub struct Report {
     pub unread: Vec<String>,
 }
 
-/// The file a report on the take in `dir`, of the watch `name`, is offered
-/// to be saved as: "Explorer 2 report 2026-12-15.pdf".
+/// The file a report whose newest take is in `dir`, of the watch `name`, is
+/// offered to be saved as: "Explorer 2 report 2026-12-15.pdf".
 pub fn file_name(name: &str, dir: &Path) -> String {
     let day = started(dir).map(|t| t.format(" %Y-%m-%d").to_string());
     let name = crate::library::folder_name(name);
     format!("{name} report{}.pdf", day.unwrap_or_default())
 }
 
-/// The report on the Positions Test in the take folder `dir`.
-pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
-    let (title, mut parts) = with_take(dir, about.names, |s, ctx| read(s, ctx, dir, about))?;
+/// The report on the takes in the folders `takes`, newest first: a Positions
+/// Test alone on its page, anything else as a list. `left_out` more were
+/// picked and can't be read now.
+pub fn report(takes: &[PathBuf], left_out: usize, about: &About) -> Result<Report, String> {
+    let alone = match takes {
+        [dir] if crate::library::is_positions_test(dir) => Some(dir),
+        _ => None,
+    };
+    let (title, mut parts) = match alone {
+        Some(dir) => with_take(dir, about.names, |s, ctx| read(s, ctx, dir, about))?,
+        None => list::read(takes, about)?,
+    };
+    if left_out > 0 {
+        let about = parts.iter_mut().find_map(|p| match p {
+            Part::AboutReadings(lines) => Some(lines),
+            _ => None,
+        });
+        let line = list::left_out_line(left_out);
+        match about {
+            Some(lines) => lines.push(line),
+            None => parts.push(Part::AboutReadings(vec![line])),
+        }
+    }
     let mut unread = Vec::new();
     let mut picture = |path: &PathBuf, kind| {
         let read = (about.read)(path, kind).map(Arc::new);
@@ -114,10 +134,18 @@ pub fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
         (photos.filter_map(|p| picture(p, PictureKind::Photo))).collect()
     };
     let photos = all(about.photos, about.report.watch_photos);
-    parts.push(Part::TakePhotos(all(
-        about.take_photos,
-        about.report.take_photos,
-    )));
+    if alone.is_some() {
+        parts.push(Part::TakePhotos(all(
+            about.take_photos,
+            about.report.take_photos,
+        )));
+    } else {
+        for dir in takes {
+            let own = (about.take_photos.iter()).filter(|p| p.starts_with(dir));
+            let own = all(&own.cloned().collect::<Vec<_>>(), about.report.take_photos);
+            parts.push(Part::PhotosOf(list::photos_heading(dir), own));
+        }
+    }
     let paper = about.shop.paper.unwrap_or(about.paper);
     let drawn = |spare| {
         draw(
@@ -153,7 +181,12 @@ fn read(s: &Session, ctx: &Ctx, dir: &Path, about: &About) -> Result<(Title, Vec
     let mut parts = parts(s, about.names, about.report);
     if about.report.take_pages == TakePages::Results {
         let over = crate::session_doc::over_time(ctx, &s.readings)?;
-        parts.push(take_page::part(s, over, &title, about));
+        let shown = Shown::of(s, &|p| p.words_in(about.names));
+        let (table, differences) = (!about.report.table, !about.report.differences);
+        let page = take_page::TakePage::new(&title, shown.averages)
+            .over(s, over, about.names)
+            .results(&shown.table, [table, differences], about.names);
+        parts.push(Part::Take(Box::new(page)));
     }
     Ok((title, parts))
 }
@@ -188,7 +221,10 @@ fn started(dir: &Path) -> Option<chrono::NaiveDateTime> {
     Some(t.with_timezone(&chrono::Local).naive_local())
 }
 
-/// The top of the page: the watch and the test.
+/// A take's day and time in a title.
+const DATE: &str = "%-d %B %Y, %-I:%M %P";
+
+/// The top of the page: the watch and the test, or the takes.
 struct Title {
     watch: String,
     /// Calibre, beat rate and lift angle, then what the report has ticked of
@@ -200,6 +236,8 @@ struct Title {
 
 /// A part of the report under its title.
 enum Part {
+    /// A line for each take.
+    List(Vec<list::Line>),
     Averages(Box<Averages>),
     Chart(Vec<Bar>),
     Table(Table),
@@ -210,6 +248,8 @@ enum Part {
     Take(Box<take_page::TakePage>),
     /// After everything else.
     TakePhotos(Vec<Arc<Picture>>),
+    /// The same of one of several takes, with its heading.
+    PhotosOf(String, Vec<Arc<Picture>>),
 }
 
 /// The three averages, and what is said under them.
@@ -244,37 +284,67 @@ const NONE: &str = "–";
 
 fn title(s: &Session, dir: &Path, about: &About) -> Title {
     let (readings, _) = shown(s);
-    let movement = [
-        s.calibre.map(|c| format!("Calibre {c}")),
-        text_report::beat_rate(s.bph, &readings),
-        Some(s.lift_text()),
-    ];
-    let mut details = vec![movement
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")];
-    details.extend(about.watch.and_then(|w| fields_line(w, about.report)));
-    let notes = about.watch.and_then(|w| w.notes.as_deref());
-    let notes = notes.map(str::trim).filter(|n| !n.is_empty());
-    details.extend(notes.filter(|_| about.report.watch_notes).map(watch_notes));
+    let mut details = vec![in_a_line(movement(s, &readings))];
+    details.extend(of_the_watch(about));
     let run = readings
         .iter()
         .find_map(|r| Some(r.run.as_ref()?.text.as_str()));
     let wind = readings.first().and_then(|r| r.wind_h);
-    let mut test = "Positions Test".to_string();
-    if wind.is_some() || run.is_some() {
-        test += &format!(" {}", crate::session_doc::wind_state(wind, run));
-    }
-    if let Some(t) = started(dir) {
-        test += &t.format(" · %-d %B %Y, %-I:%M %P").to_string();
-    }
-    let watch = about.watch.map(|w| w.name.as_str()).or(s.watch);
+    let test = test_at(crate::library::TakeTest::Positions, wind, run);
     Title {
-        watch: watch.unwrap_or("Unnamed Watch").to_string(),
+        watch: watch_name(about, s.watch),
         details,
-        test,
+        test: dated(test, dir),
     }
+}
+
+/// A test with its state of wind, where either is known: "Positions Test at
+/// full wind".
+fn test_at(test: crate::library::TakeTest, wind: Option<f64>, run: Option<&str>) -> String {
+    let test = test.name();
+    match wind.is_some() || run.is_some() {
+        true => format!("{test} {}", crate::session_doc::wind_state(wind, run)),
+        false => test.into(),
+    }
+}
+
+/// `take` with when the take in `dir` began, where that is known.
+fn dated(take: String, dir: &Path) -> String {
+    match started(dir) {
+        Some(t) => format!("{take} · {}", t.format(DATE)),
+        None => take,
+    }
+}
+
+/// The watch's name as the library has it, or as its take does.
+fn watch_name(about: &About, of_take: Option<&str>) -> String {
+    let watch = about.watch.map(|w| w.name.as_str()).or(of_take);
+    watch.unwrap_or("Unnamed Watch").to_string()
+}
+
+/// The calibre, beat rate and lift angle the take `s` is read with, its
+/// `readings` those shown.
+fn movement(s: &Session, readings: &[Reading]) -> [Option<String>; 3] {
+    [
+        s.calibre.map(|c| format!("Calibre {c}")),
+        text_report::beat_rate(s.bph, readings),
+        Some(s.lift_text()),
+    ]
+}
+
+fn in_a_line(facts: [Option<String>; 3]) -> String {
+    let facts: Vec<String> = facts.into_iter().flatten().collect();
+    facts.join(" · ")
+}
+
+/// What the report has ticked of the watch's own: its fields, and its notes.
+fn of_the_watch(about: &About) -> Vec<String> {
+    let mut lines = Vec::new();
+    lines.extend(about.watch.and_then(|w| fields_line(w, about.report)));
+    let notes = about.watch.and_then(|w| w.notes.as_deref());
+    let notes = notes.map(str::trim).filter(|n| !n.is_empty());
+    lines.extend(notes.filter(|_| about.report.watch_notes).map(watch_notes));
+    lines
 }
 
 /// The fields of `watch`'s that `report` has ticked and that have something
@@ -300,35 +370,62 @@ fn shown(s: &Session) -> (Vec<Reading>, Vec<Position>) {
     (readings, rows)
 }
 
-/// The figures of the readings [`shown`].
+/// The figures of some of a take's readings.
 struct Shown {
     readings: Vec<Reading>,
     table: PositionsFigures,
+    of: ListFigures,
     averages: Averages,
 }
 
 impl Shown {
+    /// A Positions Test's, of the readings [`shown`].
     fn of(s: &Session, name: &dyn Fn(Position) -> String) -> Shown {
         let (readings, rows) = shown(s);
         let (_, list) = positions_over(s, &readings);
+        Shown::over(readings, &rows, list, name)
+    }
+
+    /// Of `readings`, a row for each of `rows`, averaged over `list`.
+    fn over(
+        readings: Vec<Reading>,
+        rows: &[Position],
+        list: &[Position],
+        name: &dyn Fn(Position) -> String,
+    ) -> Shown {
         let figures = text_report::figures(&readings);
-        let table = crate::stop::table::positions_figures(&figures, &rows, list);
-        let averages = averages_part(averages(&figures, &rows, list), &readings, name);
+        let (of, measured) = averages(&figures, rows, list);
         Shown {
+            table: crate::stop::table::positions_figures(&figures, rows, list),
+            averages: averages_part((&of, measured), &readings, name),
+            of,
             readings,
-            table,
-            averages,
         }
+    }
+
+    /// What is said of how the readings were read: nothing of the positions
+    /// left out.
+    fn about(&self, s: &Session, name: &dyn Fn(Position) -> String) -> Vec<String> {
+        let mut about: Vec<String> = s.report.test_note.iter().map(|n| n.to_string()).collect();
+        about.extend(text_report::about(
+            &self.readings,
+            &self.table.ix,
+            self.table.left_out,
+            name,
+        ));
+        let clocks = (s.report.findings.iter()).filter(|f| f.code == "clocks_differ");
+        about.extend(clocks.map(|f| f.evidence.clone()));
+        about
     }
 }
 
 fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
     let name = |p: Position| p.words_in(names);
+    let shown = Shown::of(s, &name);
+    let mut about = shown.about(s, &name);
     let Shown {
-        readings,
-        table,
-        averages,
-    } = Shown::of(s, &name);
+        table, averages, ..
+    } = shown;
     let bars = (table.ix.positions.iter())
         .map(|v| Bar {
             name: name(v.position),
@@ -336,15 +433,6 @@ fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
             pm: v.ses.rate,
         })
         .collect();
-    let mut about: Vec<String> = s.report.test_note.iter().map(|n| n.to_string()).collect();
-    about.extend(text_report::about(
-        &readings,
-        &table.ix,
-        table.left_out,
-        &name,
-    ));
-    let clocks = (s.report.findings.iter()).filter(|f| f.code == "clocks_differ");
-    about.extend(clocks.map(|f| f.evidence.clone()));
     let mut left_out = unread_lines(s, |_| true);
     if !report.table {
         about.append(&mut left_out);
@@ -370,11 +458,8 @@ fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
     parts
 }
 
-fn averages_part(
-    (of, measured): (crate::stop::table::ListFigures, usize),
-    readings: &[Reading],
-    name: &dyn Fn(Position) -> String,
-) -> Averages {
+/// The three of `of`, named `names`, for the head of a page.
+fn headline(names: [&str; 3], of: &ListFigures) -> [[String; 3]; 3] {
     let one = |title: &str, o: OverStops, digits, signed, unit: &str| {
         let value = (o.mean).map(|v| true_minus(&figure(v, o.mean_se, digits, signed)));
         let pm = o.mean.and(o.mean_se).and_then(|se| pm_text(se, digits));
@@ -389,6 +474,24 @@ fn averages_part(
         };
         [title.to_string(), figure, after]
     };
+    [
+        one(names[0], of.rate, base_digits::RATE, true, "s/d"),
+        one(names[1], of.amplitude, base_digits::AMPLITUDE, false, "°"),
+        one(
+            names[2],
+            of.beat_error,
+            base_digits::BEAT_ERROR,
+            false,
+            "ms",
+        ),
+    ]
+}
+
+fn averages_part(
+    (of, measured): (&ListFigures, usize),
+    readings: &[Reading],
+    name: &dyn Fn(Position) -> String,
+) -> Averages {
     let said = |o: OverStops| mean_of_words(o.stops, measured, o.mean.is_some());
     let words = [
         ("average rate", said(of.rate)),
@@ -396,11 +499,23 @@ fn averages_part(
         ("average beat error", said(of.beat_error)),
     ];
     let same = words.iter().all(|w| w.1 == words[0].1) && of.rate.mean.is_some();
-    let mut under = vec![if same {
+    let under = vec![if same {
         format!("Each average is {}.", words[0].1)
     } else {
         capital(&words.map(|(n, w)| format!("{n}: {w}")).join("; ")) + "."
     }];
+    let names = ["Average Rate", "Average Amplitude", "Average Beat Error"];
+    headed(headline(names, of), under, readings, name)
+}
+
+/// `figures` with `under` them, then how the rates of their `readings` are
+/// corrected for the clock.
+fn headed(
+    figures: [[String; 3]; 3],
+    mut under: Vec<String>,
+    readings: &[Reading],
+    name: &dyn Fn(Position) -> String,
+) -> Averages {
     let clocks: Vec<(String, Option<ClockApplied>)> = readings
         .iter()
         .map(|r| (name(r.position), r.measurement.clock_applied))
@@ -408,23 +523,7 @@ fn averages_part(
     under.extend(clock_lines(&clocks));
     let uncorrected = clocks.iter().all(|c| c.1.is_none());
     Averages {
-        figures: [
-            one("Average Rate", of.rate, base_digits::RATE, true, "s/d"),
-            one(
-                "Average Amplitude",
-                of.amplitude,
-                base_digits::AMPLITUDE,
-                false,
-                "°",
-            ),
-            one(
-                "Average Beat Error",
-                of.beat_error,
-                base_digits::BEAT_ERROR,
-                false,
-                "ms",
-            ),
-        ],
+        figures,
         beside_rate: uncorrected.then_some("Not corrected for the sound card's clock"),
         under,
     }
@@ -436,6 +535,8 @@ fn capital(text: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+const UNCORRECTED: &str = "The rate is not corrected for the sound card's clock.";
+
 /// What corrects the rates for the sound card's clock, by position where
 /// they differ (Norm 268 on #1866): averaging makes a rate's ± smaller and
 /// leaves the clock's error whole. With none corrected, the rate itself says
@@ -443,10 +544,7 @@ fn capital(text: &str) -> String {
 fn clock_lines(clocks: &[(String, Option<ClockApplied>)]) -> Vec<String> {
     let mut by_text: Vec<(String, Vec<&str>)> = Vec::new();
     for (name, clock) in clocks {
-        let text = clock.map_or_else(
-            || "The rate is not corrected for the sound card's clock.".to_string(),
-            clock_text,
-        );
+        let text = clock.map_or_else(|| UNCORRECTED.to_string(), clock_text);
         match by_text.iter_mut().find(|t| t.0 == text) {
             Some(t) => t.1.push(name),
             None => by_text.push((text, vec![name])),
@@ -483,33 +581,34 @@ fn clock_text(c: ClockApplied) -> String {
 }
 
 fn row(v: &PositionValue, name: &dyn Fn(Position) -> String) -> [String; 4] {
+    let [rate, amplitude, beat_error] = cells([
+        (v.rate_s_per_day, v.ses.rate),
+        (v.amplitude_deg, v.ses.amplitude),
+        (v.beat_error_ms, v.ses.beat_error),
+    ]);
+    [name(v.position), rate, amplitude, beat_error]
+}
+
+/// A row's rate, amplitude and beat error, each with its ±.
+fn cells([rate, amplitude, beat_error]: [(Option<f64>, Option<f64>); 3]) -> [String; 3] {
     let cell = |value: Option<f64>, se, digits, signed| {
         value.map_or_else(
             || NONE.to_string(),
             |x| true_minus(&figure_with_pm(x, se, digits, signed)),
         )
     };
-    let degrees = v.amplitude_deg.map_or_else(
+    let degrees = amplitude.0.map_or_else(
         || NONE.to_string(),
         |a| {
-            let pm = v
-                .ses
-                .amplitude
-                .and_then(|e| pm_text(e, base_digits::AMPLITUDE));
+            let pm = (amplitude.1).and_then(|e| pm_text(e, base_digits::AMPLITUDE));
             let pm = pm.map_or_else(String::new, |p| format!(" ± {p}°"));
             format!("{}°{pm}", figure(a, None, base_digits::AMPLITUDE, false))
         },
     );
     [
-        name(v.position),
-        cell(v.rate_s_per_day, v.ses.rate, base_digits::RATE, true),
+        cell(rate.0, rate.1, base_digits::RATE, true),
         degrees,
-        cell(
-            v.beat_error_ms,
-            v.ses.beat_error,
-            base_digits::BEAT_ERROR,
-            false,
-        ),
+        cell(beat_error.0, beat_error.1, base_digits::BEAT_ERROR, false),
     ]
 }
 
@@ -695,7 +794,8 @@ struct Layout<'a> {
     y: f32,
     /// How high a row of the chart or a table is.
     row: f32,
-    /// The watch and the test, said again at the top of a further page.
+    /// The watch and the test, or the takes, said again at the top of a
+    /// further page.
     again: String,
 }
 
@@ -783,6 +883,7 @@ fn draw<'a>(
     }
     let of_take = parts.iter().filter_map(|p| match p {
         Part::TakePhotos(photos) => Some(("Photos of the take", &photos[..])),
+        Part::PhotosOf(heading, photos) => Some((&heading[..], &photos[..])),
         _ => None,
     });
     let groups: Vec<_> = (std::iter::once(("Photos of the watch", photos)).chain(of_take))
@@ -815,6 +916,7 @@ fn draw_parts<'a>(
     draw_title(&mut l, title);
     for p in parts {
         match p {
+            Part::List(lines) => list::draw(&mut l, lines),
             Part::Averages(a) => draw_averages(&mut l, a),
             Part::Chart(bars) => draw_chart(&mut l, bars),
             Part::Table(t) => draw_table(&mut l, t),
@@ -829,7 +931,7 @@ fn draw_parts<'a>(
                     l.paragraph(line, SMALL);
                 }
             }
-            Part::Take(_) | Part::TakePhotos(_) => {}
+            Part::Take(_) | Part::TakePhotos(_) | Part::PhotosOf(..) => {}
         }
     }
     let lines = |p: &Part| matches!(p, Part::Chart(bars) if bars.iter().any(|b| b.pm.is_some()));
@@ -1076,6 +1178,7 @@ fn draw_footers(l: &mut Layout) {
 }
 
 mod example;
+mod list;
 mod take_page;
 
 pub use example::{example, Example};

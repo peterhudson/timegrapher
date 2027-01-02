@@ -156,8 +156,8 @@ Right-click a take, or press **…** over the table.
 - **Open**: read whole, in a tab of its own beside the stations' tabs.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
-- **Save Watch Report…**: a Positions Test as a PDF for the watch's
-  owner. Its first page has the watch's
+- **Save Watch Report…**: the take as a PDF for the watch's
+  owner. A Positions Test's first page has the watch's
   name, calibre, beat rate and lift angle, the average rate, amplitude
   and beat error, and each position in a chart, then what you choose for
   that report in **Settings › Reports**
@@ -165,7 +165,8 @@ Right-click a take, or press **…** over the table.
   name and logo are too, and whether the take has a page of its own after
   it. Pick the report from the list that opens; with only one kept there is
   no list. The report opens in your PDF viewer once it is saved.
-  Greyed out on any other take.
+  For any other take, and for several, see
+  [One Report of Several Takes](#one-report-of-several-takes).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).
 - **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
@@ -191,6 +192,28 @@ set the same or replaced it. If you changed the wrong watch's settings
 while the take was in it, check the take's: it can keep the old ones.
 A take kept as its analysis alone takes only the new watch's name, and
 keeps what it was measured with.
+
+## One Report of Several Takes
+
+Pick takes as you pick files: a click picks one, **Ctrl**-click (**⌘** on a
+Mac) adds one or takes it out, and **Shift**-click picks every row from the
+last one you clicked. A test plan's row counts as all its takes. Then
+right-click the takes picked, or press **…**, for **Save Watch Report of 3
+Takes**. To report on every take of a watch, right-click the watch in the
+list.
+
+The report lists the takes, newest first: when each was taken, what it was
+and for how long, and its rate, amplitude and beat error, with their ± where
+the take is long enough for one. A take with no figures says why. What you
+ticked for the report is printed for every take, its note under its line.
+With **Pages for Each Take** at **Results**, the takes' own pages follow in
+the same order; a Power Reserve Test, a Complication Test and a take with no
+figures have only their line.
+
+One take that isn't a Positions Test is saved the same way, as a list of
+one. A take still being recorded, or whose sound is being removed, is left
+out, and the report says how many were. Takes in **Unsorted Takes** go under
+a watch first, as a report is of one watch.
 
 ## When a Take Is Busy
 

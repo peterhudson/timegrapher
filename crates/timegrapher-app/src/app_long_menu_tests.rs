@@ -173,6 +173,7 @@ fn move_to(ui: &mut egui::Ui, others: &[(String, String)]) -> Option<TakeAction>
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
