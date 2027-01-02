@@ -6,7 +6,7 @@ use super::*;
 use crate::app::card_turn::tests::{follow_until_let_go, idle};
 use crate::app::not_known::tests::{opened, Heard};
 use crate::app::stand_turn::tests::{
-    begun, open_fakes, open_fakes_failing_at, open_fakes_holding, ready, Log, OUT_OF_REACH,
+    begun, open_fakes, open_fakes_failing_at, open_fakes_holding, ready, Log, OPENER, OUT_OF_REACH,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -92,13 +92,9 @@ fn skip_goes_straight_to_round_1() {
     let held = Arc::new(AtomicBool::new(false));
     let (mut app, log) = set_up(|log| open_fakes_holding(log, named(), &held));
     app.start_ready_test();
-    let began = std::time::Instant::now();
-    while app.move_through().unwrap().been < NAMED {
-        assert!(began.elapsed().as_secs() < 60, "never got there");
-        app.follow_card_turn();
-        app.follow_move_through();
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    wait(&mut app, "never got there", |a| {
+        a.move_through().unwrap().been == NAMED
+    });
     let to = Position::of_core(named()).unwrap();
     assert_eq!(app.shown_position(), to, "the card says where it goes");
     use crate::app::recording::opening::HOLD_OPEN;
@@ -109,12 +105,7 @@ fn skip_goes_straight_to_round_1() {
     });
     app.skip_move_through();
     assert!(app.moving_through(), "the turn under way isn't cut short");
-    while app.move_through().is_some() {
-        assert!(began.elapsed().as_secs() < 60, "never skipped");
-        app.follow_card_turn();
-        app.follow_move_through();
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    wait(&mut app, "never skipped", |a| a.move_through().is_none());
     arrives.join().unwrap();
     assert_eq!(app.shown_position(), to, "where the turn ended");
     assert!(!app.position_not_known());
@@ -122,6 +113,75 @@ fn skip_goes_straight_to_round_1() {
     assert!(app.move_through().is_none() && app.bench.test.card_turn.is_none());
     assert_eq!(app.bench.test.ready_while_opening, Some(NewTake::Positions));
     assert_eq!(log.lock().unwrap()[..], way()[..=NAMED]);
+}
+
+/// Start Test while the Current Position card's stand still turns lets that
+/// stand go before the move-through opens it, as its port opens once, and
+/// knows the watch where that turn began.
+#[test]
+fn start_test_lets_the_cards_turn_go_first() {
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut app, log) = set_up(|log| open_fakes_holding(log, named(), &held));
+    // Each stand open has the log: one more of it is one more open.
+    let opens = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (seen, kept) = (Arc::clone(&opens), Arc::clone(&log));
+    let open = OPENER.with(|o| o.borrow_mut().take()).unwrap();
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            seen.lock().unwrap().push(Arc::strong_count(&kept));
+            open()
+        }));
+    });
+    let was = app.shown_position();
+    app.pick_position(Position::of_core(named()).unwrap());
+    wait(&mut app, "never turned", |_| {
+        !log.lock().unwrap().is_empty()
+    });
+    let arrives = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        held.store(true, Ordering::SeqCst);
+    });
+    app.start_ready_test();
+    assert!(app.moving_through(), "{:?}", app.message);
+    assert_eq!(app.card_has_watch_at(), was);
+    wait(&mut app, "never opened", |_| {
+        opens.lock().unwrap().len() == 2
+    });
+    arrives.join().unwrap();
+    let opens = opens.lock().unwrap().clone();
+    assert_eq!(opens[0], opens[1], "one open at a time");
+}
+
+/// After an E-STOP in the move-through, All Clear leaves it to the banner
+/// to say where the stand goes.
+#[test]
+fn all_clear_in_the_move_through_names_no_other_position() {
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut app, _) = set_up(|log| open_fakes_holding(log, named(), &held));
+    app.start_ready_test();
+    wait(&mut app, "never got there", |a| {
+        a.move_through().unwrap().been == NAMED
+    });
+    app.e_stop();
+    held.store(true, Ordering::SeqCst);
+    wait(&mut app, "never held", |a| {
+        a.bench_stands().iter().any(|s| s.held_at.is_some())
+    });
+    assert!(app.message.is_some(), "held");
+    app.all_clear();
+    assert!(app.message.is_none(), "{:?}", app.message);
+    assert!(app.moving_through(), "it goes on");
+}
+
+/// Frames until `done`.
+fn wait(app: &mut TimegrapherApp, never: &str, done: impl Fn(&mut TimegrapherApp) -> bool) {
+    let began = std::time::Instant::now();
+    while !done(app) {
+        assert!(began.elapsed().as_secs() < 60, "{never}");
+        app.follow_card_turn();
+        app.follow_move_through();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// A stand whose limits leave a position out moves nothing: Start Test is

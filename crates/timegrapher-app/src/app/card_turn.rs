@@ -280,7 +280,9 @@ impl TimegrapherApp {
             return false;
         }
         applog::info("stand moves through the whole-sphere test's positions");
-        let (names, at) = (self.position_names, self.shown_position());
+        // A turn under way lets the stand go first: its port opens once.
+        let (names, at) = (self.position_names, self.card_has_watch_at());
+        self.card_turn_stops();
         let motion = self.stand_motion(&id);
         let mut turn = CardTurn {
             stand: stand_turn::TestStand::open(id, names, motion),
