@@ -71,7 +71,7 @@ pub(crate) struct SphereFigures {
     pub(crate) middle: Option<f64>,
     /// The average over the sphere, s/d: each position by its tile's share
     /// of the sphere, the tiles drawn among the positions read. `None`
-    /// until [`SphereFigures::needed`] are.
+    /// until [`needed`] are.
     pub(crate) sphere: Option<f64>,
     /// The average of the usual six positions, each counting the same;
     /// `None` until all six are read.

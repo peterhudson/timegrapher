@@ -180,10 +180,56 @@ fn the_drift_and_the_se_need_ten_positions_read_twice() {
         all[25].rate_s_per_day,
         1e-9,
     );
-    assert_eq!(SPHERE_26.third_visits(&all[..26 + 9]).len(), 26 - 9);
+    // Two rates far apart send none round again without a drift.
+    let mut apart = all[..26 + 9].to_vec();
+    apart[26].rate_s_per_day += 20.0;
+    assert_eq!(SPHERE_26.third_visits(&apart).len(), 26 - 9);
     let ten = SPHERE_26.figures(&all[..26 + 10]);
     close(ten.drift.unwrap().per_hour, 0.8, 1e-9);
     assert!(ten.positions.iter().all(|p| p.unwrap().se.is_some()));
+}
+
+/// A position's ± is the spread of one reading over the square root of its
+/// own readings. The spread is of what the positions and the drift leave,
+/// over the readings less one for each of those.
+#[test]
+fn a_position_s_se_goes_by_its_own_readings() {
+    let mut r = even_but(&[]);
+    // One reading of 0, three of 1, and two of each of the rest.
+    let last = r.iter().rposition(|r| r.position == 0).unwrap();
+    r.remove(last);
+    let at_s = r.last().unwrap().at_s + 91.0;
+    let rate_s_per_day = r[1].rate_s_per_day + 3.0;
+    r.push(Reading {
+        position: 1,
+        at_s,
+        rate_s_per_day,
+    });
+    let f = SPHERE_26.figures(&r);
+    let middle = mean_of(r.iter().map(|r| r.at_s)).unwrap();
+    let left: f64 = (r.iter())
+        .map(|r| {
+            let drift = f.drift.unwrap().per_hour * (r.at_s - middle) / HOUR_S;
+            r.rate_s_per_day - drift - f.positions[r.position].unwrap().rate_s_per_day
+        })
+        .map(|off| off * off)
+        .sum();
+    let spread = (left / (52 - 26 - 1) as f64).sqrt();
+    for (i, visits) in [(0, 1.0), (1, 3.0), (2, 2.0), (25, 2.0)] {
+        let se = f.positions[i].unwrap().se.unwrap();
+        close(se, spread / f64::sqrt(visits), 1e-9);
+    }
+}
+
+/// The usual six are only those, also on the 26, which has all ten.
+#[test]
+fn the_usual_six_leave_the_other_named_positions_out() {
+    for list in LISTS {
+        // Fast only with a corner of the case down.
+        let corner = |[x, y, _]: [f64; 3], _| 5.0 + 40.0 * (x * y).powi(2);
+        let f = list.figures(&two_rounds(list, corner));
+        close(f.usual_six.unwrap(), 5.0, 1e-9);
+    }
 }
 
 /// The average over the sphere is given from nine positions in ten; the
@@ -219,6 +265,8 @@ fn the_average_over_the_sphere_stands_a_few_missing() {
     assert!(f.usual_six.is_none() && f.sphere.is_some());
     let none = SPHERE_50.figures(&[]);
     assert!(none.middle.is_none() && none.largest_difference.is_none());
+    let one = SPHERE_50.figures(&five[..1]);
+    assert!(one.middle.is_some() && one.largest_difference.is_none());
     assert!(SPHERE_50.fill(&none).is_none());
 }
 

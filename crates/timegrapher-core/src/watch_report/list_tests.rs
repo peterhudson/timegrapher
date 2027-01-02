@@ -35,7 +35,7 @@ pub(super) fn edit(dir: &Path, change: impl Fn(&str) -> String) {
 }
 
 /// Every text of the report on `takes`, page by page, in the order drawn.
-fn pages(takes: &[PathBuf], about: &About) -> Vec<Vec<String>> {
+pub(super) fn pages(takes: &[PathBuf], about: &About) -> Vec<Vec<String>> {
     let (title, parts) = list::read(takes, about).unwrap();
     let sheet = draw(&title, &parts, &[], (about.shop, None), about.paper, &[]);
     let text = |page: Vec<(f32, String)>| page.into_iter().map(|t| t.1).collect();
