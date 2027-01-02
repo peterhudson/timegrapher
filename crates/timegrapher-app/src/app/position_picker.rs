@@ -71,7 +71,7 @@ fn picker_body(
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.label("Whole Sphere");
-            for (n, t) in [(26, "About 1 h 40 min"), (50, "About 3 h 10 min"), (100, "About 6 h 20 min")] {
+            for (n, t) in [(26, "About 1 h 20 min"), (50, "About 2 h 30 min"), (100, "About 5 h")] {
                 let _ = ui
                     .add(egui::Button::selectable(whole && n == 50, format!("{n} Positions")).frame(true))
                     .on_hover_text(t);
@@ -109,7 +109,7 @@ fn picker_body(
     let tallest = picks::order_line(&picks::ORDER, names).unwrap_or_default();
     let room = ui.fonts_mut(|f| f.layout(tallest, font, quiet, w).size().y);
     let line = picks::order_line(ps, names).unwrap_or_default();
-    let line = if whole { "50 positions spread evenly over the sphere, the usual six among them. The stand visits each one twice, in two different orders. About 3 h 10 min, longer where the two visits differ.".into() } else { line };
+    let line = if whole { "50 positions spread evenly over the sphere, the usual six among them. The stand visits each one twice, in two different orders. About 2 h 30 min, a little longer where two visits differ.".into() } else { line };
     // Left, as a popup's own layout would spread the words of a line.
     let left = egui::Layout::top_down(egui::Align::LEFT);
     ui.allocate_ui_with_layout(egui::vec2(w, room), left, |ui| {

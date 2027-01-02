@@ -184,7 +184,7 @@ fn picture(ui: &mut egui::Ui, kind: Kind, ps: &[P], side: f32, yawp: (f32, f32),
                 let p = &ps[i];
                 let words = if kind == Kind::Ball || dot(u, p.u) > 0.995 {
                     if p.has { format!("{}\n{} s/d, {:.0}°", p.name, sd(p.v), p.amp) } else { format!("{}\nNot measured yet", p.name) }
-                } else { format!("About {} s/d, between measured positions\nNearest: {}, {} s/d", sd(smooth(ps, u)), p.name, sd(p.v)) };
+                } else { format!("About {:+.0} s/d, between measured positions\nNearest: {}, {} s/d", smooth(ps, u), p.name, sd(p.v)) };
                 resp.clone().on_hover_text_at_pointer(words);
             }
         }
@@ -311,7 +311,7 @@ pub(crate) fn pane(ui: &mut egui::Ui) {
             ui.label(RichText::new(format!("{}", p.name)).font(theme::semibold(16.0)).color(pal.text));
             ui.label(RichText::new("Measuring, 42 s").color(pal.text_secondary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("First visits: {run} of {}    About 2 h 30 min left", ps.len())).color(pal.text_secondary));
+                ui.label(RichText::new(format!("First visits: {run} of {}    About 2 h left", ps.len())).color(pal.text_secondary));
             });
         });
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
