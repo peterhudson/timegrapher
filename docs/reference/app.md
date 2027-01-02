@@ -886,7 +886,8 @@ Linux),
 #1866, as the user's report in Settings › Reports has it; with two or more
 reports kept, **Save Watch Report** opens a list of their names in the
 order of their cards; opened in the computer's PDF viewer once saved;
-greyed on one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
+greyed on one being recorded; a take's temperature is printed with it, as
+"22.4 to 22.9 °C" or "22.5 °C (typed in)", #739), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,

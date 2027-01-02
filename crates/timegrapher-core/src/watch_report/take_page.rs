@@ -9,7 +9,8 @@ use crate::session_doc::{OverTime, WindowValue};
 use crate::steadiness::SeriesKind;
 
 pub(super) struct TakePage {
-    /// The watch, then the test, then its movement as the first page has it.
+    /// The watch, then the test, then its movement as the first page has it,
+    /// and its temperature.
     watch: String,
     test: String,
     movement: String,
@@ -26,7 +27,10 @@ impl TakePage {
         TakePage {
             watch: title.watch.clone(),
             test: title.test.clone(),
-            movement: title.details.first().cloned().unwrap_or_default(),
+            movement: with_temperature(
+                title.details.first().map_or("", |d| d),
+                title.temperature.as_deref(),
+            ),
             averages,
             stretches: Vec::new(),
             table: None,

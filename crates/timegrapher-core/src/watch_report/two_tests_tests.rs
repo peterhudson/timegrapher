@@ -356,6 +356,7 @@ fn two_tests_are_one_page_and_many_positions_run_on() {
         watch: "Explorer".into(),
         details: vec!["Calibre 3285".into(), "Customer: A. Rossi".into()],
         test: "Two Positions Tests, 24.1 hours apart".into(),
+        temperature: None,
     };
     let notes = "15 Dec: Cleaned.\n16 Dec: Run in.";
     for paper in [Paper::Letter, Paper::A4] {

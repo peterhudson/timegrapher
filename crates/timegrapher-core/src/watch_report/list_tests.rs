@@ -550,6 +550,7 @@ fn a_takes_further_pages_are_headed_as_its_own() {
         watch: "Explorer".into(),
         details: vec![details.into()],
         test: test.into(),
+        temperature: None,
     };
     let own = title("Poise, 14 December", &"Calibre 1016 ".repeat(1200));
     let page = take_page::TakePage::new(&own, example::averages());

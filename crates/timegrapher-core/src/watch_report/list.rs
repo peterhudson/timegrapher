@@ -23,6 +23,7 @@ struct Listed {
     /// Nothing for a take that can't be read.
     movement: Option<[Option<String>; 3]>,
     watch: Option<String>,
+    temperature: Option<String>,
     /// What is said of how it was read.
     said: Vec<String>,
     page: Option<take_page::TakePage>,
@@ -45,6 +46,7 @@ impl Listed {
             },
             movement: None,
             watch: None,
+            temperature: None,
             said: Vec::new(),
             page: None,
         }
@@ -63,9 +65,10 @@ pub(super) fn read(takes: &[PathBuf], about: &About) -> Result<(Title, Vec<Part>
     }
     let common = common(all.iter().filter_map(|t| t.movement.as_ref()));
     for t in &mut all {
-        let own = own(t.movement.as_ref(), &common);
-        if own.iter().any(Option::is_some) {
-            t.line.under.insert(0, in_a_line(own));
+        let own = in_a_line(own(t.movement.as_ref(), &common));
+        let own = with_temperature(&own, t.temperature.as_deref());
+        if !own.is_empty() {
+            t.line.under.insert(0, own);
         }
     }
     let of_take = all.iter().find_map(|t| t.watch.as_deref());
@@ -76,6 +79,8 @@ pub(super) fn read(takes: &[PathBuf], about: &About) -> Result<(Title, Vec<Part>
         watch: watch_name(about, of_take),
         details,
         test: count_and_days(takes.len(), takes.iter().filter_map(|d| started(d))),
+        // Each take's line has its own.
+        temperature: None,
     };
     let about = said_of(&names(&all));
     let (mut lines, mut pages) = (Vec::new(), Vec::new());
@@ -124,6 +129,7 @@ fn listed(take: &Take, dir: &Path, about: &About) -> Listed {
     let note = note.filter(|n| about.report.take_note && !n.is_empty());
     under.extend(note.map(String::from));
     let mut listed = Listed::new(dir, name, Err(String::new()), under);
+    listed.temperature = take.temperature.map(|t| t.printed());
     let read = with_take(dir, about.names, |s, ctx| {
         fill(&mut listed, (take, test, dir), (s, ctx), about)
     });
@@ -201,6 +207,16 @@ fn fill(
         }
         None => whole(s, take, dir, &name)?,
     };
+    listed.temperature = match test {
+        // As on its own first page: of the readings shown.
+        Some(_) => temperature_of(&shown.readings),
+        // Of the position its figures are of, each time it was listed in it.
+        None => {
+            let last = shown.readings.first().map(|r| r.position);
+            let of_last = s.readings.iter().filter(|r| Some(r.position) == last);
+            temperature_of(&of_last.cloned().collect::<Vec<_>>())
+        }
+    };
     if let Some(why) = why_none(&shown.readings, &name) {
         listed.line.figures = Err(why);
         return Ok(());
@@ -220,6 +236,7 @@ fn fill(
             watch: watch_name(about, s.watch),
             details: vec![in_a_line(own)],
             test: dated(listed.line.take.clone(), dir),
+            temperature: listed.temperature.clone(),
         };
         let page = take_page::TakePage::new(&title, shown.averages).over(s, over, about.names);
         listed.page = Some(match test {

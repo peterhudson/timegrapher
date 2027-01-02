@@ -158,7 +158,9 @@ Right-click a take, or press **…** over the table.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
 - **Save Watch Report…**: the take as a PDF for the watch's
   owner. A Positions Test's first page has the watch's
-  name, calibre, beat rate and lift angle, the average rate, amplitude
+  name, calibre, beat rate and lift angle, the test's date and its
+  [temperature](05-the-readings-cards.md#temperature) where one was logged
+  or typed in, the average rate, amplitude
   and beat error, and each position in a chart, then what you choose for
   that report in **Settings › Reports**
   ([chapter 24](24-settings-and-calibres.md#reports)), where your shop's
@@ -204,7 +206,10 @@ list.
 
 The report lists the takes, newest first: when each was taken, what it was
 and for how long, and its rate, amplitude and beat error, with their ± where
-the take is long enough for one. A take with no figures says why. What you
+the take is long enough for one. A take with no figures says why. Under a
+take is the temperature logged or typed in for it. A take of several
+positions that isn't a test has its last position's figures and its last
+position's temperature. What you
 ticked for the report is printed for every take, its note under its line.
 With **Pages for Each Take** at **Results**, the takes' own pages follow in
 the same order; a Power Reserve Test, a Complication Test and a take with no
@@ -212,7 +217,8 @@ figures have only their line.
 
 Two Positions Tests print side by side instead, the earlier first and in
 grey: their averages, the rate in each position, the table and the
-differences, each with its change, the later figure less the earlier. A
+differences, each with its change, the later figure less the earlier. Each
+test's temperature is after its date, with no change given for it. A
 change is left blank where the two figures don't compare, as with two lift
 angles, and **About the Readings** says why. Their own pages follow with the
 earlier first.

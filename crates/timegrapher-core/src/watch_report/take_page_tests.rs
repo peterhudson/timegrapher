@@ -238,6 +238,7 @@ fn the_takes_photos_come_after_the_watchs() {
         watch: "Explorer".into(),
         details: Vec::new(),
         test: "Positions Test".into(),
+        temperature: None,
     };
     let parts = [Part::TakePhotos(vec![picture(40, 30)])];
     let both = draw(

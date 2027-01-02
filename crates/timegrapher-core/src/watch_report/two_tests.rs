@@ -70,6 +70,7 @@ struct Side {
     movement: [Option<String>; 3],
     watch: Option<String>,
     wind: Option<String>,
+    temperature: Option<String>,
     note: Option<String>,
     said: Vec<String>,
     page: Option<take_page::TakePage>,
@@ -110,6 +111,7 @@ fn side(dir: &Path, about: &About) -> Result<Side, String> {
             movement: movement(s, &shown.readings),
             watch: s.watch.map(String::from),
             wind: wind_words(wind, run),
+            temperature: temperature_of(&shown.readings),
             note: note.filter(|_| about.report.take_note).map(String::from),
             said: shown.said(s, &name),
             page,
@@ -150,6 +152,7 @@ pub(super) fn read(tests: &InOrder, about: &About) -> Result<(Title, Vec<Part>),
         let all = [
             Some(taken.join(", ")),
             Some(in_a_line(own)).filter(|o| !o.is_empty()),
+            side.temperature.clone(),
         ];
         all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
     };
@@ -161,6 +164,8 @@ pub(super) fn read(tests: &InOrder, about: &About) -> Result<(Title, Vec<Part>),
         watch: watch_name(about, sides.iter().find_map(|s| s.watch.as_deref())),
         details,
         test: format!("Two Positions Tests, {} apart", apart(tests)),
+        // Each test's line has its own.
+        temperature: None,
     };
 
     let said = [0, 1].map(|i| (columns[i].clone(), &sides[i].said[..]));

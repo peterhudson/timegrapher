@@ -252,6 +252,9 @@ struct Title {
     details: Vec<String>,
     /// "Positions Test at full wind · 15 December 2026, 9:19 pm".
     test: String,
+    /// The temperature of the one take it is of, after that: "22.4 to
+    /// 22.9 °C".
+    temperature: Option<String>,
 }
 
 /// A part of the report under its title.
@@ -314,7 +317,22 @@ fn title(s: &Session, dir: &Path, about: &About) -> Title {
         watch: watch_name(about, s.watch),
         details,
         test: dated(test, dir),
+        temperature: temperature_of(&readings),
     }
+}
+
+/// The temperature over `readings` ([`crate::temperature::over`]); none
+/// where none was logged or typed in.
+fn temperature_of(readings: &[Reading]) -> Option<String> {
+    let each: Vec<_> = readings.iter().map(|r| r.temperature).collect();
+    crate::temperature::over(&each).map(|t| t.printed())
+}
+
+/// `line` with the temperature at its end, where there is one.
+fn with_temperature(line: &str, temperature: Option<&str>) -> String {
+    let facts = [Some(line), temperature].into_iter().flatten();
+    let facts: Vec<&str> = facts.filter(|f| !f.is_empty()).collect();
+    facts.join(" · ")
 }
 
 /// The state of wind `readings` are of, and the cycled run they are over.
@@ -1072,7 +1090,8 @@ fn draw_title(l: &mut Layout, t: &Title) {
         l.paragraph(d, SECONDARY);
     }
     l.y += 2.0;
-    l.paragraph(&t.test, BODY);
+    let test = with_temperature(&t.test, t.temperature.as_deref());
+    l.paragraph(&test, BODY);
 }
 
 fn draw_averages(l: &mut Layout, a: &Averages) {
