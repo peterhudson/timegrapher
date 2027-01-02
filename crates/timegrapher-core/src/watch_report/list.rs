@@ -61,14 +61,9 @@ pub(super) fn read(takes: &[PathBuf], about: &About) -> Result<(Title, Vec<Part>
             Err(why) => Listed::new(dir, NONE.into(), Err(unread(&why, dir)), Vec::new()),
         });
     }
-    let common = [0, 1, 2].map(|i| {
-        let mut each = all.iter().filter_map(|t| Some(&t.movement.as_ref()?[i]));
-        let first = each.next()?;
-        each.all(|m| m == first).then(|| first.clone()).flatten()
-    });
+    let common = common(all.iter().filter_map(|t| t.movement.as_ref()));
     for t in &mut all {
-        let own = t.movement.clone().unwrap_or_default();
-        let own = [0, 1, 2].map(|i| own[i].clone().filter(|_| common[i].is_none()));
+        let own = own(t.movement.as_ref(), &common);
         if own.iter().any(Option::is_some) {
             t.line.under.insert(0, in_a_line(own));
         }
@@ -82,7 +77,7 @@ pub(super) fn read(takes: &[PathBuf], about: &About) -> Result<(Title, Vec<Part>
         details,
         test: count_and_days(takes.len(), takes.iter().filter_map(|d| started(d))),
     };
-    let about = said_of(&all);
+    let about = said_of(&names(&all));
     let (mut lines, mut pages) = (Vec::new(), Vec::new());
     for t in all {
         lines.push(t.line);
@@ -94,6 +89,26 @@ pub(super) fn read(takes: &[PathBuf], about: &About) -> Result<(Title, Vec<Part>
     }
     parts.extend(pages);
     Ok((title, parts))
+}
+
+/// What every take of `movements` has of calibre, beat rate and lift angle.
+pub(super) fn common<'a>(
+    movements: impl Iterator<Item = &'a [Option<String>; 3]> + Clone,
+) -> [Option<String>; 3] {
+    [0, 1, 2].map(|i| {
+        let mut each = movements.clone().map(|m| &m[i]);
+        let first = each.next()?;
+        each.all(|m| m == first).then(|| first.clone()).flatten()
+    })
+}
+
+/// What a take of `movement` has of its own, beside what is `common`.
+pub(super) fn own(
+    movement: Option<&[Option<String>; 3]>,
+    common: &[Option<String>; 3],
+) -> [Option<String>; 3] {
+    let of = movement.cloned().unwrap_or_default();
+    [0, 1, 2].map(|i| of[i].clone().filter(|_| common[i].is_none()))
 }
 
 fn listed(take: &Take, dir: &Path, about: &About) -> Listed {
@@ -198,11 +213,7 @@ fn fill(
             Err(capital(&mean_of_words(of[0].stops, measured, false)))
         }
     };
-    let uncorrected = shown.averages.beside_rate.map(|_| UNCORRECTED.to_string());
-    listed.said.extend(shown.averages.under.iter().cloned());
-    listed.said.extend(uncorrected);
-    listed.said.extend(shown.about(s, &name));
-    listed.said.extend(unread_lines(s, |_| true));
+    listed.said.extend(shown.said(s, &name));
     if about.report.take_pages == TakePages::Results {
         let over = crate::session_doc::over_time(ctx, &s.readings)?;
         let title = Title {
@@ -344,18 +355,26 @@ fn count_and_days(takes: usize, started: impl Iterator<Item = chrono::NaiveDateT
     format!("{count}, {from} to {to}")
 }
 
-/// What is said of how the takes were read, each line once: with the takes
-/// it is about, unless that is all that anything is said of.
-fn said_of(all: &[Listed]) -> Vec<String> {
+/// What names each take and what is said of how it was read.
+fn names(all: &[Listed]) -> Vec<(String, &[String])> {
     let dates: Vec<&str> = all.iter().map(|t| &t.line.date[..]).collect();
     let named = |i: usize| match dates.iter().filter(|d| **d == dates[i]).count() {
         1 if dates[i] != NONE => dates[i].to_string(),
         // Two that began in one minute, or one that doesn't say when.
         _ => format!("{}, {}", dates[i], all[i].line.take),
     };
+    (all.iter().enumerate())
+        .map(|(i, t)| (named(i), &t.said[..]))
+        .collect()
+}
+
+/// What is said of how the takes `all`, each after its name, were read, each
+/// line once: with the takes it is about, unless that is all that anything is
+/// said of.
+pub(super) fn said_of(all: &[(String, &[String])]) -> Vec<String> {
     let mut lines: Vec<(&str, Vec<usize>)> = Vec::new();
-    for (i, t) in all.iter().enumerate() {
-        for text in &t.said {
+    for (i, (_, said)) in all.iter().enumerate() {
+        for text in *said {
             match lines.iter_mut().find(|l| l.0 == text) {
                 Some(l) if l.1.last() == Some(&i) => {}
                 Some(l) => l.1.push(i),
@@ -363,13 +382,13 @@ fn said_of(all: &[Listed]) -> Vec<String> {
             }
         }
     }
-    let spoken_of = all.iter().filter(|t| !t.said.is_empty()).count();
+    let spoken_of = all.iter().filter(|t| !t.1.is_empty()).count();
     let whole = all.len() == 1 || spoken_of > 1;
     (lines.into_iter())
         .map(|(text, of)| match of.len() == spoken_of && whole {
             true => text.to_string(),
             false => {
-                let of: Vec<String> = of.into_iter().map(named).collect();
+                let of: Vec<&str> = of.into_iter().map(|i| &all[i].0[..]).collect();
                 format!("{}: {text}", of.join("; "))
             }
         })

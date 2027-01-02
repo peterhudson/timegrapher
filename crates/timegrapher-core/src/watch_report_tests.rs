@@ -793,3 +793,6 @@ mod take_page_tests;
 
 #[path = "watch_report/list_tests.rs"]
 mod list_tests;
+
+#[path = "watch_report/two_tests_tests.rs"]
+mod two_tests_tests;

@@ -245,6 +245,15 @@ pub fn figure(v: f64, se: Option<f64>, base: usize, signed: bool) -> String {
     }
 }
 
+/// The change from `before` to `after` as a surface that prints both at
+/// `digits` decimals prints it: the difference of the two printed figures,
+/// so a reader's sum agrees (Norm 268 on #1866). JSON and CSV keep the
+/// unrounded one.
+pub fn printed_change(before: f64, after: f64, digits: usize) -> f64 {
+    let printed = |v: f64| fixed_text(v, digits).parse().unwrap_or(v);
+    printed(after) - printed(before)
+}
+
 /// A figure and, where it has one, its ± after it, each at the figure's
 /// place ([`figure`], [`pm_text`]): "+1.2 ± 0.1".
 pub fn figure_with_pm(v: f64, se: Option<f64>, base: usize, signed: bool) -> String {

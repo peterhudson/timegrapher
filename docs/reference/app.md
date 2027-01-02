@@ -863,7 +863,16 @@ Report of <n> Takes**. A right-click on a watch in the list gives it for all
 the watch's takes. Those being recorded, or whose sound is being removed, are
 left out and counted under About the Readings; with none left the item is
 greyed, as it is on several in Unsorted Takes. One Positions Test prints its
-own page; anything else prints a list (core `watch_report/list.rs`), a line
+own page. Two print side by side (core `watch_report/two_tests.rs`), the
+earlier first and grey whichever was picked first, where it is known which
+that is and both can be read: each average, position and difference of both
+with its change (core `session::test_changes`), the two figures' difference
+as printed, an average's with the ± √(a² + b²). A change is blank, and About
+the Readings says why once, at two beat rates or lift angles, where one rate
+is corrected for the sound card's clock and the other isn't or neither is and
+they aren't known to be of one sound card, where one beat error is from the
+unlock and the other from the drop, and for an average or a difference of
+other positions in each test. Anything else prints a list (core `watch_report/list.rs`), a line
 for each take with what its row shows and its ± (a Positions Test's are the
 averages of its own page, which one position alone has none of), or why there
 are no figures, with the take's own lift angle or beat rate where the takes differ. A caveat
