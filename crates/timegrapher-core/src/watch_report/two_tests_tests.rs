@@ -277,6 +277,32 @@ fn a_reason_of_some_positions_names_them() {
     assert!(all.is_empty(), "{all:?}");
 }
 
+/// A take whose positions are parts of the whole take, as the app records
+/// one, was recorded on the card its `session.json` names; and a position
+/// recorded on another card has a line of its own that says so.
+#[test]
+fn the_card_is_known_and_one_positions_reason_is_on_the_page() {
+    let [first, second] = two("cards", &SIX[..3]);
+    let (summary, shop) = (Template::new("Summary"), Shop::default());
+    let about = about(None, &summary, &shop);
+    let both = [first.clone(), second.clone()];
+    edit(&first, |t| t.replace("\"take.wav\"", "\".\""));
+    let page = &pages(&both, &about)[0];
+    assert!(!has(page, "No rate change is given"), "{page:#?}");
+
+    std::fs::copy(second.join("take.wav"), second.join("other.wav")).unwrap();
+    let other = r#"{"recording": {"source": {"device": {"name": "Line In"}}}}"#;
+    std::fs::write(second.join("other.wav.json"), other).unwrap();
+    edit(&second, |t| {
+        let (before, last) = t.rsplit_once("\"take.wav\"").unwrap();
+        format!("{before}\"other.wav\"{last}")
+    });
+    let page = &pages(&both, &about)[0];
+    let why = "Crown Down: No rate change is given: neither rate is corrected";
+    assert!(has(page, why), "{page:#?}");
+    let _ = std::fs::remove_dir_all(first.parent().unwrap());
+}
+
 /// Two tests are side by side only where each can be read and it is known
 /// which was first; else they are the list, which says why.
 #[test]

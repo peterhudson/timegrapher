@@ -483,9 +483,8 @@ impl TakeResults {
         }
     }
 
-    /// The results in words, or why there are none, and that nothing is
-    /// averaged: what every surface says before the readings.
-    pub fn note(&self) -> String {
+    /// The results in words, or why there are none.
+    pub fn finding(&self) -> String {
         let said = match (&self.on_less_off, self.test) {
             (Some(d), _) => {
                 let of = |name: &str, f: &Option<Found>| match f {
@@ -512,7 +511,14 @@ impl TakeResults {
                  again in one position of one recording."
             ),
         };
-        format!("Complication Test{said} No average is given over a Complication Test's readings.")
+        format!("Complication Test{said}")
+    }
+
+    /// [`Self::finding`], and that nothing is averaged: what every surface
+    /// says before the readings.
+    pub fn note(&self) -> String {
+        let finding = self.finding();
+        format!("{finding} No average is given over a Complication Test's readings.")
     }
 }
 

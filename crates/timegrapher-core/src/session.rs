@@ -513,6 +513,12 @@ pub struct Measurement {
     /// Not written out.
     #[serde(skip)]
     pub clock_known: Option<crate::take::KnownCorrection>,
+    /// The input it was recorded on, where that is known. Not written out.
+    #[serde(skip)]
+    pub recorded_on: Option<crate::clockstore::InputId>,
+    /// The file it was read from, where that is one. Not written out.
+    #[serde(skip)]
+    pub read_from: Option<std::path::PathBuf>,
     pub rate_s_per_day: Option<f64>,
     /// Signed beat error from the drop (the fitted beat times), ms (even
     /// beats late is positive).
@@ -1527,6 +1533,8 @@ pub(crate) fn measure_reading_joined(
         clock_source: None,
         clock_applied: None,
         clock_known: None,
+        recorded_on: None,
+        read_from: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
         beat_error_ms: log
@@ -2010,7 +2018,9 @@ pub struct Isochronism {
     pub position: Position,
     pub from_wind_h: f64,
     pub to_wind_h: f64,
-    pub rate_change: f64,
+    /// None where the two rates don't compare, and likewise the changes of
+    /// the other two ([`NoChange`], Norm 268 on #4878).
+    pub rate_change: Option<f64>,
     pub amplitude_change: Option<f64>,
     /// Change in the unsigned beat error (from the unlock where found,
     /// else from the drop), ms.
@@ -2048,6 +2058,9 @@ pub struct SessionReport {
     /// Change of the mean rate X from the fullest to the least wound state,
     /// over the positions measured in both, s/d.
     pub ie: Option<f64>,
+    /// Why a change above isn't given ([`TestChanges::why`]), for the text.
+    #[serde(skip)]
+    pub no_change: Vec<(NoChange, Vec<Position>)>,
     pub findings: Vec<Finding>,
     /// Each state's position lines, as every surface draws the Positions
     /// Test (#1729).
@@ -2166,10 +2179,39 @@ pub use session_aggregates::{
 
 #[path = "session_changes.rs"]
 mod changes;
-pub use changes::{test_changes, Change, NoChange, TestChanges, TestRead};
+pub use changes::{
+    test_changes, why_words, Change, NoChange, RateOn, ReadOn, TestChanges, TestRead,
+};
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.max_by(|a, b| a.abs().total_cmp(&b.abs()))
+}
+
+/// Im, Im with crown right, and Ie of the rates read in both of two states
+/// of wind: each position's at the fuller and the less wound, and whether
+/// the two compare. `change` gives the change from one rate to another. One
+/// that doesn't compare holds back each it is over (Norm 268 on #4878). All
+/// three are of the six alone (Norm 262 on #3737), each over positions read
+/// in both, so it spans the same hours (#1896).
+fn over_wind(
+    both: &[(Position, [f64; 2], bool)],
+    change: impl Fn(f64, f64) -> f64,
+) -> [Option<f64>; 3] {
+    // In one order, whichever the table's rows are in.
+    let in_order = Position::ALL.iter();
+    let six: Vec<_> = (in_order.filter_map(|p| both.iter().find(|v| v.0 == *p))).collect();
+    let im = |over: &dyn Fn(Position) -> bool| {
+        let over = || six.iter().filter(|v| over(v.0));
+        let changes = over().map(|v| change(v.1[0], v.1[1]));
+        largest(changes).filter(|_| over().all(|v| v.2))
+    };
+    let mean = |end: usize| mean_of(six.iter().map(|v| v.1[end]));
+    let ie = mean(0).zip(mean(1)).map(|(a, b)| change(a, b).abs());
+    [
+        im(&|p| p != Position::H12),
+        im(&|_| true),
+        ie.filter(|_| six.iter().all(|v| v.2)),
+    ]
 }
 
 /// Stretches of a take, start and end (s), in time order.
@@ -2244,7 +2286,7 @@ pub fn evaluate_complication(
     SessionReport {
         test_note: Some(results.note()),
         complication: Some(results),
-        ..evaluate_states(Vec::new(), findings(readings))
+        ..evaluate_states(Vec::new(), &[], findings(readings))
     }
 }
 
@@ -2298,7 +2340,12 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
     for st in &mut states {
         state_drop_reasons(st, readings);
     }
-    let mut report = evaluate_states(states, findings(readings));
+    let on = |st: &StateIndices| {
+        let own = (readings.iter()).filter(|r| in_wind_state(r.wind_h, st.wind_h));
+        ReadOn::of(own, None)
+    };
+    let on: Vec<ReadOn> = states.iter().map(on).collect();
+    let mut report = evaluate_states(states, &on, findings(readings));
     report.run_note = crate::take::run_note(readings);
     if list.is_none() {
         report.six_note = six_only_note(readings.iter().map(|r| r.position));
@@ -2318,97 +2365,69 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
 }
 
 /// [`evaluate`] from the states of wind already read, fullest first,
-/// with the conditions `findings`: for figures kept without their
-/// readings, such as a saved Positions Test's.
-pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> SessionReport {
+/// each read `on` (at the one lift of its session), with the conditions
+/// `findings`.
+fn evaluate_states(
+    states: Vec<StateIndices>,
+    on: &[ReadOn],
+    findings: Vec<Finding>,
+) -> SessionReport {
     // Isochronism: each position from the fullest to the least wound
     // state it was measured in, over the states whose wind was given: the
     // six, then any other position a test's states are over (#3727).
-    let given: Vec<&StateIndices> = states.iter().filter(|s| s.wind_h.is_some()).collect();
+    let given: Vec<(&StateIndices, &ReadOn)> = (states.iter().zip(on))
+        .filter(|s| s.0.wind_h.is_some())
+        .collect();
     let mut isochronism = Vec::new();
     let mut each = Position::ALL.to_vec();
-    for v in given.iter().flat_map(|s| &s.positions) {
+    for v in given.iter().flat_map(|s| &s.0.positions) {
         if !each.contains(&v.position) {
             each.push(v.position);
         }
     }
+    // Each rate and amplitude read at both ends, and why it has no change;
+    // the rates at the two ends of the whole session.
+    let (mut both, mut spanning) = (Vec::new(), Vec::new());
     for p in each {
-        let at: Vec<(&StateIndices, &PositionValue)> = given
-            .iter()
-            .copied()
-            .filter_map(|s| {
-                s.positions
-                    .iter()
-                    .find(|v| v.position == p && v.rate_s_per_day.is_some())
-                    .map(|v| (s, v))
-            })
-            .collect();
-        if let (Some(a), Some(b)) = (at.first(), at.last()) {
-            if at.len() >= 2 {
-                let selected = select_beat_errors([
-                    a.1.beat_error_ms.zip(a.1.beat_error_source),
-                    b.1.beat_error_ms.zip(b.1.beat_error_source),
-                ]);
-                let mut caveats = selected.caveats();
-                let ends = a.1.caveats.iter().chain(&b.1.caveats);
-                crate::measure::give_drop_reasons(&mut caveats, ends);
-                isochronism.push(Isochronism {
-                    position: p,
-                    from_wind_h: a.0.wind_h.expect("a given state's wind"),
-                    to_wind_h: b.0.wind_h.expect("a given state's wind"),
-                    rate_change: b.1.rate_s_per_day.unwrap() - a.1.rate_s_per_day.unwrap(),
-                    amplitude_change: b.1.amplitude_deg.zip(a.1.amplitude_deg).map(|(x, y)| x - y),
-                    beat_error_change: (selected.values.len() == 2)
-                        .then(|| selected.values[1].1 - selected.values[0].1),
-                    beat_error_source: selected.beat_error_source,
-                    beat_error_sources: selected.beat_error_sources,
-                    caveats,
-                });
-            }
+        let mut at = given.iter().filter_map(|(s, on)| {
+            let v = s.positions.iter().find(|v| v.position == p)?;
+            Some((*s, v, *on, v.rate_s_per_day?))
+        });
+        let (Some(a), Some(b)) = (at.next(), at.next_back()) else {
+            continue;
+        };
+        let wind = |s: &StateIndices| s.wind_h.expect("a given state's wind");
+        let (from_wind_h, to_wind_h) = (wind(a.0), wind(b.0));
+        let of_all = changes::beat_rate_gap([a.2, b.2], p);
+        let of_rate = changes::rate_gap([a.2, b.2], p);
+        both.push((p, changes::RATE, of_rate));
+        let amplitudes = a.1.amplitude_deg.zip(b.1.amplitude_deg);
+        both.extend(amplitudes.map(|_| (p, changes::AMPLITUDE, of_all)));
+        let ends = [a, b].map(|v| v.0.wind_h);
+        if ends == [given[0].0.wind_h, given[given.len() - 1].0.wind_h] {
+            spanning.push((p, [a.3, b.3], of_rate.is_none()));
         }
+        let selected = select_beat_errors([
+            a.1.beat_error_ms.zip(a.1.beat_error_source),
+            b.1.beat_error_ms.zip(b.1.beat_error_source),
+        ]);
+        let mut caveats = selected.caveats();
+        let of_ends = a.1.caveats.iter().chain(&b.1.caveats);
+        crate::measure::give_drop_reasons(&mut caveats, of_ends);
+        isochronism.push(Isochronism {
+            position: p,
+            from_wind_h,
+            to_wind_h,
+            rate_change: of_rate.is_none().then_some(b.3 - a.3),
+            amplitude_change: amplitudes.filter(|_| of_all.is_none()).map(|(a, b)| b - a),
+            beat_error_change: (selected.values.len() == 2 && of_all.is_none())
+                .then(|| selected.values[1].1 - selected.values[0].1),
+            beat_error_source: selected.beat_error_source,
+            beat_error_sources: selected.beat_error_sources,
+            caveats,
+        });
     }
-    // Im over the positions read in both the fullest and the least wound
-    // state, so every change it compares spans the same hours; a position
-    // missing from either keeps its own row, beside it (#1896). Im, Im* and
-    // Ie are of the six alone (Norm 262 on #3737).
-    let of_six = |p: Position| Position::ALL.contains(&p);
-    let span = given
-        .first()
-        .zip(given.last())
-        .map(|(a, b)| (a.wind_h, b.wind_h));
-    let spanning: Vec<&Isochronism> = isochronism
-        .iter()
-        .filter(|i| of_six(i.position))
-        .filter(|i| span == Some((Some(i.from_wind_h), Some(i.to_wind_h))))
-        .collect();
-    let im = largest(
-        spanning
-            .iter()
-            .filter(|i| i.position != Position::H12)
-            .map(|i| i.rate_change),
-    );
-    let im_all = largest(spanning.iter().map(|i| i.rate_change));
-    let ie = match (given.first(), given.last()) {
-        (Some(a), Some(b)) if given.len() >= 2 => {
-            // The positions with a rate in both states, so each mean is
-            // over the same positions.
-            let common = |s: &StateIndices, o: &StateIndices| {
-                mean_of(
-                    s.positions
-                        .iter()
-                        .filter(|v| of_six(v.position))
-                        .filter(|v| {
-                            o.positions
-                                .iter()
-                                .any(|w| w.position == v.position && w.rate_s_per_day.is_some())
-                        })
-                        .filter_map(|v| v.rate_s_per_day),
-                )
-            };
-            common(a, b).zip(common(b, a)).map(|(x, y)| (y - x).abs())
-        }
-        _ => None,
-    };
+    let [im, im_all, ie] = over_wind(&spanning, |a, b| b - a);
     SessionReport {
         position_lines: crate::position_line::state_lines(&states),
         states,
@@ -2416,6 +2435,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         im,
         im_all,
         ie,
+        no_change: changes::reasons(&both),
         findings,
         run_note: None,
         temperature: None,

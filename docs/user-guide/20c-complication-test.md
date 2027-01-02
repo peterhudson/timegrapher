@@ -22,7 +22,7 @@ icon bar and the View menu.
 | **New Test** | Sets the test up on a clear Bench, in the position on the Current Position card, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. A take holds one test, so after a test New Test starts a new take. | To begin. |
 | **Settle** and **Each Stretch** | The seconds the watch settles after each switch, and the seconds each stretch is measured. Every guided test shares these two: changing them here changes them in the Positions Test and Dynamic Poise too. | Longer gives a smaller ± (M7). The rate's ± needs about five minutes of take in all. |
 | **Series** (three icons) | Turns each plot on or off: Rate, Amplitude, Beat Error. The plots left on share the room; with all three off, the table and its words stand alone. | To give one plot the whole height. |
-| **Copy** | The watch, the position, the table and the findings, with tabs between the columns. This pane has no Save as CSV… or Save as Text…: Copy is how its figures leave the app. | To paste into a spreadsheet or a message. |
+| **Copy** | The watch, the position, the table and the findings, with tabs between the columns. This pane has no Save as CSV… or Save as Text…: Copy and a watch report ([chapter 22](22-watches-view.md)) are how its figures leave the app. | To paste into a spreadsheet or a message. |
 | **Export…** | Saves the pane as a picture, PNG or SVG. | For a service record or a report. |
 | **Info** (i, at the right) | How On less Off and its ± are worked out, and when a change is named. | To check the method. |
 

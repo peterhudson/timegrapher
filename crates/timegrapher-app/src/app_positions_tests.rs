@@ -2275,6 +2275,47 @@ fn the_strip_and_the_test_read_one_settle() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Positions Test begins with the input listening, which says whether its
+/// rates compare with an earlier test's (#4878); where another input listed
+/// has its name, with none, as it can't be told which the earlier one was.
+#[test]
+fn a_positions_test_begins_with_the_input_listening() {
+    let listed = |id: &str| InputDevice {
+        id: id.into(),
+        name: "USB Mic".into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let (one, two) = (listed("coreaudio:a"), listed("coreaudio:b"));
+    for (n, devices) in [vec![one.clone()], vec![one, two]].into_iter().enumerate() {
+        let base = std::env::temp_dir().join(format!("tg-test-input-{n}-{}", std::process::id()));
+        let twin = devices.len() > 1;
+        let mut app = TimegrapherApp::with_devices(devices, None);
+        app.reset_session(48_000, "test".into());
+        app.bench.session.listen();
+        let tx = queued_capture(&mut app, &base);
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB Mic".into(),
+            id: Some("coreaudio:a".into()),
+            port: None,
+            shown: "USB Mic".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: CLOCK_MEASURE_S,
+            fit: None,
+        });
+        app.start_guided(None);
+        let test = app.bench.test.guided.as_ref().expect("the test runs");
+        let [full, own] = &test.cards;
+        assert!(full.is_none(), "no full-wind test");
+        let id = own.as_ref().and_then(|i| i.id.as_deref());
+        assert_eq!(id, (!twin).then_some("coreaudio:a"));
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Positions Test keeps the lift its positions were read at, so its
 /// amplitudes are set against full wind's only at the same lift
 /// (#1884): read as it goes at the lift in use, and read again at a new

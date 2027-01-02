@@ -77,6 +77,17 @@ fn card(name: &str) -> InputId {
     }
 }
 
+/// `readings` of each test, recorded on `cards`.
+fn on_cards(readings: [&[Reading]; 2], cards: [Option<&InputId>; 2]) -> [Vec<Reading>; 2] {
+    let mut on = readings.map(<[Reading]>::to_vec);
+    for (readings, card) in on.iter_mut().zip(cards) {
+        for r in readings {
+            r.measurement.recorded_on = card.cloned();
+        }
+    }
+    on
+}
+
 /// `readings` of each test of `list`, read at `lifts` on `cards`, compared.
 fn of(
     readings: [&[Reading]; 2],
@@ -84,16 +95,16 @@ fn of(
     lifts: [Option<f64>; 2],
     cards: [Option<&InputId>; 2],
 ) -> TestChanges {
+    let on = on_cards(readings, cards);
     let figures = readings.map(crate::text_report::figures);
     let table = figures.each_ref().map(|f| positions_figures(f, list, list));
     let averages = figures.each_ref().map(|f| averages(f, list, list).0);
     test_changes(&[0, 1].map(|i| TestRead {
-        readings: readings[i],
+        readings: &on[i],
         list,
         table: &table[i],
         averages: &averages[i],
         lift_deg: lifts[i],
-        card: cards[i],
     }))
 }
 
@@ -393,4 +404,181 @@ fn a_lift_gap_names_the_two_tests() {
         text(NoChange::Lifts(LiftGap::NotRecorded(false, true))),
         "No amplitude change is given: the 16 Dec test's lift angle wasn't recorded."
     );
+}
+
+/// The same as a full-wind test and the half 24 hours later, of the six.
+fn halves(
+    readings: [&[Reading]; 2],
+    lifts: [Option<f64>; 2],
+    cards: [Option<&InputId>; 2],
+) -> Comparison {
+    let readings = on_cards(readings, cards);
+    let [full, later] = readings.each_ref().map(|r| crate::text_report::figures(r));
+    let on = [0, 1].map(|i| ReadOn::of(&readings[i], lifts[i]));
+    comparison(&full, 24.0, &later, on.each_ref(), [&SIX; 2]).unwrap()
+}
+
+/// The rate and amplitude changes of `c` by position.
+fn changes_of(c: &Comparison) -> Vec<(Position, [Option<f64>; 2])> {
+    c.rows.iter().map(|(p, v)| (*p, [v[2], v[5]])).collect()
+}
+
+/// A full-wind test and its later half have the changes any two tests have,
+/// each the difference of its printed figures, and no change for the same
+/// reasons (Norm 268 on #4878).
+#[test]
+fn two_halves_change_as_any_two_tests_do() {
+    // Each 1.02 apart and, as printed, 1.1.
+    let full = six([1.04, 270.4, 0.1], [1.0, 2.0, 0.0]);
+    let later = six([2.06, 249.6, 0.1], [1.0, 2.0, 0.0]);
+    let (usb, other) = (card("USB Audio"), card("Line In"));
+    let (one, lift) = ([Some(&usb); 2], [Some(52.0); 2]);
+    let (mut clocked, mut half_clocked, mut slower) = (later.clone(), later.clone(), later.clone());
+    clock(&mut clocked);
+    clock(&mut half_clocked[2..4]);
+    slower[1].bph = 21_600;
+    let none = [None; 2];
+    let cases = [
+        ([&full, &later], lift, one),
+        ([&full, &clocked], lift, one),
+        ([&clocked, &clocked], lift, none),
+        ([&full, &half_clocked], lift, one),
+        ([&full, &later], lift, [Some(&usb), Some(&other)]),
+        ([&full, &later], lift, [Some(&usb), None]),
+        ([&full, &later], [Some(52.0), Some(50.0)], one),
+        ([&full, &clocked], [None, Some(50.0)], one),
+        ([&full, &slower], lift, one),
+    ];
+    for (i, (readings, lifts, cards)) in cases.into_iter().enumerate() {
+        let readings = readings.map(|r| &r[..]);
+        let any = of(readings, &SIX, lifts, cards);
+        let want: Vec<_> = (any.positions.iter())
+            .map(|(p, c)| (*p, [c[RATE].change, c[AMPLITUDE].change]))
+            .collect();
+        let c = halves(readings, lifts, cards);
+        assert_eq!(changes_of(&c), want, "{i}");
+        assert_eq!(c.why, any.why, "{i}");
+    }
+
+    let c = halves([&full, &later], lift, one);
+    let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-9;
+    assert!(changes_of(&c)
+        .iter()
+        .all(|(_, v)| near(v[0], 1.1) && near(v[1], -20.0)));
+    // The means are 3.54 and 4.56, which print as 3.5 and 4.6.
+    assert!(near(c.im, 1.1) && near(c.ie, 1.1));
+}
+
+/// Ie is the difference of the two means as they print, not the mean of the
+/// printed changes.
+#[test]
+fn ie_is_of_the_means_as_printed() {
+    let one = card("USB Audio");
+    let c = |by: [f64; 6]| {
+        let full = six([1.04, 270.0, 0.1], [0.0; 3]);
+        let mut later = full.clone();
+        for (r, by) in later.iter_mut().zip(by) {
+            r.measurement.rate_s_per_day = Some(1.04 + by);
+        }
+        let c = halves([&full, &later], [Some(52.0); 2], [Some(&one); 2]);
+        [c.im, c.ie].map(|v| text(v, RATE).unwrap())
+    };
+    // One changes from 1.0 to 1.1 and the mean stays at 1.0.
+    assert_eq!(c([0.02, 0.0, 0.0, 0.0, 0.0, 0.0]), ["+0.1", "0.0"]);
+}
+
+/// Im and Ie are given only where every rate each is over compares: crown
+/// right is not in Im, so alone it keeps back Ie.
+#[test]
+fn a_rate_that_doesnt_compare_keeps_back_what_is_over_it() {
+    let full = six([1.0, 270.0, 0.1], [1.0, 2.0, 0.0]);
+    let mut later = six([3.0, 250.0, 0.1], [1.0, 2.0, 0.0]);
+    clock(&mut later);
+    let mut corrected = full.clone();
+    clock(&mut corrected);
+    let given = |full: &[Reading]| {
+        let c = halves([full, &later], [Some(52.0); 2], [None; 2]);
+        [c.im.is_some(), c.ie.is_some()]
+    };
+    assert_eq!(given(&corrected), [true; 2]);
+    assert_eq!(given(&full), [false; 2]);
+    for (i, p) in SIX.into_iter().enumerate() {
+        let mut one = corrected.clone();
+        one[i].measurement.clock_applied = None;
+        assert_eq!(given(&one), [p == Position::H12, false], "{p:?}");
+        // One that wasn't read in both is in neither.
+        one[i].measurement.rate_s_per_day = None;
+        assert_eq!(given(&one), [true; 2], "{p:?}");
+    }
+}
+
+/// Results an older build kept don't say whether their rates are corrected:
+/// not known, and so no rate change, whichever half they are, on one card or
+/// not; nor does a test that says nothing of the position.
+#[test]
+fn a_correction_not_known_gives_no_rate_change() {
+    let mut readings = six([1.0, 270.0, 0.1], [1.0, 2.0, 0.0]);
+    clock(&mut readings);
+    let figures = crate::text_report::figures(&readings);
+    let known = ReadOn::of(&readings, Some(52.0));
+    let mut not = known.clone();
+    for r in &mut not.rates {
+        (r.corrected, r.card) = (None, Some(card("USB Audio")));
+    }
+    let silent = ReadOn {
+        rates: Vec::new(),
+        ..known.clone()
+    };
+    for on in [[&known, &not], [&not, &known], [&not; 2], [&known, &silent]] {
+        let c = comparison(&figures, 24.0, &figures, on, [&SIX; 2]).unwrap();
+        assert!(changes_of(&c).iter().all(|(_, v)| *v == [None, Some(0.0)]));
+        assert_eq!((c.im, c.ie), (None, None));
+        assert_eq!(c.why, [(NoChange::CorrectionNotKnown, Vec::new())]);
+        let notes = c.notes(crate::reading_text::WindHours::measured(24.0), &|_| {
+            unreachable!("of all")
+        });
+        assert_eq!(
+            notes,
+            [
+                "No rate change is given: it isn't known whether both rates are corrected for \
+                 the sound card's clock."
+            ]
+        );
+    }
+    let c = comparison(&figures, 24.0, &figures, [&known; 2], [&SIX; 2]).unwrap();
+    assert!(c.why.is_empty() && c.im.is_some() && c.ie.is_some());
+}
+
+/// A list with a position twice counts only the readings that give the
+/// average its figure, from the average's source.
+#[test]
+fn an_average_counts_only_the_readings_that_give_its_figure() {
+    let [x, y, ..] = SIX;
+    let list = [x, x, y, y];
+    let at = |ps: &[Position]| -> Vec<Reading> {
+        ps.iter().map(|p| reading(*p, [1.0, 270.0, 0.1])).collect()
+    };
+    let one = card("USB Audio");
+    let c =
+        |a: &[Reading], b: &[Reading]| of([a, b], &list, [Some(52.0); 2], [Some(&one); 2]).averages;
+    let (once, mut twice) = (at(&[x, y]), at(&[x, x, y]));
+    assert_eq!(given(&c(&once, &twice)), [false; 3]);
+    twice[1].measurement.amplitude_deg = None;
+    assert_eq!(given(&c(&once, &twice)), [false, true, false]);
+    from_drop(&mut twice[1]);
+    assert_eq!(given(&c(&once, &twice)), [false, true, true]);
+}
+
+/// Why a position has no change holds back no average that leaves the
+/// position out: its beat error is from the drop in both tests, and the
+/// averages are from the unlock.
+#[test]
+fn a_reason_holds_back_only_the_averages_over_its_position() {
+    let mut a = six([1.0, 270.0, 0.1], [1.0, 2.0, 0.1]);
+    from_drop(&mut a[3]);
+    let mut b = a.clone();
+    b[3].bph = 21_600;
+    let c = plain(&a, &b);
+    assert_eq!(given(&c.positions[3].1), [false; 3]);
+    assert_eq!(given(&c.averages), [false, false, true]);
 }

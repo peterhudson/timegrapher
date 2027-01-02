@@ -95,6 +95,18 @@ fn full_wind_take(dir: &Path, against: &guided::FullWind) -> Option<(PathBuf, gu
     guided::full_winds(dir.parent()?).find(|(_, f)| f.same_test(against))
 }
 
+/// The sound cards the 24 hour half in `dir` and its full-wind test, where
+/// its take is beside it, were recorded on, that one first.
+pub(super) fn cards(dir: &Path, half: &guided::FullWind) -> guided::Cards {
+    let full = (half.against.as_deref()).and_then(|f| full_wind_take(dir, f));
+    [full.and_then(|(take, _)| card(&take)), card(dir)]
+}
+
+/// The sound card the take in `dir` was recorded on.
+pub(super) fn card(dir: &Path) -> Option<clockstore::InputId> {
+    clockstore::recorded_on(&dir.join(timegrapher_core::take::RECORD))
+}
+
 /// Whether the take in `dir`, session file `m`, read on `now`, is read
 /// otherwise than its results `full` were, but for what [`stale`]
 /// asks. `picked`, where given, is the beat rate on the cards, none inside
@@ -1421,6 +1433,60 @@ pub(super) mod tests {
             assert!(outdated(&first), "forgotten");
             assert!(!outdated(&second), "as it was kept");
             assert_eq!(read_own(&first, None), Ok(full));
+        });
+    }
+
+    /// The sound cards of a 24 hour half and its full-wind test are those
+    /// their takes name, opened again, set against in Compare With and
+    /// against in a plan: neither corrected for its clock, their rates
+    /// compare on one card alone (#4878).
+    #[test]
+    fn two_halves_compare_by_the_cards_their_takes_name() {
+        on_its_own_corrections("two_halves_compare_by_the_cards_their_takes_name", || {
+            let (mut app, [first, second, _], [full, _, _]) = on_a_usb_mic();
+            let written = |app: &mut TimegrapherApp| {
+                let half = opened(app, &second).expect("its results");
+                let saved = (&half, &app.bench.test.saved_cards);
+                let text = guided::saved_report_text(saved, &Default::default(), true, None);
+                let csv = app
+                    .positions_export(&egui::Context::default(), ',')
+                    .unwrap();
+                let (_, csv) = csv.split_once("Rate Change (s/d)").unwrap();
+                let change = csv.lines().nth(1).unwrap().split(',').nth(3).unwrap();
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                (text, !change.is_empty())
+            };
+            let (text, change) = written(&mut app);
+            assert!(change && !text.contains("No rate change"), "{text}");
+            std::fs::write(second.join("session.json"), r#"{"device": "Line In"}"#).unwrap();
+            let (text, change) = written(&mut app);
+            assert!(
+                !change && text.contains("on different sound cards."),
+                "{text}"
+            );
+
+            let mic = |c: &Option<clockstore::InputId>| c.as_ref().map(|c| c.name.clone());
+            app.compare_with_results(first.clone(), compare_take::Results::File);
+            let earlier = compared(&mut app);
+            let against = app.cards_against(Some(&earlier));
+            assert_eq!(mic(&against[0]).as_deref(), Some("USB Mic"));
+            assert_eq!(app.cards_against(None)[0], None);
+            let another = guided::FullWind {
+                began_unix: 0.0,
+                ..earlier
+            };
+            assert_eq!(app.cards_against(Some(&another))[0], None);
+            app.bench.test.guided = Some(guided::Test::after(full.clone()));
+            app.compare_with_results(first.clone(), compare_take::Results::Plan);
+            let test = app.bench.test.guided.take().unwrap();
+            assert_eq!(mic(&test.cards[0]).as_deref(), Some("USB Mic"));
+
+            std::fs::remove_dir_all(&first).unwrap();
+            let (text, change) = written(&mut app);
+            assert!(
+                !change && text.contains("sound card isn't known."),
+                "{text}"
+            );
         });
     }
 

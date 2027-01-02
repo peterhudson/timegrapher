@@ -1831,8 +1831,13 @@ began. As it goes, the pane adds a Full Wind Against N Hours table: each
 position's rate and amplitude at full wind and now, and the change, then
 the largest change in rate with crown right left out (Im, as NIHS 93-10
 takes it) and the size of the change in the mean rate (Ie), all from
-core `session::evaluate` as `timegrapher session` reads the two
-together. Its CSV and Copy add the full-wind test's start, the hours
+core `session::comparison`. Each change is the difference of the two
+figures as printed, and is given where
+the two compare by the rule two tests' report goes by (`session::test_changes`,
+above, #4878), else blank with the reason under the table; Im and Ie are
+blank too where a rate they are over has no change. The sound cards are those
+the two takes' `session.json` names, and results an older build kept, which don't
+say whether their rates are corrected, give no rate change. Its CSV and Copy add the full-wind test's start, the hours
 since and that table, its text report adds the table under "Against the
 Full-Wind Test", and the session file marks its stretches with
 `wind_h`, the hours since full wind. Saving the session keeps this
@@ -3726,7 +3731,10 @@ them. A Power Reserve Test's page (core `watch_report/reserve_page.rs`) has the
 run's length, the amplitude of its first hour and of the hour 24 h after the full wind, each
 hour's rate and amplitude on the pane's scales with outliers hidden
 (`power_reserve::chart_scale`) and its temperature (`power_reserve::warmth`),
-then the run's words. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
+then the run's words. A Complication Test's (core `watch_report/complication_page.rs`) has
+On less Off for each figure (`complication::TakeResults`) and its finding in words,
+the same two charts as any take with Off, On and Off named over them, and a table
+of the stretches' figures (`complication::figures_of`). Photos, the watch's and then the take's, come after everything. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;
 one that can't be read is said so on the page, left as it was, and no
 report is made until it can. What a newer version of the app has added to the

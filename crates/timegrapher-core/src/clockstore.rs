@@ -288,6 +288,12 @@ pub fn sidecar_path(file: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The input `file` was recorded on ([`recorded_device`]), where it is known
+/// and no other then had its name.
+pub fn recorded_on(file: &Path) -> Option<InputId> {
+    recorded_device(file).and_then(|(input, twin)| (!twin).then_some(input))
+}
+
 /// The input a recording was made on, from its provenance sidecar
 /// (`take.wav.json`, written by `doctor --save`, with `port` and `twin`
 /// beside its name since #4164) or the `session.json` of
@@ -1105,6 +1111,21 @@ mod tests {
             recorded_device(&file),
             Some((input(Some("coreaudio:usb-2"), "USB Mic"), false))
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A recording is of the input it names, unless another then had its
+    /// name: which of the two it was isn't known (#4878).
+    #[test]
+    fn a_recording_on_one_of_two_inputs_of_a_name_is_of_neither() {
+        let dir = std::env::temp_dir().join(format!("tg-recorded-on-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("take.wav");
+        for (twin, on) in [(false, Some(input(None, "USB Mic"))), (true, None)] {
+            let record = serde_json::json!({"device": "USB Mic", "device_twin": twin});
+            fs::write(dir.join(crate::take::RECORD), record.to_string()).unwrap();
+            assert_eq!(recorded_on(&file), on, "another of its name: {twin}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

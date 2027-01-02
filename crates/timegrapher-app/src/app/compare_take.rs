@@ -34,6 +34,13 @@ pub(super) struct Of {
     results: Option<Results>,
 }
 
+impl Of {
+    /// The sound card it was recorded on.
+    pub(super) fn card(&self) -> Option<clockstore::InputId> {
+        results_again::card(&self.dir)
+    }
+}
+
 /// Where a full-wind test's results came from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Results {
@@ -477,14 +484,11 @@ impl TimegrapherApp {
         };
         match of.as_ref().and_then(|of| of.results) {
             Some(Results::Plan) => {
-                let half = self
-                    .bench
-                    .test
-                    .guided
-                    .as_mut()
-                    .and_then(|t| t.full.as_mut());
-                if let Some((against, _)) = half.filter(|(f, _)| f.same_test(&full)) {
+                let test = self.bench.test.guided.as_mut();
+                let half = test.and_then(|t| Some((t.full.as_mut()?, &mut t.cards[0])));
+                if let Some(((against, _), card)) = half.filter(|h| h.0 .0.same_test(&full)) {
                     *against = full;
+                    *card = of.and_then(|of| of.card());
                 }
                 return;
             }

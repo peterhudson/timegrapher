@@ -16,8 +16,9 @@ pub(super) struct TakePage {
     movement: String,
     averages: Averages,
     pub(super) stretches: Vec<Stretch>,
-    /// The table of positions, where the first page hasn't it.
-    table: Option<Table>,
+    /// The table of positions, where the first page hasn't it, or of a
+    /// Complication Test's stretches, and what heads its columns.
+    pub(super) table: Option<([String; 4], Table)>,
     differences: Vec<[String; 2]>,
     /// A Power Reserve Test's, in place of all but its averages.
     pub(super) run: Option<reserve_page::Run>,
@@ -44,15 +45,20 @@ impl TakePage {
     /// With the charts of the take `s`, whose readings are `over`, one for
     /// each. Recordings of one position with no time between them, as a take
     /// kept as a file every ten minutes has, are one stretch of it.
-    pub(super) fn over(mut self, s: &Session, over: Vec<OverTime>, names: PositionNames) -> Self {
-        // A file begins where the one before it ended, to within this.
-        const APART_S: f64 = 1.0;
+    pub(super) fn over(self, s: &Session, over: Vec<OverTime>, names: PositionNames) -> Self {
         // The readings shown are some of the take's, in its order.
         let (shown, _) = crate::session::report_states(&s.readings);
         let over = (s.readings.iter().zip(over))
             .filter(|(r, _)| shown.iter().any(|x| std::ptr::eq(*x, *r)));
-        for (r, over) in over {
-            let name = r.position.words_in(names);
+        self.stretches(over.map(|(r, over)| (r.position.words_in(names), over)))
+    }
+
+    /// With the charts of `all`, each stretch's name and what it is read
+    /// from; two of one name with no time between them are one.
+    pub(super) fn stretches(mut self, all: impl Iterator<Item = (String, OverTime)>) -> Self {
+        // A file begins where the one before it ended, to within this.
+        const APART_S: f64 = 1.0;
+        for (name, over) in all {
             match self.stretches.last_mut() {
                 Some(last) if last.name == name && over.from_s - last.over.to_s < APART_S => {
                     last.over.to_s = over.to_s;
@@ -90,11 +96,12 @@ impl TakePage {
                 self.differences.push([what, format!("{rate} s/d")]);
             }
         }
-        self.table = hasnt[0].then(|| Table {
+        let table = || Table {
             rows: ix.positions.iter().map(|v| row(v, &name)).collect(),
             // Said on the first page.
             left_out: Vec::new(),
-        });
+        };
+        self.table = hasnt[0].then(|| (POSITIONS_HEAD.map(String::from), table()));
         self
     }
 }
@@ -135,8 +142,8 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
             SMALL,
         );
     }
-    if let Some(t) = &p.table {
-        draw_table(l, t);
+    if let Some((head, t)) = &p.table {
+        draw_table(l, head.each_ref().map(String::as_str), t);
     }
     if !p.differences.is_empty() {
         draw_differences(l, &p.differences);

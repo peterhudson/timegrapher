@@ -458,7 +458,7 @@ pub fn comparison(
     names: crate::position_names::PositionNames,
     sep: char,
 ) -> Option<String> {
-    let c = session::comparison(e.figures, e.hours.hours, later, e.lifts, [e.picked, list])?;
+    let c = session::comparison(e.figures, e.hours.hours, later, e.on, [e.picked, list])?;
     let h = format!("{:.1} h", c.hours);
     let mut out = line(
         &[

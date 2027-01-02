@@ -89,7 +89,7 @@ impl TimegrapherApp {
             return;
         }
         // A plan's step has its own positions, never the pane's (#3705).
-        let test = match (kind, half.clone()) {
+        let mut test = match (kind, half.clone()) {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
@@ -99,6 +99,7 @@ impl TimegrapherApp {
                 (None, None) => guided::Test::of_positions(&self.test_positions()),
             },
         };
+        test.cards = self.cards_against(half.as_ref());
         // A list with a 45° stop puts them on the card's ten (Hugh 159:
         // the test's own list, not the menu's).
         if kind == guided::Kind::Positions
@@ -151,6 +152,19 @@ impl TimegrapherApp {
             guided::Kind::Poise => Pane::DynamicPoise,
             guided::Kind::Complication => Pane::Complication,
         });
+    }
+
+    /// The sound cards of the full-wind test `full`, where its take is the
+    /// one Compare With read, and of the input listening. One of a name
+    /// another input has can't be told from it (#2406).
+    pub(super) fn cards_against(&self, full: Option<&guided::FullWind>) -> guided::Cards {
+        let of = (self.bench.test.compare_read.as_ref())
+            .filter(|_| full.is_some() && full == self.bench.test.guided_earlier.as_ref());
+        let input = (self.bench.recording.clock_track.as_ref()).map(|t| t.input());
+        [
+            of.and_then(|of| of.card()),
+            input.filter(|i| !self.has_twin(i)),
+        ]
     }
 
     /// Stop Test… answered Stop Test: the test ends now, keeping what it
@@ -431,6 +445,9 @@ impl TimegrapherApp {
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
+        let saved = self.bench.test.guided_saved.as_ref();
+        self.bench.test.saved_cards =
+            saved.map_or([None, None], |half| results_again::cards(dir, half));
         self.bench.results.bg.results_again = None;
         self.bench.results.bg.results_on_auto = false;
         self.bench.results.bg.results_as_kept = true;
@@ -1065,6 +1082,7 @@ impl TimegrapherApp {
             return Some(guided::export_text(t, &about, sep));
         }
         if let Some(s) = self.positions_saved() {
+            let s = (s, &self.bench.test.saved_cards);
             return Some(guided::saved_export_text(s, &about, sep));
         }
         let kept = self.positions_kept(ctx)?;
@@ -1147,6 +1165,7 @@ impl TimegrapherApp {
         let take = take.as_deref();
         let lift_known = self.lift_known();
         let test = self.bench.test.guided.as_ref().filter(|t| t.kind == kind);
+        let saved_test = saved_test.map(|s| (s, &self.bench.test.saved_cards));
         let text = match (test, saved_test, kept) {
             (Some(t), ..) => guided::report_text(t, about, lift_known, take),
             (None, Some(s), _) => Some(guided::saved_report_text(s, about, lift_known, take)),
@@ -1234,7 +1253,7 @@ impl TimegrapherApp {
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
             phase,
             self.bench.test.guided_earlier.as_ref(),
-            self.bench.test.guided_saved.as_ref(),
+            (self.bench.test.guided_saved.as_ref()).map(|s| (s, &self.bench.test.saved_cards)),
             free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
             self.settle_shown(),

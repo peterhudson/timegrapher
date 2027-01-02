@@ -82,6 +82,10 @@ Ie    = | X(24 h) − X(full) |, each X over the positions read in both
   MCP server give Im* as well.
 - **The same positions in both states for Ie,** so a position measured
   only once can't move the change in X.
+- **No change between rates that don't compare:** a sound card's clock can be
+  out by several seconds a day, so a rate corrected for it can't be set against
+  one that isn't, nor two uncorrected ones from different sound cards. Im and Ie
+  are left out with any change they are over.
 
 ## When You'd Use This
 

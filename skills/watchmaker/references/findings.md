@@ -256,7 +256,10 @@ the characteristic values docs/reference/sessions.md defines:
   read in; null with fewer than two positions read from one source.
 - With the 24-hour half: each position's change (`rate_change`,
   `amplitude_change`, `beat_error_change`), Im (the largest, leaving out
-  12H, as NIHS 93-10 does), Ie (the change in X).
+  12H, as NIHS 93-10 does), Ie (the change in X). Null where the two
+  readings don't compare: one rate corrected for the sound card's clock and
+  the other not, neither corrected and not known to be of one sound card, or
+  two beat rates. Don't subtract those yourself.
 
 Judge them with these rules. "Fully wound" means within about 2 hours of
 a full wind (the project's rule of thumb).

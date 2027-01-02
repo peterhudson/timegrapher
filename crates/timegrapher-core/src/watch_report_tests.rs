@@ -803,5 +803,8 @@ mod two_tests_tests;
 #[path = "watch_report/reserve_page_tests.rs"]
 mod reserve_page_tests;
 
+#[path = "watch_report/complication_page_tests.rs"]
+mod complication_page_tests;
+
 #[path = "watch_report/temperature_tests.rs"]
 mod temperature_tests;

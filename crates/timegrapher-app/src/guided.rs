@@ -44,6 +44,7 @@ pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
 use timegrapher_core::analysis::lock_rate_of;
 use timegrapher_core::clock::ClockFit;
+use timegrapher_core::clockstore::InputId;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
 use timegrapher_core::figure_text::{
     duration_text, figure_with_pm, fixed_text, signed_text, true_minus,
@@ -52,7 +53,9 @@ use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::reading_text::WindHours;
-use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
+use timegrapher_core::session::{
+    self, FigureSes, Measurement, RateOn, ReadOn, Reading, SourcedFigures,
+};
 use timegrapher_core::sphere::{SphereSize, WholeSphere};
 use timegrapher_core::stand::note::{Fault, StandNote};
 use timegrapher_core::steadiness::SeriesKind;
@@ -643,6 +646,8 @@ pub struct Test {
     /// For the 24 hour half: the full-wind test it follows, and the hours
     /// since that one began, to a tenth (the readings' `wind_h`).
     pub full: Option<(FullWind, f64)>,
+    /// The sound cards that one and this were recorded on.
+    pub cards: Cards,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
     /// The positions that read left out, and core's reason for each: shown
@@ -664,6 +669,8 @@ pub struct Test {
     /// How fast the clock the positions so far were read on runs, ppm;
     /// none for the card's own ([`Self::read_on_another_clock`], #3480).
     read_ppm: Option<f64>,
+    /// Whether that clock corrects them: a log too unsure to is theirs too.
+    read_corrected: bool,
     /// The names its words give positions in (#1994), the app's choice.
     pub names: crate::app::position::Names,
     /// Whether the take it ran in can carry on listening, so that, ended
@@ -742,6 +749,21 @@ impl Test {
         ]
     }
 
+    /// What the two were read on: does a change between them mean anything
+    /// (#4878). The listening's figures don't say whether they are
+    /// corrected for the sound card's clock: what they were read on does.
+    fn read_on_each(&self) -> [ReadOn; 2] {
+        let full = self.full.as_ref().map(|(f, _)| kept_on(f, &self.cards[0]));
+        let mut own = ReadOn::of(self.readings_so_far(), self.lift_deg);
+        for r in &mut own.rates {
+            if self.saved_read != SavedRead::Read {
+                r.corrected = Some(self.read_corrected);
+            }
+            r.card = r.card.take().or_else(|| self.cards[1].clone());
+        }
+        [full.unwrap_or_default(), own]
+    }
+
     pub fn new() -> Self {
         Test {
             kind: Kind::Positions,
@@ -767,6 +789,7 @@ impl Test {
             held: Vec::new(),
             began_unix: unix_now(),
             full: None,
+            cards: [None, None],
             saved_read: SavedRead::NotRead,
             left_out: WhyUnread::new(),
             from_kept: false,
@@ -774,6 +797,7 @@ impl Test {
             before_change: false,
             read_after_switch: None,
             read_ppm: None,
+            read_corrected: false,
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
@@ -1536,6 +1560,7 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
+        self.read_corrected = clock.is_some_and(ClockFit::corrects);
         self.readings = Some(self.read_first(self.spans.len(), log, clock, masked));
         self.before_change = false;
     }
@@ -2909,7 +2934,8 @@ fn comparison_grid(ui: &mut egui::Ui, c: &Comparison) {
     if c.six {
         im_and_ie(ui, c);
     }
-    if let Some(n) = c.amplitude_note(WindHours::measured(c.hours)) {
+    let name = |p| position_label(p).to_string();
+    for n in c.notes(WindHours::measured(c.hours), &name) {
         ui.label(RichText::new(n).color(pal.text_secondary));
     }
 }
@@ -2982,7 +3008,7 @@ pub fn pane(
     test: Option<&Test>,
     phase: Option<Phase>,
     earlier: Option<&FullWind>,
-    saved: Option<&FullWind>,
+    saved: Option<Saved>,
     free: Option<(&FreeTable, &FreeMarks)>,
     live: Option<&FreeCell>,
     settle_s: f64,
@@ -3019,7 +3045,8 @@ pub fn pane(
         test,
         phase,
         earlier,
-        saved,
+        saved: saved.map(|s| s.0),
+        cards: saved.map(|s| s.1),
         free: free.map(|f| f.0),
         marks: free.map(|f| f.1),
         live,
@@ -3087,6 +3114,7 @@ struct Body<'a> {
     phase: Option<Phase>,
     earlier: Option<&'a FullWind>,
     saved: Option<&'a FullWind>,
+    cards: Option<&'a Cards>,
     free: Option<&'a FreeTable>,
     /// The take's marks beyond core's table (#2966).
     marks: Option<&'a FreeMarks>,
@@ -3280,8 +3308,8 @@ impl Body<'_> {
             Some(t) => t
                 .full
                 .as_ref()
-                .and_then(|(f, h)| comparison(f, *h, t.readings_so_far(), t.lifts())),
-            None => self.saved.and_then(saved_comparison),
+                .and_then(|(f, h)| comparison(f, *h, t.readings_so_far(), &t.read_on_each())),
+            None => self.saved.zip(self.cards).and_then(saved_comparison),
         };
         let engines = match (self.test, self.saved) {
             (Some(t), _) => t.full.as_ref().map(|(f, _)| (&f.engine, engine())),
@@ -4156,22 +4184,20 @@ fn list_largest_label(ui: &mut egui::Ui, t: &Table) {
 pub use session::Comparison;
 
 /// Full wind (`full`) against the 24 hour half's `readings`, `hours`
-/// later, read by core `session::evaluate_states` as `session` reads a
-/// file with both. The kept figures stand in for the full-wind
-/// measurements. `lifts` are each half's, full wind first
-/// ([`Test::lifts`]); the half is of the full-wind test's positions.
+/// later. The kept figures stand in for the full-wind measurements. `on` is
+/// what each was read on, full wind first ([`Test::read_on_each`]); the half is of the full-wind test's positions.
 pub fn comparison(
     full: &FullWind,
     hours: f64,
     readings: &[Reading],
-    lifts: [Option<f64>; 2],
+    on: &[ReadOn; 2],
 ) -> Option<Comparison> {
     let picked = cores(&kept_order(full));
     session::comparison(
         &kept_figures(full),
         hours,
         &text_report::figures(readings),
-        lifts,
+        on.each_ref(),
         [&picked, &picked],
     )
 }
@@ -4179,13 +4205,13 @@ pub fn comparison(
 /// A saved 24 hour half (`later`) against the full-wind results it was set
 /// against, both from the file: what the run showed, read again from
 /// nothing but its saved rows. None for a full-wind test's results.
-pub fn saved_comparison(later: &FullWind) -> Option<Comparison> {
+pub fn saved_comparison((later, cards): Saved) -> Option<Comparison> {
     let full = later.against.as_deref()?;
     session::comparison(
         &kept_figures(full),
         later.wind_h?,
         &kept_figures(later),
-        later.lifts(),
+        saved_on((later, cards)).each_ref(),
         [full, later]
             .map(|f| cores(&kept_order(f)))
             .each_ref()
@@ -4218,7 +4244,8 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
                 return csv_report::sphere(&head, &t, &test.sphere_notes(about.names), sep);
             }
             let full = test.full.as_ref().map(|(f, h)| (kept_of(f), *h));
-            let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
+            let on = test.read_on_each();
+            let earlier = full.as_ref().map(|f| earlier_of(f, &on));
             let figures = text_report::figures(readings);
             let order = csv_report::order_of(&figures);
             let list = cores(test.order());
@@ -4273,7 +4300,7 @@ fn cores(order: &[Position]) -> Vec<session::Position> {
 /// gives the test's when it ran (#1706): the watch and how it was read as
 /// the results keep them, the table the pane shows, then the full-wind
 /// test against it. A line the results don't keep is left out.
-pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
+pub fn saved_export_text((s, cards): Saved, about: &About, sep: char) -> String {
     let head = csv_report::Head {
         began_utc: Some(s.began_utc.clone()),
         full_wind: s
@@ -4289,7 +4316,8 @@ pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
         return csv_report::sphere(&head, &t, &about.unread, sep);
     }
     let full = saved_full(s);
-    let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
+    let on = saved_on((s, cards));
+    let earlier = full.as_ref().map(|f| earlier_of(f, &on));
     let figures = kept_figures(s);
     let order = csv_report::order_of(&figures);
     let list = cores(&kept_order(s));
@@ -4301,7 +4329,7 @@ pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
 /// pane shows them, then the full-wind test against it. `take` is the
 /// take's folder name, for the Date.
 pub fn saved_report_text(
-    s: &FullWind,
+    (s, cards): Saved,
     about: &About,
     lift_known: bool,
     take: Option<&str>,
@@ -4315,7 +4343,8 @@ pub fn saved_report_text(
     let figures = kept_figures(s);
     let order: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
     let full = saved_full(s);
-    let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
+    let on = saved_on((s, cards));
+    let earlier = full.as_ref().map(|f| earlier_of(f, &on));
     let list = cores(&kept_order(s));
     text_report::positions_listed(&header, &figures, earlier, (&order, &list), &[])
 }
@@ -4336,16 +4365,51 @@ fn saved_full(s: &FullWind) -> Option<(Kept, f64)> {
         .map(|(f, h)| (kept_of(f), h))
 }
 
+/// The sound cards a full-wind test and the 24 hour half after it were
+/// recorded on, each where it is known.
+pub type Cards = [Option<InputId>; 2];
+
+/// A saved 24 hour half's results, and the two's cards.
+pub type Saved<'a> = (&'a FullWind, &'a Cards);
+
+/// What kept test `f`, recorded on `card`, was read on. Its beat rate is the
+/// one it was set to: on Auto, none.
+fn kept_on(f: &FullWind, card: &Option<InputId>) -> ReadOn {
+    let on = |k: &KeptRow| {
+        Some(RateOn {
+            position: session::Position::parse(&k.position)?,
+            bph: f.bph,
+            corrected: k.clock_corrected,
+            card: card.clone(),
+            file: None,
+        })
+    };
+    ReadOn {
+        rates: (f.positions.iter())
+            .filter(|k| k.has_figures())
+            .filter_map(on)
+            .collect(),
+        lift_deg: f.lift_angle_deg,
+    }
+}
+
+/// What a saved 24 hour half and the full-wind test it was set against were
+/// read on, that one first.
+fn saved_on((s, [full, own]): Saved) -> [ReadOn; 2] {
+    let against = s.against.as_deref().map(|f| kept_on(f, full));
+    [against.unwrap_or_default(), kept_on(s, own)]
+}
+
 /// A full-wind test's figures and the hours since it, as the earlier test
-/// a table is set against, the two read at `lifts`.
-fn earlier_of(
-    ((figures, picked), hours): &(Kept, f64),
-    lifts: [Option<f64>; 2],
-) -> text_report::Earlier<'_> {
+/// a table is set against, the two read `on`.
+fn earlier_of<'a>(
+    ((figures, picked), hours): &'a (Kept, f64),
+    on: &'a [ReadOn; 2],
+) -> text_report::Earlier<'a> {
     text_report::Earlier {
         figures,
         hours: WindHours::measured(*hours),
-        lifts,
+        on: on.each_ref(),
         picked,
     }
 }
@@ -4458,7 +4522,8 @@ pub fn report_text(
                 return Some(text_report::sphere(&header, &t, &notes));
             }
             let full = test.full.as_ref().map(|(f, h)| (kept_of(f), *h));
-            let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
+            let on = test.read_on_each();
+            let earlier = full.as_ref().map(|f| earlier_of(f, &on));
             // The six's rows in core's order, as before; another list's
             // in the test's.
             let list = cores(test.order());

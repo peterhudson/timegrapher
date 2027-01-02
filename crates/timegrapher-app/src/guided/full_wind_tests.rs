@@ -53,7 +53,7 @@ fn drawn_in(
                     run.map(|r| r.0),
                     run.map(|r| r.1),
                     earlier,
-                    saved,
+                    saved.map(|s| (s, &[None, None])),
                     take.then_some((&free, &marks)),
                     None,
                     20.0,
