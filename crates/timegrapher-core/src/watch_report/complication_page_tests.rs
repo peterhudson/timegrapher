@@ -86,8 +86,7 @@ fn done(dir: &Path) {
 }
 
 /// What the complication changes is at the head, amplitude first, as the app
-/// finds it; then both charts with each stretch named over them, and each
-/// stretch's own figures.
+/// finds it, and then in words.
 #[test]
 fn a_complication_test_has_a_page_of_its_own() {
     let dir = test("whole", &WHOLE, true);
@@ -126,6 +125,19 @@ fn a_complication_test_has_a_page_of_its_own() {
     assert!(all.contains(UNCORRECTED), "{all}");
     assert!(!all.contains("from the drop") && !all.contains("average"));
 
+    let alone = report(&dir, TakePages::None);
+    assert_eq!(alone.len(), 1, "no page where the report asks for none");
+    let first = alone[0].join(" ");
+    assert!(first.contains(&crate::figure_text::figure_minus(&words)));
+    done(&dir);
+}
+
+/// Under that are both charts with each stretch named over them, and each
+/// stretch's own figures.
+#[test]
+fn each_stretch_is_named_over_the_charts_and_has_its_row() {
+    let dir = test("rows", &WHOLE, true);
+    let (page, _) = own(&dir);
     for chart in ["Rate over the take", "Amplitude over the take"] {
         assert_eq!(after(&page, chart, 3), ["Off", "On", "Off"]);
     }
@@ -143,11 +155,6 @@ fn a_complication_test_has_a_page_of_its_own() {
         assert!(row[1].contains('±'), "{row:?}");
     }
     assert!(rows[0][2].starts_with('+'), "{rows:?}");
-
-    let alone = report(&dir, TakePages::None);
-    assert_eq!(alone.len(), 1, "no page where the report asks for none");
-    let first = alone[0].join(" ");
-    assert!(first.contains(&crate::figure_text::figure_minus(&words)));
     done(&dir);
 }
 
