@@ -59,8 +59,6 @@ fn find_stopped_moves_nothing_more_and_leaves_the_torque_off() {
 
     let id = pairing::find().stands[0].id.clone();
     let turner = || Turner::open(&id, Default::default(), PositionNames::default()).unwrap();
-    turner().confirm();
-    let before = servos();
     // Find, stopped `after` it began: its answer, how long it took in all,
     // and when the stop came, for a busy machine makes it late.
     let stopped = |after: f64| {
@@ -85,24 +83,37 @@ fn find_stopped_moves_nothing_more_and_leaves_the_torque_off() {
     // Find moves nothing before 4.5 s and can't be done before 6 s.
     let (quiet, done) = (Duration::from_millis(4500), Duration::from_secs(6));
 
-    // Stopped in the quiet, it ends before the quiet could have. On a
-    // machine too busy to show it, it is tried again.
+    // Stopped before the microphone has sent any sound, it says that.
+    let unheard = |got: &Result<_, FindFault>| matches!(got, Err(FindFault::Listen { .. }));
+
+    // Stopped in the quiet, it ends before the quiet could have, and moves
+    // nothing. On a machine too busy to show it, it is tried again: so is a
+    // stop that came only after the quiet, when the stand may have moved.
     let ended_early = (0..TRIES).any(|_| {
-        let (got, took, _) = stopped(0.5);
-        let detail = detail(&got).expect("it went on");
+        turner().confirm();
+        let before = servos();
+        let (got, took, at) = stopped(0.5);
+        if at >= quiet {
+            return false;
+        }
+        assert_eq!(servos(), before, "nothing moved");
+        assert!(turner().confirmed(), "it is where it was");
+        let Some(detail) = detail(&got) else {
+            assert!(unheard(&got), "stopped at {at:?}, it went on");
+            return false;
+        };
         assert!(detail.contains("before it moved"), "{detail}");
         took < quiet
     });
-    assert!(ended_early, "it waited the quiet out {TRIES} times");
-    assert_eq!(servos(), before, "nothing moved");
-    assert!(turner().confirmed(), "it is where it was");
+    assert!(ended_early, "it never ended in the quiet in {TRIES} tries");
 
     // Stopped among the wiggles. On a busy machine the stop can come before
     // the first or after the last: it is tried again.
     let part_way = (0..TRIES).any(|_| {
+        turner().confirm();
         let (got, _, at) = stopped(5.0);
         let Some(detail) = detail(&got) else {
-            assert!(at > done, "stopped at {at:?}, it went on");
+            assert!(at > done || unheard(&got), "stopped at {at:?}, it went on");
             return false;
         };
         detail.contains("was stopped before it arrived")

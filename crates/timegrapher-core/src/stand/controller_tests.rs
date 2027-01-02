@@ -977,6 +977,10 @@ fn no_move_starts_while_the_window_cannot_hear_esc() {
             window.esc_heard();
         }
         let moves = std::thread::spawn(move || c.run_arriving(ROTATION, &to(2000), Pace::Turn));
+        // The Esc is heard once its torque is sent off.
+        until("the Esc isn't heard", || {
+            !esc || !writes(&bus, ROTATION).is_empty()
+        });
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(bus.bus().position(ROTATION), Some(1000));
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
