@@ -350,6 +350,8 @@ impl TimegrapherApp {
                 None => listen,
             };
             if pressed(&listen) && armed {
+                // So a log tells a press from a start by itself (#4788).
+                applog::info("Listen pressed");
                 if closes {
                     // Listen beside a recording opened can read as playing
                     // it: closing it is asked about first (#2108).
