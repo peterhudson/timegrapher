@@ -86,6 +86,12 @@ fn both_tests_are_side_by_side_and_the_earlier_is_first() {
         has(page, "16 Dec: Crown Left: No regular beat"),
         "{page:#?}"
     );
+    // On a line of its own, after all that is said of both.
+    let own = page
+        .iter()
+        .position(|t| t.starts_with("16 Dec: Crown Left"));
+    let key = page.iter().position(|t| t.contains("Read by"));
+    assert!(own > key && key.is_some(), "{page:#?}");
     assert!(has(page, "Not corrected for the sound card's clock"));
     assert!(!has(page, UNCORRECTED) && !has(page, "No rate change"));
     assert!(has(&pages[1], "15 December") && has(&pages[2], "16 December"));
@@ -113,7 +119,10 @@ fn tests_at_two_lift_angles_say_each_and_give_no_amplitude_change() {
     let common = page.iter().find(|l| l.ends_with("28,800 bph"));
     assert!(common.is_some_and(|l| !l.contains("lift")), "{page:#?}");
     assert_eq!(after(page, AVERAGES[1], 9)[6..], ["Change", "", ""]);
-    assert!(has(page, "No amplitude change: the two tests used"));
+    assert!(has(
+        page,
+        "No amplitude change is given: the two tests used"
+    ));
     for out in ["Position", "Largest difference", "Before", "Notes"] {
         assert!(!page.iter().any(|l| l.starts_with(out)), "{out}: {page:#?}");
     }
@@ -132,6 +141,22 @@ fn two_that_cant_be_set_side_by_side_are_a_list() {
     assert_eq!(in_order(&[both[0].clone(), both[0].clone()]), None);
     let (summary, shop) = (Template::new("Summary"), Shop::default());
     let about = about(None, &summary, &shop);
+    // A clock put back between them: the folders' names say the other order.
+    let began = |dir: &Path, utc: &str| {
+        let text = format!("{{\"device\": \"USB Audio\", \"started_utc\": \"{utc}\"}}");
+        std::fs::write(dir.join("session.json"), text).unwrap();
+    };
+    let kept = [&first, &second].map(|d| std::fs::read(d.join("session.json")).ok());
+    began(&first, "2026-12-16T09:10:00Z");
+    began(&second, "2026-12-16T08:50:00Z");
+    assert_eq!(in_order(&both), Some([second.clone(), first.clone()]));
+    for (dir, was) in [&first, &second].into_iter().zip(kept) {
+        let file = dir.join("session.json");
+        match was {
+            Some(was) => std::fs::write(file, was).unwrap(),
+            None => std::fs::remove_file(file).unwrap(),
+        }
+    }
     std::fs::remove_file(second.join("take.wav")).unwrap();
     let list = list::read(&both, &about).unwrap();
     let list = draw(&list.0, &list.1, &[], (&shop, None), about.paper, &[]);

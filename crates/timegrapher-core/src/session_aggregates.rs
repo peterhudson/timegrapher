@@ -868,18 +868,19 @@ impl LiftGap {
     /// them (Trevor on #1922).
     pub fn note(self, later_h: crate::reading_text::WindHours) -> String {
         let h = later_h.short();
-        self.note_of(["full-wind", &h], ["at full wind", &format!("at {h}")])
+        let why = self.why_of(["full-wind", &h], ["at full wind", &format!("at {h}")]);
+        format!("No amplitude change: {why}")
     }
 
-    /// [`LiftGap::note`] of any two tests, the earlier first: what each is
-    /// called before "test" ("15 Dec"), and `at` it ("on 15 Dec").
-    pub(crate) fn note_of(self, tests: [&str; 2], at: [&str; 2]) -> String {
+    /// Why, of any two tests, the earlier first: what each is called before
+    /// "test" ("15 Dec"), and `at` it ("on 15 Dec").
+    pub(crate) fn why_of(self, tests: [&str; 2], at: [&str; 2]) -> String {
         match self {
             // As typed, in whole or tenth degrees: rounded to the degree,
             // two lifts that differ could read the same. Hugh on #1922:
             // "read at 52°" under an amplitude reads as one.
             LiftGap::Differ(full, later) => format!(
-                "No amplitude change: the two tests used different lift angles \
+                "the two tests used different lift angles \
                  ({full}° {}, {later}° {}).",
                 at[0], at[1]
             ),
@@ -889,7 +890,7 @@ impl LiftGap {
                     (true, false) => format!("the {} test's lift angle wasn't", tests[0]),
                     _ => format!("the {} test's lift angle wasn't", tests[1]),
                 };
-                format!("No amplitude change: {whose} recorded.")
+                format!("{whose} recorded.")
             }
         }
     }

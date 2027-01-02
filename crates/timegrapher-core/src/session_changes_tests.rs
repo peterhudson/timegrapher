@@ -336,11 +336,11 @@ fn a_lift_gap_names_the_two_tests() {
     let text = |why: NoChange| why.text(["15 Dec", "16 Dec"], ["on 15 Dec", "on 16 Dec"]);
     assert_eq!(
         text(NoChange::Lifts(LiftGap::Differ(52.0, 50.5))),
-        "No amplitude change: the two tests used different lift angles \
+        "No amplitude change is given: the two tests used different lift angles \
          (52° on 15 Dec, 50.5° on 16 Dec)."
     );
     assert_eq!(
         text(NoChange::Lifts(LiftGap::NotRecorded(false, true))),
-        "No amplitude change: the 16 Dec test's lift angle wasn't recorded."
+        "No amplitude change is given: the 16 Dec test's lift angle wasn't recorded."
     );
 }

@@ -978,8 +978,11 @@ fn draw_parts<'a>(
         again: format!("{} · {}", title.watch, title.test),
     };
     draw_title(&mut l, title);
-    // Two tests have more to say, so it is all one paragraph.
-    let two = parts.iter().any(|p| matches!(p, Part::TwoTests(_)));
+    // Two tests have more to say, so that what is of both is one paragraph.
+    let own = parts.iter().find_map(|p| match p {
+        Part::TwoTests(t) => Some(&t.own),
+        _ => None,
+    });
     for p in parts {
         match p {
             Part::List(lines) => list::draw(&mut l, lines),
@@ -992,12 +995,16 @@ fn draw_parts<'a>(
                 l.heading("Notes", LINE);
                 l.paragraph(n, BODY);
             }
-            Part::AboutReadings(lines) if two => {
+            Part::AboutReadings(lines) if own.is_some() => {
                 let key = key(parts);
                 let all = lines.iter().chain(&key).map(|line| sentence(line));
                 let all = all.collect::<Vec<_>>().join(" ");
                 l.heading("About the readings", LINE);
                 l.paragraph_of(&all, SMALL, 16.0);
+                for line in own.into_iter().flatten() {
+                    l.y += 4.0;
+                    l.paragraph_of(line, SMALL, 16.0);
+                }
             }
             Part::AboutReadings(lines) => {
                 l.heading("About the readings", LINE);
@@ -1008,7 +1015,7 @@ fn draw_parts<'a>(
             Part::Take(_) | Part::TakePhotos(_) | Part::PhotosOf(..) => {}
         }
     }
-    if !two {
+    if own.is_none() {
         l.room(10.0 + 2.0 * LINE);
         l.y += 10.0;
         for line in key(parts) {

@@ -18,11 +18,21 @@ pub(super) fn in_order(takes: &[PathBuf]) -> Option<InOrder> {
         return None;
     }
     let (a, b) = ((a.clone(), started(a)?), (b.clone(), started(b)?));
-    match a.1.cmp(&b.1) {
+    // The names of the folders repeat an hour where a clock is put back.
+    let order = match (began_utc(&a.0), began_utc(&b.0)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => a.1.cmp(&b.1),
+    };
+    match order {
         std::cmp::Ordering::Less => Some([a, b]),
         std::cmp::Ordering::Equal => None,
         std::cmp::Ordering::Greater => Some([b, a]),
     }
+}
+
+fn began_utc(dir: &Path) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let utc = crate::library::started_utc_in(dir)?;
+    chrono::DateTime::parse_from_rfc3339(&utc).ok()
 }
 
 /// What the page has of both tests, drawn in this order.
@@ -42,6 +52,9 @@ pub(super) struct TwoTests {
     table: Vec<[String; 10]>,
     /// A difference, both tests' and its change.
     differences: Vec<[String; 4]>,
+    /// What About the Readings says of one test, or of some positions: a
+    /// line each, as in its paragraph nothing would show where that ends.
+    pub(super) own: Vec<String>,
 }
 
 /// A test read for the page.
@@ -147,15 +160,20 @@ pub(super) fn read(tests: &InOrder, about: &About) -> Result<(Title, Vec<Part>),
     };
 
     let said = [0, 1].map(|i| (columns[i].clone(), &sides[i].said[..]));
-    let mut about_readings = list::said_of(&said);
-    about_readings.extend(why_no_change(&changes, &columns, &on, &name));
+    let of_one = |line: &String| columns.iter().any(|c| line.starts_with(&format!("{c}: ")));
+    let (mut own, mut about_readings): (Vec<String>, Vec<String>) =
+        list::said_of(&said).into_iter().partition(of_one);
+    let (of_all, of_some) = why_no_change(&changes, &columns, &on, &name);
+    about_readings.extend(of_all);
+    own.extend(of_some);
     if changes.averages.iter().any(|c| c.se.is_some()) {
         about_readings.push(CHANGE_PM.into());
     }
     let notes = [0, 1].map(|i| Some(format!("{}: {}", columns[i], sides[i].note.as_ref()?)));
     let notes: Vec<String> = notes.into_iter().flatten().collect();
 
-    let page = TwoTests::new(&sides, changes, (columns, lines), about.report, &name);
+    let mut page = TwoTests::new(&sides, changes, (columns, lines), about.report, &name);
+    page.own = own;
     let mut parts = vec![Part::TwoTests(Box::new(page))];
     if !notes.is_empty() {
         parts.push(Part::Notes(notes.join("\n")));
@@ -173,13 +191,14 @@ pub(super) const CHANGE_PM: &str =
     two readings, but a watch also changes by itself from hour to hour, and with wind and \
     temperature.";
 
-/// Why figures both tests have are given no change.
+/// Why figures both tests have are given no change: what is said of all
+/// that both have, and of some positions.
 fn why_no_change(
     changes: &TestChanges,
     columns: &[String; 2],
     on: &[String; 2],
     name: &dyn Fn(Position) -> String,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let tests = columns.each_ref().map(|c| &c[..]);
     let on = on.each_ref().map(|c| &c[..]);
     let reason = |(why, of): &(crate::session::NoChange, Vec<Position>)| {
@@ -192,7 +211,8 @@ fn why_no_change(
             }
         }
     };
-    let mut why: Vec<String> = changes.why.iter().map(reason).collect();
+    let (of_all, of_some): (Vec<_>, Vec<_>) = changes.why.iter().partition(|w| w.1.is_empty());
+    let mut why: Vec<String> = of_all.into_iter().map(reason).collect();
     if changes.other_positions {
         why.push(
             "No change is given for an average or a difference that isn't of the same positions \
@@ -200,7 +220,7 @@ fn why_no_change(
                 .into(),
         );
     }
-    why
+    (why, of_some.into_iter().map(reason).collect())
 }
 
 /// What heads the column of each of two tests that began `at`, and the same
@@ -221,14 +241,10 @@ pub(super) fn columns(at: [NaiveDateTime; 2]) -> ([String; 2], [String; 2]) {
 /// How long after the first test the second began: in hours, and in days from
 /// three of them.
 pub(super) fn apart([(first, first_at), (second, second_at)]: &InOrder) -> String {
-    let utc = |dir: &Path| {
-        let utc = crate::library::started_utc_in(dir)?;
-        chrono::DateTime::parse_from_rfc3339(&utc).ok()
-    };
     // The names of the folders are to the minute, and leave out a clock put
     // forward between them.
-    let apart = match (utc(first), utc(second)) {
-        (Some(a), Some(b)) if b > a => b - a,
+    let apart = match (began_utc(first), began_utc(second)) {
+        (Some(a), Some(b)) => b - a,
         _ => *second_at - *first_at,
     };
     let hours = apart.num_seconds() as f64 / 3600.0;
@@ -291,6 +307,7 @@ impl TwoTests {
             columns,
             lines,
             averages,
+            own: Vec::new(),
         }
     }
 }
@@ -534,5 +551,6 @@ pub(super) fn made_up(positions: usize) -> TwoTests {
         table: (0..positions).map(row).collect(),
         differences: vec![["A difference", "1", "2", "+1"].map(String::from); 4],
         columns,
+        own: Vec::new(),
     }
 }

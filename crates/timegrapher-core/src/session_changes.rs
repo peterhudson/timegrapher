@@ -53,20 +53,30 @@ impl NoChange {
             NoChange::BeatRates => {
                 "No change is given: the two tests were read at different beat rates.".into()
             }
-            NoChange::OneCorrected => "No rate change: the rate is corrected for the sound \
+            NoChange::OneCorrected => {
+                "No rate change is given: the rate is corrected for the sound \
                  card's clock in only one of the two tests."
-                .into(),
-            NoChange::OtherCard => "No rate change: neither rate is corrected for the sound \
+                    .into()
+            }
+            NoChange::OtherCard => {
+                "No rate change is given: neither rate is corrected for the sound \
                  card's clock, and the two tests were recorded on different sound cards."
-                .into(),
-            NoChange::CardNotKnown => "No rate change: neither rate is corrected for the sound \
+                    .into()
+            }
+            NoChange::CardNotKnown => {
+                "No rate change is given: neither rate is corrected for the sound \
                  card's clock, and whether both tests were recorded on one sound card isn't \
                  known."
-                .into(),
-            NoChange::Lifts(gap) => gap.note_of(tests, at),
-            NoChange::BeatErrorSources => "No beat error change: one test's is from the unlock \
+                    .into()
+            }
+            NoChange::Lifts(gap) => {
+                format!("No amplitude change is given: {}", gap.why_of(tests, at))
+            }
+            NoChange::BeatErrorSources => {
+                "No beat error change is given: one test's is from the unlock \
                  and the other's from the drop."
-                .into(),
+                    .into()
+            }
         }
     }
 }
