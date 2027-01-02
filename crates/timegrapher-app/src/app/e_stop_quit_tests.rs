@@ -4,6 +4,7 @@
 //! its own so its variables reach no other test.
 
 use super::*;
+use crate::app::e_stop::tests::WAIT;
 use crate::app::stand_find::{find_stand_with, Finds, Mic};
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::tests::quiet_input;
@@ -48,7 +49,7 @@ fn slow_stand() -> TimegrapherApp {
 fn moving(app: &mut TimegrapherApp, mut poll: impl FnMut(&mut TimegrapherApp)) {
     let asked = Instant::now();
     while !bench::sim_torque_on(1) {
-        assert!(asked.elapsed() < Duration::from_secs(20), "nothing moved");
+        assert!(asked.elapsed() < WAIT, "nothing moved");
         poll(app);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -157,10 +158,7 @@ fn quitting_lets_go_of_a_stand_nothing_drives() {
 fn lets_go(app: &mut TimegrapherApp, case: &str) {
     let asked = Instant::now();
     while bench::sim_torque_on(1) {
-        assert!(
-            asked.elapsed() < Duration::from_secs(5),
-            "{case}: its motor on"
-        );
+        assert!(asked.elapsed() < WAIT, "{case}: its motor on");
         app.e_stop_follow();
         std::thread::sleep(Duration::from_millis(1));
     }

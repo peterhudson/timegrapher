@@ -84,7 +84,7 @@ impl Drive for Stand {
         let n = self.logged("read") - 1;
         let began = Instant::now();
         let read = loop {
-            if began.elapsed() > Duration::from_secs(5) {
+            if began.elapsed() > GIVES_UP {
                 break Err("the test never answered".into());
             }
             match self.reads.lock().unwrap().get(n) {
@@ -279,7 +279,7 @@ fn stopping(moved: &Moved, go: &Arc<AtomicBool>) -> Finds {
         moved.lock().unwrap().push(id.clone());
         let began = Instant::now();
         while !stop.load(Ordering::SeqCst) && !go.load(Ordering::SeqCst) {
-            assert!(began.elapsed() < Duration::from_secs(20), "never stopped");
+            assert!(began.elapsed() < GIVES_UP, "never stopped");
             std::thread::sleep(Duration::from_millis(1));
         }
         Ok(crate::app::stand_find::tests::heard_on(id, &[on(1), on(2)]).into())
