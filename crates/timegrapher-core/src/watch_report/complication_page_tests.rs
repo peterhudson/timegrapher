@@ -249,7 +249,7 @@ fn stretches_in_two_positions_are_named_by_them() {
 }
 
 /// A co-axial's amplitudes are said to be estimates on the first page, as
-/// On less Off is given there too.
+/// On less Off is given there too, and on the test's own.
 #[test]
 fn a_coaxials_amplitudes_are_said_to_be_estimates() {
     let dir = test("coaxial", &WHOLE[..2], true);
@@ -257,5 +257,58 @@ fn a_coaxials_amplitudes_are_said_to_be_estimates() {
     let first = report(&dir, TakePages::None)[0].join(" ");
     let says = crate::measure::COAXIAL_ESTIMATE_LONG;
     assert!(first.contains(says), "{first}");
+    let (_, all) = own(&dir);
+    assert!(all.contains(says), "{all}");
+    done(&dir);
+}
+
+/// With the unlock heard in On and the second Off alone, every row's beat
+/// error is the drop's, as On less Off's is and as the page says.
+#[test]
+fn the_rows_beat_errors_are_all_from_one_source() {
+    let dir = test("one-source", &WHOLE, true);
+    let quiet = test("one-source-quiet", &WHOLE, false);
+    let mut audio = crate::audio::load(&dir.join("take.wav")).unwrap();
+    let first = crate::audio::load(&quiet.join("take.wav")).unwrap();
+    let to = 65 * audio.sample_rate as usize;
+    audio.samples[..to].copy_from_slice(&first.samples[..to]);
+    crate::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
+    let (page, all) = own(&dir);
+    assert!(all.contains("Each stretch's beat error is from the drop."));
+    // The drop's has no ±; the unlock's would have one.
+    for row in rows(&page, 3) {
+        assert!(row[3] != NONE && !row[3].contains('±'), "{row:?}");
+    }
+    // A losing rate has a true minus in the table too.
+    let losing = rows(&own(&quiet).0, 3);
+    assert_eq!(losing[1][2], "−2.0", "{losing:?}");
+    done(&dir);
+    done(&quiet);
+}
+
+/// The positions have the names picked in Settings, on both pages.
+#[test]
+fn its_positions_have_the_names_picked() {
+    let mut stretches = WHOLE;
+    stretches[2] = ("off", 300.0, 360.0);
+    let dir = test("names", &stretches, true);
+    let pages = |n: usize| {
+        edit(&dir, |t| t.replacen("\"DU\"", "\"CD\"", n));
+        let report = Template {
+            take_pages: TakePages::Results,
+            ..Template::new("Standard")
+        };
+        let shop = Shop::default();
+        let mut about = about(None, &report, &shop);
+        about.names = PositionNames::HourDown;
+        all_pages(std::slice::from_ref(&dir), &about)
+    };
+    // The first Off alone in another position, then all three.
+    let two = pages(1);
+    let names: Vec<_> = (rows(&two[1], 2).into_iter().map(|r| r[0].clone())).collect();
+    assert_eq!(names, ["3 Down, Off", "Dial Up, On"]);
+    let one: Vec<_> = pages(2).iter().map(|p| p.join(" ")).collect();
+    assert!(one[0].contains("3 Down, 300–360 s: "), "{}", one[0]);
+    assert!(one[1].contains("Measured in 3 Down with"), "{}", one[1]);
     done(&dir);
 }

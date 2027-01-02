@@ -67,6 +67,7 @@ pub(super) fn page(
     if results.on_less_off.is_some() {
         under.push(method());
     }
+    under.extend(text_report::estimate_note(&s.readings).map(String::from));
     let drop = Some(BeatErrorSource::Drop);
     if figures.iter().any(|f| f.beat_error_source == drop) {
         under.push("Each stretch's beat error is from the drop.".into());
