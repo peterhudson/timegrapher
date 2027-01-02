@@ -469,6 +469,91 @@ fn two_halves_change_as_any_two_tests_do() {
     assert!(near(c.im, 1.1) && near(c.ie, 1.1));
 }
 
+/// The charts of a later half draw the full-wind figure, and so its arrow,
+/// where the two tests' figures have a change and nowhere else, whatever
+/// the reason there is none (Norm 268 on #4890).
+#[test]
+fn the_charts_draw_the_full_wind_figures_that_compare() {
+    use crate::position_line::test_lines;
+    let full = six([1.0, 270.0, 0.1], [1.0, 2.0, 0.0]);
+    let later = six([2.0, 250.0, 0.1], [1.0, 2.0, 0.0]);
+    let (usb, other) = (card("USB Audio"), card("Line In"));
+    let (one, lift) = ([Some(&usb); 2], [Some(52.0); 2]);
+    let with = |f: &dyn Fn(&mut [Reading])| {
+        let mut r = later.clone();
+        f(&mut r);
+        r
+    };
+    let clocked = with(&|r| clock(r));
+    let half_clocked = with(&|r| clock(&mut r[2..4]));
+    let slower = with(&|r| r[1].bph = 21_600);
+    let dropped = with(&|r| from_drop(&mut r[5]));
+    // How many of the six have a rate, an amplitude and a beat error drawn.
+    let cases = [
+        (&later, lift, one, [6, 6, 6]),
+        (&clocked, lift, one, [0, 6, 6]),
+        (&half_clocked, lift, one, [4, 6, 6]),
+        (&later, lift, [Some(&usb), Some(&other)], [0, 6, 6]),
+        (&later, lift, [Some(&usb), None], [0, 6, 6]),
+        (&later, [Some(52.0), Some(50.0)], one, [6, 0, 6]),
+        (&later, [Some(52.0), None], one, [6, 0, 6]),
+        (&slower, lift, one, [5, 5, 5]),
+        (&dropped, lift, one, [6, 6, 5]),
+    ];
+    for (i, (later, lifts, cards, want)) in cases.into_iter().enumerate() {
+        let changes = of([&full, later], &SIX, lifts, cards);
+        let readings = on_cards([&full, later], cards);
+        let [f, l] = readings.each_ref().map(|r| crate::text_report::figures(r));
+        let on = [0, 1].map(|i| ReadOn::of(&readings[i], lifts[i]));
+        let lines = test_lines(Some(24.0), (&l, &SIX), &[], Some((&f, &SIX, &on)));
+        for (kind, line) in [&lines.rate, &lines.amplitude, &lines.beat_error]
+            .into_iter()
+            .enumerate()
+        {
+            for lane in &line.lanes {
+                let p = Position::parse(lane.position).unwrap();
+                let row = changes.positions.iter().find(|c| c.0 == p).unwrap();
+                let Change { of, change, .. } = row.1[kind];
+                assert_eq!(lane.value, of[1], "{i} {kind} {p:?}");
+                let drawn = of[0].filter(|_| change.is_some());
+                assert_eq!(lane.full_wind, drawn, "{i} {kind} {p:?}");
+                assert_eq!(lane.hover.contains("Full wind test"), drawn.is_some());
+            }
+            let drawn = line.lanes.iter().filter(|l| l.full_wind.is_some()).count();
+            assert_eq!(drawn, want[kind], "{i} {kind}");
+            assert_eq!(line.key.is_some(), drawn > 0, "{i} {kind}");
+        }
+    }
+}
+
+/// Where the later half has no figure there is no change to hold back: the
+/// full-wind one is still given, but not an amplitude at another lift.
+#[test]
+fn a_full_wind_figure_stands_where_the_later_half_has_none() {
+    use crate::position_line::test_lines;
+    let full = six([1.0, 270.0, 0.1], [0.0; 3]);
+    let mut later = full.clone();
+    let m = &mut later[0].measurement;
+    (m.rate_s_per_day, m.amplitude_deg) = (None, None);
+    let [f, l] = [&full, &later].map(|r| crate::text_report::figures(r));
+    for (lift, amplitude) in [(52.0, Some(270.0)), (50.0, None)] {
+        // No sound card named: no rate has a change.
+        let on = [
+            ReadOn::of(&full, Some(52.0)),
+            ReadOn::of(&later, Some(lift)),
+        ];
+        let lines = test_lines(Some(24.0), (&l, &SIX), &[], Some((&f, &SIX, &on)));
+        let at = |line: &crate::position_line::PositionLine, p: Position| {
+            let lane = line.lanes.iter().find(|l| l.position == p.common());
+            lane.unwrap().full_wind
+        };
+        let p = later[0].position;
+        assert_eq!(at(&lines.rate, p), Some(1.0));
+        assert_eq!(at(&lines.rate, later[1].position), None);
+        assert_eq!(at(&lines.amplitude, p), amplitude, "{lift}");
+    }
+}
+
 /// Ie is the difference of the two means as they print, not the mean of the
 /// printed changes.
 #[test]

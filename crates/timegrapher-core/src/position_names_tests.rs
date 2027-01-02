@@ -252,8 +252,8 @@ fn the_text_report_names_positions_as_chosen() {
 /// its name and hover give the choice's label.
 #[test]
 fn a_lane_keeps_its_code_and_shows_the_names_chosen() {
-    let ix = crate::session::sourced_indices(Some(0.0), &six());
-    let lines = crate::position_line::state_lines(&[ix]);
+    let ix = [crate::session::sourced_indices(Some(0.0), &six())];
+    let lines = crate::position_line::state_lines_listed(&ix, &ix, &[Default::default()], None);
     let shown = lines[0].named_in(HourDown);
     let up = |l: &crate::position_line::PositionLine| {
         l.lanes

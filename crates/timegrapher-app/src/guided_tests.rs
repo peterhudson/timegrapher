@@ -657,14 +657,15 @@ fn six_positions_read_their_own_rates() {
     // take it (#1923).
     let mut test = Test::after(full.clone());
     test.lift_deg = Some(full_lift + 3.0);
-    assert_eq!(test.lifts(), [Some(full_lift), Some(full_lift + 3.0)]);
-    let two_lifts = on(test.lifts());
+    let lifts = test.read_on_each().map(|on| on.lift_deg);
+    assert_eq!(lifts, [Some(full_lift), Some(full_lift + 3.0)]);
+    let two_lifts = on(lifts);
     let other = comparison(&full, 24.0, &later, &two_lifts).unwrap();
     let six = timegrapher_core::session::Position::ALL;
     let lines = crate::position_lanes::lines(
         (&later_figs, &six),
         &[],
-        (Some(24.0), Some((&full_figs, &six)), test.lifts()),
+        (Some(24.0), Some(((&full_figs, &six), &two_lifts))),
         [true; 3],
     );
     assert!(lines[0].key.is_some(), "rate compared");
@@ -1610,6 +1611,78 @@ fn a_listening_halfs_rates_compare_by_the_clock_it_is_read_on() {
     set(&mut full, true);
     assert_eq!(why(&full, true, &[None, None]), []);
     assert_eq!(why(&full, false, &ONE_CARD), [OneCorrected]);
+}
+
+/// The pane's charts, as it runs and opened again, draw the full-wind rate
+/// beside this test's only where the table under them gives a change (Norm
+/// 268 on #4890), by the clock and the sound card each test was read on.
+#[test]
+fn a_halfs_charts_draw_the_full_wind_rates_its_table_compares() {
+    let about = About {
+        lift_angle_deg: 52.0,
+        ..About::default()
+    };
+    let mut first = Test::new();
+    first.readings = Some(six_readings());
+    let mut full = first.kept(&about).unwrap();
+    for (i, k) in full.positions.iter_mut().enumerate() {
+        k.clock_corrected = Some(i == 0);
+    }
+    let n = six_readings().len();
+    for (cards, want) in [(ONE_CARD.clone(), n - 1), ([Some(CARD), None], 0)] {
+        let mut half = Test::after(full.clone());
+        half.lift_deg = Some(52.0);
+        half.cards = cards.clone();
+        half.readings = Some(six_readings());
+        let mut saved = half.kept(&about).unwrap();
+        for k in &mut saved.positions {
+            k.clock_corrected = Some(false);
+        }
+        let running = Body {
+            test: Some(&half),
+            phase: Some(Phase::Finished),
+            earlier: None,
+            saved: None,
+            cards: None,
+            free: None,
+            marks: None,
+            live: None,
+            watch: true,
+            note: None,
+            card: "",
+            ready: false,
+            list: List::Six,
+            first: "",
+            temperature: None,
+        };
+        let opened = Body {
+            test: None,
+            phase: None,
+            saved: Some(&saved),
+            cards: Some(&cards),
+            ..running
+        };
+        let table = comparison(&full, 24.0, half.readings_so_far(), &half.read_on_each());
+        let tables = [table, saved_comparison((&saved, &cards))];
+        for (body, table) in [running, opened].iter().zip(tables) {
+            let given: Vec<_> = (table.unwrap().rows.iter())
+                .filter(|(_, v)| v[2].is_some())
+                .map(|(p, _)| p.common())
+                .collect();
+            assert_eq!(given.len(), want);
+            let [rate, amplitude, _] = &body.lines([true; 3])[..] else {
+                panic!("three charts");
+            };
+            let drawn = |line: &timegrapher_core::position_line::PositionLine| {
+                let of = line.lanes.iter().filter(|l| l.full_wind.is_some());
+                of.map(|l| l.position).collect::<Vec<_>>()
+            };
+            let mut rates = drawn(rate);
+            rates.sort_by_key(|p| given.iter().position(|g| g == p));
+            assert_eq!(rates, given);
+            assert_eq!(drawn(amplitude).len(), n, "the amplitudes compare");
+        }
+    }
 }
 
 /// Over an opened 24 hour half, whose tables have rows, the pane shows

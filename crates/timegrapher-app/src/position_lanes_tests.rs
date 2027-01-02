@@ -18,7 +18,7 @@ fn halves() -> FullWind {
         stand_notes: Vec::new(),
         masked: Vec::new(),
         correction: None,
-        clock_corrected: None,
+        clock_corrected: Some(true),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -442,4 +442,36 @@ fn the_lane_worked_on_is_lit_in_every_chart() {
     assert!(cu.len() >= 3, "a lit code on each chart: {cu:?}");
     assert!(cu.iter().all(|c| c == "CU"), "{cu:?}");
     assert!(lit(None).is_empty());
+}
+
+/// Where no rate compares, the Rate chart has no full-wind figures and the
+/// first chart that has them, Amplitude, holds the key that says which dot
+/// is which (#4890).
+#[test]
+fn the_key_is_on_the_first_chart_with_full_wind_figures() {
+    let size = egui::vec2(2000.0, 820.0);
+    let key = |saved: &FullWind| {
+        let (texts, ..) = drawn(saved, size, None, true);
+        let [key] = find(&texts, "Full wind test")[..] else {
+            panic!("one key");
+        };
+        // The charts are right of the table, which has an Amplitude too.
+        let title = find(&texts, "Amplitude").into_iter();
+        let title = title.max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+        (key.center().y, title.center().y)
+    };
+    let mut saved = halves();
+    let (y, amplitude) = key(&saved);
+    assert!(y < amplitude - 50.0, "on the Rate chart: {y} {amplitude}");
+    for k in &mut saved.positions {
+        k.clock_corrected = Some(false);
+    }
+    let (y, amplitude) = key(&saved);
+    assert!((y - amplitude).abs() < 2.0, "{y} {amplitude}");
+
+    let (texts, ..) = drawn(&saved, size, None, true);
+    let row = **find(&texts, "Crown Up (CU, 3H)").first().expect("row");
+    let (texts, ..) = drawn(&saved, size, Some(row.center()), true);
+    assert_eq!(find(&texts, "Crown Up (CU, 3H) +10.2 s/d").len(), 1);
+    assert_eq!(find(&texts, "328° (Full wind test 302°)").len(), 1);
 }

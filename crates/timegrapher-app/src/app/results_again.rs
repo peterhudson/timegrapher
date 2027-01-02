@@ -488,8 +488,9 @@ pub(super) mod tests {
         let (Some(again), None) = again else {
             panic!("{again:?}");
         };
-        assert_eq!(again.lifts(), [Some(46.0), Some(53.0)]);
+        assert_eq!(again.lift_angle_deg, Some(53.0));
         assert_eq!(again.against, half.against);
+        assert_eq!(again.against.as_ref().unwrap().lift_angle_deg, Some(46.0));
         for (now, was) in again.positions.iter().zip(&half.positions) {
             let (now, was) = (now.amplitude_deg.unwrap(), was.amplitude_deg.unwrap());
             assert!(now > was + 20.0, "{was} {now}");

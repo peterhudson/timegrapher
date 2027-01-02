@@ -349,7 +349,8 @@ the timegrapher app draws them:
   lane per position, Horizontal then Vertical, the three averages as grey
   dashed lines named in one row above the plot, with leaders, and on a
   later state each position's full-wind figure as a hollow dot with an
-  arrow to this test's, keyed "This test" and "Full wind test". No
+  arrow to this test's, keyed "This test" and "Full wind test", where the
+  two compare as the table's change goes by (#4890). No
   position is joined to another. The Rate, Amplitude and Beat Error
   buttons show or hide each chart, all on at first. One hover: a lane in
   any chart or a row of the table rings that position in every chart,

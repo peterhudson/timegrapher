@@ -1610,8 +1610,13 @@ fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
     let kept = read_manifest(&take).unwrap().expect("its session file").0;
     assert_eq!(kept.lift, Some(lift), "{}", message(&b));
     assert_eq!(b.app.bench.take.lift_deg, lift);
-    let halves = b.app.bench.test.guided.as_ref().unwrap().lifts();
-    assert_eq!(halves[0], Some(lift), "what the second half is set against");
+    let half = b.app.bench.test.guided.as_ref().unwrap();
+    let (full, _) = half.full.as_ref().unwrap();
+    assert_eq!(
+        full.lift_angle_deg,
+        Some(lift),
+        "what the second half is set against"
+    );
 }
 
 /// #3915: where the change can't be saved, the plan stops and says so, and
