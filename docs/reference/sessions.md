@@ -952,6 +952,18 @@ Im\* take only the positions read in both the fullest and the least
 wound state, so each change they compare spans the same hours; a
 position read in only some states keeps its own isochronism row.
 
+A change is given where the two readings compare, by the rule any two
+Positions Tests go by (core `session::test_changes`, #4878). There is no
+change at two beat rates, and no rate change where one rate is corrected for
+the sound card's clock and the other isn't, or where neither is and they
+aren't known to be of one sound card: from `session.json` beside the
+recordings, or the `.json` beside each that `doctor --save` writes. Im, Im\*
+and Ie aren't given either where a rate they are over has no change; 12H
+isn't in Im, so its rate alone doesn't hold Im back. These are null in the
+JSON and blank in the CSV, and the text and `report.html` say why once. JSON
+and CSV give a change of the unrounded figures; the Positions Test text report
+gives the difference of the printed ones, so that a reader's sum agrees.
+
 ## Findings
 
 The findings are conditions found in the sound of one recording (and

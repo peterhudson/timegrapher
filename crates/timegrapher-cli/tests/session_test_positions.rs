@@ -142,6 +142,9 @@ fn a_chosen_set_at_two_states_names_no_im_or_ie() {
     let (full, later) = toml.split_at(toml.find("[[recording]]\nfile = \"2.wav\"").unwrap());
     let later = later.replace("wind_h = 0.0", "wind_h = 24.0");
     std::fs::write(&file, format!("{full}{later}")).unwrap();
+    // Uncorrected, they compare as read on one sound card.
+    let card = r#"{"device": "USB Audio"}"#;
+    std::fs::write(root.0.join("take/session.json"), card).unwrap();
     let rep = report(&root);
     near(&rep["states"][1]["x"], -1.5);
     near(&rep["isochronism"][0]["rate_change"], -2.0);

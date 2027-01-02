@@ -1,7 +1,7 @@
 //! A Positions Test of positions picked, and one of a My List with typed
 //! angles, made before #3705 (#3062, step A1c).
 
-use super::tests::{six_readings, ten_readings};
+use super::tests::{six_readings, ten_readings, ONE_CARD};
 use super::*;
 
 /// My List's stops in its order, with a reading each as a test of them
@@ -199,9 +199,9 @@ fn a_my_list_with_typed_angles_runs_and_keeps_them() {
     let csv = export_text(&t, &about, ',');
     assert!(csv.contains("Wrist Out,"), "{csv}");
     assert!(csv.contains("Largest Difference over 4 stops"), "{csv}");
-    let saved = saved_export_text(&back, &about, ',');
+    let saved = saved_export_text((&back, &ONE_CARD), &about, ',');
     assert!(saved.contains("Wrist Out,"), "{saved}");
-    let text = saved_report_text(&back, &about, true, None);
+    let text = saved_report_text((&back, &ONE_CARD), &about, true, None);
     assert!(text.contains("Wrist Out"), "{text}");
 }
 

@@ -465,14 +465,7 @@ fn two_poise_tests_give_the_comparison_end_to_end() {
 #[test]
 fn a_session_with_two_states_sets_the_later_against_full_wind() {
     let dir = scratch("states");
-    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
-    for (i, pos) in ["DU", "DD", "CD", "CL", "CU", "CR"].iter().enumerate() {
-        let (a, b) = (format!("{pos}-0.wav"), format!("{pos}-24.wav"));
-        watch_wav(&dir.join(&a), 2.0 * i as f64, 280.0, i as u64 + 21);
-        watch_wav(&dir.join(&b), 2.0 * i as f64 - 6.0, 240.0, i as u64 + 31);
-        toml += &entry(&a, pos, 0.0);
-        toml += &entry(&b, pos, 24.0);
-    }
+    let toml = two_states(&dir);
     let doc = session(&dir, &toml);
     let text = report(&doc, "positions-report.txt").expect("a positions report");
     assert!(
@@ -509,6 +502,95 @@ fn a_session_with_two_states_sets_the_later_against_full_wind() {
     let im = im.trim_start_matches('+');
     assert!(csv.contains(&format!("(Im), s/d\",{im}\n")), "{csv}");
     assert!(csv.contains(&format!("(Ie), s/d\",{ie}\n")), "{csv}");
+}
+
+/// The six at full wind and 24 h later, recorded on one sound card.
+fn two_states(dir: &Path) -> String {
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    for (i, pos) in ["DU", "DD", "CD", "CL", "CU", "CR"].iter().enumerate() {
+        let (a, b) = (format!("{pos}-0.wav"), format!("{pos}-24.wav"));
+        watch_wav(&dir.join(&a), 2.0 * i as f64, 280.0, i as u64 + 21);
+        watch_wav(&dir.join(&b), 2.0 * i as f64 - 6.0, 240.0, i as u64 + 31);
+        toml += &entry(&a, pos, 0.0);
+        toml += &entry(&b, pos, 24.0);
+    }
+    std::fs::write(dir.join("session.json"), r#"{"device": "USB Audio"}"#).unwrap();
+    toml
+}
+
+/// The recording `file` was made on another input than the rest, whose clock
+/// is known.
+fn on_a_known_clock(dir: &Path, file: &str) {
+    let about = r#"{"recording": {"source": {"device": {"name": "Known Card"}}}}"#;
+    std::fs::write(dir.join(format!("{file}.json")), about).unwrap();
+}
+
+/// With one half's rates corrected for the sound card's clock and the
+/// other's not, neither JSON, the CSV nor the text gives a rate change, Im
+/// or Ie, and the text says why once; the amplitudes' changes stand. Where
+/// that is crown right alone, Im is given and Ie isn't (Norm 268 on #4878).
+#[test]
+fn a_half_corrected_alone_gives_no_rate_change() {
+    let dir = scratch("one-clock");
+    let toml = two_states(&dir);
+    let set = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .args(["clock", "set", "Known Card", "20"])
+        .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{set:?}");
+    let why = "No rate change is given: the rate is corrected for the sound card's clock in only \
+               one of the two tests.";
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (which, given) in [
+        (&["CR"][..], true),
+        (&["DU", "DD", "CD", "CL", "CU"], false),
+    ] {
+        which
+            .iter()
+            .for_each(|p| on_a_known_clock(&dir, &format!("{p}-24.wav")));
+        let doc = session(&dir, &toml);
+        let rep = &doc["report"];
+        for i in rep["isochronism"].as_array().unwrap() {
+            let own = given && i["position"] != "12H";
+            assert_eq!(i["rate_change"].is_number(), own, "{i}");
+            assert!(i["amplitude_change"].is_number(), "{i}");
+        }
+        assert_eq!(rep["im"].is_number(), given);
+        assert!(rep["im_all"].is_null() && rep["ie"].is_null());
+
+        let csv = csv_report(&dir, &doc, "positions-report.csv").unwrap();
+        let (_, csv) = csv.split_once("\nPosition,Rate at Full Wind").unwrap();
+        let change = |row: &str| {
+            let row = csv.lines().find(|l| l.contains(row)).unwrap();
+            // A name with a comma is in quotes.
+            let cells: Vec<&str> = row.rsplit(',').collect();
+            (!cells[3].is_empty(), !cells[0].is_empty())
+        };
+        assert_eq!(change("(CR, 12H)"), (false, true), "{csv}");
+        assert_eq!(change("(DU)"), (given, true), "{csv}");
+        assert_eq!(csv.contains("(Im), s/d\",\n"), !given, "{csv}");
+        assert!(csv.contains("(Ie), s/d\",\n"), "{csv}");
+        assert!(!csv.contains("No rate change"), "{csv}");
+
+        let text = report(&doc, "positions-report.txt").unwrap();
+        let (_, against) = text.split_once("\nAgainst the Full-Wind Test").unwrap();
+        let against = words(against);
+        assert_eq!(against.matches(why).count(), 1, "{text}");
+        let of_one = against.contains(&format!("Crown Right (CR, 12H): {why}"));
+        assert_eq!(of_one, given, "{text}");
+        let said = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .args(["session", dir.to_str().unwrap()])
+            .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8(said.stdout).unwrap();
+        assert_eq!(said.matches(why).count(), 1, "{said}");
+        let page = dir.join("session_report/report.html");
+        let page = std::fs::read_to_string(page).unwrap();
+        assert_eq!(page.matches("No rate change is given").count(), 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The CSV gives the lift the figures were read at, known or not, as the

@@ -217,7 +217,7 @@ fn written(app: &TimegrapherApp) -> [String; 2] {
     let csv = app.positions_export(&ctx, ',').expect("measured");
     let about = app.about_shown(&ctx, kind);
     let text = match app.positions_saved() {
-        Some(s) => guided::saved_report_text(s, &about, true, None),
+        Some(s) => guided::saved_report_text((s, &[None, None]), &about, true, None),
         None => {
             let kept = app.positions_kept(&ctx).expect("read");
             guided::kept_report_text(&kept, kind, &about, true, None).expect("a report")

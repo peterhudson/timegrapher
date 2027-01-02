@@ -1107,6 +1107,8 @@ pub struct OpenedEntry {
     pub clock_applied: Option<ClockApplied>,
     /// The correction its clock could rest on ([`ReadClock::known`]).
     pub clock_known: Option<KnownCorrection>,
+    /// The input it was recorded on, where that is known.
+    pub recorded_on: Option<crate::clockstore::InputId>,
     /// The USB lines read, when they don't apply ([`ReadClock::usb_not_used`]).
     pub usb_not_used: Option<UsbClock>,
     /// The clock log's text, when the entry has one.
@@ -1495,6 +1497,7 @@ fn open_sound(
         clock_source,
         clock_applied,
         clock_known,
+        recorded_on: crate::clockstore::recorded_on(&first),
         usb_not_used,
         clock_text,
         breaks,
@@ -1976,6 +1979,7 @@ pub fn measure_opened(
         clock_source,
         clock_applied,
         clock_known,
+        recorded_on,
         usb_not_used,
         clock_text,
         breaks,
@@ -2056,6 +2060,7 @@ pub fn measure_opened(
     clock_said(&mut measurement, clock_ppm, &clock_source, not_used);
     measurement.clock_applied = clock_applied;
     measurement.clock_known = clock_known;
+    measurement.recorded_on = recorded_on;
     Ok(EntryRead {
         files,
         kept,

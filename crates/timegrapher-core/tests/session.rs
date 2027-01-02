@@ -39,6 +39,8 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
         ..Default::default()
     };
     let log = log_of(&cfg, amp, position.code());
+    let mut measurement = session::measure(&log, None, 20.0, f64::INFINITY);
+    measurement.recorded_on = Some(one_card());
     Reading {
         bph_set: Some(cfg.bph),
         bph_set_from: None,
@@ -51,11 +53,19 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
         notes: None,
         duration_s: log.duration_s,
         bph: log.bph,
-        measurement: session::measure(&log, None, 20.0, f64::INFINITY),
+        measurement,
         cycles: Vec::new(),
         shape: None,
         reference: None,
         temperature: None,
+    }
+}
+
+/// The sound card every [`reading`] was recorded on.
+fn one_card() -> timegrapher_core::clockstore::InputId {
+    timegrapher_core::clockstore::InputId {
+        name: "USB Audio".into(),
+        ..Default::default()
     }
 }
 
@@ -185,7 +195,7 @@ fn isochronism_from_two_states_of_wind() {
         .iter()
         .find(|i| i.position == Position::CH)
         .unwrap();
-    assert!((ch.rate_change - 3.0).abs() < 0.6, "{}", ch.rate_change);
+    assert!(close(ch.rate_change, 3.0, 0.6), "{ch:?}");
     assert!(
         close(ch.amplitude_change, -40.0, 8.0),
         "{:?}",
@@ -1699,6 +1709,50 @@ fn the_largest_isochronism_leaves_crown_right_out() {
     assert!(close(rep.im_all, 10.0, 1e-9), "{:?}", rep.im_all);
 }
 
+/// Two states of wind change as any two tests do (Norm 268 on #4878): with
+/// one rate corrected for the sound card's clock and the other not, there is
+/// no rate change, nor Im, Im* or Ie over it, and the other changes stand.
+#[test]
+fn a_rate_corrected_at_one_wind_alone_has_no_change() {
+    use timegrapher_core::session::NoChange;
+    use timegrapher_core::take::{ClockApplied, ClockFrom};
+    let at = |p: Position, wind_h: f64, corrected: bool| {
+        let mut r = reading(p, wind_h, 2.0, 280.0 - wind_h, 0.1);
+        r.measurement.clock_applied = corrected.then_some(ClockApplied {
+            from: ClockFrom::Usb,
+            ppm: 20.0,
+            sd: None,
+        });
+        r
+    };
+    let of = |right_at_full: bool| {
+        evaluate(&[
+            at(Position::CH, 0.0, true),
+            at(Position::CH, 24.0, true),
+            at(Position::H12, 0.0, right_at_full),
+            at(Position::H12, 24.0, true),
+        ])
+    };
+    let both = of(true);
+    assert!(both.im.is_some() && both.im_all.is_some() && both.ie.is_some());
+    assert!(both.no_change.is_empty());
+    let one = of(false);
+    assert_eq!((one.im, one.im_all, one.ie), (both.im, None, None));
+    let [up, right] = one.isochronism.as_slice() else {
+        panic!("{:?}", one.isochronism)
+    };
+    assert_eq!(up.rate_change, both.isochronism[0].rate_change);
+    assert_eq!(right.rate_change, None);
+    assert!(right.amplitude_change.is_some() && right.beat_error_change.is_some());
+    assert_eq!(
+        one.no_change,
+        [(NoChange::OneCorrected, vec![Position::H12])]
+    );
+    let json = serde_json::to_value(&one).unwrap();
+    assert!(json["isochronism"][1]["rate_change"].is_null() && json["ie"].is_null());
+    assert!(json.get("no_change").is_none(), "said in the text alone");
+}
+
 /// A test of chosen positions is evaluated over them, at both states of
 /// wind: Norm 262's known answer on #3705, with no Im or Ie, though Dial
 /// Down was read in both. The six are as [`evaluate`] gives them (#3727).
@@ -1756,7 +1810,7 @@ fn a_chosen_set_is_evaluated_over_its_own_positions() {
     let changes: Vec<_> = (rep.isochronism.iter())
         .map(|i| (i.position, i.rate_change))
         .collect();
-    assert_eq!(changes, [(CB, -2.0), (H1h30, -3.0)]);
+    assert_eq!(changes, [(CB, Some(-2.0)), (H1h30, Some(-3.0))]);
     // All six and one more: Im and Ie are given, over the six alone, though
     // the other changed far more.
     let more: Vec<Position> = Position::ALL.into_iter().chain([H1h30]).collect();
@@ -1774,7 +1828,10 @@ fn a_chosen_set_is_evaluated_over_its_own_positions() {
         (Some(5.0), Some(5.0), Some(4.0))
     );
     let changes = rep.isochronism.iter().map(|i| i.rate_change);
-    assert_eq!(changes.collect::<Vec<_>>(), [3.0, 5.0, -32.0]);
+    assert_eq!(
+        changes.collect::<Vec<_>>(),
+        [Some(3.0), Some(5.0), Some(-32.0)]
+    );
 }
 
 /// A report over the six that also read a 45° stop or typed angles says
@@ -2065,7 +2122,7 @@ fn the_isochronism_and_ie_leave_out_wind_not_given() {
     assert_eq!(rep.states.len(), 3);
     let ch = &rep.isochronism[0];
     assert_eq!((ch.from_wind_h, ch.to_wind_h), (0.0, 24.0));
-    assert!((ch.rate_change - 5.0).abs() < 0.5, "{ch:?}");
+    assert!(close(ch.rate_change, 5.0, 0.5), "{ch:?}");
     assert!(close(rep.ie, 5.0, 0.5), "{:?}", rep.ie);
     // Wind not given alone: no isochronism, no Ie.
     let alone = evaluate(&[

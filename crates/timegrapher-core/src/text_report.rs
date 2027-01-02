@@ -73,9 +73,9 @@ pub fn left_out_line(label: &str, why: &str) -> String {
 pub struct Earlier<'a> {
     pub figures: &'a [SourcedFigures],
     pub hours: WindHours,
-    /// The lift angles the two were read at, full wind first, as
+    /// What the two were read on, full wind first, as
     /// [`session::comparison`] takes them.
-    pub lifts: [Option<f64>; 2],
+    pub on: [&'a session::ReadOn; 2],
     /// The positions it was of, read or not.
     pub picked: &'a [Position],
 }
@@ -398,9 +398,10 @@ fn comparison(
     name: &dyn Fn(Position) -> String,
 ) -> String {
     let picked = [e.picked, list];
-    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts, picked) else {
+    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.on, picked) else {
         return String::new();
     };
+    let c = c.as_printed();
     // The hours at the precision of their source, as the pane and the CSV
     // give them (Hugh and Norm on #1713).
     let now = e.hours.words();
@@ -457,7 +458,7 @@ fn comparison(
             (session::IE_NAME, unit(plain(c.ie, r), " s/d")),
         ]);
     }
-    if let Some(n) = c.amplitude_note(e.hours) {
+    for n in c.notes(e.hours, name) {
         out += &wrap(&n, "");
     }
     out

@@ -288,6 +288,12 @@ pub fn sidecar_path(file: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The input `file` was recorded on ([`recorded_device`]), where it is known
+/// and no other then had its name.
+pub fn recorded_on(file: &Path) -> Option<InputId> {
+    recorded_device(file).and_then(|(input, twin)| (!twin).then_some(input))
+}
+
 /// The input a recording was made on, from its provenance sidecar
 /// (`take.wav.json`, written by `doctor --save`, with `port` and `twin`
 /// beside its name since #4164) or the `session.json` of

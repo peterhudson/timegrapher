@@ -219,6 +219,20 @@ fn an_opened_take_gives_no_test_lines() {
     }
 }
 
+/// What `figures` were read on: a corrected clock, at one lift.
+fn read_on(figures: &[SourcedFigures]) -> session::ReadOn {
+    let rate = |f: &SourcedFigures| session::RateOn {
+        position: f.0,
+        bph: Some(28_800),
+        corrected: Some(true),
+        card: None,
+    };
+    session::ReadOn {
+        rates: figures.iter().map(rate).collect(),
+        lift_deg: Some(52.0),
+    }
+}
+
 /// A 24 hour half: the full-wind lines in the head, and after the table
 /// the full-wind test against it, with units in brackets on every head
 /// and Im and Ie, which carry no standard error.
@@ -242,10 +256,11 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
         full_wind: Some(("2026-12-02T17:00:00.000Z".into(), 24.43)),
         ..test_head()
     };
+    let on = [&full, &later].map(|f| read_on(f));
     let e = Earlier {
         figures: &full,
         hours: WindHours::measured(24.43),
-        lifts: [Some(52.0); 2],
+        on: on.each_ref(),
         picked: &Position::ALL,
     };
     let text = positions(&head, &later, &[], Some(e), &order_of(&later), ',');
@@ -375,10 +390,11 @@ fn the_csv_names_positions_as_chosen() {
         .iter()
         .map(|f| (f.0, f.1, f.2, f.3, f.4, f.5))
         .collect();
+    let on = [&full, &later].map(|f| read_on(f));
     let e = Earlier {
         figures: &full,
         hours: WindHours::measured(24.0),
-        lifts: [Some(52.0); 2],
+        on: on.each_ref(),
         picked: &Position::ALL,
     };
     let head = Head {

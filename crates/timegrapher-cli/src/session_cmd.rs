@@ -765,7 +765,7 @@ fn print_states(s: &Session) {
         println!(
             "Isochronism  {} {} s/d from {} to {} ({} deg, beat error {} ms)",
             i.position.label_in(s.names),
-            signed(Some(i.rate_change), 1),
+            signed(i.rate_change, 1),
             wind_state(Some(i.from_wind_h), None).trim_start_matches("at "),
             wind_state(Some(i.to_wind_h), None).trim_start_matches("at "),
             signed(i.amplitude_change, 0),
@@ -780,6 +780,17 @@ fn print_states(s: &Session) {
             opt(r.ie, 1)
         );
     }
+    for l in no_change_lines(s) {
+        println!("{l}");
+    }
+}
+
+/// Why a change between two states of wind isn't given, a line each.
+pub(crate) fn no_change_lines(s: &Session) -> Vec<String> {
+    let name = |p: timegrapher_core::session::Position| p.label_in(s.names);
+    // Both are of one session: none of its reasons names them.
+    let why = &s.report.no_change;
+    timegrapher_core::session::why_words(why, ([""; 2], [""; 2]), &name).concat()
 }
 
 fn print_findings(r: &SessionReport, readings: &[Reading], names: PositionNames) {

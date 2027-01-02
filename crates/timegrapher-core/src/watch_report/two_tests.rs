@@ -3,7 +3,6 @@
 //! ([`crate::session::test_changes`]).
 
 use super::*;
-use crate::clockstore::InputId;
 use crate::session::{test_changes, Change, TestChanges, TestRead};
 use chrono::NaiveDateTime;
 
@@ -66,7 +65,6 @@ struct Side {
     shown: Shown,
     list: Vec<Position>,
     lift_deg: f64,
-    card: Option<InputId>,
     movement: [Option<String>; 3],
     watch: Option<String>,
     wind: Option<String>,
@@ -74,19 +72,6 @@ struct Side {
     note: Option<String>,
     said: Vec<String>,
     page: Option<take_page::TakePage>,
-}
-
-/// The sound card the whole take in `dir` was recorded on, where it is known.
-fn card(dir: &Path) -> Option<InputId> {
-    let m = crate::library::manifest_of(dir).ok()?;
-    let mut cards = (m.recordings.iter()).map(|r| {
-        // Another input had its name, so it can't be told from that one.
-        let (card, twin) = crate::clockstore::recorded_device(&dir.join(&r.file))?;
-        (!twin).then_some(card)
-    });
-    let first = cards.next()??;
-    let one = cards.all(|c| c.is_some_and(|c| c.same(&first)));
-    one.then_some(first)
 }
 
 fn side(dir: &Path, about: &About) -> Result<Side, String> {
@@ -107,7 +92,6 @@ fn side(dir: &Path, about: &About) -> Result<Side, String> {
         Ok(Side {
             list: positions_over(s, &shown.readings).1.to_vec(),
             lift_deg: s.lift_deg,
-            card: card(dir),
             movement: movement(s, &shown.readings),
             watch: s.watch.map(String::from),
             wind: wind_words(wind, run),
@@ -138,7 +122,6 @@ pub(super) fn read(tests: &InOrder, about: &About) -> Result<(Title, Vec<Part>),
         table: &s.shown.table,
         averages: &s.shown.of,
         lift_deg: Some(s.lift_deg),
-        card: s.card.as_ref(),
     }));
 
     let common = list::common(sides.iter().map(|s| &s.movement));
@@ -208,20 +191,8 @@ pub(super) fn why_no_change(
     on: &[String; 2],
     name: &dyn Fn(Position) -> String,
 ) -> (Vec<String>, Vec<String>) {
-    let tests = columns.each_ref().map(|c| &c[..]);
-    let on = on.each_ref().map(|c| &c[..]);
-    let reason = |(why, of): &(crate::session::NoChange, Vec<Position>)| {
-        let why = why.text(tests, on);
-        match &of[..] {
-            [] => why,
-            of => {
-                let of: Vec<String> = of.iter().map(|p| name(*p)).collect();
-                format!("{}: {why}", of.join(", "))
-            }
-        }
-    };
-    let (of_all, of_some): (Vec<_>, Vec<_>) = changes.why.iter().partition(|w| w.1.is_empty());
-    let mut why: Vec<String> = of_all.into_iter().map(reason).collect();
+    let tests = [columns, on].map(|of| of.each_ref().map(|c| &c[..]));
+    let [mut why, of_some] = crate::session::why_words(&changes.why, tests.into(), name);
     if changes.other_positions {
         why.push(
             "No change is given for an average or a difference that isn't of the same positions \
@@ -229,7 +200,7 @@ pub(super) fn why_no_change(
                 .into(),
         );
     }
-    (why, of_some.into_iter().map(reason).collect())
+    (why, of_some)
 }
 
 /// What heads the column of each of two tests that began `at`, and the same

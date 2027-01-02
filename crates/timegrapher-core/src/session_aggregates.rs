@@ -1,5 +1,6 @@
 //! Source-aware position and session aggregates, sharing the legacy estimator.
 use super::*;
+use crate::figure_text::{base_digits, printed_change};
 use crate::take_context::EDGE_S;
 
 /// Position, rate, amplitude, unsigned beat error, its known source, and
@@ -818,10 +819,11 @@ pub struct Comparison {
     pub hours: f64,
     /// Each position of the later test measured in both: rate at full
     /// wind, rate after `hours` and the change (s/d), then the same for
-    /// amplitude (degrees).
+    /// amplitude (degrees). No change where the two don't compare.
     pub rows: Vec<(Position, [Option<f64>; 6])>,
     /// The largest change in rate over the positions, crown right (12H)
-    /// left out ([`IM_NAME`]), s/d.
+    /// left out ([`IM_NAME`]), s/d. Neither it nor Ie is given where a rate
+    /// it is over doesn't compare.
     pub im: Option<f64>,
     /// The size of the change in the mean rate over the positions
     /// measured in both ([`IE_NAME`]), s/d.
@@ -835,6 +837,9 @@ pub struct Comparison {
     /// not recorded, don't compare (#1884). Each amplitude stands at its
     /// own lift. None when both were read at the same recorded lift.
     pub lifts: Option<LiftGap>,
+    /// Why a change isn't given, each reason with the positions it is for:
+    /// none where it is for all ([`TestChanges::why`]).
+    pub why: Vec<(NoChange, Vec<Position>)>,
 }
 
 /// Why two halves' amplitudes don't compare (#1884).
@@ -860,16 +865,6 @@ impl LiftGap {
             [Some(a), Some(b)] => ((a - b).abs() >= SAME_LIFT_DEG).then_some(Self::Differ(a, b)),
             [a, b] => Some(Self::NotRecorded(a.is_none(), b.is_none())),
         }
-    }
-
-    /// Why the amplitude change is not given: the one place that says
-    /// so, for the app's table, its CSV, its position line and the text
-    /// report. `later_h` is the later half's hours as their heads write
-    /// them (Trevor on #1922).
-    pub fn note(self, later_h: crate::reading_text::WindHours) -> String {
-        let h = later_h.short();
-        let why = self.why_of(["full-wind", &h], ["at full wind", &format!("at {h}")]);
-        format!("No amplitude change: {why}")
     }
 
     /// Why, of any two tests, the earlier first: what each is called before
@@ -909,34 +904,78 @@ pub const TWO_VERSIONS: &str = "The two tests were read by different versions \
     of the app, so part of a change can be the app's.";
 
 impl Comparison {
-    /// [`LiftGap::note`], where the amplitude change is not given.
+    /// Why the amplitude change is not given, where the lifts are why: the
+    /// CSV's one note.
     pub fn amplitude_note(&self, later_h: crate::reading_text::WindHours) -> Option<String> {
-        Some(self.lifts?.note(later_h))
+        let gap = NoChange::Lifts(self.lifts?);
+        Some(called(later_h, |tests, at| gap.text(tests, at)))
+    }
+
+    /// The same as a table prints it: each change as the printed figures
+    /// differ, so a reader's sum agrees (Norm 268 on #1866). JSON and CSV
+    /// keep the unrounded ones.
+    pub fn as_printed(&self) -> Self {
+        let mut c = self.clone();
+        for (_, v) in &mut c.rows {
+            for (change, digits) in [(2, base_digits::RATE), (5, base_digits::AMPLITUDE)] {
+                let of = v[change].and(v[change - 2].zip(v[change - 1]));
+                v[change] = of.map(|(a, b)| printed_change(a, b, digits));
+            }
+        }
+        let change = |a, b| printed_change(a, b, base_digits::RATE);
+        c.over_wind(change);
+        c
+    }
+
+    /// Gives Im and Ie, where both tests were of the six, each change as
+    /// `change` has it.
+    fn over_wind(&mut self, change: impl Fn(f64, f64) -> f64) {
+        let rates =
+            |(p, v): &(Position, [Option<f64>; 6])| Some((*p, [v[0]?, v[1]?], v[2].is_some()));
+        let both: Vec<_> = self.rows.iter().filter_map(rates).collect();
+        let [im, _, ie] = over_wind(&both, change).map(|v| v.filter(|_| self.six));
+        (self.im, self.ie) = (im, ie);
+    }
+
+    /// Why a change isn't given, a line each: what is said of all
+    /// positions, then of some, each called `name`.
+    pub fn notes(
+        &self,
+        later_h: crate::reading_text::WindHours,
+        name: &dyn Fn(Position) -> String,
+    ) -> Vec<String> {
+        called(later_h, |tests, at| {
+            why_words(&self.why, (tests, at), name).concat()
+        })
     }
 }
 
-/// Full wind (`full`) against `later`, `hours` on, read by
-/// [`evaluate_states`] as `session` reads a file with both. `lifts` are
-/// the lift angles each was read at, full wind first, None where one
-/// wasn't recorded; `picked` the positions each test was of, read or not,
+/// What the two tests are called in [`NoChange::text`], the later by its
+/// hours as the heads write them (Trevor on #1922).
+fn called<T>(
+    later_h: crate::reading_text::WindHours,
+    say: impl FnOnce([&str; 2], [&str; 2]) -> T,
+) -> T {
+    let h = later_h.short();
+    say(["full-wind", &h], ["at full wind", &format!("at {h}")])
+}
+
+/// Full wind (`full`) against `later`, `hours` on. `on` is what each was
+/// read on, full wind first, which says what compares, as it does for any
+/// two tests ([`test_changes`], Norm 268 on #4878); `picked` the positions each test was of, read or not,
 /// which say whether Im and Ie are given ([`Comparison::six`]). None when
 /// either is empty.
 pub fn comparison(
     full: &[SourcedFigures],
     hours: f64,
     later: &[SourcedFigures],
-    lifts: [Option<f64>; 2],
+    on: [&ReadOn; 2],
     picked: [&[Position]; 2],
 ) -> Option<Comparison> {
     if full.is_empty() || later.is_empty() {
         return None;
     }
-    let states = vec![
-        sourced_indices(Some(0.0), full),
-        sourced_indices(Some(hours), later),
-    ];
-    let report = evaluate_states(states, Vec::new());
-    // Im and Ie are over the six (NIHS 95-10, `evaluate_states`); the rows
+    // Im and Ie are over the six (NIHS 95-10, [`over_wind`]); the rows
     // are of every position both read, the 45° stops of a Ten test too
     // (#3062, step A1b; Walter 195), each its own position's figures.
     let over: Vec<Position> = Position::ALL
@@ -951,8 +990,7 @@ pub fn comparison(
         &sourced_indices_over(Some(0.0), full, &over),
         &sourced_indices_over(Some(hours), later, &over),
     );
-    let change = |x: Option<f64>, y: Option<f64>| y.zip(x).map(|(y, x)| y - x);
-    let lifts = LiftGap::of(lifts);
+    let mut both = Vec::new();
     let rows = later
         .iter()
         .enumerate()
@@ -962,33 +1000,71 @@ pub fn comparison(
             let p = f.0;
             let a = first.positions.iter().find(|v| v.position == p)?;
             let b = last.positions.iter().find(|v| v.position == p)?;
+            let mut change = |of: [Option<f64>; 2], kind, gap: Option<NoChange>| {
+                let change = of[1]? - of[0]?;
+                both.push((p, kind, gap));
+                gap.is_none().then_some(change)
+            };
+            let rate = [a.rate_s_per_day, b.rate_s_per_day];
+            let amplitude = [a.amplitude_deg, b.amplitude_deg];
+            let of = [
+                change(rate, changes::RATE, changes::rate_gap(on, p)),
+                change(amplitude, changes::AMPLITUDE, changes::amplitude_gap(on, p)),
+            ];
             Some((
                 p,
-                [
-                    a.rate_s_per_day,
-                    b.rate_s_per_day,
-                    change(a.rate_s_per_day, b.rate_s_per_day),
-                    a.amplitude_deg,
-                    b.amplitude_deg,
-                    change(a.amplitude_deg, b.amplitude_deg).filter(|_| lifts.is_none()),
-                ],
+                [rate[0], rate[1], of[0], amplitude[0], amplitude[1], of[1]],
             ))
         })
         .collect();
     let six = picked.into_iter().all(crate::stop::table::holds_the_six);
-    Some(Comparison {
+    let mut c = Comparison {
         hours,
         rows,
-        im: report.im.filter(|_| six),
-        ie: report.ie.filter(|_| six),
+        im: None,
+        ie: None,
         six,
-        lifts,
-    })
+        lifts: LiftGap::of(on.map(|t| t.lift_deg)),
+        why: changes::reasons(&both),
+    };
+    c.over_wind(|a, b| b - a);
+    Some(c)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clockstore::InputId;
+
+    /// What a test giving `figures` was read on, uncorrected, on one card.
+    fn read_on(figures: &[SourcedFigures], lift_deg: Option<f64>) -> ReadOn {
+        let rate = |f: &SourcedFigures| RateOn {
+            position: f.0,
+            bph: Some(28_800),
+            corrected: Some(false),
+            card: Some(InputId {
+                name: "USB Audio".into(),
+                ..InputId::default()
+            }),
+        };
+        ReadOn {
+            rates: figures.iter().map(rate).collect(),
+            lift_deg,
+        }
+    }
+
+    /// [`comparison`] of two tests read at `lifts`, on one card.
+    fn compared(
+        full: &[SourcedFigures],
+        hours: f64,
+        later: &[SourcedFigures],
+        lifts: [Option<f64>; 2],
+        picked: [&[Position]; 2],
+    ) -> Option<Comparison> {
+        let on = [read_on(full, lifts[0]), read_on(later, lifts[1])];
+        comparison(full, hours, later, on.each_ref(), picked)
+    }
+
     fn row(p: Position, value: f64, source: BeatErrorSource) -> SourcedFigures {
         (
             p,
@@ -1013,7 +1089,7 @@ mod tests {
         let full = [at(cd, 280.0), at(du, 300.0), at(cd, 290.0)];
         let later = [at(cd, 240.0), at(du, 260.0), at(cd, 250.0)];
         let six: [&[Position]; 2] = [&Position::ALL; 2];
-        let c = comparison(&full, 24.0, &later, [Some(52.0); 2], six).unwrap();
+        let c = compared(&full, 24.0, &later, [Some(52.0); 2], six).unwrap();
         let rows: Vec<_> = c.rows.iter().map(|(p, v)| (*p, v[3], v[4], v[5])).collect();
         let want = |p, a, b| (p, Some(a), Some(b), Some(b - a));
         assert_eq!(rows, [want(cd, 285.0, 245.0), want(du, 300.0, 260.0)]);
@@ -1043,14 +1119,14 @@ mod tests {
         // The later half's hours as its heads write them.
         let at = crate::reading_text::WindHours::measured(24.1);
         const BOTH_SIX: [&[Position]; 2] = [&Position::ALL; 2];
-        let same = comparison(&full, 24.0, &later, [Some(default); 2], BOTH_SIX).unwrap();
+        let same = compared(&full, 24.0, &later, [Some(default); 2], BOTH_SIX).unwrap();
         assert_eq!(same.lifts, None);
         assert!(same.amplitude_note(at).is_none());
         assert!(same.rows.iter().all(|(_, v)| v[5].is_some()));
         // Within a twentieth of a degree is the same lift: bit for bit.
         assert_eq!(
-            comparison(&full, 24.0, &later, [Some(55.0), Some(55.04)], BOTH_SIX).unwrap(),
-            comparison(&full, 24.0, &later, [Some(55.0); 2], BOTH_SIX).unwrap()
+            compared(&full, 24.0, &later, [Some(55.0), Some(55.04)], BOTH_SIX).unwrap(),
+            compared(&full, 24.0, &later, [Some(55.0); 2], BOTH_SIX).unwrap()
         );
         let withheld = |c: &Comparison| {
             for ((_, x), (_, y)) in same.rows.iter().zip(&c.rows) {
@@ -1059,15 +1135,15 @@ mod tests {
             }
             assert_eq!((c.im, c.ie), (same.im, same.ie));
         };
-        let apart = comparison(&full, 24.0, &later, [Some(default), Some(55.0)], BOTH_SIX).unwrap();
+        let apart = compared(&full, 24.0, &later, [Some(default), Some(55.0)], BOTH_SIX).unwrap();
         assert_eq!(apart.lifts, Some(LiftGap::Differ(default, 55.0)));
         withheld(&apart);
         assert_eq!(
             apart.amplitude_note(at).unwrap(),
-            "No amplitude change: the two tests used different lift angles \
+            "No amplitude change is given: the two tests used different lift angles \
              (52° at full wind, 55° at 24.1 h)."
         );
-        let tenth = comparison(&full, 24.0, &later, [Some(52.5), Some(52.0)], BOTH_SIX).unwrap();
+        let tenth = compared(&full, 24.0, &later, [Some(52.5), Some(52.0)], BOTH_SIX).unwrap();
         assert!(tenth
             .amplitude_note(at)
             .unwrap()
@@ -1080,11 +1156,11 @@ mod tests {
             ([Some(default), None], "the 24.1 h test's lift angle wasn't"),
             ([None, None], "neither test's lift angle was"),
         ] {
-            let c = comparison(&full, 24.0, &later, lifts, BOTH_SIX).unwrap();
+            let c = compared(&full, 24.0, &later, lifts, BOTH_SIX).unwrap();
             withheld(&c);
             assert_eq!(
                 c.amplitude_note(at).unwrap(),
-                format!("No amplitude change: {whose} recorded."),
+                format!("No amplitude change is given: {whose} recorded."),
                 "{lifts:?}"
             );
         }
@@ -1806,12 +1882,12 @@ mod tests {
             .enumerate()
             .map(|(i, p)| at(p, i as f64))
             .collect();
-        let c = comparison(&full, 24.0, &later, [Some(52.0); 2], [&Position::TEN; 2]).unwrap();
+        let c = compared(&full, 24.0, &later, [Some(52.0); 2], [&Position::TEN; 2]).unwrap();
         assert_eq!(c.rows.len(), 10);
         assert!(Position::TEN
             .iter()
             .all(|p| c.rows.iter().any(|r| r.0 == *p)));
-        let six = comparison(
+        let six = compared(
             &full[..6],
             24.0,
             &later[..6],
@@ -1832,7 +1908,7 @@ mod tests {
         use Position::{H1h30, CB, CH};
         let at = |p: Position, rate: f64| (p, Some(rate), Some(270.0), None, None, FigureSes::NONE);
         let of = |full: &[SourcedFigures], later: &[SourcedFigures], picked: [&[Position]; 2]| {
-            comparison(full, 24.0, later, [Some(52.0); 2], picked).unwrap()
+            compared(full, 24.0, later, [Some(52.0); 2], picked).unwrap()
         };
         let two = [CB, H1h30];
         let full = [at(CB, 3.0), at(H1h30, -1.0)];

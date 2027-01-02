@@ -396,13 +396,15 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let readings: Vec<Reading> = shown.into_iter().cloned().collect();
     let full = against.as_ref().map(|(full, hours)| {
         let full: Vec<Reading> = full.iter().map(|r| (*r).clone()).collect();
-        (text_report::figures(&full), *hours)
+        let on = crate::session::ReadOn::of(&full, Some(s.lift_deg));
+        (text_report::figures(&full), on, *hours)
     });
-    let earlier = full.as_ref().map(|(figures, hours)| Earlier {
+    // Both states are of one session, read at its one lift.
+    let now = crate::session::ReadOn::of(&readings, Some(s.lift_deg));
+    let earlier = full.as_ref().map(|(figures, on, hours)| Earlier {
         figures,
         hours: crate::reading_text::WindHours::given(0.0, *hours),
-        // Both states are of one session, read at its one lift.
-        lifts: [Some(s.lift_deg); 2],
+        on: [on, &now],
         // Recordings given by hand pick nothing: over those of the six.
         picked: (s.report.test_positions.as_deref()).unwrap_or(&Position::ALL),
     });
