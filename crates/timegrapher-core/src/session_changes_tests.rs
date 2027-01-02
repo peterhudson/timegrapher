@@ -312,6 +312,56 @@ fn figures_of_other_positions_have_no_change() {
     assert_eq!(given(&c.differences), [false; 4]);
 }
 
+/// Only what a figure is over keeps back its change: the later test's further
+/// position too, one reading of two that isn't corrected, and not a position
+/// that was read again.
+#[test]
+fn only_what_a_figure_is_over_keeps_back_its_change() {
+    let one = card("USB Audio");
+    let half = Position::H1h30;
+    let list = [&SIX[..], &[half]].concat();
+    let over = |a: &[Reading], b: &[Reading], lifts: [f64; 2]| {
+        of([a, b], &list, lifts.map(Some), [Some(&one); 2])
+    };
+    let a = six([1.0, 270.0, 0.1], [1.0, 2.0, 0.1]);
+    let more = [&a[..], &[reading(half, [9.0, 280.0, 0.9])]].concat();
+    let c = over(&a, &more, [52.0; 2]);
+    assert_eq!(given(&c.averages), [false; 3]);
+    assert!(c.other_positions);
+
+    let (mut one_clock, mut both) = (more.clone(), more.clone());
+    clock(&mut both);
+    clock(&mut one_clock[..6]);
+    let c = over(&both, &one_clock, [52.0; 2]);
+    assert_eq!(given(&c.differences), [false, true, true, true]);
+    assert_eq!(c.why, [(NoChange::OneCorrected, [half].to_vec())]);
+
+    let again = [&a[..], &a[..1]].concat();
+    assert_eq!(given(&over(&a, &again, [52.0; 2]).averages), [true; 3]);
+    let corrected = [&both[..6], &a[..1]].concat();
+    let c = over(&both[..6], &corrected, [52.0; 2]);
+    assert_eq!(given(&c.positions[0].1), [false, true, true]);
+
+    // A beat rate that differs is said once, of its one position.
+    let mut slower = a.clone();
+    slower[2].bph = 21_600;
+    let why = [(NoChange::BeatRates, [SIX[2]].to_vec())];
+    assert_eq!(over(&a, &slower, [52.0; 2]).why, why);
+
+    // With a reason given, or no average in one test, it isn't also said
+    // that the positions are others.
+    slower.iter_mut().for_each(|r| r.bph = 21_600);
+    assert!(!over(&a, &slower[..5], [52.0; 2]).other_positions);
+    assert!(!over(&a, &a[..1], [52.0; 2]).other_positions);
+
+    // A position with a rate alone isn't one the amplitude's reason is of.
+    let mut no_amplitude = a.clone();
+    no_amplitude[3].measurement.amplitude_deg = None;
+    let c = over(&a, &no_amplitude, [52.0, 50.0]);
+    let lifts = NoChange::Lifts(LiftGap::Differ(52.0, 50.0));
+    assert_eq!(c.why, [(lifts, Vec::new())]);
+}
+
 /// A list that has one position twice is another average than one that has
 /// another twice, and the same one compares.
 #[test]

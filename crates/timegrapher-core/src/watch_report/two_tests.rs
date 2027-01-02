@@ -18,18 +18,22 @@ pub(super) fn in_order(takes: &[PathBuf]) -> Option<InOrder> {
         return None;
     }
     let (a, b) = ((a.clone(), started(a)?), (b.clone(), started(b)?));
-    // The names of the folders repeat an hour where a clock is put back.
     let order = match (began_utc(&a.0), began_utc(&b.0)) {
         (Some(a), Some(b)) => a.cmp(&b),
         _ => a.1.cmp(&b.1),
     };
     match order {
+        // Two with one heading can't be told apart on the page.
+        _ if a.1 == b.1 => None,
         std::cmp::Ordering::Less => Some([a, b]),
         std::cmp::Ordering::Equal => None,
         std::cmp::Ordering::Greater => Some([b, a]),
     }
 }
 
+/// When the take in `dir` began, where its record says: the name of its
+/// folder is to the minute, and is by clocks that can be put back or forward
+/// before the next, or that are another time zone's.
 fn began_utc(dir: &Path) -> Option<chrono::DateTime<chrono::FixedOffset>> {
     let utc = crate::library::started_utc_in(dir)?;
     chrono::DateTime::parse_from_rfc3339(&utc).ok()
@@ -193,7 +197,7 @@ pub(super) const CHANGE_PM: &str =
 
 /// Why figures both tests have are given no change: what is said of all
 /// that both have, and of some positions.
-fn why_no_change(
+pub(super) fn why_no_change(
     changes: &TestChanges,
     columns: &[String; 2],
     on: &[String; 2],
@@ -241,8 +245,6 @@ pub(super) fn columns(at: [NaiveDateTime; 2]) -> ([String; 2], [String; 2]) {
 /// How long after the first test the second began: in hours, and in days from
 /// three of them.
 pub(super) fn apart([(first, first_at), (second, second_at)]: &InOrder) -> String {
-    // The names of the folders are to the minute, and leave out a clock put
-    // forward between them.
     let apart = match (began_utc(first), began_utc(second)) {
         (Some(a), Some(b)) => b - a,
         _ => *second_at - *first_at,

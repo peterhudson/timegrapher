@@ -42,7 +42,10 @@ fn both_tests_are_side_by_side_and_the_earlier_is_first() {
     ];
     let [first, second] = two("two", &later);
     add(&first, "notes = \"Before\"");
-    add(&second, "notes = \"After\"");
+    add(&second, "notes = \"After\"\nwatch = \"Explorer\"");
+    edit(&second, |t| {
+        t.replace("settle_s = 0.0", "settle_s = 0.0\nwind_h = 24.0")
+    });
     let standard = Template {
         take_pages: TakePages::Results,
         ..Template::new("Standard")
@@ -59,7 +62,8 @@ fn both_tests_are_side_by_side_and_the_earlier_is_first() {
 
     assert!(has(page, "Two Positions Tests, 24.1 hours apart"));
     assert!(has(page, "15 December 2026, 9:19 pm"));
-    assert!(has(page, "16 December 2026, 9:25 pm"));
+    assert!(has(page, "16 December 2026, 9:25 pm, 24 h after winding"));
+    assert_eq!(page[0], "Explorer");
     for (i, dir) in both.iter().enumerate() {
         let (own, _) = page_and_table(dir, None, &Template::new("Summary"));
         let own: Vec<String> = own.lines().map(String::from).collect();
@@ -95,7 +99,126 @@ fn both_tests_are_side_by_side_and_the_earlier_is_first() {
     assert!(has(page, "Not corrected for the sound card's clock"));
     assert!(!has(page, UNCORRECTED) && !has(page, "No rate change"));
     assert!(has(&pages[1], "15 December") && has(&pages[2], "16 December"));
+    for own in &pages[1..] {
+        // The table of both has no ±, so each has its own.
+        assert!(own.iter().any(|t| t.contains(" ± ")), "{own:#?}");
+    }
     let _ = std::fs::remove_dir_all(first.parent().unwrap());
+}
+
+/// A change has its sign where the figures have none, also up; a difference
+/// only one test gives has its row and one neither gives has none; each test's
+/// bars are its own, the earlier's grey; and the photos are in their order.
+#[test]
+fn a_rise_has_its_plus_and_each_bar_is_its_own_tests() {
+    let risen = [("DU", Some(15.0)), ("DD", Some(4.0)), ("CD", Some(-7.0))];
+    let [first, second] = two("risen", &risen);
+    let (summary, shop) = (Template::new("Summary"), Shop::default());
+    let about = about(None, &summary, &shop);
+    let both = [second.clone(), first.clone()];
+    let page = &pages(&both, &about)[0];
+    assert_eq!(after(page, AVERAGES[0], 9)[6..], ["Change", "+1.7", "s/d"]);
+    let largest = "Largest difference in rate between positions";
+    assert_eq!(
+        after(page, largest, 3),
+        ["15.0 s/d", "22.0 s/d", "+7.0 s/d"]
+    );
+    assert!(has(page, two_tests::CHANGE_PM));
+    assert!(!has(page, "No change is given"));
+
+    let order = two_tests::in_order(&both).unwrap();
+    let (title, parts) = two_tests::read(&order, &about).unwrap();
+    let Part::TwoTests(t) = &parts[0] else {
+        panic!("no two tests")
+    };
+    let rates: Vec<f64> = t.bars.iter().map(|b| b.rate.unwrap().round()).collect();
+    assert_eq!(rates, [9.0, 15.0, 4.0, 4.0, -6.0, -7.0]);
+    let sheet = draw(&title, &parts, &[], (&shop, None), about.paper, &[]);
+    let drawn = sheet.marks()[0].iter().filter_map(|m| match m {
+        Mark::Block { colour, .. } => Some(*colour),
+        _ => None,
+    });
+    let (grey, up, down) = (colour::EARLIER, colour::GAINS, colour::LOSES);
+    let (key, bars) = ([grey, up, down], [grey, up, grey, up, grey, down]);
+    assert_eq!(drawn.collect::<Vec<_>>(), [&key[..], &bars].concat());
+
+    let photos = [second.join("b.jpg"), first.join("a.jpg")];
+    let asked = std::cell::RefCell::new(Vec::new());
+    let read = |path: &Path, _: PictureKind| {
+        asked.borrow_mut().push(path.to_path_buf());
+        Err("not read".into())
+    };
+    let mut with_photos = Template::new("Summary");
+    with_photos.take_photos = true;
+    let about = About {
+        report: &with_photos,
+        take_photos: &photos,
+        read: &read,
+        ..about
+    };
+    report(&both, 0, &about).unwrap();
+    assert_eq!(asked.take(), [photos[1].clone(), photos[0].clone()]);
+
+    // The later of two positions: no vertical ones, so no such difference.
+    let kept = Some(POSITIONS_TEST_FILE);
+    let flat = beside(&first, "2026-12-17 21.25 Positions Test", &risen[..2], kept);
+    let page = &pages(&[flat.clone(), first.clone()], &about)[0];
+    let minus = "Vertical minus horizontal, rate";
+    assert_eq!(after(page, minus, 3), ["−12.5 s/d", "", ""]);
+    assert!(has(
+        page,
+        "No change is given for an average or a difference"
+    ));
+    assert!(page
+        .iter()
+        .any(|l| l.starts_with("Largest beat error, ") && l.contains(" then ")));
+    let flat_too = beside(&first, "2026-12-18 21.25 Positions Test", &risen[..2], kept);
+    let page = &pages(&[flat.clone(), flat_too], &about)[0];
+    assert!(!page.iter().any(|l| l == minus), "{page:#?}");
+
+    // One position has no averages, so there is no ± of a change to explain.
+    let alone = beside(&first, "2026-12-19 21.25 Positions Test", &risen[..1], kept);
+    let page = &pages(&[flat, alone], &about)[0];
+    assert!(!has(page, two_tests::CHANGE_PM), "{page:#?}");
+    let _ = std::fs::remove_dir_all(first.parent().unwrap());
+}
+
+/// The earlier is the one that began first, where the clocks were put back
+/// between the two, and the time between them is the real one. Two inputs of
+/// one name aren't known to be one.
+#[test]
+fn a_tests_record_says_which_was_first() {
+    let [_, second] = two("put-back", &SIX[..2]);
+    let kept = Some(POSITIONS_TEST_FILE);
+    let before = beside(&second, "2026-11-01 01.50 Positions Test", &SIX[..2], kept);
+    let after = beside(&second, "2026-11-01 01.10 Positions Test", &SIX[..2], kept);
+    let record = |dir: &Path, utc: &str, more: &str| {
+        let text = format!(r#"{{"device": "USB Audio", "started_utc": "{utc}"{more}}}"#);
+        std::fs::write(dir.join(crate::take::RECORD), text).unwrap();
+    };
+    record(&before, "2026-11-01T08:50:00Z", "");
+    record(&after, "2026-11-01T09:10:00Z", "");
+    let (summary, shop) = (Template::new("Summary"), Shop::default());
+    let about = about(None, &summary, &shop);
+    let both = [after.clone(), before.clone()];
+    let order = two_tests::in_order(&both).unwrap();
+    assert_eq!(order.each_ref().map(|t| &t.0), [&before, &after]);
+    assert_eq!(two_tests::apart(&order), "0.3 hours");
+    let page = pages(&both, &about).concat();
+    assert!(!has(&page, "No rate change"), "{page:#?}");
+    // Two with one time in their names would have one heading.
+    let twin = beside(
+        &second,
+        "2026-11-01 01.50 Positions Test 2",
+        &SIX[..2],
+        kept,
+    );
+    record(&twin, "2026-11-01T09:50:00Z", "");
+    assert!(two_tests::in_order(&[before.clone(), twin]).is_none());
+    record(&after, "2026-11-01T09:10:00Z", r#", "device_twin": true"#);
+    let page = pages(&both, &about).concat();
+    assert!(has(&page, "one sound card isn't known"), "{page:#?}");
+    let _ = std::fs::remove_dir_all(second.parent().unwrap());
 }
 
 /// Each test's own lift angle is on its line, with no amplitude change and
@@ -129,6 +252,31 @@ fn tests_at_two_lift_angles_say_each_and_give_no_amplitude_change() {
     let _ = std::fs::remove_dir_all(first.parent().unwrap());
 }
 
+/// A reason that is of some positions names them, as the others have a change.
+#[test]
+fn a_reason_of_some_positions_names_them() {
+    let changes = crate::session::TestChanges {
+        positions: Vec::new(),
+        averages: Default::default(),
+        differences: Default::default(),
+        why: [(
+            crate::session::NoChange::OneCorrected,
+            [Position::CH, Position::H6].to_vec(),
+        )]
+        .to_vec(),
+        other_positions: false,
+    };
+    let (columns, on) = (
+        ["a", "b"].map(String::from),
+        ["on a", "on b"].map(String::from),
+    );
+    let name = |p: Position| p.words_in(PositionNames::Crown);
+    let (all, some) = two_tests::why_no_change(&changes, &columns, &on, &name);
+    let named = "Dial Up, Crown Left: No rate change is given: ";
+    assert!(some.len() == 1 && some[0].starts_with(named), "{some:?}");
+    assert!(all.is_empty(), "{all:?}");
+}
+
 /// Two tests are side by side only where each can be read and it is known
 /// which was first; else they are the list, which says why.
 #[test]
@@ -141,22 +289,6 @@ fn two_that_cant_be_set_side_by_side_are_a_list() {
     assert_eq!(in_order(&[both[0].clone(), both[0].clone()]), None);
     let (summary, shop) = (Template::new("Summary"), Shop::default());
     let about = about(None, &summary, &shop);
-    // A clock put back between them: the folders' names say the other order.
-    let began = |dir: &Path, utc: &str| {
-        let text = format!("{{\"device\": \"USB Audio\", \"started_utc\": \"{utc}\"}}");
-        std::fs::write(dir.join("session.json"), text).unwrap();
-    };
-    let kept = [&first, &second].map(|d| std::fs::read(d.join("session.json")).ok());
-    began(&first, "2026-12-16T09:10:00Z");
-    began(&second, "2026-12-16T08:50:00Z");
-    assert_eq!(in_order(&both), Some([second.clone(), first.clone()]));
-    for (dir, was) in [&first, &second].into_iter().zip(kept) {
-        let file = dir.join("session.json");
-        match was {
-            Some(was) => std::fs::write(file, was).unwrap(),
-            None => std::fs::remove_file(file).unwrap(),
-        }
-    }
     std::fs::remove_file(second.join("take.wav")).unwrap();
     let list = list::read(&both, &about).unwrap();
     let list = draw(&list.0, &list.1, &[], (&shop, None), about.paper, &[]);
@@ -212,7 +344,7 @@ fn the_columns_and_the_time_between() {
 #[test]
 fn two_tests_are_one_page_and_many_positions_run_on() {
     let about = vec![
-        "Each average is the mean of the 6 positions measured.".to_string(),
+        "Each average is the mean of the 6 positions measured".to_string(),
         clock_text(ClockApplied {
             from: ClockFrom::Usb,
             ppm: -6.0,
@@ -237,7 +369,12 @@ fn two_tests_are_one_page_and_many_positions_run_on() {
             inside(&sheet, FOOTER);
             texts(&sheet)
         };
-        assert_eq!(drawn(6, &Shop::default()).len(), 1, "{paper:?}");
+        let one = drawn(6, &Shop::default());
+        assert_eq!(one.len(), 1, "{paper:?}");
+        let one: Vec<String> = one.concat().into_iter().map(|t| t.1).collect();
+        assert!(has(&one, "drawn as the black line on each bar"));
+        // One paragraph, each line with its full stop.
+        assert!(has(&one, "positions measured. The rate"));
         let pages = drawn(45, &Shop::default());
         assert!(pages.len() > 2);
         let all: Vec<&String> = pages.iter().flatten().map(|t| &t.1).collect();
