@@ -10,13 +10,14 @@ const WHOLE: [(&str, f64, f64); 3] = [
 ];
 
 /// A Complication Test's take of `stretches` in Dial Up, of a watch that runs
-/// down from 290° by 3° a minute and is 20° lower and 6 s/d slower with the
-/// complication on. With no `unlock` its beat error is the drop's.
+/// down from 290° by 3° a minute and is 20° lower and 6 s/d faster with the
+/// complication on. With no `unlock` its beat error is the drop's, and it is
+/// 6 s/d slower instead.
 fn test(name: &str, stretches: &[(&str, f64, f64)], unlock: bool) -> PathBuf {
     let dir = take(&format!("complication-{name}"), &SIX[..1], "{}");
     std::fs::remove_file(dir.join(crate::library::POSITIONS_TEST_FILE)).unwrap();
     let mut cfg = SynthConfig {
-        duration_s: 225.0,
+        duration_s: 245.0,
         rate_s_per_day: 0.0,
         beat_error_ms: 0.4,
         ..Default::default()
@@ -24,11 +25,12 @@ fn test(name: &str, stretches: &[(&str, f64, f64)], unlock: bool) -> PathBuf {
     if !unlock {
         cfg.sounds[0].gain = 0.0;
     }
+    let on_rate = if unlock { 10.0 } else { -2.0 };
     let on = |t: f64| (65.0..157.0).contains(&t);
     let audio = generate(
         &cfg,
         move |t| 290.0 - t / 20.0 - if on(t) { 20.0 } else { 0.0 },
-        move |t| if on(t) { -2.0 } else { 4.0 },
+        move |t| if on(t) { on_rate } else { 4.0 },
     );
     crate::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
     let mut toml = String::from("bph = 28800\nlift = 52.0\nlift_known = true\n");
@@ -106,7 +108,7 @@ fn a_complication_test_has_a_page_of_its_own() {
     // The run-down drops out: what is left is what was put in.
     for (head, (is, put)) in heads.iter().zip([
         (found.amplitude_deg.unwrap(), -20.0),
-        (found.rate_s_per_day.unwrap(), -6.0),
+        (found.rate_s_per_day.unwrap(), 6.0),
         (found.beat_error_ms.unwrap(), 0.0),
     ]) {
         assert!((number(&head.1) - is.value).abs() < 0.51, "{head:?}");
@@ -114,6 +116,7 @@ fn a_complication_test_has_a_page_of_its_own() {
         assert_eq!(head.2.contains('±'), is.se.is_some(), "{head:?}");
     }
     assert!(heads[0].1.starts_with('−') && heads[0].1.ends_with('°'));
+    assert!(heads[1].1.starts_with('+'), "{heads:?}");
     assert!(heads[0].2.starts_with("± "), "{heads:?}");
     assert!(all.contains(&crate::figure_text::figure_minus(&words)));
     assert!(all.contains("lower with the complication on"), "{all}");
@@ -133,7 +136,7 @@ fn a_complication_test_has_a_page_of_its_own() {
     // At each stretch's middle.
     for (row, [amplitude, rate]) in rows
         .iter()
-        .zip([[288.5, 4.0], [264.25, -2.0], [280.5, 4.0]])
+        .zip([[288.5, 4.0], [264.25, 10.0], [280.5, 4.0]])
     {
         assert!((number(&row[1]) - amplitude).abs() < 1.1, "{row:?}");
         assert!((number(&row[2]) - rate).abs() < 0.5, "{row:?}");
@@ -143,6 +146,8 @@ fn a_complication_test_has_a_page_of_its_own() {
 
     let alone = report(&dir, TakePages::None);
     assert_eq!(alone.len(), 1, "no page where the report asks for none");
+    let first = alone[0].join(" ");
+    assert!(first.contains(&crate::figure_text::figure_minus(&words)));
     done(&dir);
 }
 
@@ -194,7 +199,7 @@ fn a_stretch_left_out_is_said_with_why() {
 fn what_the_stretches_were_read_with_is_said() {
     let dir = test("drop", &WHOLE, false);
     add(&dir, "card_ppm_fast = 100.0");
-    edit(&dir, |t| format!("{t}{}", entry("DD", 222.0, 225.0)));
+    edit(&dir, |t| format!("{t}{}", entry("DD", 222.0, 245.0)));
     let log: String = (0..25)
         .map(|i| {
             let c = if i < 22 { 21.0 } else { 30.0 };
@@ -203,7 +208,15 @@ fn what_the_stretches_were_read_with_is_said() {
         .collect();
     let log = format!("take_s,temperature_c\n{log}");
     std::fs::write(dir.join("temperature.csv"), log).unwrap();
+    let first = report(&dir, TakePages::None)[0].join(" ");
     let (page, all) = own(&dir);
+    for said in [&first, &all] {
+        // Too short for a rate's ±; and with a true minus.
+        assert!(
+            said.contains("rate −6.") || said.contains("rate −5."),
+            "{said}"
+        );
+    }
     assert!(all.contains("Each stretch's beat error is from the drop."));
     assert!(all.contains("The rate is corrected by"), "{all}");
     assert!(!all.contains(UNCORRECTED), "{all}");
@@ -225,5 +238,17 @@ fn stretches_in_two_positions_are_named_by_them() {
     let names: Vec<_> = rows(&page, 2).into_iter().map(|r| r[0].clone()).collect();
     assert_eq!(names, ["Dial Up, Off", "Dial Down, On"]);
     assert!(!all.contains("Measured in"), "{all}");
+    done(&dir);
+}
+
+/// A co-axial's amplitudes are said to be estimates on the first page, as
+/// On less Off is given there too.
+#[test]
+fn a_coaxials_amplitudes_are_said_to_be_estimates() {
+    let dir = test("coaxial", &WHOLE[..2], true);
+    add(&dir, "calibre = \"Omega 8500\"");
+    let first = report(&dir, TakePages::None)[0].join(" ");
+    let says = crate::measure::COAXIAL_ESTIMATE_LONG;
+    assert!(first.contains(says), "{first}");
     done(&dir);
 }
