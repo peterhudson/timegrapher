@@ -255,6 +255,17 @@ fn the_pick_needs_a_stand_and_full_wind_and_is_kept() {
 /// A click on the last text drawn `words` in the Positions menu, which
 /// its button opens.
 fn click_menu(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
+    click_in(app, ctx, words, |app, ui| app.positions_list(ui, false));
+}
+
+/// A click on the last text drawn `words` in what `draw` draws, and every
+/// text drawn after it.
+fn click_in(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    words: &str,
+    draw: fn(&mut TimegrapherApp, &mut egui::Ui),
+) -> Vec<String> {
     let mut frame = |events| {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -265,7 +276,7 @@ fn click_menu(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
             ..Default::default()
         };
         ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.positions_list(ui, false));
+            egui::CentralPanel::default().show(ctx, |ui| draw(app, ui));
         })
     };
     frame(vec![]);
@@ -286,6 +297,53 @@ fn click_menu(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
     for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
         frame(vec![e]);
     }
+    let texts = frame(vec![]).shapes;
+    (texts.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Positions menu opens with the test set up, and no longer once the
+/// stand goes through the positions of the size picked.
+#[test]
+fn the_menu_is_fixed_in_the_move_through() {
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut app, _) = set_up(|log| open_fakes_holding(log, named(), &held));
+    let opens = |app: &mut TimegrapherApp| {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let drawn = click_in(app, &ctx, "26", TimegrapherApp::positions_settings);
+        drawn.iter().any(|t| t == "50 Positions")
+    };
+    assert!(opens(&mut app));
+    app.start_ready_test();
+    assert!(app.moving_through());
+    assert!(!opens(&mut app));
+    held.store(true, Ordering::SeqCst);
+}
+
+/// Cancel Test part way through the move-through leaves the card where the
+/// stand last had the watch, not where it was going.
+#[test]
+fn cancel_test_part_way_leaves_the_card_where_the_watch_was() {
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut app, _) = set_up(|log| open_fakes_holding(log, named(), &held));
+    app.start_ready_test();
+    wait(&mut app, "never got there", |a| {
+        a.move_through().unwrap().been == NAMED
+    });
+    assert_eq!(app.shown_position().core(), named(), "going there");
+    let arrives = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        held.store(true, Ordering::SeqCst);
+    });
+    app.leave_ready_test();
+    arrives.join().unwrap();
+    let last = SIZE.move_through()[NAMED - 1].key().unwrap();
+    assert_eq!(app.shown_position().core(), last);
 }
 
 /// A size clicked in the menu is the next test; a position ticked there goes
@@ -423,6 +481,14 @@ fn a_test_through_its_rounds_opens_with_its_own_figures() {
     assert!(visited.len() > 52, "{visited:?}");
     let third = &visited[52..];
     assert_eq!(third, [slipped], "where round 2 ended");
+    // The stand slipped in one visit of round 2.
+    let flagged = visited[30];
+    let moved = timegrapher_core::stand::note::Fault::Moved {
+        deg: 2.0,
+        allowed_deg: 1.0,
+    };
+    let test = b.app.bench.test.guided.as_mut().unwrap();
+    test.note_stand(30, moved.clone());
     read_through(&mut b.app);
     let (at, manifest) = b.saved("kept");
     read_through(&mut b.app);
@@ -455,6 +521,21 @@ fn a_test_through_its_rounds_opens_with_its_own_figures() {
     let kept = shown(&at);
     assert_eq!((kept.positions.len(), kept.stops.len()), (26, 26));
     assert_eq!(kept.format, guided::RESULTS_FORMAT);
+    let notes = |f: &guided::FullWind| {
+        let of = |r: &guided::KeptRow| {
+            let p = Stand::parse(&r.position).unwrap();
+            r.stand_notes
+                .iter()
+                .map(move |n| (p, n.fault.clone()))
+                .collect::<Vec<_>>()
+        };
+        f.positions.iter().flat_map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(notes(&kept), [(flagged, moved)], "in its position's row");
+    let table = kept.sphere_table().unwrap();
+    let (n, averages, _) = crate::watches::test_summary(&kept);
+    let [rate, amplitude] = table.sphere_average;
+    assert_eq!((n, averages), (26, [rate, amplitude, None]), "in Watches");
     assert_eq!(figures(&kept.sphere_table().unwrap()), figures(&live));
 
     // Another engine's figures, read again from the sound.
@@ -471,7 +552,16 @@ fn a_test_through_its_rounds_opens_with_its_own_figures() {
     std::fs::write(&file, old.to_json()).unwrap();
     let again = shown(&at);
     assert_eq!(again.engine, guided::engine());
+    assert_eq!(notes(&again), notes(&kept));
     assert_eq!(figures(&again.sphere_table().unwrap()), figures(&live));
+
+    // No test 24 hours after is set against it, from Watches or its file.
+    let takes = at.parent().unwrap();
+    let mut other = idle();
+    assert_eq!(guided::full_winds(takes).count(), 0);
+    assert_eq!(other.read_full_wind(&file), None);
+    let said = other.message.as_ref().unwrap();
+    assert!(said.0.contains("runs at full wind only"), "{said:?}");
 
     // A build that doesn't know the key, or the size.
     let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -480,6 +570,8 @@ fn a_test_through_its_rounds_opens_with_its_own_figures() {
     assert_eq!(shown(&at).sphere, None);
     json.as_object_mut().unwrap().remove("sphere");
     std::fs::write(&file, json.to_string()).unwrap();
+    assert_eq!(guided::full_winds(takes).count(), 1, "as any other test");
+    assert!(other.read_full_wind(&file).is_some());
     let plain = shown(&at);
     assert_eq!(
         (&plain.positions, &plain.stops),

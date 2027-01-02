@@ -135,6 +135,26 @@ fn the_banners_buttons_stay_where_they_are() {
     }
 }
 
+/// A finished whole-sphere test offers no measuring of its last position
+/// again, which its rounds couldn't take in; the six positions' does.
+#[test]
+fn no_last_position_is_measured_again() {
+    let ended = |mut test: Test| {
+        test.step = test.order().len();
+        test.readings = Some(test.done.clone());
+        test.take_carries_on = true;
+        assert!(test.ended_whole());
+        test.last_again()
+    };
+    assert_eq!(ended(test_at(52)), None);
+    let mut six = Test::new();
+    six.done = six_readings();
+    six.spans = (six.order().iter().enumerate())
+        .map(|(i, p)| (*p, i as f64 * 90.0, i as f64 * 90.0 + 60.0))
+        .collect();
+    assert_eq!(ended(six), Some(5));
+}
+
 /// Core's words for the time left, without theirs around it.
 fn left(left_s: f64, visits: usize) -> String {
     let words = left_words(left_s, visits, 20.0, 60.0);
