@@ -60,6 +60,24 @@ fn report(dir: &Path) -> (Sheet<'static>, Vec<Vec<String>>) {
     (sheet, all_pages(&takes, &about))
 }
 
+/// The texts of the page of `r`, a run of the take in `dir`, its readings as
+/// `change` leaves them.
+fn drawn(dir: &Path, r: &Results, change: impl Fn(&mut Vec<Reading>)) -> String {
+    with_session(dir, PositionNames::Crown, |s| {
+        let (report, shop) = (Template::new("Standard"), Shop::default());
+        let about = about(None, &report, &shop);
+        let title = title(s, dir, &about);
+        let mut readings = s.readings.clone();
+        change(&mut readings);
+        let page = reserve_page::page(&title, r, &readings, about.names);
+        let parts = [Part::Take(Box::new(page))];
+        let sheet = draw(&title, &parts, &[], (&shop, None), about.paper, &[]);
+        let texts = texts(&sheet).into_iter().flatten().map(|t| t.1);
+        texts.collect::<Vec<_>>().join(" ")
+    })
+    .unwrap()
+}
+
 fn done(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
@@ -91,10 +109,17 @@ fn a_power_reserve_test_has_a_page_of_its_own() {
     assert!(at.is_sorted(), "{all}");
     // Every sixth hour is marked under each.
     assert_eq!(page.iter().filter(|t| *t == "18").count(), 3, "{all}");
+    assert!(!page.contains(&"2".into()), "{all}");
+    assert!(
+        page.contains(&"+2.0".into()) || page.contains(&"+2".into()),
+        "{all}"
+    );
     let said = all.replace('\n', " ");
     assert!(said.contains(&r.sentence("Dial Up")), "{said}");
     assert!(said.contains(r.measured()), "{said}");
-    assert!(said.contains("Each step is one hour. A gap is an hour with no figure."));
+    let steps = "Each step is one hour. A gap is an hour with no figure. Hours are counted \
+                 from the first beat heard. The band along the steps is their ±.";
+    assert!(said.contains(steps), "{said}");
     assert!(
         !said.contains("grey") && !said.contains("bar") && !said.contains("came back"),
         "{said}"
@@ -153,6 +178,10 @@ fn each_hour_is_drawn_as_the_pane_has_it() {
             .windows(2)
             .all(|p| (p[1].0 - p[0].1).abs() < 0.01));
     }
+    // Each is joined to the next: of eleven, all but the last and the one
+    // before the gap.
+    let joins = |m: &&Mark| matches!(**m, Mark::Line { from, to, width, .. } if width > 1.1 && from.0 == to.0);
+    assert_eq!(marks.iter().filter(joins).count(), 2 * 9);
     // Nothing joins the two sides of the gap.
     let over = |m: &&Mark| {
         matches!(**m, Mark::Line { from, to, width, .. }
@@ -262,6 +291,137 @@ fn a_turned_run_says_what_its_hours_are() {
     assert!(page
         .join(" ")
         .contains("Each step is one whole round, the mean of 2 positions."));
+}
+
+/// A run of less than a round has nothing drawn, and its page says so and not
+/// what a step is; one whose kept hours don't follow its rounds says that.
+#[test]
+fn a_turned_run_with_nothing_drawn_says_why() {
+    let cycle = json!({ "positions": ["DU", "CD"], "settle_s": 20.0, "each_s": 2680.0,
+        "visits": [], "pause_positions": [], "stopped_in": "CD" });
+    let part = json!({ "start_s": 0.0, "span_s": 1800.0, "rate_s_per_day": null,
+        "amplitude_deg": null, "beat_error_ms": null, "mean_of": { "positions": 2, "rounds": 0 } });
+    let own = json!({ "position": "DU CD", "cycle": cycle, "hours_read": "whole_rounds" });
+    let (dir, mut r) = reserve("reserve-part", &[hour(0, part)], own);
+    let all = report(&dir).1[1].join(" ");
+    assert!(
+        all.contains("The run has no whole round, so no rounds are drawn."),
+        "{all}"
+    );
+    assert!(!all.contains("Each step"), "{all}");
+
+    // Left out for good, as where some of the take's sound is gone.
+    let was = crate::power_reserve::ReadAt {
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        masked: Vec::new(),
+    };
+    r.leave_out(was);
+    let all = drawn(&dir, &r, |_| {});
+    done(&dir);
+    assert!(all.contains(r.left_out_words().unwrap()), "{all}");
+    assert!(!all.contains("Each step"), "{all}");
+}
+
+/// What is said of hours is said of rounds where the rows are rounds.
+#[test]
+fn rows_of_rounds_are_called_rounds() {
+    let cycle = json!({ "positions": ["DU", "CD"], "settle_s": 20.0, "each_s": 2680.0,
+        "visits": [], "pause_positions": [], "stopped_in": "CD" });
+    let own = json!({ "position": "DU CD", "cycle": cycle, "hours_read": "whole_rounds" });
+    let thin = json!([{ "code": "reading_windows", "reading": "amplitude",
+        "windows_used": 40, "windows_in_span": 1800 }]);
+    let round = |i: usize| {
+        json!({ "start_s": 5400.0 * i as f64, "span_s": 5400.0, "hour": 3 * i / 2,
+            "rate_s_per_day": null, "caveats": thin,
+            "amplitude_deg": if i == 8 { 60.0 } else { 280.0 - i as f64 },
+            "mean_of": { "positions": 2, "rounds": 1 } })
+    };
+    let rows: Vec<Value> = (0..12).map(|i| hour(i, round(i))).collect();
+    let (dir, _) = reserve("reserve-called", &rows, own);
+    let all = report(&dir).1[1].join(" ");
+    done(&dir);
+    for said in [
+        "read from only part of its round.",
+        "edge is a round off its scale.",
+        "No rate could be read in any round.",
+    ] {
+        assert!(all.contains(said), "{said}: {all}");
+    }
+}
+
+/// What limits single figures is said too: an hour a day on that was not
+/// read, or read from little; why no hour has a rate; estimates; and with no
+/// ± there is no word of a band.
+#[test]
+fn what_limits_an_hours_figures_is_said() {
+    let says = |name: &str, own: &dyn Fn(usize) -> Value| {
+        let (dir, r) = reserve(name, &hours(30, own), json!({}));
+        let page = report(&dir).1.remove(1);
+        done(&dir);
+        (r, page)
+    };
+    let few = |reading: &str, used: u32| {
+        json!([{ "code": "reading_windows", "reading": reading,
+            "windows_used": used, "windows_in_span": 1800 }, { "code": "coaxial_estimate" }])
+    };
+    let (r, page) = says("reserve-thin", &|i| match i {
+        24 => json!({ "caveats": few("amplitude", 40) }),
+        _ => json!({}),
+    });
+    let why = r.hours[24].thin(crate::confidence::Figure::Amplitude);
+    let why = why.unwrap().long(None).unwrap();
+    let all = page.join(" ");
+    assert!(
+        all.contains(&format!("Amplitude 24 h after winding: {why}")),
+        "{all}"
+    );
+    let estimate = crate::power_reserve::estimate_note(&r.hours).unwrap();
+    assert!(all.contains(estimate), "{all}");
+
+    let none = json!({ "amplitude_deg": null, "amplitude_se": null, "rate_se": null,
+        "rate_s_per_day": null, "caveats": few("rate", 1) });
+    let (r, page) = says("reserve-unread", &|_| none.clone());
+    assert_eq!(
+        after(&page, "Amplitude 24 h after winding", 2),
+        ["–", "not read"]
+    );
+    let why = crate::measure::no_rate(&r.hours[0].caveats).unwrap();
+    let why = format!(
+        "No rate could be read in any hour. {}",
+        why.long(None).unwrap()
+    );
+    let all = page.join(" ");
+    assert!(all.contains(&why) && !all.contains("The band"), "{all}");
+}
+
+/// The hours' rates are corrected as the take's readings are, each position
+/// named as in the rest of the report where they differ.
+#[test]
+fn the_clocks_correction_is_said_by_position_where_it_differs() {
+    let (dir, r) = reserve("reserve-clock", &hours(3, |_| json!({})), json!({}));
+    let said = |second: f64| {
+        drawn(&dir, &r, |readings| {
+            readings.push(readings[0].clone());
+            readings[1].position = Position::parse("CD").unwrap();
+            for (r, ppm) in readings.iter_mut().zip([20.0, second]) {
+                let (from, sd) = (ClockFrom::Usb, None);
+                r.measurement.clock_applied = Some(ClockApplied { from, ppm, sd });
+            }
+        })
+    };
+    let (same, other) = (said(20.0), said(-20.0));
+    done(&dir);
+    assert!(same.contains("The rate is corrected by +1.7 s/d"), "{same}");
+    assert!(!same.contains("Dial Up: "), "{same}");
+    assert!(
+        other.contains("Dial Up: The rate is corrected by +1.7"),
+        "{other}"
+    );
+    assert!(
+        other.contains("Crown Down: The rate is corrected by"),
+        "{other}"
+    );
 }
 
 /// With no pages for takes there is its line alone.

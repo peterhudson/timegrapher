@@ -48,12 +48,12 @@ pub(super) fn page(
         r.measured()
     )];
     under.extend(r.cycle.as_ref().map(|c: &cycle::Cycled| c.text(names)));
-    under.extend(hours_line(r, &hours));
+    under.push(hours_line(r, &hours));
     under.extend(pauses_text(r.pauses.len()));
     under.extend([first.thin, later.thin].into_iter().flatten());
     under.extend(estimate_note(&r.hours).map(String::from));
     if r.hours.iter().any(|h| h.value(SeriesKind::Rate).is_some()) {
-        under.extend(clock(r, readings));
+        under.extend(clock(r, readings, names));
     }
     let averages = Averages {
         figures,
@@ -101,30 +101,35 @@ fn heads(r: &Results) -> [Head; 2] {
             thin: thin.map(|why| format!("{name}: {why}")),
         }
     };
-    let rounds = r.hours.iter().any(|h| h.start_s.is_some());
-    let first = match rounds {
-        true => "Amplitude, first round",
-        false => "Amplitude, first hour",
-    };
+    let first = format!("Amplitude, first {}", each(&r.hours));
     let none = match at_h {
         h if h < 0.0 => "it began later",
         h if h >= r.run_s / 3600.0 => "it ran for less",
         _ => "not read",
     };
     [
-        of(first, r.hours.first(), "not read"),
+        of(&first, r.hours.first(), "not read"),
         of(later, r.hours.iter().rfind(day), none),
     ]
 }
 
+/// What one of `hours` is called.
+fn each(hours: &[Hour]) -> &'static str {
+    match hours.iter().any(|h| h.start_s.is_some()) {
+        true => "round",
+        false => "hour",
+    }
+}
+
 /// What a step of the charts of `hours` is, and a gap in them, or why there
 /// are none.
-fn hours_line(r: &Results, hours: &[Hour]) -> Option<String> {
-    let of_several = r.hours_words().map(|w| w.replace("Each row", "Each step"));
+fn hours_line(r: &Results, hours: &[Hour]) -> String {
+    let each = each(&r.hours);
     if hours.is_empty() {
-        let short = "The run has no whole hour, so no hours are drawn.";
-        return of_several.or_else(|| Some(short.into()));
+        let short = || format!("The run has no whole {each}, so no {each}s are drawn.");
+        return r.left_out_words().map_or_else(short, String::from);
     }
+    let of_several = r.hours_words().map(|w| w.replace("Each row", "Each step"));
     let mut line = of_several
         .unwrap_or_else(|| "Each step is one hour. A gap is an hour with no figure.".to_string());
     line += " Hours are counted from the first beat heard.";
@@ -135,15 +140,16 @@ fn hours_line(r: &Results, hours: &[Hour]) -> Option<String> {
         line += " The band along the steps is their ±.";
     }
     if any(&|h, k| h.value(k).is_some() && h.grey(k)) {
-        line += " A grey step was read from only part of its hour.";
+        line += &format!(" A grey step was read from only part of its {each}.");
     }
     let off = |kind| chart_scale(hours, kind, true).and_then(|s| s.off_words());
     if KINDS.into_iter().find_map(off).is_some() {
-        line += " A thick bar at a chart's edge is an hour off its scale.";
+        let an = if each == "hour" { "an" } else { "a" };
+        line += &format!(" A thick bar at a chart's edge is {an} {each} off its scale.");
     }
     for kind in KINDS {
         if hours.iter().all(|h| h.value(kind).is_none()) {
-            line += &format!(" No {} could be read in any hour.", kind.name());
+            line += &format!(" No {} could be read in any {each}.", kind.name());
             let why = |h: &Hour| crate::measure::no_rate(&h.caveats)?.long(None);
             let why = hours.iter().find_map(why);
             line += &why
@@ -151,12 +157,12 @@ fn hours_line(r: &Results, hours: &[Hour]) -> Option<String> {
                 .map_or_else(String::new, |w| format!(" {w}"));
         }
     }
-    Some(line)
+    line
 }
 
 /// How the hours' rates are corrected for the sound card's clock: as the
 /// take's `readings` are, unless they were read with no clock known.
-fn clock(r: &Results, readings: &[Reading]) -> Vec<String> {
+fn clock(r: &Results, readings: &[Reading], names: PositionNames) -> Vec<String> {
     if r.on_card_clock() {
         return vec![UNCORRECTED.into()];
     }
@@ -175,7 +181,10 @@ fn clock(r: &Results, readings: &[Reading]) -> Vec<String> {
             "The rate is corrected for the sound card's clock, {from}"
         )];
     }
-    let of = |x: &Reading| (x.position.code().into(), x.measurement.clock_applied);
+    let of = |x: &Reading| {
+        let name = x.position.words_in(names);
+        (name, x.measurement.clock_applied)
+    };
     clock_lines(&readings.iter().map(of).collect::<Vec<_>>())
 }
 
@@ -259,12 +268,8 @@ fn draw_chart(
 ) {
     let plot_h = PLOT_ROWS * l.row;
     let (name, unit) = chart.name;
-    let each = match hours.iter().any(|h| h.start_s.is_some()) {
-        true => "round",
-        false => "hour",
-    };
     l.heading(
-        &format!("{name}, each {each} ({unit})"),
+        &format!("{name}, each {} ({unit})", each(hours)),
         6.0 + plot_h + 24.0,
     );
     if let Some(off) = &chart.off {
