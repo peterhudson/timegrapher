@@ -1140,7 +1140,7 @@ impl TimegrapherApp {
             && now.usb_whine.unwrap_or_default() == read.analysis.usb_whine
     }
 
-    fn positions_json_asked(&mut self) {
+    pub(super) fn positions_json_asked(&mut self) {
         let Some(folder) = self.positions_json_folder() else {
             return;
         };
@@ -1168,6 +1168,7 @@ impl TimegrapherApp {
                 a.info_msg("The take has changed. Save it and try exporting JSON again.".into());
                 return;
             }
+            a.notes_try();
             let folder = match folder.canonicalize() {
                 Ok(folder) => folder,
                 Err(e) => return a.error(format!("The saved take could not be opened: {e}")),
@@ -1587,6 +1588,89 @@ const AFTER_LIST: &str =
 #[cfg(test)]
 mod json_export_tests {
     use super::*;
+
+    /// The picker lets the app carry on; if it opens another take, the old
+    /// request must write nothing when the picker is answered.
+    #[test]
+    fn changing_the_take_during_the_json_picker_writes_nothing() {
+        let first =
+            crate::app::opened_test_tests::take("json-picker-first", &[("DU", 28_800)], true);
+        let second =
+            crate::app::opened_test_tests::take("json-picker-second", &[("DU", 28_800)], true);
+        let output = first.with_extension("json");
+        let _ = std::fs::remove_file(&output);
+        let mut app = crate::app::tests::reopened(&first);
+        app.free_table(&egui::Context::default()).expect("a table");
+        assert_eq!(app.no_positions_json_export(true), None);
+        app.positions_json_asked();
+        let app = std::sync::Mutex::new(app);
+        assert!(crate::pick::answer(&app, |_, pick| {
+            assert_eq!(pick, Pick::Save);
+            let mut a = app.lock().unwrap();
+            a.start_batch(&second);
+            let until = Instant::now() + Duration::from_secs(60);
+            while a.bench.recording.batch.is_some() {
+                assert!(Instant::now() < until, "waits for ever");
+                a.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            a.free_table(&egui::Context::default()).expect("a table");
+            assert_eq!(a.positions_json_folder().as_deref(), Some(second.as_path()));
+            assert_eq!(a.no_positions_json_export(true), None);
+            vec![output.clone()]
+        }));
+        let mut app = app.into_inner().unwrap();
+        // Also collect a worker if the refusal has regressed: do not race
+        // the assertion that nothing was written.
+        let until = Instant::now() + Duration::from_secs(60);
+        while app.bench.keeping.positions_json.is_some() {
+            assert!(Instant::now() < until, "waits for ever");
+            app.poll_positions_json();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!output.exists());
+        assert_eq!(
+            app.message_here(),
+            Some((
+                "The take has changed. Save it and try exporting JSON again.".into(),
+                false
+            ))
+        );
+        let _ = std::fs::remove_dir_all(first);
+        let _ = std::fs::remove_dir_all(second);
+    }
+
+    /// A failed JSON export cancels a close that is waiting for it, and
+    /// the app says why rather than closing without the requested file.
+    #[test]
+    fn a_json_save_that_fails_while_closing_keeps_the_app_open() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (done, work) = std::sync::mpsc::channel();
+        app.bench.keeping.positions_json = Some(PositionsJsonSave {
+            folder: PathBuf::from("synthetic-take"),
+            path: PathBuf::from("synthetic.json"),
+            chosen_path: PathBuf::from("synthetic.json"),
+            work: crate::away::Away::on(work),
+        });
+        let ctx = crate::app::tests::themed();
+        let out = crate::app::closing_tests::close_waits(&mut app, &ctx);
+        let said = crate::app::tests::painted_text(&out);
+        assert!(
+            said.contains("closes once the Positions Test is exported"),
+            "{said}"
+        );
+        done.send(Err("No space left on device".into())).unwrap();
+        let (closes, _) = crate::app::closing_tests::goes_on(&mut app, &ctx);
+        assert!(!closes && !app.may_close);
+        assert!(app.written().is_none());
+        assert_eq!(
+            app.message_here(),
+            Some((
+                "Couldn't save the Positions Test as JSON: No space left on device".into(),
+                true
+            ))
+        );
+    }
 
     #[test]
     fn a_json_save_holds_its_take_until_it_finishes() {

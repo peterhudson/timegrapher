@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use timegrapher_core::{
     library,
-    session_doc::{Options, Said, Take},
+    session_doc::{Options, Said, Say, Take},
 };
 
 /// The destination must not be in the take, even via a symlink.
@@ -50,11 +50,21 @@ pub(super) fn write_saved_positions_json(
     output: &Path,
     software: serde_json::Value,
 ) -> Result<(), String> {
+    write_with_progress(folder, output, software, &|_: Said<'_>| {})
+}
+
+/// Read with core's progress callback, allowing an export test to change
+/// the take at a deterministic point in the actual read.
+fn write_with_progress(
+    folder: &Path,
+    output: &Path,
+    software: serde_json::Value,
+    say: Say<'_>,
+) -> Result<(), String> {
     let destination = outside_take(folder, output)?;
     let output_was = destination_state(&destination)?;
     let stamp = library::take_stamp(folder);
     let options = Options::default();
-    let say = &|_: Said<'_>| {};
     let take = Take::open(&[folder.to_path_buf()], &options, say).map_err(|why| {
         if why.contains("timegrapher session --init") {
             "This take has a recording with no position. Mark its position in Open Timegrapher and save the take before exporting JSON.".into()
@@ -71,4 +81,38 @@ pub(super) fn write_saved_positions_json(
         return Err("The destination changed while the take was read. Choose it again.".into());
     }
     library::write_atomic(&destination, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A different program changes the session after the take is opened
+    /// for reading. The native read can still finish, but no JSON is written.
+    #[test]
+    fn changing_the_take_during_the_json_read_writes_nothing() {
+        let folder =
+            crate::app::opened_test_tests::take("json-read-changed", &[("DU", 28_800)], true);
+        let output = folder.with_extension("json");
+        let _ = std::fs::remove_file(&output);
+        let manifest = folder.join(timegrapher_core::take::MANIFEST);
+        let before = std::fs::read_to_string(&manifest).unwrap();
+        let changed = std::cell::Cell::new(false);
+        let say = |said: Said<'_>| {
+            if matches!(said, Said::Reading { .. } | Said::ReadingWhole) && !changed.replace(true) {
+                // Still a valid session (and the already-opened read can
+                // finish), but different from the one it began with.
+                std::fs::write(&manifest, format!("{before}\n# changed during JSON read\n"))
+                    .unwrap();
+            }
+        };
+        let result = write_with_progress(&folder, &output, serde_json::json!({}), &say);
+        assert!(changed.get(), "the native read announced a recording");
+        assert_eq!(
+            result,
+            Err("The saved take changed while it was read. Save it and try again.".into())
+        );
+        assert!(!output.exists());
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }

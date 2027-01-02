@@ -667,7 +667,7 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- Save as Text… writes the same as a plain-text report, lined up to read, print or \
      send."
             .into(),
-        "## Opened takes".into(),
+        "## Opened Takes".into(),
         "- With no test on the Bench, Save as CSV…, Save as Text… and Copy write an opened \
      take's This Take table, without a test's start and times."
             .into(),

@@ -16,7 +16,7 @@ const EACH_S: f64 = 25.0;
 /// the watch in it, 28,800 bph set, in a folder of its own named for
 /// `name`; a Positions Test's where `test`, with its results file beside.
 /// A stop at 0 bph is silent.
-fn take(name: &str, stops: &[(&str, u32)], test: bool) -> PathBuf {
+pub(super) fn take(name: &str, stops: &[(&str, u32)], test: bool) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tg-opened-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1665,6 +1665,94 @@ fn an_opened_take_with_a_different_lift_cannot_save_json() {
     app.set_lift(52.0);
     app.free_table(&ctx).expect("a table at the saved lift");
     assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Read the reopened take again after a setting pick.
+fn finish_json_settings_read(app: &mut TimegrapherApp, ctx: &egui::Context) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while app.bench.recording.batch.is_some() {
+        assert!(std::time::Instant::now() < until, "still opening");
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.free_table(ctx).expect("a table at the picked settings");
+}
+
+/// A beat rate picked outside Watches changes only the shown reading.
+#[test]
+fn an_opened_take_with_a_different_beat_rate_cannot_save_json() {
+    let dir = take("json-different-beat-rate", &[("DU", 28_800)], true);
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    let before = std::fs::read(dir.join(MANIFEST)).unwrap();
+    assert_eq!(app.no_positions_json_export(true), None);
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.settings_now().bph, Some(21_600));
+    finish_json_settings_read(&mut app, &ctx);
+    assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), before);
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("The settings differ from the saved take's: JSON is written from the saved take")
+    );
+    assert!(app.no_export(true).is_none());
+    app.pick_bph(Some(28_800));
+    finish_json_settings_read(&mut app, &ctx);
+    assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A different calibre, even one with the same beat rate and lift, is
+/// not the saved take's calibre.
+#[test]
+fn an_opened_take_with_a_different_calibre_cannot_save_json() {
+    let dir = take("json-different-calibre", &[("DU", 28_800)], true);
+    let manifest = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("lift = 52.0", "lift = 50.0");
+    std::fs::write(&manifest, format!("calibre = \"ETA 2824-2\"\n{text}")).unwrap();
+    let before = std::fs::read(&manifest).unwrap();
+    let mut app = reopened(&dir);
+    let ctx = egui::Context::default();
+    app.free_table(&ctx).expect("a table");
+    assert_eq!(app.no_positions_json_export(true), None);
+    let original = app.settings_now();
+    app.pick_calibre("ETA 2836-2".into());
+    finish_json_settings_read(&mut app, &ctx);
+    let picked = app.settings_now();
+    assert_ne!(picked.calibre, original.calibre);
+    assert_eq!(picked.bph, original.bph);
+    assert_eq!(picked.lift, original.lift);
+    assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    assert_eq!(
+        app.no_positions_json_export(true),
+        Some("The settings differ from the saved take's: JSON is written from the saved take")
+    );
+    assert!(app.no_export(true).is_none());
+    app.pick_calibre("ETA 2824-2".into());
+    finish_json_settings_read(&mut app, &ctx);
+    assert_eq!(app.no_positions_json_export(true), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A take recorded on Auto is still read as recorded, not as a changed
+/// fixed beat rate.
+#[test]
+fn an_opened_take_recorded_on_auto_can_save_json() {
+    let dir = take("json-auto-rate", &[("DU", 28_800)], true);
+    let manifest = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("bph = 28800\n", "");
+    std::fs::write(&manifest, &text).unwrap();
+    let app = reopened(&dir);
+    app.free_table(&egui::Context::default()).expect("a table");
+    assert_eq!(read_manifest(&dir).unwrap().unwrap().0.bph, None);
+    assert_eq!(app.settings_now().bph, None);
+    assert_eq!(app.no_positions_json_export(true), None);
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), text);
     let _ = std::fs::remove_dir_all(dir);
 }
 
