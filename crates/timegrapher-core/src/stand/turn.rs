@@ -79,6 +79,12 @@ const NOT_CONFIRMED: &str = "nobody has said the stand matches its drawing since
 /// #3659).
 const ASK_DEG: f64 = 45.0;
 
+/// The furthest from 6 Down a whole-sphere test turns the rotation, either
+/// way, degrees: as far as the stand was seen to stay clear (the owner, 14
+/// Dec 2026, plan #3198). The reference limits lie inside it; limits kept
+/// before them may not.
+const CLEAR_DEG: f64 = 200.0;
+
 /// The stands the person has said match their drawing, while the app
 /// keeps track of them (plan #3198 step 3, #3184): one confirmation
 /// carries across tests and plans until the app restarts, a stand's
@@ -608,6 +614,22 @@ impl Turner {
         unready_in(&store, unreadable.is_some(), id)
     }
 
+    /// Whether stand `id` can hold the watch at every one of `stops`, no
+    /// further than [`CLEAR_DEG`] from 6 Down, by the stands' settings,
+    /// read without opening its controller. Else why not, in the words of
+    /// a turn it refuses, positions in `names`: for the first stop it
+    /// misses, the servo, the angle it needs and the limit.
+    // #3064's next step, the whole-sphere test in the app, calls this.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn reaches(
+        id: &StandId,
+        stops: &[Stop],
+        names: PositionNames,
+    ) -> Result<(), String> {
+        let (_, store, unreadable) = load_store();
+        reaches_in(&store, unreadable, id, stops, names)
+    }
+
     /// The test's turn step: [`Turner::turn_to_stop`] to any stop, a named
     /// position among them, its refusal worded in the user's position
     /// names.
@@ -987,6 +1009,21 @@ fn unready_in(store: &StandStore, unreadable: bool, id: &StandId) -> bool {
     !unreadable && set_up(store, id).is_err()
 }
 
+/// [`Turner::reaches`] in the stands' settings `store`, as read, or why
+/// they couldn't be (`unreadable`).
+fn reaches_in(
+    store: &StandStore,
+    unreadable: Option<String>,
+    id: &StandId,
+    stops: &[Stop],
+    names: PositionNames,
+) -> Result<(), String> {
+    let (stand, _, _) = kept_set_up(store, unreadable, id)?;
+    (stops.iter())
+        .try_for_each(|stop| reach_clear(&stand, stop))
+        .map_err(|e| e.in_names(names).to_string())
+}
+
 /// A [`PlanError`] of the servo playing `role` on the way to `p`, as a
 /// [`StandError`].
 fn stand_error(e: PlanError, role: Role, p: Position, axis: &Axis) -> StandError {
@@ -1095,6 +1132,27 @@ fn reach(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
         }
     }
     Ok(())
+}
+
+/// Whether `stand` can hold the watch at `stop`, a named position or typed
+/// angles, with the rotation no further than [`CLEAR_DEG`] from 6 Down.
+fn reach_clear(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
+    reach(stand, stop)?;
+    let to = match stop.position() {
+        Some(p) => (stand.angles(p)).map_err(|u| beyond(stop, u.role, u.need_deg, u.limits))?,
+        None => target(stand, stop)?,
+    };
+    let limits = stand.axis(Role::Rotation).limits();
+    let rotation_deg = limits.place(to.rotation_deg).unwrap_or(to.rotation_deg);
+    if rotation_deg.abs() <= CLEAR_DEG {
+        return Ok(());
+    }
+    let clear = Limits::new(
+        limits.low_deg().max(-CLEAR_DEG),
+        limits.high_deg().min(CLEAR_DEG),
+    );
+    let clear = clear.unwrap_or(limits);
+    Err(beyond(stop, Role::Rotation, rotation_deg, clear))
 }
 
 /// A stand's two bus IDs.
