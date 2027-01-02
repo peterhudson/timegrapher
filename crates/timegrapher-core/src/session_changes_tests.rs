@@ -456,17 +456,12 @@ fn two_halves_change_as_any_two_tests_do() {
             .map(|(p, c)| (*p, [c[RATE].change, c[AMPLITUDE].change]))
             .collect();
         let c = halves(readings, lifts, cards);
-        assert_eq!(changes_of(&c.as_printed()), want, "{i}");
+        assert_eq!(changes_of(&c), want, "{i}");
         assert_eq!(c.why, any.why, "{i}");
     }
 
     let c = halves([&full, &later], lift, one);
     let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-9;
-    assert!(changes_of(&c)
-        .iter()
-        .all(|(_, v)| near(v[0], 1.02) && near(v[1], -20.8)));
-    assert!(near(c.im, 1.02) && near(c.ie, 1.02));
-    let c = c.as_printed();
     assert!(changes_of(&c)
         .iter()
         .all(|(_, v)| near(v[0], 1.1) && near(v[1], -20.0)));
@@ -486,7 +481,6 @@ fn ie_is_of_the_means_as_printed() {
             r.measurement.rate_s_per_day = Some(1.04 + by);
         }
         let c = halves([&full, &later], [Some(52.0); 2], [Some(&one); 2]);
-        let c = c.as_printed();
         [c.im, c.ie].map(|v| text(v, RATE).unwrap())
     };
     // One changes from 1.0 to 1.1 and the mean stays at 1.0.
@@ -504,9 +498,6 @@ fn a_rate_that_doesnt_compare_keeps_back_what_is_over_it() {
     clock(&mut corrected);
     let given = |full: &[Reading]| {
         let c = halves([full, &later], [Some(52.0); 2], [None; 2]);
-        let printed = c.as_printed();
-        assert_eq!(c.im.is_some(), printed.im.is_some());
-        assert_eq!(c.ie.is_some(), printed.ie.is_some());
         [c.im.is_some(), c.ie.is_some()]
     };
     assert_eq!(given(&corrected), [true; 2]);

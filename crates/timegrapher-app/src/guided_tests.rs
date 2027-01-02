@@ -500,6 +500,30 @@ fn six_positions_read_their_own_rates() {
         t.advance(each * i as f64);
     }
     let so_far = t.readings_so_far().to_vec();
+    // A take's own clock log is still its clock when too unsure to correct
+    // by: read on it, as they come or at the end, the rates aren't corrected
+    // (Vernon 426 on #4884).
+    let on = |text: Option<&str>, ppm: Option<f64>| {
+        timegrapher_core::take::clock(text, 48_000, 2, None, ppm, log.duration_s).unwrap()
+    };
+    let few = "unix_s,frames\n0,0\n10,480000\n20,960000\n30,1440000\n";
+    let unsure = on(Some(few), None);
+    assert!(unsure.as_ref().unwrap().withheld.is_some());
+    for (clock, corrected) in [(on(None, Some(20.0)), true), (unsure, false), (None, false)] {
+        let clock = clock.as_ref();
+        let says = |t: &Test| {
+            t.read_on_each()[1]
+                .rates
+                .iter()
+                .all(|r| r.corrected == Some(corrected))
+        };
+        t.read_new(&log, clock, &[], live.settled_s());
+        assert!(says(&t), "{clock:?}");
+        t.read_corrected = !corrected;
+        t.finish(&log, clock, &[]);
+        assert!(says(&t), "{clock:?}");
+        t.readings = None;
+    }
     t.finish(&log, None, &[]);
     let rates_of = |v: &[Reading]| -> Vec<Option<f64>> {
         v.iter().map(|r| r.measurement.rate_s_per_day).collect()
@@ -1535,10 +1559,10 @@ fn a_listening_halfs_rates_compare_by_the_clock_it_is_read_on() {
     let mut t = Test::new();
     t.readings = Some(readings.clone());
     let mut full = t.kept(&About::default()).unwrap();
-    let why = |full: &FullWind, ppm: Option<f64>, cards: &Cards| {
+    let why = |full: &FullWind, corrected: bool, cards: &Cards| {
         let mut half = Test::after(full.clone());
         half.cards = cards.clone();
-        half.read_ppm = ppm;
+        half.read_corrected = corrected;
         half.readings = Some(readings.clone());
         let c = comparison(full, 24.0, &readings, &half.read_on_each()).unwrap();
         (c.why.iter().map(|w| w.0))
@@ -1551,12 +1575,12 @@ fn a_listening_halfs_rates_compare_by_the_clock_it_is_read_on() {
         rows.for_each(|k| k.clock_corrected = Some(corrected));
     };
     set(&mut full, false);
-    assert_eq!(why(&full, None, &ONE_CARD), []);
-    assert_eq!(why(&full, None, &[Some(CARD), None]), [CardNotKnown]);
-    assert_eq!(why(&full, Some(0.0), &ONE_CARD), [OneCorrected]);
+    assert_eq!(why(&full, false, &ONE_CARD), []);
+    assert_eq!(why(&full, false, &[Some(CARD), None]), [CardNotKnown]);
+    assert_eq!(why(&full, true, &ONE_CARD), [OneCorrected]);
     set(&mut full, true);
-    assert_eq!(why(&full, Some(20.0), &[None, None]), []);
-    assert_eq!(why(&full, None, &ONE_CARD), [OneCorrected]);
+    assert_eq!(why(&full, true, &[None, None]), []);
+    assert_eq!(why(&full, false, &ONE_CARD), [OneCorrected]);
 }
 
 /// Over an opened 24 hour half, whose tables have rows, the pane shows
@@ -1894,6 +1918,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     t.readings = Some(readings.clone());
     let mut half = Test::after(t.kept(&about).unwrap());
     half.readings = Some(readings);
+    half.cards = ONE_CARD.clone();
     // Read at the lift in use, as the app's every read sets it (#1884).
     half.lift_deg = Some(about.lift_angle_deg);
     let s = half.kept(&about).unwrap();

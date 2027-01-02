@@ -1832,7 +1832,7 @@ position's rate and amplitude at full wind and now, and the change, then
 the largest change in rate with crown right left out (Im, as NIHS 93-10
 takes it) and the size of the change in the mean rate (Ie), all from
 core `session::comparison`. Each change is the difference of the two
-figures as printed (the CSV's is of the unrounded ones), and is given where
+figures as printed, and is given where
 the two compare by the rule two tests' report goes by (`session::test_changes`,
 above, #4878), else blank with the reason under the table; Im and Ie are
 blank too where a rate they are over has no change. The sound cards are those

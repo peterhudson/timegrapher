@@ -638,6 +638,8 @@ pub struct Test {
     /// How fast the clock the positions so far were read on runs, ppm;
     /// none for the card's own ([`Self::read_on_another_clock`], #3480).
     read_ppm: Option<f64>,
+    /// Whether that clock corrects them: a log too unsure to is theirs too.
+    read_corrected: bool,
     /// The names its words give positions in (#1994), the app's choice.
     pub names: crate::app::position::Names,
     /// Whether the take it ran in can carry on listening, so that, ended
@@ -724,7 +726,7 @@ impl Test {
         let mut own = ReadOn::of(self.readings_so_far(), self.lift_deg);
         for r in &mut own.rates {
             if self.saved_read != SavedRead::Read {
-                r.corrected = Some(self.read_ppm.is_some());
+                r.corrected = Some(self.read_corrected);
             }
             r.card = r.card.take().or_else(|| self.cards[1].clone());
         }
@@ -763,6 +765,7 @@ impl Test {
             before_change: false,
             read_after_switch: None,
             read_ppm: None,
+            read_corrected: false,
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
@@ -1509,7 +1512,7 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
-        self.read_ppm = clock.map(|c| c.ppm);
+        self.read_corrected = clock.is_some_and(ClockFit::corrects);
         self.readings = Some(self.read_first(self.spans.len(), log, clock, masked));
         self.before_change = false;
     }
@@ -2823,7 +2826,6 @@ pub(crate) fn fact_lines(
 /// The two tests side by side: each position's rate and amplitude at full
 /// wind and after, and the change, then Im and Ie.
 fn comparison_grid(ui: &mut egui::Ui, c: &Comparison) {
-    let c = &c.as_printed();
     let pal = theme::pal(ui);
     let h = format!("{:.1} h", c.hours);
     let grid = egui::Grid::new("full-wind")

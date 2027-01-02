@@ -247,8 +247,8 @@ pub fn figure(v: f64, se: Option<f64>, base: usize, signed: bool) -> String {
 
 /// The change from `before` to `after` as a surface that prints both at
 /// `digits` decimals prints it: the difference of the two printed figures,
-/// so a reader's sum agrees (Norm 268 on #1866). JSON and CSV keep the
-/// unrounded one.
+/// so a reader's sum agrees (Norm 268 on #1866). JSON, whose figures are
+/// unrounded, keeps the unrounded one.
 pub fn printed_change(before: f64, after: f64, digits: usize) -> f64 {
     printed(after, digits) - printed(before, digits)
 }

@@ -962,8 +962,9 @@ stretches of one file are of one card, known or not. Im, Im\*
 and Ie aren't given either where a rate they are over has no change; 12H
 isn't in Im, so its rate alone doesn't hold Im back. These are null in the
 JSON and blank in the CSV, and the text and `report.html` say why once. JSON
-and CSV give a change of the unrounded figures; the Positions Test text report
-gives the difference of the printed ones, so that a reader's sum agrees.
+gives a change of its unrounded figures; the Positions Test text report and
+the CSV give the difference of the printed ones, so that a reader's sum
+agrees.
 
 ## Findings
 

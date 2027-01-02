@@ -819,7 +819,9 @@ pub struct Comparison {
     pub hours: f64,
     /// Each position of the later test measured in both: rate at full
     /// wind, rate after `hours` and the change (s/d), then the same for
-    /// amplitude (degrees). No change where the two don't compare.
+    /// amplitude (degrees). Each change, and Im and Ie, is that of the
+    /// figures as printed ([`printed_change`]), as all that show them print
+    /// them; none where the two don't compare.
     pub rows: Vec<(Position, [Option<f64>; 6])>,
     /// The largest change in rate over the positions, crown right (12H)
     /// left out ([`IM_NAME`]), s/d. Neither it nor Ie is given where a rate
@@ -911,32 +913,6 @@ impl Comparison {
         Some(called(later_h, |tests, at| gap.text(tests, at)))
     }
 
-    /// The same as a table prints it: each change as the printed figures
-    /// differ, so a reader's sum agrees (Norm 268 on #1866). JSON and CSV
-    /// keep the unrounded ones.
-    pub fn as_printed(&self) -> Self {
-        let mut c = self.clone();
-        for (_, v) in &mut c.rows {
-            for (change, digits) in [(2, base_digits::RATE), (5, base_digits::AMPLITUDE)] {
-                let of = v[change].and(v[change - 2].zip(v[change - 1]));
-                v[change] = of.map(|(a, b)| printed_change(a, b, digits));
-            }
-        }
-        let change = |a, b| printed_change(a, b, base_digits::RATE);
-        c.over_wind(change);
-        c
-    }
-
-    /// Gives Im and Ie, where both tests were of the six, each change as
-    /// `change` has it.
-    fn over_wind(&mut self, change: impl Fn(f64, f64) -> f64) {
-        let rates =
-            |(p, v): &(Position, [Option<f64>; 6])| Some((*p, [v[0]?, v[1]?], v[2].is_some()));
-        let both: Vec<_> = self.rows.iter().filter_map(rates).collect();
-        let [im, _, ie] = over_wind(&both, change).map(|v| v.filter(|_| self.six));
-        (self.im, self.ie) = (im, ie);
-    }
-
     /// Why a change isn't given, a line each: what is said of all
     /// positions, then of some, each called `name`.
     pub fn notes(
@@ -991,7 +967,7 @@ pub fn comparison(
         &sourced_indices_over(Some(hours), later, &over),
     );
     let mut both = Vec::new();
-    let rows = later
+    let rows: Vec<(Position, [Option<f64>; 6])> = later
         .iter()
         .enumerate()
         // One row a position, read twice or not (#4054).
@@ -1001,7 +977,8 @@ pub fn comparison(
             let a = first.positions.iter().find(|v| v.position == p)?;
             let b = last.positions.iter().find(|v| v.position == p)?;
             let mut change = |of: [Option<f64>; 2], kind, gap: Option<NoChange>| {
-                let change = of[1]? - of[0]?;
+                let digits = [base_digits::RATE, base_digits::AMPLITUDE][kind];
+                let change = printed_change(of[0]?, of[1]?, digits);
                 both.push((p, kind, gap));
                 gap.is_none().then_some(change)
             };
@@ -1017,18 +994,20 @@ pub fn comparison(
             ))
         })
         .collect();
+    let rates = |(p, v): &(Position, [Option<f64>; 6])| Some((*p, [v[0]?, v[1]?], v[2].is_some()));
+    let of_both: Vec<_> = rows.iter().filter_map(rates).collect();
+    let printed = |a, b| printed_change(a, b, base_digits::RATE);
     let six = picked.into_iter().all(crate::stop::table::holds_the_six);
-    let mut c = Comparison {
+    let [im, _, ie] = over_wind(&of_both, printed).map(|v| v.filter(|_| six));
+    Some(Comparison {
         hours,
         rows,
-        im: None,
-        ie: None,
+        im,
+        ie,
         six,
         lifts: LiftGap::of(on.map(|t| t.lift_deg)),
         why: changes::reasons(&both),
-    };
-    c.over_wind(|a, b| b - a);
-    Some(c)
+    })
 }
 
 #[cfg(test)]

@@ -401,7 +401,6 @@ fn comparison(
     let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.on, picked) else {
         return String::new();
     };
-    let c = c.as_printed();
     // The hours at the precision of their source, as the pane and the CSV
     // give them (Hugh and Norm on #1713).
     let now = e.hours.words();

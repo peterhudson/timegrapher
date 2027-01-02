@@ -295,6 +295,34 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
     assert!(!c.contains("Standard Error"), "{c}");
 }
 
+/// Each change is the difference of the two figures beside it, as the table
+/// and the text report have it, so the reader's sum agrees (Norm 268 on
+/// #4884): 1.04 and 2.06 are 1.02 apart, and print as 1.0 and 2.1.
+#[test]
+fn a_change_is_of_the_figures_beside_it() {
+    let at = |rate: f64, amplitude: f64| -> Vec<SourcedFigures> {
+        let of = |f: &SourcedFigures| (f.0, Some(rate), Some(amplitude), f.3, f.4, f.5);
+        six().iter().map(of).collect()
+    };
+    let (full, later) = (at(1.04, 270.4), at(2.06, 249.6));
+    let on = [&full, &later].map(|f| read_on(f));
+    let e = Earlier {
+        figures: &full,
+        hours: WindHours::measured(24.0),
+        on: on.each_ref(),
+        picked: &Position::ALL,
+    };
+    let c = comparison(e, (&later, &Position::ALL), Default::default(), ',').unwrap();
+    assert!(
+        c.contains("\nDial Up (DU),1.0,2.1,1.1,270,250,-20\n"),
+        "{c}"
+    );
+    for name in [session::IM_NAME, session::IE_NAME] {
+        let said = line(&[format!("{name}, s/d"), "1.1".into()], ',');
+        assert!(c.contains(&said), "{c}");
+    }
+}
+
 /// The Dynamic Poise table: the same columns, each stop named by the
 /// hour, no Average row before two are read (#2924) and nothing after it
 /// but the fit's words.
