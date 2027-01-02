@@ -619,11 +619,7 @@ impl Turner {
     /// read without opening its controller. Else why not, positions in
     /// `names`: for the first stop it misses, the servo, the angle it needs
     /// and the limit, in the words of a turn it refuses.
-    pub fn reaches(
-        id: &StandId,
-        stops: &[Stop],
-        names: PositionNames,
-    ) -> Result<(), String> {
+    pub fn reaches(id: &StandId, stops: &[Stop], names: PositionNames) -> Result<(), String> {
         let (_, store, unreadable) = load_store();
         reaches_in(&store, unreadable, id, stops, names)
     }

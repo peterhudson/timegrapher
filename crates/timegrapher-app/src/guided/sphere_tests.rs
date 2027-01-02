@@ -8,9 +8,10 @@ const SIZE: SphereSize = SphereSize::P26;
 /// in the list, as round 1 visits it, and `step` under way.
 fn test_at(visits: usize) -> Test {
     let mut test = Test::sphere(SIZE).timed(20.0, 60.0);
-    let list = test.order()[..26].to_vec();
+    let order = test.order().to_vec();
+    let list = &order[..26];
     let one = &six_readings()[0];
-    for (i, p) in test.order()[..visits].to_vec().into_iter().enumerate() {
+    for (i, p) in order[..visits].iter().copied().enumerate() {
         let place = list.iter().position(|q| *q == p).unwrap();
         let from = i as f64 * 90.0 + 20.0;
         test.spans.push((p, from, from + 60.0));
@@ -150,4 +151,24 @@ fn the_pane_lists_the_positions_as_visited_then_fastest_first() {
         let drift = "Corrected for a drift of 0.0 s/d per hour.";
         assert!(has(&drawn, drift), "{drawn:?}");
     }
+}
+
+/// A visit that gave no rate is said under the table until another visit to
+/// its position gives one.
+#[test]
+fn a_visit_with_no_rate_is_said_until_another_has_one() {
+    let notes = |visits: usize| {
+        let mut test = test_at(visits);
+        let m = &mut test.done[4].measurement;
+        (m.watch_heard, m.rate_s_per_day) = (false, None);
+        let mut notes = test.sphere_notes(Names::default());
+        // The fixture's readings are all said to be short.
+        notes.retain(|n| n.contains("No regular beat found"));
+        notes
+    };
+    let name = test_at(0).order()[4].core().label_in(Names::default());
+    let said = notes(5);
+    assert!(said.len() == 1 && said[0].starts_with(&name), "{said:?}");
+    // Round 2 begins with that position.
+    assert_eq!(notes(27), Vec::<String>::new());
 }

@@ -853,8 +853,11 @@ impl Take {
                 None => p.clone(),
             })
             .collect();
-        if !positions.is_empty() {
-            parts.push(positions.join(", "));
+        // More than the ten named ones are a whole-sphere test's (#3064).
+        match positions.len() {
+            0 => {}
+            n if n > Position::TEN.len() => parts.push(format!("{n} positions")),
+            _ => parts.push(positions.join(", ")),
         }
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
             parts.push(crate::take_length::length_text(d));

@@ -1118,6 +1118,42 @@ fn back_in_full_wind_the_switch_shows_the_list_the_next_test_runs() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A whole-sphere test's positions have longer names than the picker has
+/// room for: the name is cut there, and the › and all else stay inside the
+/// card, its padding kept (#3064).
+#[test]
+fn a_leaning_positions_name_stays_inside_the_position_card() {
+    use timegrapher_core::sphere::SphereSize;
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    for stop in SphereSize::P50.stops() {
+        let p = Position::of_core(stop.key().unwrap()).unwrap();
+        app.bench.take.position = p;
+        let name = p.name_in(app.position_names);
+        for (w, compact) in [(POSITION_W, false), (POSITION_COMPACT_W, true)] {
+            let (out, card) = position_card_out(&mut app, &ctx, w, compact);
+            // The compact box takes a little of the padding for the names.
+            let pad = match compact {
+                true => 6.0,
+                false => f32::from(theme::CARD_PADDING) - 0.5,
+            };
+            let inner = card.shrink(pad);
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    let at = t.galley.rect.translate(t.pos.to_vec2());
+                    assert!(
+                        inner.left() <= at.left() && at.right() <= inner.right(),
+                        "{name}: {:?} at {at:?}",
+                        t.galley.text()
+                    );
+                }
+            }
+            assert_eq!(drawn(&out, "›").is_some(), !compact, "{name}");
+        }
+    }
+}
+
 /// On a compact card (112 points at 800 and 1000 wide) every position's
 /// name is whole inside the card, box and all, in all four Position Names
 /// (#3461), and so is "Not known" after each.

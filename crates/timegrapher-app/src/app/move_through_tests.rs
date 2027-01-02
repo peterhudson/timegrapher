@@ -185,8 +185,62 @@ fn the_pick_needs_a_stand_and_full_wind_and_is_kept() {
     assert_eq!(named(&app).0, guided::List::Six, "the positions picked");
 }
 
+/// A click on the last text drawn `words` in the Positions menu, which
+/// its button opens.
+fn click_menu(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
+    let mut frame = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                [1000.0, 700.0].into(),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.positions_list(ui, false));
+        })
+    };
+    frame(vec![]);
+    let at = (frame(vec![]).shapes.iter().rev())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{words:?} isn't drawn"));
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+        frame(vec![e]);
+    }
+}
+
+/// A size clicked in the menu is the next test; a position ticked there goes
+/// back to positions picked by hand.
+#[test]
+fn the_menu_picks_a_sphere_and_a_tick_goes_back() {
+    let (mut app, _) = set_up(open_fakes);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    app.bench.test.test_sphere = None;
+    click_menu(&mut app, &ctx, "6");
+    click_menu(&mut app, &ctx, "50 Positions");
+    assert_eq!(app.next_sphere(), Some(SphereSize::P50));
+    // The menu stays open between two picks.
+    click_menu(&mut app, &ctx, "Dial Up");
+    assert_eq!(app.next_sphere(), None);
+    assert_eq!(app.next_positions().0, [Position::DialUp]);
+}
+
 const SETTLE: f64 = 1.0;
-const EACH: f64 = 11.0;
+/// Well over the 10 s a rate needs.
+const EACH: f64 = 13.0;
 /// The rate changes this much an hour, s/d.
 const DRIFT: f64 = 36.0;
 
@@ -226,8 +280,13 @@ fn heard(tag: &str, visits: Option<usize>) -> Heard {
             .iter()
             .position(|k| *k == test.position().core())
             .unwrap();
-        // Slipped by the last visit of round 2.
-        let slipped = if step == 51 { 12.0 } else { 0.0 };
+        // Every second visit a little off, and the last of round 2 by far
+        // more.
+        let slipped = match step {
+            51 => 25.0,
+            26..51 => 4.0 - 8.0 * (p % 2) as f64,
+            _ => 0.0,
+        };
         let now = b.now();
         let rate = 3.0 * p as f64 + slipped + DRIFT * now / 3600.0;
         let cfg = SynthConfig {
@@ -284,9 +343,10 @@ fn figures(t: &SphereTable) -> Vec<String> {
 /// The whole test through its rounds: the third visits asked once, as
 /// round 2 ends, for the position whose two visits differ, here the one
 /// round 2 ended in, so the watch isn't moved between two visits; one
-/// recording a visit in the take all the same; and the take opened again shows the live test's
-/// figures, from its file, read again from its sound by another engine,
-/// and as an ordinary test where the file says nothing of a sphere.
+/// recording a visit in the take all the same; and the take opened again
+/// shows the live test's figures, from its file, read again from its sound
+/// by another engine, and as an ordinary test where the file says nothing
+/// of a sphere.
 #[test]
 fn a_test_through_its_rounds_opens_with_its_own_figures() {
     let mut b = heard("sphere-rounds", None);
@@ -338,6 +398,9 @@ fn a_test_through_its_rounds_opens_with_its_own_figures() {
     for row in &mut old.positions {
         row.rate_s_per_day = None;
     }
+    let whole = old.sphere.as_mut().unwrap();
+    whole.drift_s_per_day_per_hour = None;
+    whole.sphere_average_s_per_day = None;
     std::fs::write(&file, old.to_json()).unwrap();
     let again = shown(&at);
     assert_eq!(again.engine, guided::engine());

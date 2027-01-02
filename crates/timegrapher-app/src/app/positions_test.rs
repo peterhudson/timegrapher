@@ -597,7 +597,7 @@ impl TimegrapherApp {
     /// their count, so the row keeps to 1000 pt (Hugh 159). Fixed while a
     /// test runs; greyed for a 24 hour half, showing the positions of the
     /// full-wind test it is set against.
-    fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
+    pub(super) fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
         let (next, after) = self.next_positions();
         let ps: Vec<CorePosition> = next.iter().map(|p| p.core()).collect();
         let names = self.position_names;

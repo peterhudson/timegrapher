@@ -123,7 +123,7 @@ pub(super) fn sphere_test(
     );
     sphere_grid(ui, t, under_way);
     let pal = theme::pal(ui);
-    ui.label(RichText::new(&t.drift).color(pal.text));
+    ui.label(RichText::new(true_minus(&t.drift)).color(pal.text));
     for n in notes {
         ui.label(RichText::new(n).color(pal.text));
     }
@@ -231,13 +231,16 @@ fn summary_row(
     (name, note, cells): (&str, Option<&String>, [String; 4]),
 ) {
     let pal = theme::pal(ui);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.label(RichText::new(name).strong().color(pal.text));
-        if let Some(note) = note {
+    let name = RichText::new(name).strong().color(pal.text);
+    match note {
+        // A vertical of its own would put a name alone above its figures.
+        None => drop(ui.label(name)),
+        Some(note) => drop(ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(name);
             ui.label(RichText::new(note).small().color(pal.text_secondary));
-        }
-    });
+        })),
+    }
     for (w, cell) in [c.rate, c.from, c.amp, c.be].into_iter().zip(cells) {
         right_in(ui, w, cell, true, pal.text);
     }
