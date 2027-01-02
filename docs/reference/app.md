@@ -1855,7 +1855,8 @@ app, so part of a change can be the app's."
 stored for the input a test was recorded on is another than it was read with,
 or there is none any more (#4872), unless the take's own USB lines or a clock
 log that measures the card set its rate. A half whose rate doesn't rest on a
-stored correction stands as it is, and the other is read again alone. A take set against in Compare With is then read again too.
+stored correction stands as it is, and the other is read again alone. A take
+set against in Compare With is then read again too.
 
 Compare With
 never offers such a file, and Load Full Wind… refuses one. A full-wind test

@@ -1393,6 +1393,9 @@ pub(super) mod tests {
             assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
             std::fs::write(&about, r#"{"device": "USB Mic"}"#).unwrap();
             std::fs::rename(&first, aside(&first)).unwrap();
+            store_correction(None);
+            assert!(!outdated(&second), "nothing stored since");
+            store_correction(Some(50.0));
             assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
             assert_eq!(row_of(&mut app, &second), row(&half));
             std::fs::rename(aside(&first), &first).unwrap();
