@@ -597,7 +597,7 @@ fn to_cube(side: [f64; 3]) -> (usize, [f64; 2]) {
 fn on_cube(face: usize, at: [f64; 2]) -> [f64; 3] {
     let k = face / 2;
     let mut v = [0.0; 3];
-    v[k] = if face % 2 == 0 { 1.0 } else { -1.0 };
+    v[k] = if face.is_multiple_of(2) { 1.0 } else { -1.0 };
     v[(k + 1) % 3] = 2.0 * at[0] - 1.0;
     v[(k + 2) % 3] = 2.0 * at[1] - 1.0;
     let long = dot(v, v).sqrt();
