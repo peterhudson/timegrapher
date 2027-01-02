@@ -106,6 +106,7 @@ mod plan_run;
 mod poise_pane;
 pub(crate) mod position;
 mod position_card;
+mod h231;
 mod position_picker;
 mod positions_test;
 mod power_reserve_pane;

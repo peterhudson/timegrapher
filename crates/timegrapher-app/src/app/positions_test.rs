@@ -583,7 +583,7 @@ impl TimegrapherApp {
         let ps: Vec<CorePosition> = next.iter().map(|p| p.core()).collect();
         let names = self.position_names;
         let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
-        let shown = ps.len().to_string();
+        let shown = if super::h231::any() && !super::h231::on("six") { "50".into() } else { ps.len().to_string() };
         let hover = format!("{LIST_HINT}. {}", picks::hover(&ps, names));
         let mut picked = None;
         let mut menu = |ui: &mut egui::Ui| {
@@ -1126,6 +1126,9 @@ impl TimegrapherApp {
 
     pub(super) fn positions_pane(&mut self, ui: &mut egui::Ui) {
         self.bench.panes_view.results_rects[0] = Some(ui.max_rect());
+        if super::h231::any() {
+            return super::h231::pane(ui);
+        }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         // A Dynamic Poise test is its own pane's: this one shows only how
         // the Positions Test runs.
