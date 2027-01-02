@@ -678,8 +678,9 @@ pub fn detrend_line(y: &mut [f64]) {
 }
 
 /// Solves `a x = b` by Gauss–Jordan elimination with partial pivoting:
-/// the one linear solve in core (#512). `None` when a pivot is smaller
-/// than `tiny`, the caller's own scale for "singular".
+/// the one linear solve in core (#512), with [`solve_sized`] for a size
+/// known only at run time. `None` when a pivot is smaller than `tiny`, the
+/// caller's own scale for "singular".
 #[allow(clippy::needless_range_loop)]
 pub fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N], tiny: f64) -> Option<[f64; N]> {
     for c in 0..N {
@@ -700,6 +701,39 @@ pub fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N], tiny: f64) -
         }
     }
     Some(std::array::from_fn(|i| b[i] / a[i][i]))
+}
+
+/// [`solve`] for a size known only at run time: `a x = b`, `a` being `m` ×
+/// `m` in rows, by Gaussian elimination with partial pivoting. Zeros where
+/// it is singular.
+pub(crate) fn solve_sized(mut a: Vec<f64>, mut b: Vec<f64>, m: usize) -> Vec<f64> {
+    for c in 0..m {
+        let p = (c..m)
+            .max_by(|&i, &j| a[i * m + c].abs().total_cmp(&a[j * m + c].abs()))
+            .unwrap_or(c);
+        if a[p * m + c].abs() < 1e-9 {
+            return vec![0.0; m];
+        }
+        if p != c {
+            for j in 0..m {
+                a.swap(c * m + j, p * m + j);
+            }
+            b.swap(c, p);
+        }
+        for i in c + 1..m {
+            let f = a[i * m + c] / a[c * m + c];
+            for j in c..m {
+                a[i * m + j] -= f * a[c * m + j];
+            }
+            b[i] -= f * b[c];
+        }
+    }
+    let mut x = vec![0.0; m];
+    for c in (0..m).rev() {
+        let s: f64 = (c + 1..m).map(|j| a[c * m + j] * x[j]).sum();
+        x[c] = (b[c] - s) / a[c * m + c];
+    }
+    x
 }
 
 /// Weighted least squares: the coefficients `x` that minimise

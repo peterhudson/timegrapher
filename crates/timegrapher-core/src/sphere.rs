@@ -10,14 +10,16 @@
 //! A position is a point on the sphere by the side of the watch that
 //! faces up in it ([`up_side`]).
 
-// The steps of #3064 that come next, the figures and the run, call this;
-// until they land only its tests do.
+// The steps of #3064 that come next, the pictures and the run, call this
+// and its figures; until they land only the tests do.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::position_names::{hour_words, top_half_hours, PositionNames};
 use crate::session::Position;
 use crate::stand::geometry::{ways, Angles};
 use crate::stop::Stop;
+
+pub(crate) mod figures;
 
 /// One row of a list.
 enum Row {
@@ -66,8 +68,13 @@ impl SphereList {
     /// order, adding up to 1: the part nearer it than any other position,
     /// its tile. Counted over [`GRID`] even points.
     pub(crate) fn shares(&self) -> Vec<f64> {
-        let sides: Vec<[f64; 3]> = self.first.iter().map(|r| up_side(r.angles())).collect();
-        shares(&sides)
+        shares(&self.sides())
+    }
+
+    /// The side of the watch that faces up in each position
+    /// ([`up_side`]), in [`SphereList::stops`]' order.
+    pub(crate) fn sides(&self) -> Vec<[f64; 3]> {
+        self.first.iter().map(|r| up_side(r.angles())).collect()
     }
 }
 
@@ -116,7 +123,7 @@ pub(crate) fn leaning_words(a: Angles, names: PositionNames) -> String {
 /// Points the sphere is counted over for [`SphereList::shares`]: about
 /// 1000 to a tile of the 100. Each share is then within 1.3% of its
 /// tile's true area, and an average over the sphere of rates spread
-/// ±10 s/d moves by less than 0.01 s/d.
+/// ±10 s/d moves by 0.02 s/d at the very worst.
 const GRID: usize = 100_000;
 
 /// The share of the sphere nearest each of `sides`, counted over a

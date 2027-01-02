@@ -683,7 +683,7 @@ fn fit(x: &[f32], steps: &[f64]) -> Vec<Complex<f64>> {
             ata[i * m + j] = ata[j * m + i];
         }
     }
-    let c = solve(ata, atb, m);
+    let c = crate::dsp::solve_sized(ata, atb, m);
     (0..steps.len())
         .map(|k| Complex::new(c[2 * k] / 2.0, -c[2 * k + 1] / 2.0))
         .collect()
@@ -755,44 +755,12 @@ impl Sums {
                 self.ata[i * m + j] = self.ata[j * m + i];
             }
         }
-        let c = solve(self.ata, self.atb, m);
+        let c = crate::dsp::solve_sized(self.ata, self.atb, m);
         // c_cos cos θ + c_sin sin θ = 2 Re(a e^{jθ}) where a = (c_cos − j c_sin) / 2.
         (0..m / 2)
             .map(|k| Complex::new(c[2 * k] / 2.0, -c[2 * k + 1] / 2.0))
             .collect()
     }
-}
-
-/// `a x = b`, `a` being `m` × `m`, by Gaussian elimination with partial
-/// pivoting: zeros where it is singular.
-fn solve(mut a: Vec<f64>, mut b: Vec<f64>, m: usize) -> Vec<f64> {
-    for c in 0..m {
-        let p = (c..m)
-            .max_by(|&i, &j| a[i * m + c].abs().total_cmp(&a[j * m + c].abs()))
-            .unwrap_or(c);
-        if a[p * m + c].abs() < 1e-9 {
-            return vec![0.0; m];
-        }
-        if p != c {
-            for j in 0..m {
-                a.swap(c * m + j, p * m + j);
-            }
-            b.swap(c, p);
-        }
-        for i in c + 1..m {
-            let f = a[i * m + c] / a[c * m + c];
-            for j in c..m {
-                a[i * m + j] -= f * a[c * m + j];
-            }
-            b[i] -= f * b[c];
-        }
-    }
-    let mut x = vec![0.0; m];
-    for c in (0..m).rev() {
-        let s: f64 = (c + 1..m).map(|j| a[c * m + j] * x[j]).sum();
-        x[c] = (b[c] - s) / a[c * m + c];
-    }
-    x
 }
 
 /// The power spectrum of a block, Hann-windowed and zero-padded to twice
