@@ -10,7 +10,7 @@ const ARTICLE: &str = include_str!("../../tests/fixtures/sphere_50_run.csv");
 
 /// The article's readings on [`SPHERE_50`], each by the position nearest
 /// the side it gives.
-fn article() -> Vec<Reading> {
+pub(crate) fn article() -> Vec<Reading> {
     let sides = SPHERE_50.sides();
     ARTICLE
         .lines()
@@ -47,7 +47,10 @@ fn first_visits(readings: &[Reading], n: usize) -> Vec<Reading> {
 /// Two rounds of `list`, 91 s from one reading to the next, of a watch
 /// whose rate is `rate` of the side that faces up and the hours from the
 /// middle of the test.
-fn two_rounds(list: &SphereList, mut rate: impl FnMut([f64; 3], f64) -> f64) -> Vec<Reading> {
+pub(crate) fn two_rounds(
+    list: &SphereList,
+    mut rate: impl FnMut([f64; 3], f64) -> f64,
+) -> Vec<Reading> {
     let sides = list.sides();
     let n = sides.len();
     (0..n)
@@ -70,7 +73,7 @@ fn close(got: f64, want: f64, within: f64) {
 }
 
 /// A made-up watch's pattern, s/d; it averages 8 over the sphere.
-fn pattern([x, y, z]: [f64; 3]) -> f64 {
+pub(crate) fn pattern([x, y, z]: [f64; 3]) -> f64 {
     8.0 + 2.0 * x + 3.0 * y - z + 4.0 * (x * y)
 }
 

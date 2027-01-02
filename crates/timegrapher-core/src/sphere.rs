@@ -10,8 +10,9 @@
 //! A position is a point on the sphere by the side of the watch that
 //! faces up in it ([`up_side`]).
 
-// The steps of #3064 that come next, the pictures and the test in the app,
-// call this, its figures and its route; until they land only the tests do.
+// The steps of #3064 that come next, the test in the app and the report,
+// call this, its figures, its pictures and its route; until they land only
+// the tests do.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::position_names::{hour_words, top_half_hours, PositionNames};
@@ -20,6 +21,7 @@ use crate::stand::geometry::{ways, Angles};
 use crate::stop::Stop;
 
 pub(crate) mod figures;
+pub(crate) mod pictures;
 pub(crate) mod route;
 
 /// One row of a list.

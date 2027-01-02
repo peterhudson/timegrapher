@@ -162,7 +162,7 @@ For colour-blind viewers (protan and deutan), light mode is worst: Rate and Tock
 - Every pair passes 15 for normal vision and 8 for colour-blind viewers, in both modes.
 - The status and interface colours were checked against the six too. The closest are Tock and Bad (11.0, dark), Positions and Live (13.7 dark, 10.2 light) and Tick and the accent (9.7, light). None is closer than 8, and none of these pairs is drawn side by side: Bad, Live and the accent never appear on a plot.
 - **Tick and Tock are opposite hues,** blue and orange, because their dots interleave.
-- **Red is not a data colour.** It means one thing: Bad, on an icon.
+- **Red is not a data colour.** It means one thing: Bad, on an icon. The one exception is the fast end of the whole-sphere pictures' scale (Everything else, 8).
 - Keys, toggle labels and card titles always name the quantity, so no colour has to be read alone.
 - **Small text in light mode:** Beat Error amber (3.25:1 on white) and Positions teal (3.16:1) are for lines, dots and fills only, never for text or a small code. Where a quantity's word or code needs its colour, the word stays in text colour beside a swatch: the Position Brush shows its code in text colour on a small teal swatch.
 
@@ -187,6 +187,7 @@ For colour-blind viewers (protan and deutan), light mode is worst: Rate and Tock
 5. **The time-frequency maps** keep viridis, the same in both modes.
 6. **The time colour map** (a mark coloured by its time: the Isochronism walk, the Cycle view) is viridis with its OKLab lightness rescaled from viridis's own range to 0.60–0.92 in dark mode and 0.30–0.64 in light, its a and b kept, so its start stands off a dark plot and its end off a light one (Hugh's M3, Peter 11-05). Core's `palette::time_colour` is the one source.
 7. **The position series** (several positions on one plot: the Isochronism pane of a cycled run-down) is eight hues, in the order positions were first measured, each drawn with a marker of its own (circle, square, diamond, up, down, cross, plus, asterisk, then left and right), so colour is never alone. Core's `palette::position_series` and the app's `isochronism_positions::MARKERS` are the one source. It is used only where positions share a plot, never for a single position (that stays Positions).
+8. **The whole-sphere pictures** (#3064: the ball, the globe and the map) colour a rate by how far it is from the average over the sphere: blue slower, grey at the average, red faster, the same in both modes. A position with no reading is a flat grey of the theme's own. Core's `palette::rate_colour` is the one source, and the scale is never used for anything else.
 
 ### The position track
 

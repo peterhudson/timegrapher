@@ -320,4 +320,4 @@ fn nearness(a: [f64; 3], b: [f64; 3], width: f64) -> f64 {
 
 #[cfg(test)]
 #[path = "figures_tests.rs"]
-mod tests;
+pub(crate) mod tests;
