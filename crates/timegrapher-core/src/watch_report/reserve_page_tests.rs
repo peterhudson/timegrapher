@@ -149,6 +149,23 @@ fn each_hour_is_drawn_as_the_pane_has_it() {
             .windows(2)
             .all(|p| (p[1].0 - p[0].1).abs() < 0.01));
     }
+    // Nothing joins the two sides of the gap.
+    let over = |m: &&Mark| {
+        matches!(**m, Mark::Line { from, to, width, .. }
+        if width > 1.1 && from.0 == to.0 && (from.0 - rate[5].0).abs() < 0.01)
+    };
+    assert_eq!(marks.iter().filter(over).count(), 0);
+    let bands = marks.iter().filter_map(|m| match *m {
+        Mark::Block { place, colour } if colour == colour::LIGHT_RULE => Some(place),
+        _ => None,
+    });
+    let bands: Vec<[f32; 4]> = bands.collect();
+    assert_eq!(bands.len(), 22);
+    let middle = bands[12][1] + bands[12][3] / 2.0;
+    assert!(
+        (middle - amplitude[1].2).abs() < 0.01,
+        "its ± is either side"
+    );
     assert!(amplitude.windows(2).all(|p| p[1].2 > p[0].2), "it falls");
     let down = amplitude[1].2 - amplitude[0].2;
     assert!((amplitude[10].2 - amplitude[0].2 - 11.0 * down).abs() < 0.01);

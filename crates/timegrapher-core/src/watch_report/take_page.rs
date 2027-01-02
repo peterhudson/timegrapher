@@ -3,7 +3,7 @@
 //! first page.
 
 use super::*;
-use crate::chart_scale::{axis_number, axis_tick, round_step, step_for};
+use crate::chart_scale::{axis_number, axis_tick, step_for};
 use crate::session::PositionGroup;
 use crate::session_doc::{OverTime, WindowValue};
 use crate::steadiness::SeriesKind;
@@ -208,23 +208,17 @@ fn draw_over_time(l: &mut Layout, heading: &str, kind: SeriesKind, all: &[Stretc
 }
 
 /// The scale of a chart in `[left, top, right, foot]` from `lo` to `hi`: a
-/// line across and its figure, with its sign and its unit, at each `step`, or
-/// at a rounder one where those would crowd.
+/// line across and its figure, with its sign and its unit, at each `step`.
 pub(super) fn draw_scale(
     l: &mut Layout,
     [left, top, right, foot]: [f32; 4],
-    [lo, hi, mut step]: [f64; 3],
+    [lo, hi, step]: [f64; 3],
     (signed, unit): (bool, &str),
 ) {
-    let apart = |step: f64| (step / (hi - lo)) as f32 * (foot - top);
-    while apart(step) < 13.0 {
-        step = round_step(2.0 * step);
-    }
-    let first = (lo / step - 1e-9).ceil() as i32;
-    for i in first..=(hi / step + 1e-9).floor() as i32 {
-        let v = step * f64::from(i);
+    for i in 0..=((hi - lo) / step).round() as i32 {
+        let v = lo + step * f64::from(i);
         let at = foot - ((v - lo) / (hi - lo)) as f32 * (foot - top);
-        let colour = if signed && i == 0 {
+        let colour = if signed && v.abs() < step / 2.0 {
             colour::ZERO
         } else {
             colour::RULE
