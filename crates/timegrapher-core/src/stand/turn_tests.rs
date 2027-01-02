@@ -10,11 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
+use crate::sphere::up_side;
 use crate::stand::controller::tests::OnItsWay;
 use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
-use crate::stand::geometry::{Direction, Limits, COUNTS_PER_TURN};
+use crate::stand::geometry::{
+    Direction, Limits, COUNTS_PER_TURN, ROTATION_LIMITS_DEG, TILT_LIMITS_DEG,
+};
 use crate::stand::port::{ControllerKey, SharedSim};
 use crate::stand::store::StandSettings;
 use crate::stop::Stop;
@@ -694,6 +697,45 @@ fn typed_angles_turn_the_stand_as_typed() {
     assert_ne!(arrived.position, Position::H9);
     t.begin_reading().unwrap();
     assert_eq!(t.end_reading().unwrap().position, again);
+}
+
+/// A stand with the reference limits reaches every position of the
+/// whole-sphere test's lists (#3064), in both rounds' order, rotating
+/// only with the tilt level, and holds the watch there with the side up
+/// that [`up_side`] gives.
+#[test]
+fn the_reference_stand_reaches_every_position_of_the_sphere_test() {
+    let [low, high] = ROTATION_LIMITS_DEG;
+    let [away, toward] = TILT_LIMITS_DEG;
+    for list in crate::sphere::tests::LISTS {
+        let (mut t, w, stand) = station(
+            axis(Role::Rotation, Direction::Forward, low, high),
+            axis(Role::Tilt, Direction::Forward, away, toward),
+        );
+        let stops = list.stops();
+        let second = list.second_round().iter().map(|&i| &stops[i]);
+        for stop in stops.iter().chain(second) {
+            let at = t.turn_to_stop(stop).unwrap().angles;
+            assert!(rotated_level(&w, &stand), "{stop:?}");
+            let [to_3, to_12, out] = up_side(at);
+            assert!(
+                near(posed(at, [to_3, -out, to_12]), [0.0, 0.0, 1.0]),
+                "{stop:?}"
+            );
+            if let Stop::Typed {
+                tilt_deg,
+                rotation_deg,
+                ..
+            } = stop
+            {
+                // As typed, not a whole turn away. A servo within
+                // READBACK_DEG of its goal counts as there and isn't driven.
+                let close = READBACK_DEG + COUNT_DEG;
+                assert!((at.tilt_deg - tilt_deg).abs() < close, "{stop:?}");
+                assert!((at.rotation_deg - rotation_deg).abs() < close, "{stop:?}");
+            }
+        }
+    }
 }
 
 /// Typed angles the limits miss move nothing, and the refusal names the
