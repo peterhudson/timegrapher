@@ -242,6 +242,7 @@ fn made<'a>(
         watch: watch.into(),
         details: vec!["Calibre 3285".into(), "Customer: A. Rossi".into()],
         test: "Positions Test".into(),
+        temperature: None,
     };
     let bar = |i: usize| Bar {
         name: format!("Position {i}"),
@@ -548,6 +549,7 @@ fn the_shop_is_on_every_page_and_an_empty_one_on_none() {
         watch: "Explorer".into(),
         details: Vec::new(),
         test: "Positions Test".into(),
+        temperature: None,
     };
     let notes: Vec<String> = (0..60).map(|i| format!("Note {i}.")).collect();
     let parts = [Part::Notes(notes.join("\n"))];
@@ -638,6 +640,7 @@ fn the_longest_shop_stays_inside_the_page() {
             watch: report.name,
             details: Vec::new(),
             test: "Positions Test".into(),
+            temperature: None,
         };
         inside(
             &draw(&title, &parts, &[], (&shop, logo), paper, &[]),
@@ -796,3 +799,6 @@ mod list_tests;
 
 #[path = "watch_report/two_tests_tests.rs"]
 mod two_tests_tests;
+
+#[path = "watch_report/temperature_tests.rs"]
+mod temperature_tests;

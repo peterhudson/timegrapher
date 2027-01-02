@@ -210,7 +210,7 @@ not measure it.
 - **Greyed on a take opened:** the take has no `session.json`, the file the
   temperature is kept in, as with a sound file recorded elsewhere.
 - **Where it shows:** under the Positions Test's table and in its CSV file
-  (chapter 20). A logged one also draws a line on the
+  (chapter 20), and in a watch report (chapter 22). A logged one also draws a line on the
   [Paper Strip](06-paper-strip.md#temperature), and a chart and a column of
   each hour's mean in the Power Reserve pane (chapter 21).
 

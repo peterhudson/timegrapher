@@ -61,6 +61,7 @@ pub(super) fn title(report: &Template) -> Title {
         watch: watch.name,
         details,
         test: "Positions Test at full wind · 15 December 2026, 9:19 pm".into(),
+        temperature: None,
     }
 }
 
