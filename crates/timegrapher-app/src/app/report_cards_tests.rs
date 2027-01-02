@@ -118,7 +118,9 @@ fn the_page_fits_at_every_width() {
 fn a_new_report_is_named_by_typing_and_deleted_once_asked() {
     let ctx = themed();
     let (mut app, dir) = with_reports("new");
-    let start = app.reports.change(Card::New, |s| s.remove("Standard"));
+    let start = app.reports.change(Card::New, |s| {
+        s.remove("Standard").and_then(|()| s.remove("Full"))
+    });
     assert!(start.is_some());
     let out = frames(&mut app, &ctx, WIDE, 4, vec![]);
     let at = placed(&out, "Delete Report…")[0].center();
@@ -400,7 +402,7 @@ fn a_later_versions_report_says_so_on_its_card() {
     let (mut app, dir) = with_reports("later");
     let path = dir.join("reports.json");
     let text = r#"{"schema": "timegrapher.reports/1", "reports": [
-        {"name": "Full", "fields": ["Customer"], "take_pages": "everything"},
+        {"name": "Full", "fields": ["Customer"], "take_pages": "raw"},
         {"name": "Summary", "fields": []}]}"#;
     std::fs::write(&path, text).unwrap();
     app.reports = Reports::at(Some(path.clone()));
@@ -411,7 +413,7 @@ fn a_later_versions_report_says_so_on_its_card() {
     let text = painted_text(&out);
     assert_eq!(text.matches(words).count(), 1, "{text}");
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("\"everything\""), "{saved}");
+    assert!(saved.contains("\"raw\""), "{saved}");
     let none = placed(&out, "None");
     let first = none.iter().min_by(|a, b| a.left().total_cmp(&b.left()));
     click(&mut app, &ctx, WIDE, first.unwrap().center());

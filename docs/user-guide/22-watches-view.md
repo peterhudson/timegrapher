@@ -211,7 +211,7 @@ take is the temperature logged or typed in for it. A take of several
 positions that isn't a test has its last position's figures and its last
 position's temperature. What you
 ticked for the report is printed for every take, its note under its line.
-With **Pages for Each Take** at **Results**, the takes' own pages follow in
+With **Pages for Each Take** at **Results** or **Everything**, the takes' own pages follow in
 the same order; a take with no figures has only its line.
 
 A Power Reserve Test's page has how long the watch ran, its amplitude in the

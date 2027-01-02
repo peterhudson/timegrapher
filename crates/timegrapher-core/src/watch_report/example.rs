@@ -109,8 +109,13 @@ pub(super) fn parts(report: &Template, names: PositionNames) -> Vec<Part> {
         let note = "Example note: cleaned, oiled and regulated. New mainspring and gaskets.";
         parts.push(Part::Notes(note.into()));
     }
-    if report.take_pages == TakePages::Results {
-        // Only counted, in the foot of the first.
+    // Only counted, in the foot of the first.
+    let pages = match report.take_pages {
+        TakePages::None | TakePages::Later(_) => 0,
+        TakePages::Results => 1,
+        TakePages::Everything => 2,
+    };
+    for _ in 0..pages {
         let page = take_page::TakePage::new(&title(report), averages());
         parts.push(Part::Take(Box::new(page)));
     }

@@ -10,7 +10,7 @@ use timegrapher_core::calibres::{self, Calibre};
 use timegrapher_core::clock::{self, ClockFit};
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::full_wind;
-use timegrapher_core::heard_read::unhear_lead;
+use timegrapher_core::heard_read::{take_trend, trend_of, unhear_lead};
 use timegrapher_core::library::{base_digits, fixed_text};
 use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::{self, false_alarm_text, Component, LongConfig};
@@ -18,7 +18,7 @@ use timegrapher_core::periodicity::{standard_wheels, Wheel};
 use timegrapher_core::session;
 use timegrapher_core::set_rate;
 use timegrapher_core::stream::{BeatLog, StreamConfig};
-use timegrapher_core::take_context::{Masks, Stretches, TakeContext};
+use timegrapher_core::take_context::{Masks, TakeContext};
 use timegrapher_core::{audio, joined, take, take_length, take_path};
 
 /// Which wheels to name: a calibre's train, and the escape wheel at a
@@ -542,26 +542,6 @@ impl HeardAt {
     }
 }
 
-/// The readings over time of `log`, each averaged over `average_s`, as
-/// the app's opened take and `analyze --trend` read them: core's one
-/// set-up ([`timegrapher_core::heard_read::reading_engine`]) on every beat
-/// of the take, its rates on `clock` where it corrects.
-pub(crate) fn trend_of(
-    log: &BeatLog,
-    analysis: &timegrapher_core::analysis::AnalysisConfig,
-    cuts: timegrapher_core::heard_read::Cuts,
-    clock: Option<&ClockFit>,
-    average_s: f64,
-) -> Vec<timegrapher_core::live::TrendReading> {
-    let cfg = timegrapher_core::live::LiveConfig {
-        analysis: analysis.clone(),
-        max_beats: usize::MAX,
-        ..Default::default()
-    };
-    let clock = clock.filter(|c| c.corrects());
-    timegrapher_core::heard_read::reading_engine(log.clone(), cfg, cuts, clock).trend(average_s)
-}
-
 fn read_with(
     files: &[PathBuf],
     clock_args: ClockArgs,
@@ -712,35 +692,6 @@ fn wheels_of(m: &timegrapher_core::session::Manifest) -> Vec<Wheel> {
         .collect()
 }
 
-/// A take's readings over `average_s`, read heard only: as the app's
-/// opened take reads them, cut at its breaks, moves and settlings, with
-/// its masks ([`trend_of`]), less what passes for a watch in the noise before
-/// it in each of its `runs`, or in the whole take with none ([`unhear_lead`]).
-fn take_trend(
-    ctx: &TakeContext,
-    m: &timegrapher_core::session::Manifest,
-    runs: Option<&Stretches>,
-    log: &BeatLog,
-    cfg: &StreamConfig,
-    average_s: f64,
-) -> Vec<timegrapher_core::live::TrendReading> {
-    let (moves, settles) = ctx.positions(m);
-    let changes: Vec<f64> = moves.iter().map(|s| s.0).collect();
-    let cuts = timegrapher_core::heard_read::Cuts {
-        breaks: &ctx.breaks,
-        changes: &changes,
-        settles: &settles,
-        masked: &ctx.masked,
-    };
-    let clock = ctx.clock.as_ref();
-    let mut trend = trend_of(log, &cfg.analysis, cuts, clock, average_s);
-    let whole = [(0.0, log.duration_s)];
-    let (spans, holes) = runs.map_or((&whole[..], &[][..]), |s| (&s.read, &s.holes));
-    let out = session::with_holes(&ctx.masked, holes);
-    unhear_lead(&mut trend, log, clock, &ctx.breaks, &out, spans);
-    trend
-}
-
 /// [`read`] of the take described by the session file `manifest`, read as
 /// `m` in the folder `base`: `alone`, only its entries for one sound file
 /// ([`crate::session_cmd::listing_in`]).
@@ -804,8 +755,8 @@ fn read_take(
     };
     let files: Vec<PathBuf> = ctx.files.iter().map(|f| f.path.clone()).collect();
     note_join_order(&files);
-    let runs = stretches.as_ref();
-    let trend = heard_at.map(|at| (at, take_trend(&ctx, &m, runs, &log, &cfg, at.average_s)));
+    let (runs, analysis) = (stretches.as_ref(), &cfg.analysis);
+    let trend = heard_at.map(|at| (at, take_trend(&ctx, &m, runs, &log, analysis, at.average_s)));
     let clock = crate::clock_cmd::AppliedClock::of(ctx.clock, ctx.clock_ppm, ctx.clock_source);
     let fit = clock.as_ref().map(|c| &c.fit);
     // Every stretch left out, masked by hand, a hole, or (read heard only)

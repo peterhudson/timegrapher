@@ -6,7 +6,7 @@
 use crate::session_cmd::{opt, signed, wind, Session};
 use std::fmt::Write;
 use timegrapher_core::chart_scale;
-use timegrapher_core::library::{fixed_text, length_text, signed_text};
+use timegrapher_core::library::{fixed_text, length_text};
 use timegrapher_core::position_line::{Lane, PositionLine, StateLines};
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::session::{
@@ -582,18 +582,6 @@ fn cycles_table(sn: &Session) -> String {
     let has_rate = rows.iter().any(|(_, c)| c.series == "rate");
     let has_ms = rows.iter().any(|(_, c)| c.size_unit == "ms");
     for (r, c) in rows {
-        let wheel = match (&c.harmonic_of, &c.wheel, &c.nearest_wheel) {
-            (Some(h), _, _) => format!(
-                "harmonic of the {} s cycle (1/{} of its period)",
-                fixed_text(h.period_s, 2),
-                h.n
-            ),
-            (None, Some(w), _) => w.clone(),
-            (None, None, Some((w, off))) => {
-                format!("none; nearest {w} {}%", signed_text(*off, 1))
-            }
-            _ => String::new(),
-        };
         let share = c
             .share_percent()
             .map_or("–".to_string(), |p| format!("{}%", fixed_text(p, 0)));
@@ -610,7 +598,7 @@ fn cycles_table(sn: &Session) -> String {
                 c.beyond_simulated,
                 |s| format!("{:.0e}", 10f64.powf(-s.min(300.0)))
             ),
-            esc(&wheel),
+            esc(&c.wheel_text()),
             esc(&r.label)
         );
     }

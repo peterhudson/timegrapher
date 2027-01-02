@@ -187,10 +187,10 @@ pub fn report(takes: &[PathBuf], left_out: usize, about: &About) -> Result<Repor
 fn read(s: &Session, ctx: &Ctx, dir: &Path, about: &About) -> Result<(Title, Vec<Part>), String> {
     let title = title(s, dir, about);
     let mut parts = parts(s, about.names, about.report);
-    if about.report.take_pages == TakePages::Results {
+    if about.report.take_pages.printed() {
         let shown = Shown::of(s, &|p| p.words_in(about.names));
         let hasnt = [!about.report.table, !about.report.differences];
-        let page = results_page((s, ctx), &title, &shown, hasnt, about.names)?;
+        let page = results_page((s, ctx), &title, &shown, hasnt, about)?;
         parts.push(Part::Take(Box::new(page)));
     }
     Ok((title, parts))
@@ -203,12 +203,13 @@ fn results_page(
     title: &Title,
     shown: &Shown,
     hasnt: [bool; 2],
-    names: PositionNames,
+    about: &About,
 ) -> Result<take_page::TakePage, String> {
     let over = crate::session_doc::over_time(ctx, &s.readings)?;
-    Ok(take_page::TakePage::new(title, shown.averages.clone())
-        .over(s, over, names)
-        .results(&shown.table, hasnt, names))
+    let page = take_page::TakePage::new(title, shown.averages.clone())
+        .over(s, over, about.names)
+        .results(&shown.table, hasnt, about.names);
+    everything_page::with_everything(page, (s, ctx), about)
 }
 
 /// `make` of the take in `dir`, read as `timegrapher session` reads it.
@@ -1320,6 +1321,7 @@ fn draw_footers(l: &mut Layout) {
 }
 
 mod complication_page;
+mod everything_page;
 mod example;
 mod list;
 mod reserve_page;

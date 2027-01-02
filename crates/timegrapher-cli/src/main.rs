@@ -2655,7 +2655,8 @@ fn write_trend(file: &Path, cfg: &AnalysisConfig, t: &TrendOut) -> Result<(), St
         settles: &settles,
         masked: &ctx.masked,
     };
-    let trend = long::trend_of(&log, cfg, cuts, ctx.clock.as_ref(), average_s);
+    let trend =
+        timegrapher_core::heard_read::trend_of(&log, cfg, cuts, ctx.clock.as_ref(), average_s);
     let clock = ctx.clock.as_ref().filter(|c| c.corrects());
     // The rates' clock: the correction's ppm, blank on the card's.
     let clock_ppm = clock.map_or(String::new(), |c| format!("{:.3}", c.ppm));

@@ -474,6 +474,12 @@ fn report_rows(g: &mut theme::Group<'_>, report: &Template, ticked: &str) -> Opt
                 "A page with the take's averages, its rate and amplitude over the take, and \
                  the results that aren't on the first page",
             ),
+            (
+                &TakePages::Everything,
+                "Everything",
+                "The same, then the steadiness, the isochronism and the cycles in each \
+                 position with 5 minutes of beats",
+            ),
         ];
         let mut picked = &report.take_pages;
         if theme::segmented(ui, &mut picked, &choices) {

@@ -55,7 +55,7 @@ fn what_a_later_version_keeps_is_never_lost() {
     let text = r#"{"schema": "timegrapher.reports/1", "labels": {"size": [62, 29]},
         "shop": {"name": "Example", "tax_number": "12"},
         "reports": [{"name": "Full", "fields": ["Customer"], "table": true,
-            "take_pages": "everything", "spectrum": true},
+            "take_pages": "raw", "spectrum": true},
             {"name": "Summary", "fields": []}]}"#;
     fs::write(&p, text).unwrap();
     let full = ReportStore::load_from(&p).unwrap().reports[0].clone();
@@ -68,7 +68,7 @@ fn what_a_later_version_keeps_is_never_lost() {
     };
     assert_eq!(drawn(&full), drawn(&known));
     assert!(full.later_words().is_some() && known.later_words().is_none());
-    known.take_pages = TakePages::Later("everything".into());
+    known.take_pages = TakePages::Later("raw".into());
     assert!(known.later_words().is_some(), "the level alone");
 
     let logo = dir.join("logo.png");
@@ -95,7 +95,7 @@ fn what_a_later_version_keeps_is_never_lost() {
         assert_eq!((&r["name"], &r["table"]), (&name.into(), &false.into()));
         assert_eq!(
             (&r["take_pages"], &r["spectrum"]),
-            (&"everything".into(), &true.into())
+            (&"raw".into(), &true.into())
         );
     }
     for other in ["Summary", NEW_REPORT_NAME] {
@@ -122,9 +122,9 @@ fn what_a_later_version_keeps_is_never_lost() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// With no file there are two reports, Summary and Standard. New Report, Duplicate, a
-/// rename and Delete are kept as made; a name another has is refused, and
-/// so is deleting the last.
+/// With no file there are three reports, Summary, Standard and Full. New
+/// Report, Duplicate, a rename and Delete are kept as made; a name another
+/// has is refused, and so is deleting the last.
 #[test]
 fn reports_are_kept_and_the_last_one_stays() {
     let dir = folder("kept");
@@ -132,7 +132,7 @@ fn reports_are_kept_and_the_last_one_stays() {
     let names =
         |s: &ReportStore| -> Vec<String> { s.reports.iter().map(|r| r.name.clone()).collect() };
     let start = ReportStore::load_from(&p).unwrap();
-    assert_eq!(names(&start), ["Summary", "Standard"]);
+    assert_eq!(names(&start), ["Summary", "Standard", "Full"]);
     let (_, s) = ReportStore::update_at(&p, |s| {
         s.duplicate("Summary");
         s.add();
@@ -143,6 +143,7 @@ fn reports_are_kept_and_the_last_one_stays() {
         "Summary",
         "Summary copy",
         "Standard",
+        "Full",
         "New Report",
         "New Report 2",
     ];
@@ -155,8 +156,8 @@ fn reports_are_kept_and_the_last_one_stays() {
     let unnamed = ReportStore::update_at(&p, |s| s.save(Template::new(" "), Some("Summary")));
     assert!(unnamed.is_err());
     let (last, s) = ReportStore::update_at(&p, |s| {
-        all[..4].iter().try_for_each(|n| s.remove(n))?;
-        Ok(s.remove(all[4]))
+        all[..5].iter().try_for_each(|n| s.remove(n))?;
+        Ok(s.remove(all[5]))
     })
     .unwrap();
     assert_eq!(last.unwrap_err(), KEEP_ONE);
@@ -241,22 +242,24 @@ fn a_change_leaves_what_another_copy_changed() {
     assert_eq!(s.reports[0], all);
     s.reports[0].name = "For the Owner".into();
     assert_eq!(change(&mut s, |r| r.table = false), None);
-    assert_eq!(s.reports.len(), 2);
+    assert_eq!(s.reports.len(), 3);
 }
 
-/// The reports the app starts with are as the spec has them: one page, and
-/// one with a page for each take. The take's pages and its photos are kept
+/// The reports the app starts with are as the spec has them: one page, one
+/// with a page for each take, and one with everything. The take's pages and its photos are kept
 /// as they are picked, and a report kept before there were any has neither.
 #[test]
 fn the_takes_pages_and_photos_are_kept_as_picked() {
     let mut s = ReportStore::default();
-    let [summary, standard] = &s.reports[..] else {
+    let [summary, standard, full] = &s.reports[..] else {
         panic!("{:?}", s.reports);
     };
     assert_eq!(summary, &Template::new("Summary"));
     assert_eq!(summary.pages_words(), "1 page");
     assert_eq!(standard.pages_words(), "1 page, then 1 for each take");
     assert_eq!(standard.ticked_words(), "Customer, Take Note");
+    assert_eq!(full.pages_words(), "1 page, then several for each take");
+    assert_eq!(full.ticked_words(), "Customer, Take Note");
     let was = summary.clone();
     let mut now = was.clone();
     (now.take_pages, now.take_photos) = (TakePages::Results, true);
