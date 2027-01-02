@@ -842,7 +842,7 @@ fn isochronism_section(sn: &Session) -> String {
                 i.position.label_in(sn.names),
                 wind_words(Some(i.from_wind_h)),
                 wind_words(Some(i.to_wind_h)),
-                signed(Some(i.rate_change), 1),
+                signed(i.rate_change, 1),
                 signed(i.amplitude_change, 0),
                 signed(i.beat_error_change, 2)
             );
@@ -856,6 +856,9 @@ fn isochronism_section(sn: &Session) -> String {
                 signed(r.im_all, 1),
                 opt(r.ie, 1)
             );
+        }
+        for l in crate::session_cmd::no_change_lines(sn) {
+            let _ = write!(body, r#"<p class="note">{}</p>"#, esc(&l));
         }
     }
     body
@@ -1062,7 +1065,10 @@ mod tests {
                     row(Position::H6, 0.7, se),
                 ],
             );
-            let report = session::evaluate_states(vec![st], Vec::new());
+            let report = SessionReport {
+                states: vec![st],
+                ..session::evaluate(&[])
+            };
             indices_table(&report, PositionNames::Crown)
         };
         let cell = |t: &str| {

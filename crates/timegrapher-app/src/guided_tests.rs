@@ -5,6 +5,23 @@ use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::synth::{generate, SynthConfig};
 
+/// A half and its full-wind test, recorded on one sound card.
+pub(super) static ONE_CARD: Cards = [Some(CARD), Some(CARD)];
+const CARD: InputId = InputId {
+    id: None,
+    port: None,
+    name: String::new(),
+};
+
+/// What `readings` of two tests, recorded on it, were read on.
+fn read_on(readings: [&[Reading]; 2], lifts: [Option<f64>; 2]) -> [ReadOn; 2] {
+    [0, 1].map(|i| {
+        let mut on = ReadOn::of(readings[i], lifts[i]);
+        on.rates.iter_mut().for_each(|r| r.card = Some(CARD));
+        on
+    })
+}
+
 /// The table's figures are core's figure text (#510).
 #[test]
 fn the_tables_figures_are_cores() {
@@ -155,7 +172,7 @@ fn drawn_with(
                     test,
                     phase,
                     None,
-                    saved,
+                    saved.map(|s| (s, &ONE_CARD)),
                     None,
                     live,
                     20.0,
@@ -483,6 +500,30 @@ fn six_positions_read_their_own_rates() {
         t.advance(each * i as f64);
     }
     let so_far = t.readings_so_far().to_vec();
+    // A take's own clock log is still its clock when too unsure to correct
+    // by: read on it, as they come or at the end, the rates aren't corrected
+    // (Vernon 426 on #4884).
+    let on = |text: Option<&str>, ppm: Option<f64>| {
+        timegrapher_core::take::clock(text, 48_000, 2, None, ppm, log.duration_s).unwrap()
+    };
+    let few = "unix_s,frames\n0,0\n10,480000\n20,960000\n30,1440000\n";
+    let unsure = on(Some(few), None);
+    assert!(unsure.as_ref().unwrap().withheld.is_some());
+    for (clock, corrected) in [(on(None, Some(20.0)), true), (unsure, false), (None, false)] {
+        let clock = clock.as_ref();
+        let says = |t: &Test| {
+            t.read_on_each()[1]
+                .rates
+                .iter()
+                .all(|r| r.corrected == Some(corrected))
+        };
+        t.read_new(&log, clock, &[], live.settled_s());
+        assert!(says(&t), "{clock:?}");
+        t.read_corrected = !corrected;
+        t.finish(&log, clock, &[]);
+        assert!(says(&t), "{clock:?}");
+        t.readings = None;
+    }
     t.finish(&log, None, &[]);
     let rates_of = |v: &[Reading]| -> Vec<Option<f64>> {
         v.iter().map(|r| r.measurement.rate_s_per_day).collect()
@@ -563,7 +604,13 @@ fn six_positions_read_their_own_rates() {
             r
         })
         .collect();
-    let c = comparison(&full, 24.0, &later, [full.lift_angle_deg; 2]).unwrap();
+    let c = comparison(
+        &full,
+        24.0,
+        &later,
+        &read_on([readings, &later], [full.lift_angle_deg; 2]),
+    )
+    .unwrap();
     assert_eq!(c.rows.len(), 6);
     for (p, v) in &c.rows {
         let label = position_label(*p);
@@ -582,15 +629,17 @@ fn six_positions_read_their_own_rates() {
     );
     let full_figs = kept_figures(&full);
     let later_figs = text_report::figures(&later);
-    let against = |lifts| text_report::Earlier {
+    let on = |lifts| read_on([readings, &later], lifts);
+    let against = |on| text_report::Earlier {
         figures: &full_figs,
         hours: WindHours::measured(24.0),
-        lifts,
+        on,
         picked: &session::Position::ALL,
     };
     let later_six = (&later_figs[..], &session::Position::ALL[..]);
+    let one_lift = on([full.lift_angle_deg; 2]);
     let csv = csv_report::comparison(
-        against([full.lift_angle_deg; 2]),
+        against(one_lift.each_ref()),
         later_six,
         Default::default(),
         ',',
@@ -609,7 +658,8 @@ fn six_positions_read_their_own_rates() {
     let mut test = Test::after(full.clone());
     test.lift_deg = Some(full_lift + 3.0);
     assert_eq!(test.lifts(), [Some(full_lift), Some(full_lift + 3.0)]);
-    let other = comparison(&full, 24.0, &later, test.lifts()).unwrap();
+    let two_lifts = on(test.lifts());
+    let other = comparison(&full, 24.0, &later, &two_lifts).unwrap();
     let six = timegrapher_core::session::Position::ALL;
     let lines = crate::position_lanes::lines(
         (&later_figs, &six),
@@ -633,9 +683,14 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        csv_report::comparison(against(test.lifts()), later_six, Default::default(), ',')
-            .unwrap()
-            .contains(&format!("\"{note}\"")),
+        csv_report::comparison(
+            against(two_lifts.each_ref()),
+            later_six,
+            Default::default(),
+            ','
+        )
+        .unwrap()
+        .contains(&format!("\"{note}\"")),
         "{note}"
     );
     // A 24 hour half keeps its own rows, the hours since full wind and
@@ -652,8 +707,8 @@ fn six_positions_read_their_own_rates() {
     );
     let saved = FullWind::from_json(&kept.to_json()).unwrap();
     assert_eq!(saved, kept);
-    let run = comparison(&full, h, &later, [full.lift_angle_deg; 2]).unwrap();
-    let again = saved_comparison(&saved).unwrap();
+    let run = comparison(&full, h, &later, &on([full.lift_angle_deg; 2])).unwrap();
+    let again = saved_comparison((&saved, &ONE_CARD)).unwrap();
     assert_eq!(
         (again.hours, again.im, again.ie),
         (run.hours, run.im, run.ie)
@@ -667,7 +722,7 @@ fn six_positions_read_their_own_rates() {
     }
     // A full-wind test's results have nothing to compare, and its file
     // carries neither key.
-    assert!(saved_comparison(&full).is_none());
+    assert!(saved_comparison((&full, &ONE_CARD)).is_none());
     assert!(!full.to_json().contains("wind_h"));
     // Its text carries the comparison and the hours since full wind.
     let csv = export_text(&half, &about, ',');
@@ -1305,7 +1360,17 @@ fn drawn_info(saved: Option<&FullWind>, info: bool) -> Vec<String> {
                     None,
                 );
                 pane(
-                    ui, None, None, None, saved, None, None, 20.0, false, None, card,
+                    ui,
+                    None,
+                    None,
+                    None,
+                    saved.map(|s| (s, &ONE_CARD)),
+                    None,
+                    None,
+                    20.0,
+                    false,
+                    None,
+                    card,
                 );
             });
         });
@@ -1372,7 +1437,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         stand_notes: Vec::new(),
         masked: Vec::new(),
         correction: None,
-        clock_corrected: None,
+        clock_corrected: Some(false),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1402,7 +1467,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         full_wind_unread: false,
         ..full.clone()
     };
-    let c = saved_comparison(&later).unwrap();
+    let c = saved_comparison((&later, &ONE_CARD)).unwrap();
     assert_eq!(c.rows.len(), 2);
     assert_eq!(c.rows[0].1[2], Some(3.0));
     assert_eq!(c.rows[1].1[5], Some(-30.0));
@@ -1418,6 +1483,133 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
     }
     assert!(!texts.iter().any(|t| t == "This Take"), "not read again");
+}
+
+/// Two saved halves' rates change as any two tests' do (Norm 268 on #4878),
+/// by what their files keep: the pane and the text report say why there is no
+/// change, the CSV has none, and results an older build kept, which don't say
+/// whether their rates are corrected, have none.
+#[test]
+fn a_saved_half_says_why_its_rates_dont_change() {
+    let readings = six_readings();
+    let half = |corrected: [Option<bool>; 2]| {
+        let mut test = Test::new();
+        test.readings = Some(readings.clone());
+        let about = About {
+            bph: Some(28800),
+            lift_angle_deg: 52.0,
+            ..About::default()
+        };
+        let mut kept = corrected.map(|corrected| {
+            let mut kept = test.kept(&about).unwrap();
+            let rows = kept.positions.iter_mut();
+            rows.for_each(|k| k.clock_corrected = corrected);
+            kept
+        });
+        kept[1].wind_h = Some(24.0);
+        let [full, later] = kept;
+        FullWind {
+            against: Some(Box::new(full)),
+            ..later
+        }
+    };
+    let no_cards = [None, None];
+    let (yes, no) = (Some(true), Some(false));
+    let one = "only one of the two tests.";
+    let unknown = "it isn't known whether both rates are corrected";
+    let card = "whether both tests were recorded on one sound card isn't known.";
+    for (corrected, cards, why) in [
+        ([yes, yes], &no_cards, None),
+        ([no, no], &ONE_CARD, None),
+        ([yes, no], &ONE_CARD, Some(one)),
+        ([no, no], &no_cards, Some(card)),
+        ([None, None], &ONE_CARD, Some(unknown)),
+        ([None, yes], &ONE_CARD, Some(unknown)),
+    ] {
+        let s = half(corrected);
+        let c = saved_comparison((&s, cards)).unwrap();
+        assert_eq!(c.im.is_some(), why.is_none(), "{corrected:?}");
+        assert!(c.rows.iter().all(|(_, v)| v[2].is_some() == why.is_none()));
+        assert!(c.rows.iter().all(|(_, v)| v[5].is_some()));
+        let text = saved_report_text((&s, cards), &About::default(), true, None);
+        let csv = saved_export_text((&s, cards), &About::default(), ',');
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            text.matches("No rate change is given").count(),
+            usize::from(why.is_some())
+        );
+        assert!(why.is_none_or(|w| text.contains(w)), "{text}");
+        assert!(!csv.contains("No rate change"), "{csv}");
+        assert_eq!(csv.contains("(Ie), s/d\",\n"), why.is_some(), "{csv}");
+        // Drawn on one card.
+        if cards[0].is_some() {
+            let drawn = drawn_with(None, None, Some(&s), None);
+            let said = drawn.iter().any(|t| t.0.contains("No rate change"));
+            assert_eq!(said, why.is_some(), "{corrected:?}");
+        }
+    }
+}
+
+/// A saved half set to another beat rate than its full-wind test has no
+/// change from it, of any kind, and says why (Norm 268 on #4878).
+#[test]
+fn a_saved_half_at_another_beat_rate_has_no_change() {
+    let mut test = Test::new();
+    test.readings = Some(six_readings());
+    let kept = |bph| {
+        let mut kept = test.kept(&About::default()).unwrap();
+        kept.bph = Some(bph);
+        let rows = kept.positions.iter_mut();
+        rows.for_each(|k| k.clock_corrected = Some(true));
+        kept
+    };
+    for (bph, changes) in [(28_800, true), (21_600, false)] {
+        let s = FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(kept(28_800))),
+            ..kept(bph)
+        };
+        let c = saved_comparison((&s, &ONE_CARD)).unwrap();
+        for of in [2, 5] {
+            assert!(c.rows.iter().all(|(_, v)| v[of].is_some() == changes));
+        }
+        let text = saved_report_text((&s, &ONE_CARD), &About::default(), true, None);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(text.contains("read at different beat rates"), !changes);
+    }
+}
+
+/// A test listening goes by the clock its figures were read on, and by the
+/// input it listens to (#4878): uncorrected, its rates compare with a full-wind
+/// test's that aren't either, on that input; corrected, with one that is.
+#[test]
+fn a_listening_halfs_rates_compare_by_the_clock_it_is_read_on() {
+    let readings = six_readings();
+    let mut t = Test::new();
+    t.readings = Some(readings.clone());
+    let mut full = t.kept(&About::default()).unwrap();
+    let why = |full: &FullWind, corrected: bool, cards: &Cards| {
+        let mut half = Test::after(full.clone());
+        half.cards = cards.clone();
+        half.read_corrected = corrected;
+        half.readings = Some(readings.clone());
+        let c = comparison(full, 24.0, &readings, &half.read_on_each()).unwrap();
+        (c.why.iter().map(|w| w.0))
+            .filter(|w| !matches!(w, session::NoChange::Lifts(_)))
+            .collect::<Vec<_>>()
+    };
+    use session::NoChange::{CardNotKnown, OneCorrected};
+    let set = |full: &mut FullWind, corrected: bool| {
+        let rows = full.positions.iter_mut();
+        rows.for_each(|k| k.clock_corrected = Some(corrected));
+    };
+    set(&mut full, false);
+    assert_eq!(why(&full, false, &ONE_CARD), []);
+    assert_eq!(why(&full, false, &[Some(CARD), None]), [CardNotKnown]);
+    assert_eq!(why(&full, true, &ONE_CARD), [OneCorrected]);
+    set(&mut full, true);
+    assert_eq!(why(&full, true, &[None, None]), []);
+    assert_eq!(why(&full, false, &ONE_CARD), [OneCorrected]);
 }
 
 /// Over an opened 24 hour half, whose tables have rows, the pane shows
@@ -1755,12 +1947,13 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     t.readings = Some(readings.clone());
     let mut half = Test::after(t.kept(&about).unwrap());
     half.readings = Some(readings);
+    half.cards = ONE_CARD.clone();
     // Read at the lift in use, as the app's every read sets it (#1884).
     half.lift_deg = Some(about.lift_angle_deg);
     let s = half.kept(&about).unwrap();
     assert!(s.against.is_some() && s.wind_h.is_some(), "{s:?}");
     let pane = About::default();
-    let csv = saved_export_text(&s, &pane, ',');
+    let csv = saved_export_text((&s, &ONE_CARD), &pane, ',');
     // The heading as the test's own export gave it, then the pane's table
     // and the comparison under it.
     let live = export_text(&half, &about, ',');
@@ -1771,10 +1964,11 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     // results give it, as core writes them.
     let full = kept_figures(s.against.as_deref().unwrap());
     let rows = kept_figures(&s);
+    let on = saved_on((&s, &ONE_CARD));
     let e = text_report::Earlier {
         figures: &full,
         hours: WindHours::measured(s.wind_h.unwrap()),
-        lifts: s.lifts(),
+        on: on.each_ref(),
         picked: &session::Position::ALL,
     };
     assert_eq!(
@@ -1801,7 +1995,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         )
     );
     assert!(
-        saved_comparison(&s).is_some(),
+        saved_comparison((&s, &ONE_CARD)).is_some(),
         "the full-wind test against it"
     );
     assert!(
@@ -1813,7 +2007,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         "{csv}"
     );
     let take = Some("2026-11-13 19.17");
-    let text = saved_report_text(&s, &pane, true, take);
+    let text = saved_report_text((&s, &ONE_CARD), &pane, true, take);
     let live = report_text(&half, &about, true, take).unwrap();
     let before_notes = |t: &str| t.split("\nNotes\n").next().unwrap_or_default().to_string();
     assert_eq!(before_notes(&text), before_notes(&live));
@@ -1854,7 +2048,7 @@ fn a_saved_half_keeps_its_readings_pms() {
     assert!(json.contains("\"amplitude_se_deg\":"), "{json}");
     let back: FullWind = serde_json::from_str(&json).unwrap();
     assert_eq!(back.positions, s.positions);
-    let text = saved_report_text(&back, &About::default(), true, None);
+    let text = saved_report_text((&back, &ONE_CARD), &About::default(), true, None);
     let live = report_text(&t, &about, true, None).unwrap();
     // The table: the block under the heading that opens with its header.
     let table = |t: &str| {
@@ -3545,6 +3739,7 @@ fn a_my_list_tests_charts_draw_its_tables_average() {
             phase: Some(Phase::Finished),
             earlier: None,
             saved: None,
+            cards: None,
             free: None,
             marks: None,
             live: None,
@@ -3617,6 +3812,7 @@ fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
         phase: None,
         earlier: None,
         saved: Some(&saved),
+        cards: None,
         free: None,
         marks: None,
         live: None,

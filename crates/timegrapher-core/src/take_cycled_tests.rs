@@ -153,6 +153,8 @@ fn opened(log: BeatLog, masked: Vec<(f64, f64)>) -> OpenedEntry {
         clock_source: None,
         clock_applied: None,
         clock_known: None,
+        recorded_on: None,
+        read_from: None,
         usb_not_used: None,
         clock_text: None,
         breaks: Vec::new(),
@@ -209,6 +211,29 @@ fn each_position_reads_its_own_rate_and_amplitude() {
         assert!((p.run.length_h - 1.0).abs() < 0.001, "{:?}", p.run);
         assert_eq!(p.run.text, "over a 1 h run from full wind");
     }
+}
+
+/// Each position's reading says which input its take was recorded on, so the
+/// change from another test of it can be given (#4878).
+#[test]
+fn each_position_says_the_input_its_take_was_recorded_on() {
+    let card = crate::clockstore::InputId {
+        id: None,
+        port: None,
+        name: "USB Mic".into(),
+    };
+    let v = six(3600.0);
+    let log = made(&v, 3600.0);
+    let opened = OpenedEntry {
+        recorded_on: Some(card.clone()),
+        ..opened(log, Vec::new())
+    };
+    let run = run(v, &opened.log);
+    let r = read_cycled(opened, &entry(Some(0.0)), &run, &settings());
+    let on: Vec<_> = (r.positions.iter())
+        .map(|p| p.measurement.recorded_on.clone())
+        .collect();
+    assert_eq!(on, vec![Some(card); 6]);
 }
 
 /// The run a reading names: the visits read, and the middle of their time,
