@@ -1,0 +1,153 @@
+use super::*;
+use crate::guided::tests::{drawn_with, six_readings};
+use timegrapher_core::sphere::SphereSize;
+
+const SIZE: SphereSize = SphereSize::P26;
+
+/// A test of [`SIZE`] with `visits` done, each position's rate its place
+/// in the list, as round 1 visits it, and `step` under way.
+fn test_at(visits: usize) -> Test {
+    let mut test = Test::sphere(SIZE).timed(20.0, 60.0);
+    let list = test.order()[..26].to_vec();
+    let one = &six_readings()[0];
+    for (i, p) in test.order()[..visits].to_vec().into_iter().enumerate() {
+        let place = list.iter().position(|q| *q == p).unwrap();
+        let from = i as f64 * 90.0 + 20.0;
+        test.spans.push((p, from, from + 60.0));
+        let mut r = one.clone();
+        (r.position, r.label) = (p.core(), p.code().into());
+        r.measurement.rate_s_per_day = Some(place as f64);
+        test.done.push(r);
+    }
+    test.step = visits.min(test.order().len() - 1);
+    test
+}
+
+/// The banner says the position, what is done there, which visit of which
+/// round it is and the time left, in every phase; while the stand turns
+/// on it is the position turned to.
+#[test]
+fn the_banner_says_where_the_test_is() {
+    let words = |visits: usize, step: usize, phase| {
+        let mut test = test_at(visits);
+        test.step = step;
+        let w = banner_words(&test, phase).unwrap();
+        (w.title, format!("{}. {}", w.doing, w.place), w.far)
+    };
+    let name = |i: usize| test_at(0).step_name(i);
+    let (title, said, far) = words(21, 21, Phase::Measuring(42.0));
+    assert_eq!(title, name(21));
+    let want = "Measuring, 42 s. Round 1: 22 of 26. About 50 min left";
+    assert_eq!(said, want.replace("50 min", &left(18.0, 30)));
+    assert_eq!(far, 21.0 / 52.0);
+    let (title, said, _) = words(26, 25, Phase::Moving);
+    assert_eq!(title, name(26), "turning on");
+    assert!(
+        said.starts_with("The stand is turning. Round 2: 1 of 26"),
+        "{said}"
+    );
+    let (title, said, _) = words(25, 25, Phase::Settling(7.4));
+    assert_eq!(title, name(25));
+    assert!(
+        said.starts_with("Settling, 8 s. Round 1: 26 of 26"),
+        "{said}"
+    );
+    assert!(words(3, 3, Phase::Paused)
+        .1
+        .starts_with("Paused. Round 1: 4"));
+    assert!(words(3, 3, Phase::Held)
+        .1
+        .starts_with("Held by E-STOP. Round 1: 4"));
+
+    // The third visits, once asked.
+    let mut test = test_at(52);
+    test.done[30].measurement.rate_s_per_day = Some(90.0);
+    assert!(test.add_third_visits() && !test.add_third_visits());
+    test.step = 52;
+    let w = banner_words(&test, Phase::Measuring(0.0)).unwrap();
+    assert!(w.place.starts_with("Third visits: 1 of 1. "), "{}", w.place);
+    assert!(banner_words(&test, Phase::Finished).is_none());
+    assert!(banner_words(&Test::new(), Phase::Turn).is_none());
+}
+
+/// Core's words for the time left, without theirs around it.
+fn left(left_s: f64, visits: usize) -> String {
+    let words = left_words(left_s, visits, 20.0, 60.0);
+    words
+        .trim_start_matches("About ")
+        .trim_end_matches(" left")
+        .into()
+}
+
+/// The texts of a pane, each with where it was drawn.
+fn texts(
+    test: Option<&Test>,
+    phase: Option<Phase>,
+    saved: Option<&FullWind>,
+) -> Vec<(String, f32)> {
+    let drawn = drawn_with(test, phase, saved, None);
+    drawn.into_iter().map(|(t, r)| (t, r.top())).collect()
+}
+
+/// The rows' names of a pane, top to bottom.
+fn rows(drawn: &[(String, f32)]) -> Vec<String> {
+    let named: Vec<String> = (SIZE.stops().iter())
+        .filter_map(|s| Some(s.key()?.label_in(Names::default())))
+        .collect();
+    let from = drawn
+        .iter()
+        .find(|d| d.0 == "Largest Difference")
+        .unwrap()
+        .1;
+    let mut rows: Vec<_> = drawn
+        .iter()
+        .filter(|d| named.contains(&d.0) && d.1 > from)
+        .collect();
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    rows.iter().map(|d| d.0.clone()).collect()
+}
+
+/// While it runs the pane has every position in the order round 1 visits
+/// them, under the three figures over them; done, and opened again from
+/// its file, the usual six and then the fastest first. Nothing offers the
+/// test 24 hours later.
+#[test]
+fn the_pane_lists_the_positions_as_visited_then_fastest_first() {
+    let has = |drawn: &[(String, f32)], t: &str| drawn.iter().any(|d| d.0 == t);
+    let label = |p: &session::Position| p.label_in(Names::default());
+    let list: Vec<session::Position> = SIZE.stops().iter().filter_map(|s| s.key()).collect();
+    let running = test_at(5);
+    let drawn = texts(Some(&running), Some(Phase::Measuring(3.0)), None);
+    assert_eq!(rows(&drawn), list.iter().map(label).collect::<Vec<_>>());
+    for t in [
+        "Average Over the Sphere",
+        "Average of the Usual Six",
+        "Needs 24 of 26 positions",
+    ] {
+        assert!(has(&drawn, t), "{t}: {drawn:?}");
+    }
+    assert!(has(&drawn, "Pause") && has(&drawn, "Restart"));
+
+    let mut done = test_at(52);
+    done.readings = Some(done.done.clone());
+    let about = About {
+        watch: String::new(),
+        ..Default::default()
+    };
+    let kept = done.kept_so_far(&about).unwrap();
+    assert_eq!((kept.positions.len(), kept.stops.len()), (26, 26));
+    let six = session::Position::ALL;
+    let mut rest: Vec<_> = list.iter().filter(|p| !six.contains(p)).collect();
+    rest.reverse();
+    let want: Vec<String> = six.iter().chain(rest).map(label).collect();
+    for drawn in [
+        texts(Some(&done), Some(Phase::Finished), None),
+        texts(None, None, Some(&kept)),
+    ] {
+        assert_eq!(rows(&drawn), want);
+        assert!(!has(&drawn, "Needs 24 of 26 positions"));
+        assert!(!drawn.iter().any(|d| d.0.contains("24 Hours")), "{drawn:?}");
+        let drift = "Corrected for a drift of 0.0 s/d per hour.";
+        assert!(has(&drawn, drift), "{drawn:?}");
+    }
+}

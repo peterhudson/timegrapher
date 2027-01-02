@@ -317,6 +317,50 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     out
 }
 
+/// A whole-sphere Positions Test (#3064): the [`head`], then after a blank
+/// line its figures over the sphere and a row for each position, as its pane
+/// shows them, with the columns of [`positions`], then `notes`.
+pub fn sphere(h: &Head, t: &crate::sphere::SphereTable, notes: &[String], sep: char) -> String {
+    let mut out = head(h, &[], sep);
+    out.push('\n');
+    out += &line(&HEADS.map(String::from), sep);
+    let blank = String::new;
+    for (name, [rate, from, amplitude]) in t.summary() {
+        let cells = [
+            name.into(),
+            num(rate, base_digits::RATE),
+            blank(),
+            num(from, base_digits::RATE),
+            num(amplitude, base_digits::AMPLITUDE),
+            blank(),
+            blank(),
+            blank(),
+        ];
+        out += &line(&cells, sep);
+    }
+    for r in &t.rows {
+        let name = r.position.label_in(h.names);
+        out += &line(&figure_cells(name, r.figures, r.from_average), sep);
+    }
+    out.push('\n');
+    for n in t.lines().into_iter().chain(notes.iter().cloned()) {
+        out += &line(&[n], sep);
+    }
+    out
+}
+
+/// A table's columns, without a temperature's.
+const HEADS: [&str; 8] = [
+    "Position",
+    "Rate (s/d)",
+    "Rate Standard Error (s/d)",
+    "From Average (s/d)",
+    "Amplitude (°)",
+    "Amplitude Standard Error (°)",
+    "Beat Error (ms)",
+    "Beat Error Standard Error (ms)",
+];
+
 /// The table's head, a row for each position and the Average row
 /// ([`crate::stop::table::average_row`], #3598), with each position's
 /// temperature last where `warm` gives them.
@@ -326,18 +370,7 @@ fn table(
     warm: Option<&dyn Fn(Position) -> String>,
     sep: char,
 ) -> String {
-    let mut heads = [
-        "Position",
-        "Rate (s/d)",
-        "Rate Standard Error (s/d)",
-        "From Average (s/d)",
-        "Amplitude (°)",
-        "Amplitude Standard Error (°)",
-        "Beat Error (ms)",
-        "Beat Error Standard Error (ms)",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut heads = HEADS.map(String::from).to_vec();
     heads.extend(warm.map(|_| "Temperature (°C)".to_string()));
     let mut out = line(&heads, sep);
     let averages = pf.average_row();
@@ -368,20 +401,38 @@ fn table(
 /// One position's row: each figure, then its standard error
 /// ([`se_cell`]); From Average after the rate's, with none.
 fn row(v: &PositionValue, mean: Option<f64>, name: &dyn Fn(Position) -> String) -> Vec<String> {
+    let from = v.rate_s_per_day.zip(mean).map(|(x, m)| x - m);
+    let figures = (
+        v.position,
+        v.rate_s_per_day,
+        v.amplitude_deg,
+        v.beat_error_ms,
+        v.beat_error_source,
+        v.ses,
+    );
+    figure_cells(name(v.position), Some(figures), from)
+}
+
+/// A position's cells under [`HEADS`], empty with no `figures`.
+fn figure_cells(name: String, figures: Option<SourcedFigures>, from: Option<f64>) -> Vec<String> {
     let (r, a, b) = (
         base_digits::RATE,
         base_digits::AMPLITUDE,
         base_digits::BEAT_ERROR,
     );
+    let (rate, amplitude, beat_error, ses) = figures.map_or(
+        (None, None, None, session::FigureSes::NONE),
+        |(_, rate, amplitude, beat_error, _, ses)| (rate, amplitude, beat_error, ses),
+    );
     vec![
-        name(v.position),
-        num(v.rate_s_per_day, r),
-        se_cell(v.rate_s_per_day, v.ses.rate, r),
-        num(v.rate_s_per_day.zip(mean).map(|(x, m)| x - m), r),
-        num(v.amplitude_deg, a),
-        se_cell(v.amplitude_deg, v.ses.amplitude, a),
-        num(v.beat_error_ms, b),
-        se_cell(v.beat_error_ms, v.ses.beat_error, b),
+        name,
+        num(rate, r),
+        se_cell(rate, ses.rate, r),
+        num(from, r),
+        num(amplitude, a),
+        se_cell(amplitude, ses.amplitude, a),
+        num(beat_error, b),
+        se_cell(beat_error, ses.beat_error, b),
     ]
 }
 

@@ -991,6 +991,17 @@ pub(super) fn unready(id: &StandId) -> bool {
     Turner::unready(id)
 }
 
+/// Whether stand `id` can hold the watch at every one of `stops`, else why
+/// not ([`Turner::reaches`]); [`tests::OUT_OF_REACH`] says on a test thread
+/// whose stands are the test's own.
+pub(super) fn reaches(id: &StandId, stops: &[Stop], names: PositionNames) -> Result<(), String> {
+    #[cfg(test)]
+    if tests::OPENER.with(|o| o.borrow().is_some()) {
+        return tests::OUT_OF_REACH.with(|r| r.borrow().clone().map_or(Ok(()), Err));
+    }
+    Turner::reaches(id, stops, names)
+}
+
 impl TestStand {
     /// Open stand `id` for a test: its thread opens the controller now.
     /// A refusal names positions in `names`, the user's Position Names.

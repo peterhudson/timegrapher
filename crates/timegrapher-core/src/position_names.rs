@@ -213,10 +213,11 @@ impl Position {
 
     /// The short name in `names`: "CU", "3H", "9 Down", "PU"; "1H30" or
     /// "7:30 Down" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
-    /// Typed angles' own name in every choice.
+    /// Typed angles' own name in every choice, a whole-sphere test's leaning
+    /// position in words ([`crate::sphere::typed_words`]).
     pub fn short_in(self, names: PositionNames) -> String {
-        if self.is_typed() {
-            return self.common().to_string();
+        if let Position::Typed(t) = self {
+            return crate::sphere::typed_words(t, names);
         }
         match names {
             PositionNames::Crown => self.common().to_string(),
@@ -234,6 +235,9 @@ impl Position {
     /// The name in words in `names`: "Crown Up", "3 Up", "9 Down",
     /// "Pendant Up"; "Dial Up" lying flat in all four.
     pub fn words_in(self, names: PositionNames) -> String {
+        if let Position::Typed(t) = self {
+            return crate::sphere::typed_words(t, names);
+        }
         match names {
             PositionNames::Crown => self.name().to_string(),
             n @ (PositionNames::HourUp | PositionNames::HourDown) => top_half_hours_of(self)
@@ -248,10 +252,10 @@ impl Position {
     /// words with the short name, "3 Up (3H)"; the words alone where they
     /// are the short name, "9 Down" (#3137). Crown keeps
     /// [`Position::display_label`], "Crown Up (CU, 3H)", as before.
-    /// Typed angles' own name in every choice.
+    /// Typed angles' words alone ([`Position::words_in`]).
     pub fn label_in(self, names: PositionNames) -> String {
         match names {
-            _ if self.is_typed() => self.display_label(),
+            _ if self.is_typed() => self.words_in(names),
             PositionNames::Crown => self.display_label(),
             n => match self.short_beside_in(n) {
                 Some(short) => format!("{} ({short})", self.words_in(n)),

@@ -3,6 +3,8 @@
 use super::*;
 use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::session::Position as CorePosition;
+use timegrapher_core::sphere::{test::FULL_WIND_ONLY, SphereSize};
+use timegrapher_core::stop::Stop;
 
 /// New Test's and Start Test's hover, greyed, for the 24 hour half of a
 /// test made with typed angles, before #3705 took them out.
@@ -91,9 +93,11 @@ impl TimegrapherApp {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
-            (_, None) => guided::Test::of_positions(
-                &(self.plan_step_positions()).unwrap_or_else(|| self.test_positions()),
-            ),
+            (_, None) => match (self.plan_step_positions(), self.next_sphere()) {
+                (Some(ps), _) => guided::Test::of_positions(&ps),
+                (None, Some(size)) => guided::Test::sphere(size),
+                (None, None) => guided::Test::of_positions(&self.test_positions()),
+            },
         };
         // A list with a 45° stop puts them on the card's ten (Hugh 159:
         // the test's own list, not the menu's).
@@ -281,7 +285,12 @@ impl TimegrapherApp {
         // by (#3870): the test ends by itself, stops listening and keeps
         // its take, as Stop does.
         let last = phase == guided::Phase::Turn && test.next_position().is_none();
-        let done = last && (!test.needs_reading() || self.guided_bph().is_none());
+        let read = last && !test.needs_reading();
+        // A whole-sphere test's two rounds may ask for third visits (#3064).
+        let done = match read && test.add_third_visits() {
+            true => false,
+            false => read || last && self.guided_bph().is_none(),
+        };
         self.note_test_span(began);
         // The test's settlings leave the readings as a move's do.
         self.mask_engine();
@@ -368,6 +377,7 @@ impl TimegrapherApp {
         if let Some(t) = table {
             let saved = self.positions_saved();
             about.unread = match saved.filter(|_| kind == guided::Kind::Positions) {
+                Some(s) if s.sphere.is_some() => s.sphere_notes(Some(&t), about.names),
                 Some(s) => guided::saved_test_notes(s, &t),
                 None => guided::left_out_lines(&self.marked_unread(&t), kind, self.opened_test()),
             };
@@ -504,9 +514,10 @@ impl TimegrapherApp {
         }
         // The Positions menu beside New Test, with no gap of its own, so
         // the row keeps to 1000 pt (Hugh 159).
-        self.positions_list(ui, running);
+        let fixed = running || self.move_through().is_some();
+        self.positions_list(ui, fixed);
         theme::bar_gap(ui);
-        self.positions_wind(ui, running);
+        self.positions_wind(ui, fixed);
         theme::bar_gap(ui);
         self.positions_lengths(ui, running, ("Each Position", guided::Kind::Positions));
         self.positions_results(ui);
@@ -538,7 +549,11 @@ impl TimegrapherApp {
         match self.next_half() {
             Some(full) => (guided::kept_order(full), true),
             None => {
-                let ps = self.test_positions();
+                let sphere = self.next_sphere().map(SphereSize::stops);
+                let ps = match sphere {
+                    Some(stops) => stops.iter().filter_map(Stop::key).collect(),
+                    None => self.test_positions(),
+                };
                 (
                     ps.into_iter().filter_map(Position::of_core).collect(),
                     false,
@@ -565,7 +580,11 @@ impl TimegrapherApp {
     /// and whether it is a 24 hour half's ([`Self::next_positions`]).
     pub(super) fn next_list(&self) -> (guided::List, bool) {
         let (ps, half) = self.next_positions();
-        (guided::List::of(&ps), half)
+        let list = match self.next_sphere() {
+            Some(size) => guided::List::Sphere(size),
+            None => guided::List::of(&ps),
+        };
+        (list, half)
     }
 
     /// The name of the position the next Positions Test begins in.
@@ -583,14 +602,36 @@ impl TimegrapherApp {
         let ps: Vec<CorePosition> = next.iter().map(|p| p.core()).collect();
         let names = self.position_names;
         let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
-        let shown = ps.len().to_string();
-        let hover = format!("{LIST_HINT}. {}", picks::hover(&ps, names));
+        let sphere = match self.positions_test().filter(|t| t.readings.is_none()) {
+            Some(t) => t.sphere_size(),
+            None => self.next_sphere(),
+        };
+        let shown = sphere.map_or(ps.len(), SphereSize::positions).to_string();
+        let said = match sphere {
+            Some(size) => size.picked_words(self.settle_shown(), self.bench.test.guided_measure_s),
+            None => picks::hover(&ps, names),
+        };
+        let hover = format!("{LIST_HINT}. {said}");
+        let ticks: &[CorePosition] = if sphere.is_some() { &[] } else { &ps };
+        let mut row = position_picker::SphereRow {
+            can: self.station().stand.is_some(),
+            size: sphere,
+            words: sphere.map(|_| said.clone()),
+            picked: None,
+        };
         let mut picked = None;
         let mut menu = |ui: &mut egui::Ui| {
             // Its words 4 pt in from its sides (Hugh 159).
             ui.spacing_mut().button_padding.x = MENU_PAD;
             let id = egui::Id::new("positions list");
-            picked = position_picker::picker(ui, id, (&shown, &hover), (&ps, names), |_| {});
+            picked = position_picker::picker(
+                ui,
+                id,
+                (&shown, &hover),
+                (ticks, names),
+                Some(&mut row),
+                |_| {},
+            );
         };
         ui.add_enabled_ui(!running && !after, |ui| {
             // No label in the row; named where it folds under "…".
@@ -603,9 +644,16 @@ impl TimegrapherApp {
             });
         })
         .response
-        .on_disabled_hover_text(format!("{} {why}", picks::hover(&ps, names)));
+        .on_disabled_hover_text(format!("{said} {why}").trim().to_string());
         if let Some(ps) = picked.filter(|_| !after) {
             self.bench.test.test_positions = picks::kept(&ps);
+            self.bench.test.test_sphere = None;
+        }
+        if let Some(size) = row.picked.filter(|_| !after) {
+            self.bench.test.test_sphere = Some(size);
+            // It runs at full wind only.
+            self.bench.test.guided_after = false;
+            self.find_full_wind();
         }
     }
 
@@ -614,7 +662,8 @@ impl TimegrapherApp {
     fn positions_wind(&mut self, ui: &mut egui::Ui, running: bool) {
         if self.open_watch().is_some() {
             let was = self.bench.test.guided_after;
-            ui.add_enabled_ui(!running, |ui| {
+            let sphere = self.next_sphere().is_some();
+            ui.add_enabled_ui(!running && !sphere, |ui| {
                 theme::tool_choice(
                     ui,
                     "Wind",
@@ -642,7 +691,11 @@ impl TimegrapherApp {
                 );
             })
             .response
-            .on_disabled_hover_text(FIXED_IN_TEST);
+            .on_disabled_hover_text(if running {
+                FIXED_IN_TEST
+            } else {
+                FULL_WIND_ONLY
+            });
             if self.bench.test.guided_after != was {
                 self.find_full_wind();
             }
@@ -663,7 +716,7 @@ impl TimegrapherApp {
                 "Load Full Wind…",
                 &load_hint,
                 false,
-                None,
+                self.next_sphere().map(|_| FULL_WIND_ONLY),
             ) {
                 self.load_earlier();
             }
@@ -817,6 +870,17 @@ impl TimegrapherApp {
         let Some((marks, ..)) = bg.opened_marks.as_ref().filter(|_| marked) else {
             return self.lengths_as_saved(&full.positions);
         };
+        // A whole-sphere test's rows are of several visits each.
+        if full.sphere.is_some() {
+            let masked: Vec<_> = full
+                .positions
+                .iter()
+                .flat_map(|r| r.masked.clone())
+                .collect();
+            let masked = timegrapher_core::session::masked_spans(&masked);
+            let held = |&(a, b): &(f64, f64)| timegrapher_core::session::settled_s(&masked, a, b);
+            return Some(marks.measured.iter().map(held).collect());
+        }
         let lengths = marks
             .measured
             .iter()
@@ -955,7 +1019,7 @@ impl TimegrapherApp {
         let kept = measured
             .then(|| self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)))
             .flatten();
-        if let Some(k) = kept.filter(|k| k.wind_h.is_none()) {
+        if let Some(k) = kept.filter(|k| k.wind_h.is_none() && k.sphere.is_none()) {
             let hint = format!(
                 "Save these results to load when you run the test again 24 hours after winding. \
                  Saving the session keeps them too, as {} in its folder.",
@@ -1157,12 +1221,14 @@ impl TimegrapherApp {
         };
         // Set up as the 24 hours after half with no full-wind test to set
         // it against: said here, and Start Test waits.
-        let note = self.start_test_why_not();
+        // The move-through's banner says itself what it is doing.
+        let note = self.start_test_why_not().filter(|_| !self.moving_through());
         let marks = free
             .as_ref()
             .map(|f| self.free_marks(f))
             .unwrap_or_default();
         let line = self.temperature().map(|t| t.line());
+        self.move_through_banner(ui);
         let action = guided::pane(
             ui,
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
@@ -1318,6 +1384,12 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
     let n = t.stretches().len();
     if t.kind != guided::Kind::Complication {
         return match n {
+            n if n > 0 && t.sphere_size().is_some() => {
+                format!(
+                    "What was measured so far is kept{kept}: {n} of {} visits.",
+                    t.order().len()
+                )
+            }
             0 => format!("The take so far is kept{kept}, with no position measured yet."),
             1 => format!("The 1 position measured so far is kept{kept}."),
             n => format!("The {n} positions measured so far are kept{kept}."),

@@ -511,6 +511,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         engine: guided::engine(),
         full_wind_unread: false,
         stops: Vec::new(),
+        sphere: None,
     }
 }
 

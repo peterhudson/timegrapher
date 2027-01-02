@@ -450,6 +450,7 @@ fn a_positions_test_take_lists_its_measured_stretches() {
         measure_s: None,
         positions: Vec::new(),
         stops: Vec::new(),
+        sphere: None,
     };
     let mut half = guided::Test::after(full);
     half.tick(0.0);

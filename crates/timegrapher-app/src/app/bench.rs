@@ -83,6 +83,7 @@ pub(super) struct Choices {
     pub(super) ten_positions: bool,
     pub(super) reserve_positions: RunDownPositions,
     pub(super) test_positions: RunDownPositions,
+    pub(super) test_sphere: Option<timegrapher_core::sphere::SphereSize>,
 }
 
 impl Bench {
@@ -321,6 +322,7 @@ impl TimegrapherApp {
         b.test.ten_positions = set.ten_positions;
         b.test.reserve_positions = set.reserve_positions;
         b.test.test_positions = set.test_positions;
+        b.test.test_sphere = set.test_sphere;
         self.hidden.push(b);
         let i = self.bench_count() - 1;
         self.with_bench(i, |a| a.set_average(set.average_s));
@@ -338,6 +340,7 @@ impl TimegrapherApp {
             ten_positions: self.own_ten(),
             reserve_positions: self.bench.test.reserve_positions.clone(),
             test_positions: self.bench.test.test_positions.clone(),
+            test_sphere: self.bench.test.test_sphere,
         }
     }
 
@@ -371,6 +374,7 @@ impl TimegrapherApp {
                 came.test_positions,
                 before.test_positions,
             ),
+            test_sphere: set(here.test_sphere, came.test_sphere, before.test_sphere),
         }
     }
 
@@ -510,6 +514,7 @@ impl TimegrapherApp {
         // runs on a hidden bench as on the one on show (#3062).
         self.follow_stand();
         self.follow_card_turn();
+        self.follow_move_through();
         self.follow_stand_watch();
         self.follow_plan_mic();
         self.follow_not_known();

@@ -15,6 +15,8 @@ use complication_grid::{complication_grid, complication_text};
 mod free_grid;
 mod free_marks;
 mod heard;
+mod sphere;
+mod sphere_pane;
 mod step_drawing;
 mod step_line;
 mod table_cols;
@@ -35,6 +37,9 @@ use free_marks::{
     duration_cell, free_pending_row, free_poise_table, settling_cell, Unread, NOT_MARKED,
 };
 pub use free_marks::{opened_readings, FreeMarks};
+pub(crate) use sphere::sphere_rows;
+pub(crate) use sphere_pane::{plain_banner, BannerWords};
+use sphere_pane::{sphere_banner, sphere_test};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
 use timegrapher_core::analysis::lock_rate_of;
@@ -48,6 +53,7 @@ use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
+use timegrapher_core::sphere::{SphereSize, WholeSphere};
 use timegrapher_core::stand::note::{Fault, StandNote};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stop::{self, Stop};
@@ -121,6 +127,16 @@ pub struct FullWind {
         deserialize_with = "kept_stops"
     )]
     pub stops: Vec<Stop>,
+    /// A whole-sphere test's own figures (#3064), its positions then `stops`
+    /// and each row every visit to its position. Absent for any other test,
+    /// and read as absent where this build can't read it: the file is then
+    /// that of a test of its `stops`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kept_sphere"
+    )]
+    pub sphere: Option<WholeSphere>,
 }
 
 /// The engine this build reads figures with, as core tells two apart
@@ -135,6 +151,13 @@ fn kept_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Stop>, D::Er
     use serde::Deserialize;
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// A results file's `sphere`, none where this build can't read it.
+fn kept_sphere<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<WholeSphere>, D::Error> {
+    use serde::Deserialize;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// One position's figures from the full-wind test.
@@ -285,14 +308,14 @@ pub fn full_winds_in(takes: &std::path::Path, now_unix: f64) -> Vec<FullWind> {
 }
 
 /// Every full-wind test kept in the takes folder `takes`, with its take's
-/// folder.
+/// folder. A whole-sphere test has no test 24 hours after it.
 pub fn full_winds(takes: &std::path::Path) -> impl Iterator<Item = (std::path::PathBuf, FullWind)> {
     let dirs = std::fs::read_dir(takes).into_iter().flatten().flatten();
     dirs.filter_map(|e| {
         let text = std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok()?;
         Some((e.path(), FullWind::from_json(&text).ok()?))
     })
-    .filter(|(_, f)| f.wind_h.is_none())
+    .filter(|(_, f)| f.wind_h.is_none() && f.sphere.is_none())
 }
 
 /// A full-wind test as the list to pick from names it: when it began and
@@ -392,6 +415,8 @@ pub enum List {
     /// ([`Test::of_stops`]): typed angles too, in a test of My List made
     /// before #3705.
     Picked,
+    /// A whole-sphere test, as the next one is named (#3064).
+    Sphere(SphereSize),
 }
 
 impl List {
@@ -412,6 +437,9 @@ impl List {
             List::Six => "the six positions",
             List::Ten => "the ten positions",
             List::Picked => "the positions picked",
+            List::Sphere(SphereSize::P26) => "26 positions over the whole sphere",
+            List::Sphere(SphereSize::P50) => "50 positions over the whole sphere",
+            List::Sphere(SphereSize::P100) => "100 positions over the whole sphere",
         }
     }
 
@@ -421,7 +449,7 @@ impl List {
         match self {
             List::Six => &ORDER,
             List::Ten => &TEN_ORDER,
-            List::Picked => &[],
+            List::Picked | List::Sphere(_) => &[],
         }
     }
 
@@ -569,6 +597,9 @@ pub struct Test {
     order: Vec<Position>,
     /// The Positions Test's list it runs: Six for the other tests.
     list: List,
+    /// Whether it is a whole-sphere test (#3064), its `stops` two rounds of
+    /// its positions, then its third visits.
+    sphere: Option<sphere::SphereRun>,
     pub bph_set: Option<u32>,
     /// The breaks an opened take lists, with their gaps: empty for a test
     /// listening, which is read again from its take as saved.
@@ -717,6 +748,7 @@ impl Test {
             stops: ORDER.iter().map(|p| p.core().into()).collect(),
             order: ORDER.to_vec(),
             list: List::Six,
+            sphere: None,
             bph_set: None,
             breaks: Vec::new(),
             lift_deg: None,
@@ -986,8 +1018,20 @@ impl Test {
         if self.kind != Kind::Positions || !self.has_results() {
             return None;
         }
-        let readings = self.readings_so_far();
         let listened = self.readings.is_none() || self.listened();
+        let (positions, sphere) = match self.sphere_size() {
+            Some(size) => {
+                let (rows, whole) = self.sphere_kept(size);
+                (rows, Some(whole))
+            }
+            None => (self.rows_kept(), None),
+        };
+        let positions = (positions.into_iter())
+            .map(|mut row| {
+                row.clock_corrected = row.clock_corrected.filter(|_| !listened);
+                row
+            })
+            .collect();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -998,33 +1042,36 @@ impl Test {
             lift_angle_deg: Some(about.lift_angle_deg),
             settle_s: Some(self.settle_s),
             measure_s: Some(self.measure_s),
-            // One reading per step measured, in step order (`finish`,
-            // `finish_saved`): reading i is step i, whose note it keeps.
-            positions: readings
-                .iter()
-                .enumerate()
-                .map(|(i, r)| {
-                    let mut row = KeptRow {
-                        position: r.position.file_code().to_string(),
-                        stand_notes: self.stand_flag(i).into_iter().collect(),
-                        ..Default::default()
-                    };
-                    row.read(&r.measurement);
-                    row.clock_corrected = row.clock_corrected.filter(|_| !listened);
-                    row
-                })
-                .collect(),
+            positions,
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
             listened,
             engine: engine(),
             full_wind_unread: false,
-            stops: if self.list == List::Picked {
-                self.stops.clone()
-            } else {
-                Vec::new()
+            stops: match (self.sphere_size(), self.list) {
+                (Some(size), _) => size.stops(),
+                (None, List::Picked) => self.stops.clone(),
+                _ => Vec::new(),
             },
+            sphere,
         })
+    }
+
+    /// A row for each step measured, as its results keep it: one reading a
+    /// step, in step order (`finish`, `finish_saved`), so reading i is step
+    /// i, whose note it keeps.
+    fn rows_kept(&self) -> Vec<KeptRow> {
+        let readings = self.readings_so_far().iter().enumerate();
+        let row = |(i, r): (usize, &Reading)| {
+            let mut row = KeptRow {
+                position: r.position.file_code().to_string(),
+                stand_notes: self.stand_flag(i).into_iter().collect(),
+                ..Default::default()
+            };
+            row.read(&r.measurement);
+            row
+        };
+        readings.map(row).collect()
     }
 
     /// When the test began: `2026-10-08T21:04:05.123Z`.
@@ -1353,9 +1400,10 @@ impl Test {
 
     /// The step a finished Positions Test or Dynamic Poise test can
     /// measure again (#3012): its last, once it ended whole and its take
-    /// can carry on listening.
+    /// can carry on listening. Not a whole-sphere test's, which visits each
+    /// position twice or more.
     pub fn last_again(&self) -> Option<usize> {
-        let kind = matches!(self.kind, Kind::Positions | Kind::Poise);
+        let kind = matches!(self.kind, Kind::Positions | Kind::Poise) && self.sphere.is_none();
         (kind && self.take_carries_on && self.ended_whole()).then(|| self.order().len() - 1)
     }
 
@@ -2996,7 +3044,10 @@ pub fn pane(
             let top = ui.cursor().top();
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                pressed = banner(ui, t, ph, None);
+                pressed = match t.sphere_size() {
+                    Some(_) => sphere_banner(ui, t, ph),
+                    None => banner(ui, t, ph, None),
+                };
                 ui.add_space(6.0);
             });
             let h = ui.cursor().top() - top;
@@ -3062,6 +3113,9 @@ impl Body<'_> {
         use crate::position_lanes::lines;
         let read = text_report::figures;
         let kept = |f: &FullWind| (kept_figures(f), cores(&kept_order(f)));
+        if self.sphere_table().is_some() {
+            return Vec::new();
+        }
         match (self.test, self.saved, self.free) {
             (Some(t), ..) => {
                 let full = t.full.as_ref().map(|(f, _)| kept(f));
@@ -3168,14 +3222,39 @@ impl Body<'_> {
         action
     }
 
+    /// The table of a whole-sphere test on show.
+    fn sphere_table(&self) -> Option<timegrapher_core::sphere::SphereTable> {
+        match (self.test, self.saved) {
+            (Some(t), _) => t.sphere_table(),
+            (None, s) => s?.sphere_table(),
+        }
+    }
+
+    /// Its table and the notes under it, with the row under way.
+    fn sphere(&self, ui: &mut egui::Ui, t: &timegrapher_core::sphere::SphereTable) {
+        let names = crate::app::position::names(ui.ctx());
+        let notes = match (self.test, self.saved) {
+            (Some(t), _) => t.sphere_notes(names),
+            (None, s) => s.map_or_else(Vec::new, |s| s.sphere_notes(self.free, names)),
+        };
+        let phase = self.phase.filter(|p| *p != Phase::Finished);
+        let at = (self.test.zip(phase)).and_then(|(t, p)| row_under_way(t, p));
+        let live = (self.live).filter(|_| matches!(phase, Some(Phase::Measuring(_))));
+        sphere_test(ui, t, &notes, at.map(|p| (p.core(), live)));
+    }
+
     /// This test's table, the saved run, or the take's own table.
     fn tables(&self, ui: &mut egui::Ui) {
-        if let Some(t) = self.test {
+        let sphere = self.sphere_table();
+        if let Some(t) = &sphere {
+            self.sphere(ui, t);
+        } else if let Some(t) = self.test {
             this_test(ui, t, self.phase, self.live);
         }
         // An opened 24 hour half, or test of positions picked, shows the run as
         // saved, not read again.
         match (self.test, self.saved) {
+            _ if sphere.is_some() => {}
             (None, Some(s)) => saved_test(ui, s, self.free),
             (None, None) => {
                 if let Some(f) = self.free {
@@ -3526,6 +3605,11 @@ fn about_text_for(
 ) -> std::borrow::Cow<'static, str> {
     let text = match (test, earlier) {
         (None, None) if saved => "",
+        // True before Start Test and while the stand goes round.
+        (None, None) if ready && matches!(list, List::Sphere(_)) => {
+            "Wind the watch fully. From Start Test the stand first goes to every position \
+             without listening, for you to watch. Start Listening then begins round 1."
+        }
         (None, None) if ready => {
             return format!(
                 "Wind the watch, then press Start Test on the Listen card. It begins in {first}."
@@ -3536,6 +3620,15 @@ fn about_text_for(
             List::Six => "New Test leads you through the six positions.",
             List::Ten => "New Test leads you through the ten positions.",
             List::Picked => "New Test leads you through the positions picked.",
+            List::Sphere(SphereSize::P26) => {
+                "New Test measures the watch in 26 positions over the whole sphere."
+            }
+            List::Sphere(SphereSize::P50) => {
+                "New Test measures the watch in 50 positions over the whole sphere."
+            }
+            List::Sphere(SphereSize::P100) => {
+                "New Test measures the watch in 100 positions over the whole sphere."
+            }
         },
         (None, Some(e)) => match e.list() {
             List::Six => {
@@ -3544,11 +3637,13 @@ fn about_text_for(
             List::Ten => {
                 "Start Test runs the ten positions again and sets them against these results."
             }
-            List::Picked => {
+            List::Picked | List::Sphere(_) => {
                 "Start Test runs the same positions again, in the same order, and sets them \
                  against these results."
             }
         },
+        // A whole-sphere test runs at full wind only.
+        (Some(t), _) if t.sphere.is_some() => "",
         (Some(t), _) if t.readings.iter().any(|r| !r.is_empty()) && t.full.is_none() && watch => {
             "For the same test 24 hours after winding, leave the watch unwound and off \
                  the wrist, then set Wind to 24 Hours After and press New Test."
@@ -4119,6 +4214,9 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
         Kind::Complication => complication_export(&head, test, sep),
         Kind::Poise => poise_csv(&head, readings, sep),
         Kind::Positions => {
+            if let Some(t) = test.sphere_table() {
+                return csv_report::sphere(&head, &t, &test.sphere_notes(about.names), sep);
+            }
             let full = test.full.as_ref().map(|(f, h)| (kept_of(f), *h));
             let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
             let figures = text_report::figures(readings);
@@ -4187,6 +4285,9 @@ pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
         measure_s: s.measure_s,
         ..csv_head(&saved_about(s, about))
     };
+    if let Some(t) = s.sphere_table() {
+        return csv_report::sphere(&head, &t, &about.unread, sep);
+    }
     let full = saved_full(s);
     let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
     let figures = kept_figures(s);
@@ -4208,6 +4309,9 @@ pub fn saved_report_text(
     let about = saved_about(s, about);
     let lengths = s.settle_s.zip(s.measure_s);
     let header = report_header(&about, lift_known, take, lengths);
+    if let Some(t) = s.sphere_table() {
+        return text_report::sphere(&header, &t, &about.unread);
+    }
     let figures = kept_figures(s);
     let order: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
     let full = saved_full(s);
@@ -4349,6 +4453,10 @@ pub fn report_text(
     let readings = test.readings_so_far();
     match test.kind {
         Kind::Positions => {
+            if let Some(t) = test.sphere_table() {
+                let notes = test.sphere_notes(about.names);
+                return Some(text_report::sphere(&header, &t, &notes));
+            }
             let full = test.full.as_ref().map(|(f, h)| (kept_of(f), *h));
             let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
             // The six's rows in core's order, as before; another list's

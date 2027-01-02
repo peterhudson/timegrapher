@@ -53,6 +53,7 @@ mod bench;
 mod card_scope;
 mod card_turn;
 mod charts;
+mod move_through;
 #[cfg(test)]
 use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
@@ -1950,6 +1951,7 @@ impl TimegrapherApp {
             positions_settle_s: set.settle_s,
             ten_positions: set.ten_positions,
             reserve_positions: reserve_cycle::kept(&set.reserve_positions),
+            test_sphere: set.test_sphere,
             test_positions: Some(set.test_positions).filter(|p| *p != RunDownPositions::CycleSix),
             positions_list: serde_json::Value::Null,
             my_list: serde_json::Value::Null,
@@ -1988,6 +1990,7 @@ impl TimegrapherApp {
     /// station's bench had them ([`pane_view::PaneView::restore`]).
     pub fn apply_settings(&mut self, s: Settings) {
         self.bench.test.test_positions = s.positions_picked();
+        self.bench.test.test_sphere = s.test_sphere;
         self.bench.test.reserve_positions = s.reserve_picked(&self.bench.test.test_positions);
         let Settings {
             device,
@@ -2001,6 +2004,7 @@ impl TimegrapherApp {
             ten_positions,
             reserve_positions: _,
             test_positions: _,
+            test_sphere: _,
             positions_list: _,
             my_list: _,
             custom_calibres,

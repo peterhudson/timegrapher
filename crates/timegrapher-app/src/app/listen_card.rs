@@ -83,7 +83,8 @@ impl TimegrapherApp {
         let testing = self.guided_running()
             || self.reserve_running()
             || self.plan_running()
-            || self.bench.test.ready_while_opening.is_some();
+            || self.bench.test.ready_while_opening.is_some()
+            || self.move_through().is_some();
         !testing && !self.opened_position()
     }
 
@@ -105,7 +106,10 @@ impl TimegrapherApp {
             self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
-        } else if self.guided_running() || self.bench.test.ready_while_opening.is_some() {
+        } else if self.guided_running()
+            || self.bench.test.ready_while_opening.is_some()
+            || self.move_through().is_some()
+        {
             "The test sets the position."
         } else if self.plan_holds_position() {
             PLAN_SETS_POSITION
@@ -125,7 +129,8 @@ impl TimegrapherApp {
         if let Some(p) = self.bench.take.next_position {
             return p;
         }
-        let opening = self.bench.test.ready_while_opening.is_some();
+        let opening =
+            self.bench.test.ready_while_opening.is_some() || self.move_through().is_some();
         if self.position_editable() || opening || self.running() || self.plan_holds_position() {
             return self.bench.take.position;
         }
@@ -403,6 +408,15 @@ impl TimegrapherApp {
         let why = self.start_test_why_not();
         let mut hint = if let Some(g) = kind.guided() {
             match (g, g.order().first()) {
+                (guided::Kind::Positions, _) if self.next_sphere().is_some() => {
+                    match self.move_through() {
+                        Some(_) => format!("Begin round 1 of the {name}"),
+                        None => format!(
+                            "The stand goes to every position once, without listening, before \
+                             the {name}"
+                        ),
+                    }
+                }
                 (guided::Kind::Positions, Some(first)) => {
                     format!(
                         "Start the {name}, from {}",
@@ -430,8 +444,12 @@ impl TimegrapherApp {
         if let Some(h) = length_hint {
             hint += h;
         }
+        let go = match self.move_through() {
+            Some(_) => "Start Listening",
+            None => "Start Test",
+        };
         let start = go_button(ui_b, why.is_none(), |ui| {
-            ui.add(words(theme::primary(ui, "Start Test")))
+            ui.add(words(theme::primary(ui, go)))
         })
         .on_hover_text(hint)
         .on_disabled_hover_text(why.unwrap_or_default());
@@ -1511,11 +1529,16 @@ impl TimegrapherApp {
         // stand it was never moved for the test, only picked since.
         if self.ready_test().is_some() {
             if self.station().stand.is_some() {
-                self.bench_before_at(self.bench.take.position);
+                // Its move-through left part way: where the stand last was.
+                self.bench_before_at(self.card_has_watch_at());
+            }
+            if self.move_through().is_some() {
+                self.card_turn_stops();
             }
             self.bench_back(false);
         }
         self.bench.test.test_ready = None;
+        self.bench.test.move_through = None;
         self.set_compare_with(None, false);
         self.bench.test.guided_choices.clear();
         self.bench.test.guided_earlier_for = None;
@@ -1572,6 +1595,14 @@ impl TimegrapherApp {
         if self.ready_test() == Some(NewTake::Positions) && self.next_has_typed() {
             return Some(positions_test::TYPED_GONE.into());
         }
+        if self.ready_test() == Some(NewTake::Positions) {
+            if self.moving_through() {
+                return Some(move_through::STILL_MOVING.into());
+            }
+            if let Some(why) = self.sphere_out_of_reach() {
+                return Some(why);
+            }
+        }
         if let Some(why) = self.not_known_start(self.ready_test()) {
             return Some(why);
         }
@@ -1606,6 +1637,16 @@ impl TimegrapherApp {
         if self.start_test_why_not().is_some() {
             return;
         }
+        // A whole-sphere test's stand goes through its positions first.
+        match (kind, self.next_sphere(), self.move_through()) {
+            (NewTake::Positions, Some(size), None) => self.begin_move_through(size),
+            (NewTake::Positions, _, Some(_)) => self.end_move_through(),
+            _ => self.begin_ready_test(kind),
+        }
+    }
+
+    /// The test set up of `kind` begins, listening.
+    pub(super) fn begin_ready_test(&mut self, kind: NewTake) {
         self.bench.test.test_ready = None;
         match kind {
             NewTake::Positions => self.start_guided(self.bench.test.guided_earlier.clone()),

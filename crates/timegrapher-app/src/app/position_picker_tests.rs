@@ -9,6 +9,8 @@ struct Shown {
     size: egui::Vec2,
     ps: Vec<CorePosition>,
     names: position::Names,
+    /// Drawn under the sets where given, as the Positions Test has it.
+    sphere: Option<SphereRow>,
 }
 
 impl Shown {
@@ -21,6 +23,7 @@ impl Shown {
             size,
             ps,
             names,
+            sphere: None,
         }
     }
 
@@ -36,7 +39,8 @@ impl Shown {
                 let hover = picks::hover(&self.ps, self.names);
                 let id = egui::Id::new("picker test");
                 let of = (&self.ps[..], self.names);
-                if let Some(ps) = picker(ui, id, (&shown, &hover), of, |_| {}) {
+                if let Some(ps) = picker(ui, id, (&shown, &hover), of, self.sphere.as_mut(), |_| {})
+                {
                     self.ps = ps;
                 }
             });
@@ -137,4 +141,38 @@ fn a_pick_is_kept_as_the_steps_own() {
     s.click("4:30 Down");
     let two = RunDownPositions::Chosen(vec!["CB".into(), "10H30".into()]);
     assert_eq!(picks::kept(&s.ps), two);
+}
+
+/// The whole-sphere row under the sets: a size clicked is picked, greyed
+/// where the station has no stand; with one picked no box is ticked, and
+/// its words, whole at every window, are in place of the order.
+#[test]
+fn the_whole_sphere_row_picks_a_size_where_there_is_a_stand() {
+    for size in [[800.0, 600.0], [1000.0, 700.0], [2560.0, 1440.0]] {
+        let mut s = Shown::new(size.into(), &CorePosition::ALL, position::Names::HourDown);
+        let row = |can, size: Option<SphereSize>| SphereRow {
+            can,
+            size,
+            words: size.map(|s| s.picked_words(SETTLE_S, EACH_POSITION_S)),
+            picked: None,
+        };
+        s.sphere = Some(row(false, None));
+        s.click("6 Positions");
+        s.click("50 Positions");
+        assert_eq!(s.sphere.as_ref().unwrap().picked, None, "no stand");
+        s.sphere = Some(row(true, None));
+        s.click("50 Positions");
+        assert_eq!(s.sphere.as_ref().unwrap().picked, Some(SphereSize::P50));
+        // Picked, as the app then draws it: no position ticked.
+        s.sphere = Some(row(true, Some(SphereSize::P100)));
+        s.ps = Vec::new();
+        let texts = s.frame(vec![]);
+        let words = SphereSize::P100.picked_words(SETTLE_S, EACH_POSITION_S);
+        let drawn = texts.iter().find(|(t, ..)| *t == words);
+        assert!(drawn.is_some_and(|d| d.2), "{size:?}: {texts:?}");
+        assert!(!texts.iter().any(|(t, ..)| t.starts_with("In this order")));
+        // A box ticked is a pick of its own.
+        s.click("Dial Up");
+        assert_eq!(s.ps, [CorePosition::CH]);
+    }
 }

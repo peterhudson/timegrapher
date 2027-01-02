@@ -269,6 +269,35 @@ impl TimegrapherApp {
         turn.from = turn.from.or(now);
     }
 
+    /// The station's stand turns the watch to each of `ps` in turn, the card
+    /// showing each as it goes there: the whole-sphere test's move-through
+    /// ([`super::move_through`]). Whether it can; one that can't says why.
+    pub(super) fn card_turn_through(&mut self, ps: &[Position]) -> bool {
+        let Some(id) = self.station().stand.clone() else {
+            return false;
+        };
+        if ps.is_empty() || !self.card_stand_ready(&id) {
+            return false;
+        }
+        applog::info("stand moves through the whole-sphere test's positions");
+        let (names, at) = (self.position_names, self.shown_position());
+        let motion = self.stand_motion(&id);
+        let mut turn = CardTurn {
+            stand: stand_turn::TestStand::open(id, names, motion),
+            asked: Default::default(),
+            at,
+            from: None,
+            back: false,
+        };
+        for &p in ps {
+            turn.stand.turn(p.core().into());
+            turn.asked.push_back(Asked { p, picked: None });
+        }
+        self.bench.test.card_turn = Some(turn);
+        self.card_takes(ps[0]);
+        true
+    }
+
     /// The watch is where the card says with no turn of the stand's: known
     /// from now on, and settling (#3449).
     fn said_by_hand(&mut self) {
@@ -393,12 +422,20 @@ impl TimegrapherApp {
                 Some(Ok(())) => {
                     t.at = t.asked.pop_front().map_or(t.at, |a| a.p);
                     let last = t.asked.is_empty().then_some(t.at);
+                    let next = t.asked.front().map(|a| a.p);
+                    let left = t.asked.len();
                     // On to the next asked: its turn begins here.
                     let from = std::mem::replace(&mut t.from, now.filter(|_| last.is_none()));
                     if last.is_some() {
                         self.bench.test.card_turn = None;
                     }
                     self.settle_from_arrival(from, now);
+                    if self.move_through().is_some() {
+                        self.moved_through(left);
+                        if let Some(p) = next {
+                            self.card_takes(p);
+                        }
+                    }
                     if let Some(p) = last {
                         self.turning_said(p);
                     }
@@ -505,7 +542,9 @@ impl TimegrapherApp {
             stand.confirm(true);
         }
         let to = self.bench.test.card_turn.as_ref();
-        if let Some(p) = to.filter(|t| !t.back).and_then(CardTurn::going_to) {
+        // The move-through's banner says where it goes.
+        let said = self.move_through().is_some();
+        if let Some(p) = to.filter(|t| !t.back && !said).and_then(CardTurn::going_to) {
             self.info_msg(words::card_turning(p.name_in(self.position_names)));
         }
     }

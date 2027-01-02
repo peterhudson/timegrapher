@@ -7,6 +7,8 @@
 use super::{dot, shares, Row, SphereList};
 use crate::dsp::{mean_of, median, solve_sized};
 use crate::session::Position;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// One visit to a position that gave a rate. A visit that gave none is
 /// left out.
@@ -56,6 +58,8 @@ pub(crate) struct PositionRate {
 }
 
 /// A test's figures, from the readings it has so far.
+// The pictures (#3064) draw with the middle and the scale.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct SphereFigures {
     /// Taken off every rate, to the mean time of the readings. `None`
@@ -172,7 +176,10 @@ impl SphereList {
                 })
             })
             .collect();
-        let middle = self.average(&positions);
+        let rates: Vec<Option<f64>> = (positions.iter())
+            .map(|p| p.map(|p| p.rate_s_per_day))
+            .collect();
+        let middle = self.average(&rates);
         let read = positions.iter().flatten().count();
         let usual: Option<Vec<f64>> = self
             .first
@@ -181,15 +188,13 @@ impl SphereList {
             .filter(|(row, _)| matches!(row, Row::Named(p) if Position::ALL.contains(p)))
             .map(|(_, p)| p.map(|p| p.rate_s_per_day))
             .collect();
-        let rates = || positions.iter().flatten().map(|p| p.rate_s_per_day);
-        let largest =
-            rates().fold(f64::NEG_INFINITY, f64::max) - rates().fold(f64::INFINITY, f64::min);
+        let rates: Vec<f64> = rates.into_iter().flatten().collect();
         SphereFigures {
             drift: fitted.drift,
             middle,
             sphere: middle.filter(|_| read >= needed(n)),
             usual_six: usual.and_then(|v| mean_of(v.into_iter())),
-            largest_difference: (read > 1).then_some(largest),
+            largest_difference: largest_difference(&rates),
             scale: scale(&positions, middle, fitted.spread),
             positions,
         }
@@ -220,20 +225,36 @@ impl SphereList {
             .collect()
     }
 
-    /// The average over the sphere of the positions read: where one
-    /// wasn't, its neighbours' tiles take its place (math ruling on
-    /// #3064: leaving its share out is off by about twice as much).
-    fn average(&self, positions: &[Option<PositionRate>]) -> Option<f64> {
-        let (sides, rates): (Vec<_>, Vec<_>) = self
-            .sides()
-            .into_iter()
-            .zip(positions)
-            .filter_map(|(side, p)| Some((side, (*p)?.rate_s_per_day)))
-            .unzip();
-        (!rates.is_empty()).then(|| shares(&sides).iter().zip(&rates).map(|(s, r)| s * r).sum())
+    /// The average over the sphere of a figure of each position, those
+    /// that gave it: where one didn't, its neighbours' tiles take its place
+    /// (math ruling on #3064: leaving its share out is off by about twice
+    /// as much).
+    pub(super) fn average(&self, positions: &[Option<f64>]) -> Option<f64> {
+        let gave: Vec<bool> = positions.iter().map(Option::is_some).collect();
+        let shares = self.shares_of(&gave);
+        let read: Vec<f64> = positions.iter().copied().flatten().collect();
+        (!read.is_empty()).then(|| shares.iter().zip(&read).map(|(s, r)| s * r).sum())
+    }
+
+    /// The share of the sphere of each position that `gave` a figure, among
+    /// those alone. Each set is counted once: a table on show asks every
+    /// time it is drawn.
+    fn shares_of(&self, gave: &[bool]) -> Arc<[f64]> {
+        static COUNTED: Mutex<BTreeMap<Vec<bool>, Arc<[f64]>>> = Mutex::new(BTreeMap::new());
+        let mut counted = COUNTED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(shares) = counted.get(gave) {
+            return shares.clone();
+        }
+        let sides = self.sides().into_iter().zip(gave);
+        let sides: Vec<_> = sides.filter(|(_, gave)| **gave).map(|s| s.0).collect();
+        let of: Arc<[f64]> = shares(&sides).into();
+        counted.insert(gave.to_vec(), of.clone());
+        of
     }
 
     /// The smooth fill between the positions read; `None` with no reading.
+    // The pictures (#3064) draw with it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn fill(&self, figures: &SphereFigures) -> Option<Fill> {
         let middle = figures.middle?;
         let width = FILL_WIDTH / (self.first.len() as f64).sqrt();
@@ -265,6 +286,13 @@ impl SphereList {
 /// 90 of 100.
 pub(crate) fn needed(n: usize) -> usize {
     (9 * n).div_ceil(10)
+}
+
+/// The largest of `rates` less the smallest; none of fewer than two.
+pub(super) fn largest_difference(rates: &[f64]) -> Option<f64> {
+    let fastest = rates.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let slowest = rates.iter().copied().fold(f64::INFINITY, f64::min);
+    (rates.len() > 1).then_some(fastest - slowest)
 }
 
 /// [`SphereFigures::scale`]: as far as the furthest rate from `middle`, but
@@ -302,6 +330,7 @@ pub(crate) struct Fill {
 impl Fill {
     /// The rate, s/d, with `side` facing up, a unit vector as
     /// [`super::up_side`] gives it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn at(&self, side: [f64; 3]) -> f64 {
         let off: f64 = self
             .spots

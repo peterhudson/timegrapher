@@ -1020,6 +1020,7 @@ fn full_over(positions: &[Position]) -> guided::FullWind {
             })
             .collect(),
         stops: Vec::new(),
+        sphere: None,
     }
 }
 

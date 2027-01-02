@@ -343,7 +343,7 @@ impl TimegrapherApp {
                     ui.separator();
                 };
                 let ticked =
-                    position_picker::picker(ui, id, (&shown, &hover), (&ps, names), current);
+                    position_picker::picker(ui, id, (&shown, &hover), (&ps, names), None, current);
                 if let Some(ps) = ticked {
                     picked = Some(picks::kept(&ps));
                 }

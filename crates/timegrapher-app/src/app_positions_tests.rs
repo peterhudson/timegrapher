@@ -1781,6 +1781,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             clock_corrected: None,
         }],
         stops: Vec::new(),
+        sphere: None,
     };
     std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -1863,6 +1864,7 @@ pub(super) fn full_wind_named(watch: &str) -> guided::FullWind {
         measure_s: None,
         positions: Vec::new(),
         stops: Vec::new(),
+        sphere: None,
     }
 }
 
@@ -2070,6 +2072,7 @@ fn a_ready_tests_full_wind_search_sees_the_time_and_the_takes() {
             clock_corrected: None,
         }],
         stops: Vec::new(),
+        sphere: None,
     };
     std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);

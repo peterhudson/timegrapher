@@ -12,7 +12,7 @@
 use super::*;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::recorder;
-use timegrapher_core::session::BeatErrorSource;
+use timegrapher_core::session::{BeatErrorSource, Position as Stand};
 use timegrapher_core::take::{EntryError, EntrySettings};
 use timegrapher_core::test_marks::TestMarks;
 
@@ -70,10 +70,10 @@ fn corrected(full: &guided::FullWind, dir: &Path) -> bool {
     let Ok(Some((m, _))) = read_manifest(dir) else {
         return false;
     };
-    let mut rows = full.positions.iter().zip(&m.recordings);
+    let mut rows = rows_read(full, &m);
     rows.any(|(k, e)| {
-        (k.correction)
-            .is_some_and(|was| KnownCorrection::now(dir, &m, e).is_ok_and(|now| now != was))
+        let now = || e.iter().map(|e| KnownCorrection::now(dir, &m, e));
+        (k.correction).is_some_and(|was| now().any(|now| now.is_ok_and(|now| now != was)))
     })
 }
 
@@ -119,7 +119,7 @@ fn read_otherwise(
     let (now, then) = (&now.stream.analysis, &then.stream.analysis);
     let lift = (full.lift_angle_deg).is_some_and(|l| l != now.amplitude.lift_deg);
     let bph = matches!((full.bph, now.bph), (Some(then), Some(now)) if then != now);
-    let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
+    let masked = rows_read(full, m).any(|(k, e)| k.masked != masks_of(&e));
     let rate = match picked {
         // A file from before the lift angle was kept has no rate either.
         Some(picked) => full.lift_angle_deg.is_some() && picked != full.bph,
@@ -139,18 +139,50 @@ fn a_levers(full: &guided::FullWind, escapement: Escapement) -> bool {
     escapement.is_co_axial() && sources.any(|s| s == Some(BeatErrorSource::Drop))
 }
 
-/// Whether session file `m` lists the positions the test measured, in order.
+/// Whether session file `m` lists the positions the test measured.
 fn lists_same(full: &guided::FullWind, m: &Manifest) -> bool {
-    let parsed = |p: &str| timegrapher_core::session::Position::parse(p);
-    let listed = m.recordings.iter().map(|e| e.position.as_deref());
-    (full.positions.iter().map(|k| parsed(&k.position))).eq(listed.map(|p| p.and_then(parsed)))
+    full.entries_of(&listed(m)).is_some()
+}
+
+/// The positions session file `m` lists, in order.
+fn listed(m: &Manifest) -> Vec<Option<Stand>> {
+    let of = |e: &RecordingEntry| e.position.as_deref().and_then(Stand::parse);
+    m.recordings.iter().map(of).collect()
+}
+
+/// Each row of `full` with the entries of session file `m` it was read from
+/// ([`guided::FullWind::entries_of`]); where the file lists others, each
+/// with the entry in its place.
+fn rows_read<'a>(
+    full: &'a guided::FullWind,
+    m: &'a Manifest,
+) -> impl Iterator<Item = (&'a guided::KeptRow, Vec<&'a RecordingEntry>)> {
+    let in_place = || (0..m.recordings.len()).map(|i| vec![i]).collect();
+    let entries = full.entries_of(&listed(m)).unwrap_or_else(in_place);
+    let of = |e: Vec<usize>| e.into_iter().map(|i| &m.recordings[i]).collect();
+    full.positions.iter().zip(entries.into_iter().map(of))
+}
+
+/// The masks of `entries`: one's as they are, several's each once.
+fn masks_of(entries: &[&RecordingEntry]) -> Vec<[f64; 2]> {
+    if let [one] = entries {
+        return one.masked.clone();
+    }
+    let mut masks: Vec<[f64; 2]> = Vec::new();
+    for &mask in entries.iter().flat_map(|e| &e.masked) {
+        if !masks.contains(&mask) {
+            masks.push(mask);
+        }
+    }
+    masks
 }
 
 /// Note in `full` the masks session file `m` gives each of its positions,
 /// as its figures were read with them.
 pub(super) fn note_masks(full: &mut guided::FullWind, m: &Manifest) {
-    for (row, e) in full.positions.iter_mut().zip(&m.recordings) {
-        row.masked = e.masked.clone();
+    let masks: Vec<_> = rows_read(full, m).map(|(_, e)| masks_of(&e)).collect();
+    for (row, masks) in full.positions.iter_mut().zip(masks) {
+        row.masked = masks;
     }
 }
 
@@ -221,6 +253,27 @@ fn figures_again(
         return Err("its session file lists other stretches than the test measured".into());
     }
     let read = test_read::read_entries(dir, m, settings);
+    if let Some(sphere) = full.sphere {
+        let mut visits = Vec::new();
+        for (e, (p, read)) in m.recordings.iter().zip(listed(m).into_iter().zip(&read)) {
+            let measured = match read {
+                Ok(r) => Some(&r.measurement),
+                Err(EntryError::NoReading(_)) => None,
+                Err(EntryError::Failed(why)) => return Err(why.clone()),
+            };
+            let (from, to) = (e.start_s.unwrap_or(0.0), e.end_s.unwrap_or(0.0));
+            visits.extend(p.map(|p| (p, (from + to) / 2.0, measured)));
+        }
+        let (rows, whole) = guided::sphere_rows(sphere.positions, &visits);
+        full.sphere = Some(whole);
+        for (row, now) in full.positions.iter_mut().zip(rows) {
+            *row = guided::KeptRow {
+                stand_notes: std::mem::take(&mut row.stand_notes),
+                ..now
+            };
+        }
+        return Ok(read_now(full, dir, m, settings));
+    }
     for (row, read) in full.positions.iter_mut().zip(read) {
         match read {
             Ok(r) => row.read(&r.measurement),
@@ -234,6 +287,16 @@ fn figures_again(
             Err(EntryError::Failed(why)) => return Err(why),
         }
     }
+    Ok(read_now(full, dir, m, settings))
+}
+
+/// `full`, its figures just read from the take in `dir` on `settings`.
+fn read_now(
+    mut full: guided::FullWind,
+    dir: &Path,
+    m: &Manifest,
+    settings: &EntrySettings,
+) -> guided::FullWind {
     note_masks(&mut full, m);
     full.listened = false;
     full.engine = guided::engine();
@@ -243,7 +306,7 @@ fn figures_again(
         true => None,
         false => now.bph.or(full.bph),
     };
-    Ok(full)
+    full
 }
 
 /// The lift angle and beat rate a take is on show at: none for the rate it

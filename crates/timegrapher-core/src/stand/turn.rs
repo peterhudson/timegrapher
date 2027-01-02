@@ -619,9 +619,7 @@ impl Turner {
     /// read without opening its controller. Else why not, in the words of
     /// a turn it refuses, positions in `names`: for the first stop it
     /// misses, the servo, the angle it needs and the limit.
-    // #3064's next step, the whole-sphere test in the app, calls this.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn reaches(
+    pub fn reaches(
         id: &StandId,
         stops: &[Stop],
         names: PositionNames,

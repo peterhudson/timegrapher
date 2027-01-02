@@ -282,6 +282,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
                 })
                 .collect(),
             stops: Vec::new(),
+            sphere: None,
         };
         std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
         let readings = TakeReadings::default();
@@ -385,6 +386,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
                 })
                 .collect(),
             stops: Vec::new(),
+            sphere: None,
         };
         std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
         let readings = TakeReadings::default();
@@ -1519,6 +1521,7 @@ fn positions_hover(
         stops: (order.iter().filter(|_| mine))
             .map(|p| session::Position::parse(p).unwrap().into())
             .collect(),
+        sphere: None,
     };
     std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
     let (count, means) = positions_means(&dir).unwrap();
