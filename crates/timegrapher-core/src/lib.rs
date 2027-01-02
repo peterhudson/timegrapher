@@ -101,6 +101,7 @@ pub mod shape;
 pub mod sound_answers;
 pub mod sound_sample;
 pub mod spectrum;
+mod sphere;
 pub mod stand;
 pub mod station;
 pub mod station_scope;
