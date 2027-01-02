@@ -204,7 +204,7 @@ fn the_average_over_the_sphere_stands_a_few_missing() {
             list.figures(&read)
         };
         let f = without(n - needed(n));
-        // Left out, their shares alone would move it by 0.5 s/d or more.
+        // Dropped with their shares, they would move it further.
         close(f.sphere.unwrap(), 8.0, 0.35);
         assert!(f.positions[by_rate[0]].is_none());
         let f = without(n - needed(n) + 1);
