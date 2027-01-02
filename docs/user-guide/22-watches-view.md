@@ -216,7 +216,7 @@ the same order; a Complication Test and a take with no figures have only
 their line.
 
 A Power Reserve Test's page has how long the watch ran, its amplitude in the
-first hour and 24 hours on, and charts of each hour's rate, amplitude and, where
+first hour and 24 hours after winding, and charts of each hour's rate, amplitude and, where
 it was logged, temperature, as the Power Reserve pane draws them with **Hide
 Outliers** on. Under them it says how the run ended and what limits its
 figures.

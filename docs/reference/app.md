@@ -3723,7 +3723,7 @@ each 10 s and the amplitude of each 2 s window its readings are taken from
 largest difference in rate within the horizontal and within the vertical
 positions, and the table and the differences where the first page hasn't
 them. A Power Reserve Test's page (core `watch_report/reserve_page.rs`) has the
-run's length, the amplitude of its first hour and of the hour 24 h on, each
+run's length, the amplitude of its first hour and of the hour 24 h after the full wind, each
 hour's rate and amplitude on the pane's scales with outliers hidden
 (`power_reserve::chart_scale`) and its temperature (`power_reserve::warmth`),
 then the run's words. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
