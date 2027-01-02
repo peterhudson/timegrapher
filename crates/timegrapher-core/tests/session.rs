@@ -1753,6 +1753,30 @@ fn a_rate_corrected_at_one_wind_alone_has_no_change() {
     assert!(json.get("no_change").is_none(), "said in the text alone");
 }
 
+/// Read at 28,800 beats per hour at full wind and at 21,600 a day later, a
+/// position has no change of any kind, as in any two tests (Norm 268 on
+/// #4878); one read at one beat rate has all three.
+#[test]
+fn a_position_read_at_two_beat_rates_has_no_change() {
+    use timegrapher_core::session::NoChange;
+    let at = |p: Position, wind_h: f64, bph: u32| {
+        let mut r = reading(p, wind_h, 2.0, 280.0 - wind_h, 0.1);
+        (r.bph, r.bph_set) = (bph, Some(bph));
+        r
+    };
+    let rep = evaluate(&[
+        at(Position::CH, 0.0, 28_800),
+        at(Position::CH, 24.0, 28_800),
+        at(Position::H12, 0.0, 28_800),
+        at(Position::H12, 24.0, 21_600),
+    ]);
+    let changes: Vec<_> = (rep.isochronism.iter())
+        .map(|i| [i.rate_change, i.amplitude_change, i.beat_error_change].map(|c| c.is_some()))
+        .collect();
+    assert_eq!(changes, [[true; 3], [false; 3]]);
+    assert_eq!(rep.no_change, [(NoChange::BeatRates, vec![Position::H12])]);
+}
+
 /// A test of chosen positions is evaluated over them, at both states of
 /// wind: Norm 262's known answer on #3705, with no Im or Ie, though Dial
 /// Down was read in both. The six are as [`evaluate`] gives them (#3727).

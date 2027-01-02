@@ -1550,6 +1550,35 @@ fn a_saved_half_says_why_its_rates_dont_change() {
     }
 }
 
+/// A saved half set to another beat rate than its full-wind test has no
+/// change from it, of any kind, and says why (Norm 268 on #4878).
+#[test]
+fn a_saved_half_at_another_beat_rate_has_no_change() {
+    let mut test = Test::new();
+    test.readings = Some(six_readings());
+    let kept = |bph| {
+        let mut kept = test.kept(&About::default()).unwrap();
+        kept.bph = Some(bph);
+        let rows = kept.positions.iter_mut();
+        rows.for_each(|k| k.clock_corrected = Some(true));
+        kept
+    };
+    for (bph, changes) in [(28_800, true), (21_600, false)] {
+        let s = FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(kept(28_800))),
+            ..kept(bph)
+        };
+        let c = saved_comparison((&s, &ONE_CARD)).unwrap();
+        for of in [2, 5] {
+            assert!(c.rows.iter().all(|(_, v)| v[of].is_some() == changes));
+        }
+        let text = saved_report_text((&s, &ONE_CARD), &About::default(), true, None);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(text.contains("read at different beat rates"), !changes);
+    }
+}
+
 /// A test listening goes by the clock its figures were read on, and by the
 /// input it listens to (#4878): uncorrected, its rates compare with a full-wind
 /// test's that aren't either, on that input; corrected, with one that is.

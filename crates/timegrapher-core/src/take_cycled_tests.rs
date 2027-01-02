@@ -213,6 +213,29 @@ fn each_position_reads_its_own_rate_and_amplitude() {
     }
 }
 
+/// Each position's reading says which input its take was recorded on, so the
+/// change from another test of it can be given (#4878).
+#[test]
+fn each_position_says_the_input_its_take_was_recorded_on() {
+    let card = crate::clockstore::InputId {
+        id: None,
+        port: None,
+        name: "USB Mic".into(),
+    };
+    let v = six(3600.0);
+    let log = made(&v, 3600.0);
+    let opened = OpenedEntry {
+        recorded_on: Some(card.clone()),
+        ..opened(log, Vec::new())
+    };
+    let run = run(v, &opened.log);
+    let r = read_cycled(opened, &entry(Some(0.0)), &run, &settings());
+    let on: Vec<_> = (r.positions.iter())
+        .map(|p| p.measurement.recorded_on.clone())
+        .collect();
+    assert_eq!(on, vec![Some(card); 6]);
+}
+
 /// The run a reading names: the visits read, and the middle of their time,
 /// each weighted by its measured seconds. A visit's masked seconds, and
 /// the silence after the last beat, are in neither.

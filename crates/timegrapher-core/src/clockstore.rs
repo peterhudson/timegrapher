@@ -1114,6 +1114,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A recording is of the input it names, unless another then had its
+    /// name: which of the two it was isn't known (#4878).
+    #[test]
+    fn a_recording_on_one_of_two_inputs_of_a_name_is_of_neither() {
+        let dir = std::env::temp_dir().join(format!("tg-recorded-on-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("take.wav");
+        for (twin, on) in [(false, Some(input(None, "USB Mic"))), (true, None)] {
+            let record = serde_json::json!({"device": "USB Mic", "device_twin": twin});
+            fs::write(dir.join(crate::take::RECORD), record.to_string()).unwrap();
+            assert_eq!(recorded_on(&file), on, "another of its name: {twin}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn input(id: Option<&str>, name: &str) -> InputId {
         InputId {
             id: id.map(String::from),
