@@ -3118,6 +3118,8 @@ mod tests {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
+            clock_corrected: None,
         };
         let full = crate::guided::FullWind {
             wind_h: None,

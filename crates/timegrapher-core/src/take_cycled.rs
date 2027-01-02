@@ -292,6 +292,7 @@ pub fn read_cycled(
             (opened.usb_not_used).map(|c| c.not_used(opened.clock.as_ref())),
         );
         measurement.clock_applied = opened.clock_applied;
+        measurement.clock_known = opened.clock_known;
         let spans: Vec<(f64, f64)> = (stretches.iter())
             .filter(|t| t.0 == position)
             .map(|t| (t.1, t.2))

@@ -328,6 +328,39 @@ fn with_kept(
     .unwrap()
 }
 
+/// A reading says which correction it was given only where its clock could
+/// rest on one: not where its own log or USB lines set the rate whatever is
+/// kept, so what keeps its figures never reads them again for it (#4872).
+#[test]
+fn a_reading_says_the_correction_its_clock_could_rest_on() {
+    let usb = timegrapher_core::usbclock::UsbClock {
+        ppm: 12.0,
+        lines: 3,
+        spread_ppm: 0.1,
+    };
+    let read = |log: Option<&str>, usb: Option<_>, kept: Option<f64>| {
+        let kept = || Ok(kept.map(|ppm| (ppm, "kept".into())));
+        let form = (48_000, 2);
+        let known = take::read_clock((log, None), form, 600.0, || Ok(usb), kept, |_| {});
+        known.unwrap().known.map(|k| k.ppm)
+    };
+    let (pairs, _) = staircase(600.0, &[]);
+    let short = paced_log(&pairs[..4], &[]);
+    let bounds = paced_log(&pairs, &[]);
+    let mut measures = String::from("unix_s,frames\n");
+    for k in 1..60 {
+        measures += &format!("{},{}\n", 1_700_000_000 + k * 10, k * 480_000);
+    }
+    for kept in [None, Some(50.0)] {
+        assert_eq!(read(None, None, kept), Some(kept), "no log");
+        assert_eq!(read(Some(&short), None, kept), Some(kept), "too short");
+        // Ruled out at 50 ppm, and another might not be.
+        assert_eq!(read(Some(&bounds), None, kept), Some(kept), "bounds");
+        assert_eq!(read(Some(&measures), None, kept), None, "measures");
+        assert_eq!(read(None, Some(usb), kept), None, "USB lines");
+    }
+}
+
 /// A correction kept for the microphone sets the rate where such a log can't
 /// rule it out: within 1.1 blocks over its longest stretch with no break and
 /// no step, not within its ± (Norm 268's ruling on #4769). A short pause
