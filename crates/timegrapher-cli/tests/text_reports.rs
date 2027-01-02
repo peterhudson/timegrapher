@@ -593,6 +593,44 @@ fn a_half_corrected_alone_gives_no_rate_change() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Two stretches of one recording are of one sound card, whatever its name,
+/// so neither being corrected they have a rate change, Im and Ie; two
+/// recordings that don't say theirs haven't (Felix 97 on #4884), nor have
+/// two stretches of a folder of several (Norm 268 there).
+#[test]
+fn two_stretches_of_one_recording_are_of_one_sound_card() {
+    let dir = scratch("one-recording");
+    watch_wav(&dir.join("both.wav"), 2.0, 280.0, 41);
+    let several = dir.join("several");
+    std::fs::create_dir(&several).unwrap();
+    for copy in [
+        "other.wav",
+        "several/audio-001.wav",
+        "several/audio-002.wav",
+    ] {
+        std::fs::copy(dir.join("both.wav"), dir.join(copy)).unwrap();
+    }
+    for (full, later, given) in [
+        ("both.wav", "both.wav", true),
+        ("both.wav", "other.wav", false),
+        ("several", "several", false),
+    ] {
+        let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+        for (file, wind_h, at) in [(full, 0.0, (0, 15)), (later, 24.0, (15, 30))] {
+            toml += &entry(file, "DU", wind_h);
+            toml += &format!("start_s = {}\nend_s = {}\n\n", at.0, at.1);
+        }
+        let doc = session(&dir, &toml);
+        let rep = &doc["report"];
+        let row = &rep["isochronism"][0];
+        assert!(row["amplitude_change"].is_number(), "{row}");
+        for v in [&row["rate_change"], &rep["im"], &rep["ie"]] {
+            assert_eq!(v.is_number(), given, "{later} {rep}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The CSV gives the lift the figures were read at, known or not, as the
 /// app's Save as CSV… does (#2851); the text report leaves the lift out
 /// when the session file doesn't say it is known (Vernon 186 on #2923).

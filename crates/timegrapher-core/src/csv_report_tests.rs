@@ -226,6 +226,7 @@ fn read_on(figures: &[SourcedFigures]) -> session::ReadOn {
         bph: Some(28_800),
         corrected: Some(true),
         card: None,
+        file: None,
     };
     session::ReadOn {
         rates: figures.iter().map(rate).collect(),

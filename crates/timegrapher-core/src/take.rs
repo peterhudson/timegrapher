@@ -1109,6 +1109,8 @@ pub struct OpenedEntry {
     pub clock_known: Option<KnownCorrection>,
     /// The input it was recorded on, where that is known.
     pub recorded_on: Option<crate::clockstore::InputId>,
+    /// Its file, where it is one.
+    pub read_from: Option<PathBuf>,
     /// The USB lines read, when they don't apply ([`ReadClock::usb_not_used`]).
     pub usb_not_used: Option<UsbClock>,
     /// The clock log's text, when the entry has one.
@@ -1486,6 +1488,7 @@ fn open_sound(
         |fit| found = breaks(&mut log, listed, fit),
     )?;
     let breaks::Found { breaks, unlisted } = found;
+    let one_file = (files.len() == 1).then(|| files[0].clone());
     Ok(OpenedEntry {
         recording,
         files,
@@ -1498,6 +1501,7 @@ fn open_sound(
         clock_applied,
         clock_known,
         recorded_on: crate::clockstore::recorded_on(&first),
+        read_from: one_file,
         usb_not_used,
         clock_text,
         breaks,
@@ -1980,6 +1984,7 @@ pub fn measure_opened(
         clock_applied,
         clock_known,
         recorded_on,
+        read_from,
         usb_not_used,
         clock_text,
         breaks,
@@ -2061,6 +2066,7 @@ pub fn measure_opened(
     measurement.clock_applied = clock_applied;
     measurement.clock_known = clock_known;
     measurement.recorded_on = recorded_on;
+    measurement.read_from = read_from;
     Ok(EntryRead {
         files,
         kept,

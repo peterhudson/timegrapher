@@ -38,6 +38,19 @@ pub struct RateOn {
     pub corrected: Option<bool>,
     /// The sound card it was recorded on.
     pub card: Option<InputId>,
+    /// The file it was read from, where that is one.
+    pub file: Option<std::path::PathBuf>,
+}
+
+impl RateOn {
+    /// Whether both were recorded on one sound card, where that is known: one
+    /// recording is, whatever its card is.
+    fn one_card(&self, other: &RateOn) -> Option<bool> {
+        if self.file.is_some() && self.file == other.file {
+            return Some(true);
+        }
+        Some(self.card.as_ref()?.same(other.card.as_ref()?))
+    }
 }
 
 impl ReadOn {
@@ -47,6 +60,7 @@ impl ReadOn {
             bph: Some(r.bph),
             corrected: Some(r.measurement.clock_applied.is_some()),
             card: r.measurement.recorded_on.clone(),
+            file: r.measurement.read_from.clone(),
         });
         ReadOn {
             rates: rates.collect(),
@@ -205,17 +219,18 @@ pub(super) fn rate_gap(on: [&ReadOn; 2], p: Position) -> Option<NoChange> {
     let all = || on.into_iter().flat_map(|t| t.in_position(p));
     let corrected = |is| all().any(|r| r.corrected == is);
     let unread = on.iter().any(|t| t.in_position(p).next().is_none());
-    let mut cards = all().map(|r| r.card.as_ref());
     beat_rate_gap(on, p).or_else(|| {
         if unread || corrected(None) {
             Some(NoChange::CorrectionNotKnown)
         } else if corrected(Some(true)) {
             corrected(Some(false)).then_some(NoChange::OneCorrected)
-        } else if all().any(|r| r.card.is_none()) {
-            Some(NoChange::CardNotKnown)
         } else {
-            let first = cards.next()??;
-            (cards.any(|c| c.is_some_and(|c| !c.same(first)))).then_some(NoChange::OtherCard)
+            let first = all().next()?;
+            let one: Option<Vec<bool>> = all().skip(1).map(|r| r.one_card(first)).collect();
+            match one {
+                None => Some(NoChange::CardNotKnown),
+                Some(one) => one.contains(&false).then_some(NoChange::OtherCard),
+            }
         }
     })
 }

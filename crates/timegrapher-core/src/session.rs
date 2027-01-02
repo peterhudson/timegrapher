@@ -516,6 +516,9 @@ pub struct Measurement {
     /// The input it was recorded on, where that is known. Not written out.
     #[serde(skip)]
     pub recorded_on: Option<crate::clockstore::InputId>,
+    /// The file it was read from, where that is one. Not written out.
+    #[serde(skip)]
+    pub read_from: Option<std::path::PathBuf>,
     pub rate_s_per_day: Option<f64>,
     /// Signed beat error from the drop (the fitted beat times), ms (even
     /// beats late is positive).
@@ -1531,6 +1534,7 @@ pub(crate) fn measure_reading_joined(
         clock_applied: None,
         clock_known: None,
         recorded_on: None,
+        read_from: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
         beat_error_ms: log

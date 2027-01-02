@@ -4275,6 +4275,7 @@ fn kept_on(f: &FullWind, card: &Option<InputId>) -> ReadOn {
             bph: f.bph,
             corrected: k.clock_corrected,
             card: card.clone(),
+            file: None,
         })
     };
     ReadOn {

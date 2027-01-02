@@ -29,9 +29,10 @@ use std::path::{Path, PathBuf};
 /// instead of full wind's, `session/4` gave `bph` null where the rate was
 /// only guessed from noise (#2566), `session/5` counts a reading's
 /// `measurement.beats` 0 and its `clean_fraction` 0 where no watch is
-/// heard (#2738), and `session/6` gives a Complication Test's take no
-/// averages (`report.states` empty, #3945).
-pub const VERSION: u32 = 6;
+/// heard (#2738), `session/6` gives a Complication Test's take no
+/// averages (`report.states` empty, #3945), and `session/7` has
+/// `rate_change` null where the two rates don't compare (#4878).
+pub const VERSION: u32 = 7;
 
 /// What a take's reader is told while it is read. The command line prints
 /// it on stderr.

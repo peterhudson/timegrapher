@@ -294,6 +294,7 @@ pub fn read_cycled(
         measurement.clock_applied = opened.clock_applied;
         measurement.clock_known = opened.clock_known;
         measurement.recorded_on.clone_from(&opened.recorded_on);
+        measurement.read_from.clone_from(&opened.read_from);
         let spans: Vec<(f64, f64)> = (stretches.iter())
             .filter(|t| t.0 == position)
             .map(|t| (t.1, t.2))

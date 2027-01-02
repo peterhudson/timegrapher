@@ -1046,6 +1046,7 @@ mod tests {
                 name: "USB Audio".into(),
                 ..InputId::default()
             }),
+            file: None,
         };
         ReadOn {
             rates: figures.iter().map(rate).collect(),
