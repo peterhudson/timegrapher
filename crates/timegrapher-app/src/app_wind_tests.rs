@@ -1016,6 +1016,7 @@ fn full_over(positions: &[Position]) -> guided::FullWind {
                 stand_notes: Vec::new(),
                 masked: Vec::new(),
                 correction: None,
+                clock_corrected: None,
             })
             .collect(),
         stops: Vec::new(),

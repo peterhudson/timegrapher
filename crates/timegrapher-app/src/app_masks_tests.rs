@@ -595,6 +595,7 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
             stand_notes: Vec::new(),
             masked: Vec::new(),
             correction: None,
+            clock_corrected: None,
         }],
         stops: Vec::new(),
     };
@@ -687,6 +688,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
                 stand_notes: Vec::new(),
                 masked: Vec::new(),
                 correction: None,
+                clock_corrected: None,
             })
             .collect(),
         stops: Vec::new(),
@@ -800,6 +802,7 @@ fn an_opened_24_hour_half_brings_back_its_results() {
             stand_notes: Vec::new(),
             masked: Vec::new(),
             correction: None,
+            clock_corrected: None,
         }],
         wind_h: None,
         against: None,

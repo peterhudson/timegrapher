@@ -54,6 +54,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 stand_notes: Vec::new(),
                 masked: Vec::new(),
                 correction: None,
+                clock_corrected: None,
             }],
             stops: Vec::new(),
         };
@@ -89,6 +90,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         stand_notes: Vec::new(),
         masked: Vec::new(),
         correction: None,
+        clock_corrected: None,
     };
     let mut f = FullWind {
         wind_h: None,
@@ -1370,6 +1372,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         stand_notes: Vec::new(),
         masked: Vec::new(),
         correction: None,
+        clock_corrected: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1431,6 +1434,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         stand_notes: Vec::new(),
         masked: Vec::new(),
         correction: None,
+        clock_corrected: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1480,6 +1484,24 @@ pub(crate) fn whole(t: Test, rate: Option<f64>, amplitude: Option<f64>) -> Test 
     let n = t.order().len();
     assert!(t.finish_saved(vec![(2.0, 28_800, m); n]));
     t
+}
+
+/// A kept rate says whether it was corrected for the card's clock, once it
+/// is the saved take's: the listening's doesn't say (for #4878).
+#[test]
+fn only_the_saved_takes_rates_say_whether_their_clock_was_corrected() {
+    let mut t = whole(Test::new(), Some(4.0), None);
+    let said = |t: &Test| t.kept(&About::default()).unwrap().positions[0].clock_corrected;
+    assert_eq!(said(&t), Some(false));
+    t.readings.as_mut().unwrap()[0].measurement.clock_applied =
+        Some(timegrapher_core::take::ClockApplied {
+            from: timegrapher_core::take::ClockFrom::Log,
+            ppm: 50.0,
+            sd: None,
+        });
+    assert_eq!(said(&t), Some(true));
+    t.saved_read = SavedRead::Pending;
+    assert_eq!(said(&t), None);
 }
 
 /// A position the saved take has no reading of keeps a row with no

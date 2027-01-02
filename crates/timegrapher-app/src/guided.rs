@@ -179,6 +179,12 @@ pub struct KeptRow {
     /// set the rate, and in a save from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correction: Option<timegrapher_core::take::KnownCorrection>,
+    /// Whether its rate was corrected for the sound card's clock, by
+    /// whatever means ([`Measurement::clock_applied`]), for a change between
+    /// two tests (#4878). Absent for no rate, for the listening's figures,
+    /// which don't say, and in a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_corrected: Option<bool>,
 }
 
 impl KeptRow {
@@ -190,6 +196,7 @@ impl KeptRow {
         self.beat_error_source = x.beat_error_source;
         self.ses = FigureSes::of(x);
         self.correction = x.clock_known;
+        self.clock_corrected = (x.rate_s_per_day).map(|_| x.clock_applied.is_some());
     }
 
     /// Whether its position was read: with too little to read, its row is
@@ -980,6 +987,7 @@ impl Test {
             return None;
         }
         let readings = self.readings_so_far();
+        let listened = self.readings.is_none() || self.listened();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -1002,12 +1010,13 @@ impl Test {
                         ..Default::default()
                     };
                     row.read(&r.measurement);
+                    row.clock_corrected = row.clock_corrected.filter(|_| !listened);
                     row
                 })
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.readings.is_none() || self.listened(),
+            listened,
             engine: engine(),
             full_wind_unread: false,
             stops: if self.list == List::Picked {

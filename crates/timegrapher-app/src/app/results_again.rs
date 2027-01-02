@@ -1325,7 +1325,7 @@ pub(super) mod tests {
     #[test]
     fn a_correction_stored_since_is_in_a_tests_results() {
         on_its_own_corrections("a_correction_stored_since_is_in_a_tests_results", || {
-            let (mut app, [first, second, logged], [full, half, _]) = on_a_usb_mic();
+            let (mut app, [first, second, logged], [full, half, own_log]) = on_a_usb_mic();
             let row = |f: &guided::FullWind| Some(PoiseRow::Positions(watches::test_summary(f)));
             assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
             app.compare_with_results(first.clone(), compare_take::Results::File);
@@ -1343,6 +1343,9 @@ pub(super) mod tests {
                 }
             }
             assert_eq!(now.against.as_deref(), Some(&full_now));
+            let said = |f: &guided::FullWind| f.positions[0].clock_corrected;
+            let all = [&half, &now, &full_now, &own_log].map(said);
+            assert_eq!(all, [false, true, true, true].map(Some), "for #4878");
             assert!(!now.full_wind_unread);
             assert_eq!(row_of(&mut app, &second), row(&now));
             assert_eq!(kept(&second).unwrap(), half, "its file");

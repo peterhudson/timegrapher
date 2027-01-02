@@ -1778,6 +1778,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             stand_notes: Vec::new(),
             masked: Vec::new(),
             correction: None,
+            clock_corrected: None,
         }],
         stops: Vec::new(),
     };
@@ -2066,6 +2067,7 @@ fn a_ready_tests_full_wind_search_sees_the_time_and_the_takes() {
             stand_notes: Vec::new(),
             masked: Vec::new(),
             correction: None,
+            clock_corrected: None,
         }],
         stops: Vec::new(),
     };

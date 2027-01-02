@@ -18,6 +18,7 @@ fn halves() -> FullWind {
         stand_notes: Vec::new(),
         masked: Vec::new(),
         correction: None,
+        clock_corrected: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),

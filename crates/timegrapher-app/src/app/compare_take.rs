@@ -271,18 +271,12 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
         .filter_map(|p| {
             let want = timegrapher_core::session::Position::parse(p.code())?;
             let r = table.six.0.iter().find(|r| r.position == want)?;
-            let m = &r.measurement;
-            Some(guided::KeptRow {
+            let mut row = guided::KeptRow {
                 position: p.code().to_string(),
-                rate_s_per_day: m.rate_s_per_day,
-                amplitude_deg: m.amplitude_deg,
-                beat_error_ms: m.beat_error(),
-                beat_error_source: m.beat_error_source,
-                ses: timegrapher_core::session::FigureSes::of(m),
-                stand_notes: Vec::new(),
-                masked: Vec::new(),
-                correction: m.clock_known,
-            })
+                ..Default::default()
+            };
+            row.read(&r.measurement);
+            Some(row)
         })
         .collect()
 }
@@ -562,6 +556,7 @@ mod stand_tests {
             stand_notes: Vec::new(),
             masked: Vec::new(),
             correction: None,
+            clock_corrected: None,
         };
         let mut rows = [row("DU"), row("DD"), row("CU")];
         note_rows(&mut rows, &m, &note::in_entries(&m.recordings));

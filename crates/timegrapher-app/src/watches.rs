@@ -3119,6 +3119,7 @@ mod tests {
             stand_notes: Vec::new(),
             masked: Vec::new(),
             correction: None,
+            clock_corrected: None,
         };
         let full = crate::guided::FullWind {
             wind_h: None,
