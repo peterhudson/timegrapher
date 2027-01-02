@@ -584,7 +584,7 @@ fn six_positions_read_their_own_rates() {
         &full,
         24.0,
         &later,
-        &read_on([&readings, &later], [full.lift_angle_deg; 2]),
+        &read_on([readings, &later], [full.lift_angle_deg; 2]),
     )
     .unwrap();
     assert_eq!(c.rows.len(), 6);
@@ -605,7 +605,7 @@ fn six_positions_read_their_own_rates() {
     );
     let full_figs = kept_figures(&full);
     let later_figs = text_report::figures(&later);
-    let on = |lifts| read_on([&readings, &later], lifts);
+    let on = |lifts| read_on([readings, &later], lifts);
     let against = |on| text_report::Earlier {
         figures: &full_figs,
         hours: WindHours::measured(24.0),
