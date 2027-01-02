@@ -2389,7 +2389,7 @@ fn evaluate_states(
             let v = s.positions.iter().find(|v| v.position == p)?;
             Some((*s, v, *on, v.rate_s_per_day?))
         });
-        let (Some(a), Some(b)) = (at.next(), at.last()) else {
+        let (Some(a), Some(b)) = (at.next(), at.next_back()) else {
             continue;
         };
         let wind = |s: &StateIndices| s.wind_h.expect("a given state's wind");
