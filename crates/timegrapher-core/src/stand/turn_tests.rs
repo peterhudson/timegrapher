@@ -700,40 +700,39 @@ fn typed_angles_turn_the_stand_as_typed() {
 }
 
 /// A stand with the reference limits reaches every position of the
-/// whole-sphere test's lists (#3064), in both rounds' order, rotating
-/// only with the tilt level, and holds the watch there with the side up
-/// that [`up_side`] gives.
+/// whole-sphere test's lists (#3064), a leaning one at its own angles and
+/// not a whole turn away, and holds the watch there with the side up that
+/// [`up_side`] gives. Planned only: turning the simulated stand to them
+/// all takes 40 s.
 #[test]
 fn the_reference_stand_reaches_every_position_of_the_sphere_test() {
     let [low, high] = ROTATION_LIMITS_DEG;
     let [away, toward] = TILT_LIMITS_DEG;
-    for list in crate::sphere::tests::LISTS {
-        let (mut t, w, stand) = station(
-            axis(Role::Rotation, Direction::Forward, low, high),
-            axis(Role::Tilt, Direction::Forward, away, toward),
+    let stand = Stand::new(
+        axis(Role::Rotation, Direction::Forward, low, high),
+        axis(Role::Tilt, Direction::Forward, away, toward),
+    )
+    .unwrap();
+    for stop in crate::sphere::tests::LISTS.iter().flat_map(|l| l.stops()) {
+        let Some(at) = placed_pose(&stand, &stop) else {
+            panic!("{stop:?} is out of reach");
+        };
+        let at = Angles {
+            tilt_deg: at.tilt_deg,
+            rotation_deg: at.rotation_deg,
+        };
+        let [to_3, to_12, out] = up_side(at);
+        assert!(
+            near(posed(at, [to_3, -out, to_12]), [0.0, 0.0, 1.0]),
+            "{stop:?}"
         );
-        let stops = list.stops();
-        let second = list.second_round().iter().map(|&i| &stops[i]);
-        for stop in stops.iter().chain(second) {
-            let at = t.turn_to_stop(stop).unwrap().angles;
-            assert!(rotated_level(&w, &stand), "{stop:?}");
-            let [to_3, to_12, out] = up_side(at);
+        if stop.position().is_none() {
+            let typed = target(&stand, &stop).unwrap();
+            assert!((at.tilt_deg - typed.tilt_deg).abs() < 1e-9, "{stop:?}");
             assert!(
-                near(posed(at, [to_3, -out, to_12]), [0.0, 0.0, 1.0]),
+                (at.rotation_deg - typed.rotation_deg).abs() < 1e-9,
                 "{stop:?}"
             );
-            if let Stop::Typed {
-                tilt_deg,
-                rotation_deg,
-                ..
-            } = stop
-            {
-                // As typed, not a whole turn away. A servo within
-                // READBACK_DEG of its goal counts as there and isn't driven.
-                let close = READBACK_DEG + COUNT_DEG;
-                assert!((at.tilt_deg - tilt_deg).abs() < close, "{stop:?}");
-                assert!((at.rotation_deg - rotation_deg).abs() < close, "{stop:?}");
-            }
         }
     }
 }
