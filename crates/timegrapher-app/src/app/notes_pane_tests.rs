@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::tests::{painted_text, themed};
+use crate::app::typed_fields_tests::picked;
 use egui::Event;
 
 /// A library with the watch Pepsi, and the app on it.
@@ -346,7 +347,7 @@ fn with_a_take(name: &str) -> (Bench, PathBuf) {
 fn asks_for_a_report(b: &mut Bench, take: &Path) {
     let report = timegrapher_core::watch_report::store::Template::new("Summary");
     let to = b.base.join("report.pdf");
-    b.app.start_watch_report(take.into(), to, report);
+    b.app.start_watch_report(PathBuf::from(take), to, report);
     b.app.make_watch_reports();
 }
 
@@ -398,6 +399,62 @@ fn a_report_has_the_last_words_typed() {
         assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
         report_ends(&mut b, &take);
     }
+}
+
+/// A report of several takes waits for what holds any of them, for the words
+/// typed on it and for what it lacks to be saved, not only the newest's, and
+/// has its photos.
+#[test]
+fn a_report_of_several_waits_for_each_of_them() {
+    let (mut b, take) = with_a_take("report-several");
+    let newest = b.base.join("2026-12-31 09.00 Dial Up");
+    crate::app::plus_menu_tests::a_take(&newest);
+    std::fs::create_dir_all(take.join("photos")).unwrap();
+    (image::RgbImage::new(20, 40).save(take.join("photos/Dial.png"))).unwrap();
+    let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+    let held = AnalysisSave {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        total_s: 1.0,
+    };
+    b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+    b.app.with_note_of(&take, |a| {
+        let n = &mut a.bench.note;
+        n.words = "New mainspring".into();
+        (n.dirty, n.typed) = (true, Some(Instant::now()));
+    });
+    let of = crate::watches::ReportOf {
+        takes: [newest, take.clone()].to_vec(),
+        left_out: 0,
+    };
+    let mut report = timegrapher_core::watch_report::store::Template::new("Summary");
+    report.take_photos = true;
+    let to = b.base.join("report.pdf");
+    b.app
+        .start_watch_report(of.clone(), to.clone(), report.clone());
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take), None);
+    b.app.bench.keeping.take_keep = None;
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
+    report_ends(&mut b, &take);
+    let pdf = std::fs::read(&to).unwrap();
+    assert!(pdf.windows(6).any(|w| w == b"/Image"), "its photo");
+
+    // A lift angle not saved yet is in the file before the report reads it.
+    b.app.set_lift(44.0);
+    assert!(b.app.metadata_unsaved());
+    std::fs::remove_file(&to).unwrap();
+    b.app.start_watch_report(of, to.clone(), report);
+    for _ in 0..200 {
+        b.app.make_watch_reports();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!to.exists() && b.app.report_reading_under(&take), "waits");
+    b.app.wait_for_save();
+    report_ends(&mut b, &take);
+    assert!(!b.app.metadata_unsaved() && to.is_file());
 }
 
 /// A photo that can't be put in the take doesn't keep a report of it
@@ -665,4 +722,35 @@ fn photos_dropped_go_on_the_note() {
     let _ = ctx.run(crate::app::tests::screen(), |ctx| b.app.panels(ctx));
     assert!(b.app.drop_photos(&photos));
     assert_eq!(b.app.bench.note.adding, photos);
+}
+
+/// Photos picked in the pane go on the take they were asked for: the next
+/// one, one whose first sound came while the dialog was open, and one saved
+/// meanwhile, before another began (#4863).
+#[test]
+fn photos_picked_in_the_pane_go_on_their_take() {
+    let mut b = Bench::new("picked");
+    let [side, dial, back] = ["Side.jpg", "Dial.jpg", "Back.jpg"].map(|n| b.photo(n));
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.app.ask_photos(None);
+    picked(&mut b.app, side, |_| {});
+    b.app.ask_photos(None);
+    b.hears("live", 20);
+    b.app.note_tick();
+    picked(&mut b.app, dial, |_| {});
+    b.app.ask_photos(b.app.bench.note.home.clone());
+    b.stops();
+    let first = b.saved();
+    assert_eq!(names(&first), ["Dial.jpg", "Side.jpg"]);
+
+    b.app.new_session();
+    b.hears("next", 20);
+    b.app.note_tick();
+    picked(&mut b.app, back, |_| {});
+    b.app.note_tick();
+    b.stops();
+    assert_ne!(b.saved(), first);
+    assert_eq!(names(&first), ["Back.jpg", "Dial.jpg", "Side.jpg"]);
+    assert!(names(&b.saved()).is_empty());
 }

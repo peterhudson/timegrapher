@@ -632,9 +632,9 @@ A microphone that has sent sound and then sends none for 5 s, with no
 error, is opened again, then every 10 s while it stays silent, and stderr says
 so (#4541). One that is unplugged, or that Windows takes away as Remote
 Desktop connects, is opened again at once in the same way (#4788). The same
-take goes on, the time lost left out as a break. Only the same input is opened
-again. Once 10 min pass with no sound, or the input fails for another reason,
-the take ends where its sound did: it is kept, checked and added to the
+take goes on, the time lost left out as a break, however short. Only the same
+input is opened again. Once 10 min pass with no sound, or the input fails for
+another reason, the take ends where its sound did: it is kept, checked and added to the
 session file as any other (exit 0), with why in `check.input_failed`, on
 stderr and in the note above its entry (#4755); a Power Reserve Test's
 `ending` is `input_failed`. An input that never sent any sound, or sends it

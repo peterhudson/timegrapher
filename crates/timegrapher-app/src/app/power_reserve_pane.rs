@@ -942,7 +942,13 @@ impl TimegrapherApp {
             if self.says_stall() {
                 self.message = None;
             }
-            self.bench.recording.again = None;
+            // Its sound can come before the opening's answer is read (#4788).
+            if self.bench.recording.again.take().is_some() {
+                let n = self.bench.station + 1;
+                applog::info(&format!(
+                    "Station {n}: sound is coming from the input again"
+                ));
+            }
             return false;
         }
         self.on_mic() && !self.waits_out(self.input_quiet_s())

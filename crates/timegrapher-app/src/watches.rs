@@ -56,6 +56,8 @@ pub const HELP: &[&str] = &[
     "- The reading is worked out the first time it is shown, then kept.",
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it in a tab of its own, or goes to the tab that already has it.",
+    "- Ctrl-click (Cmd-click on a Mac) picks more than one take, and Shift-click all from the \
+     last one clicked. Right-click them for one watch report of them all.",
     "- Right-clicking it, or …, offers Keep Analysis Only… (keeping what was measured and \
      deleting the sound, to save space), Move To, Set Wind, Note… and Delete….",
     "## Note on This Take",
@@ -386,7 +388,8 @@ pub fn field_name(label: &str) -> &str {
 
 /// The list: one row per watch, led by its first photo when any watch
 /// listed has one. The id of the watch clicked, if any. `listed` is the
-/// fields every watch has, and `writing` the takes being recorded.
+/// fields every watch has, `writing` the takes being recorded, and `menu`
+/// draws a watch's menu.
 #[allow(clippy::too_many_arguments)]
 pub fn list(
     ui: &mut egui::Ui,
@@ -397,6 +400,7 @@ pub fn list(
     shows: Option<&str>,
     search: &str,
     writing: &[Recording],
+    mut menu: impl FnMut(&mut egui::Ui, &WatchEntry),
 ) -> Option<String> {
     let key = search.trim();
     let mut picked = None;
@@ -434,7 +438,7 @@ pub fn list(
             "Show this watch's details and takes.",
             || list_size(e.bytes()),
         );
-        if found_row(
+        let r = found_row(
             ui,
             marked == Some(w.id.as_str()),
             lead,
@@ -443,9 +447,9 @@ pub fn list(
             &below,
             &hover,
             key,
-        )
-        .clicked()
-        {
+        );
+        r.context_menu(|ui| menu(ui, e));
+        if r.clicked() {
             picked = Some(w.id.clone());
         }
     }
@@ -654,11 +658,16 @@ fn photo_menu(ui: &mut egui::Ui, p: &Path, strip: &Strip) -> Option<PhotoAction>
 pub enum TakeAction {
     /// Picked in the list, not opened.
     Pick(PathBuf),
+    /// A row picked with the others, or no more: a take's folder, or a plan
+    /// run's file.
+    PickMore(PathBuf),
+    /// These rows picked, the last one clicked first.
+    PickRows(Vec<PathBuf>),
     /// Open it in a tab of its own (#4685).
     Open(PathBuf),
     Show(PathBuf),
-    /// Save Watch Report… (#1866).
-    Report(PathBuf, String),
+    /// Save Watch Report… (#1866), by the report's name.
+    Report(ReportOf, String),
     KeepAnalysis(PathBuf),
     /// To the watch of this id.
     MoveTo(PathBuf, String),
@@ -712,6 +721,8 @@ pub struct TakesContext<'a> {
     /// The take picked in the list, or a plan run's file where its row is;
     /// the one on show (open, or opening), and the one the session on the Bench writes (on show, or recording).
     pub picked: Option<&'a std::path::Path>,
+    /// The other rows picked with it, where there are any.
+    pub also: &'a [PathBuf],
     pub on_show: Option<&'a std::path::Path>,
     pub held: Option<&'a std::path::Path>,
     /// The takes still being recorded, each while its bench's input runs
@@ -1361,37 +1372,11 @@ pub(crate) fn move_menu(
 /// Why the take in `dir` can't be opened or changed while Keep Analysis
 /// Only… removes its sound.
 fn being_removed(dir: &Path, cx: &TakesContext) -> Option<&'static str> {
-    (cx.keeping.is_some_and(|(k, _)| k == dir))
-        .then_some("This take's sound is being removed. Wait for it to finish, or press Cancel.")
+    (cx.keeping.is_some_and(|(k, _)| k == dir)).then_some(REMOVING)
 }
 
-/// Why Save Watch Report… is greyed out on a take of anything else.
-const REPORT_NEEDS: &str = "A watch report is made from a Positions Test";
-
-/// Save Watch Report… where there is one of `reports`, else a list of them;
-/// greyed where `refused` says why. The report picked, by name.
-fn report_item(ui: &mut egui::Ui, reports: &[String], refused: Option<&str>) -> Option<String> {
-    let hint = "Save this Positions Test as a PDF for the watch's owner";
-    if reports.len() < 2 || refused.is_some() {
-        return ui
-            .add_enabled(refused.is_none(), egui::Button::new("Save Watch Report…"))
-            .on_hover_text(hint)
-            .on_disabled_hover_text(refused.unwrap_or_default())
-            .clicked()
-            .then(|| reports.first().cloned().unwrap_or_default());
-    }
-    let mut picked = None;
-    theme::long_submenu(ui, "Save Watch Report", |ui| {
-        for name in reports {
-            let item = |ui: &mut egui::Ui, name| ui.button(name);
-            if theme::menu_name(ui, name, item).clicked() {
-                picked = Some(name.clone());
-            }
-        }
-    })
-    .on_hover_text(hint);
-    picked
-}
+const REMOVING: &str =
+    "This take's sound is being removed. Wait for it to finish, or press Cancel.";
 
 /// A take's menu, for its right click and the Takes row's "…".
 fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> Option<TakeAction> {
@@ -1419,11 +1404,9 @@ fn take_menu(ui: &mut egui::Ui, e: &WatchEntry, t: &Take, cx: &TakesContext) -> 
         act = Some(TakeAction::Show(dir.clone()));
     }
     let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
-    let refused = removing
-        .or(recording.then_some(crate::take_note::RECORDING))
-        .or((!timegrapher_core::library::is_positions_test(&dir)).then_some(REPORT_NEEDS));
-    if let Some(report) = report_item(ui, cx.reports, refused) {
-        act = Some(TakeAction::Report(dir.clone(), report));
+    let refused = removing.or(recording.then_some(crate::take_note::RECORDING));
+    if let Some(name) = report::report_item(ui, cx.reports, refused) {
+        act = Some(TakeAction::Report(dir.clone().into(), name));
     }
     ui.separator();
     // The take recorded on the bench on show refuses these up front, not
@@ -1863,7 +1846,7 @@ fn take_hover(
         _ => format!("Started {}\n", started_words(t)),
     };
     format!(
-        "{started}{}{}\n{}{start}{figures}\n\n{}",
+        "{started}{}{}\n{}{start}{figures}\n\n{} {}",
         take_line(t, test, None, names),
         read_line(t, test, reading, names),
         timegrapher_core::reading_text::wind_before_take_words(t.wind_h),
@@ -1874,7 +1857,8 @@ fn take_hover(
              is left as it is. Double-click to open what is there."
         } else {
             "Click to pick this take, double-click to open it. Right-click for more."
-        }
+        },
+        report::PICK_MORE
     )
 }
 
@@ -2797,6 +2781,7 @@ mod tests {
                 keeping: None,
                 unsorted,
                 picked: None,
+                also: &[],
                 on_show: None,
                 held: None,
                 writing: &[],
@@ -2920,6 +2905,7 @@ mod tests {
             keeping: None,
             unsorted: true,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],
@@ -3319,6 +3305,11 @@ mod plans;
 /// The Takes title row's Open and "…", split from this file by concern.
 #[path = "watches_buttons.rs"]
 mod buttons;
+
+#[path = "watches_report.rs"]
+mod report;
+pub use report::{watch_menu, ReportOf};
+
 pub use buttons::takes_buttons;
 #[cfg(test)]
 use buttons::{none_picked, NO_TAKES};

@@ -1,7 +1,7 @@
 //! Listening, headless: sound taken in slices without frames, and the
 //! gaps in a live input that core's gap rule makes breaks.
 
-use super::tests::{queued_capture, save_failure_fixture};
+use super::tests::{queued_capture, quiet_input, save_failure_fixture};
 use super::*;
 use std::sync::mpsc::Sender;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -578,6 +578,76 @@ fn an_input_taken_away_is_opened_again_and_its_take_goes_on() {
     assert_eq!(app.bench.recording.input_fault.as_deref(), Some(ended));
     drop(app);
     drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A microphone back in under half a second, its sound in before the app
+/// reads that it opened: the log says it is back, and the take goes on with
+/// a break where the sound was lost (#4788).
+#[test]
+fn an_input_back_at_once_is_logged_and_its_loss_is_a_break() {
+    let (mut app, base, tx, heard) = listened("back-at-once");
+    let (sends, mut opens) = (tx.clone(), 0);
+    let (sent, opened) = std::sync::mpsc::channel();
+    let stream = capture::Stream::start(move || {
+        opens += 1;
+        if opens == 2 {
+            // As an input opened again sends: a glitch, then its sound.
+            sends.send(Event::Glitch).unwrap();
+            send_after(&sends, 300, 100);
+            sent.send(()).unwrap();
+        }
+        Ok(Box::new(()) as capture::OpenStream)
+    });
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
+    tx.send(Event::Error(format!("{} (OS Error 1)", capture::GONE_TEXT)))
+        .unwrap();
+    app.poll_for(Duration::from_secs(60));
+    opened.recv_timeout(Duration::from_secs(60)).unwrap();
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    assert!((app.heard_s() - heard - 2.0).abs() < 1e-6);
+    let back = "Station 1: sound is coming from the input again";
+    let said = crate::applog::SAID.with(|s| s.borrow().iter().filter(|l| *l == back).count());
+    assert_eq!(said, 1);
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    // 300 ms from the last block's start, itself 20 ms long.
+    assert!((breaks[0].gap_s - 0.28).abs() < 0.002, "{breaks:?}");
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A microphone gone, then Stop and Listen: the next take's input has sent
+/// nothing yet, so the log doesn't say sound is back (#4788).
+#[test]
+fn the_next_takes_input_is_not_said_to_be_back() {
+    use super::recording::opening::HOLD_OPEN;
+    let (mut app, base, tx, _) = listened("back-at-stop");
+    let mut opens = 0;
+    let stream = capture::Stream::start(move || {
+        opens += 1;
+        match opens {
+            1 => Ok(Box::new(()) as capture::OpenStream),
+            _ => Err("not there".into()),
+        }
+    });
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
+    tx.send(Event::Error(format!("{} (OS Error 1)", capture::GONE_TEXT)))
+        .unwrap();
+    app.poll_for(Duration::from_secs(60));
+    assert!(app.bench.recording.again.is_some());
+    app.stop_listening();
+    HOLD_OPEN.with(|h| h.set(true));
+    app.start_microphone();
+    HOLD_OPEN.with(|h| h.set(false));
+    let (next, _sends) = quiet_input(&base);
+    app.opened_with(next);
+    assert!(app.running(), "{:?}", app.message);
+    app.poll_for(Duration::from_secs(60));
+    let back = "Station 1: sound is coming from the input again";
+    assert!(!crate::applog::SAID.with(|s| s.borrow().iter().any(|l| l == back)));
+    drop(app);
     let _ = std::fs::remove_dir_all(base);
 }
 

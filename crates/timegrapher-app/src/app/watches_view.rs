@@ -44,12 +44,17 @@ pub(super) struct WatchesView {
     /// A Keep Analysis Only waiting for what its take lacks to be saved
     /// into it (#3983).
     pub(super) keep_waiting: Option<watches::Ask>,
+    /// The rows picked where there are several, the last one clicked first,
+    /// with the watch they are of (#1866, [`TimegrapherApp::rows_picked`]).
+    pub(super) several: (String, Vec<PathBuf>),
     /// The watch reports being made (#1866).
     pub(super) reports: Vec<watch_reports::Making>,
     /// The note of the take picked, where no tab has the take (#4832).
     pub(super) note: notes_pane::Note,
     /// Note… was pressed: the note's box takes the keyboard.
     pub(super) note_asked: bool,
+    /// The take Add Photos… was pressed for, while its dialog is open.
+    pub(super) photos_for: Option<std::path::PathBuf>,
     /// The takes asked to move while they were saved or read, each with
     /// the last watch asked for (by its id): moved once that ends (#3311,
     /// #3678).
@@ -103,9 +108,11 @@ impl Default for WatchesView {
             watch_form: None,
             take_ask: None,
             keep_waiting: None,
+            several: Default::default(),
             reports: Vec::new(),
             note: notes_pane::Note::default(),
             note_asked: false,
+            photos_for: None,
             moves_waiting: Vec::new(),
             filings_waiting: Vec::new(),
             take_readings: watches::TakeReadings::default(),

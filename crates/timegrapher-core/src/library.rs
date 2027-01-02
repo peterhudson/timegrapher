@@ -841,25 +841,7 @@ impl Take {
         if let Some(k) = test {
             parts.push(k.name().into());
         }
-        if let Some(r) = &self.power_reserve {
-            parts.push(format!(
-                "Power Reserve {}",
-                // A take's file holds a test's run: "at least" when its
-                // recording failed, as on every surface (#1380).
-                crate::power_reserve::run_words(
-                    crate::power_reserve::reserve_s(r.wind_s, r.run_s),
-                    r.ending,
-                    crate::power_reserve::Source::Test
-                )
-            ));
-            // A run the watch didn't end says how it ended.
-            if r.ending != crate::power_reserve::Ending::Stopped {
-                parts.push(r.ending.text_after(r.silent_s));
-            }
-        } else if self.is_power_reserve() {
-            parts.push("Power Reserve".into());
-            parts.push("Its results can't be read".into());
-        }
+        parts.extend(self.reserve_facts());
         let positions: Vec<String> = self
             .positions
             .iter()
@@ -886,6 +868,32 @@ impl Take {
         }
         if self.incomplete {
             parts.push("Incomplete".into());
+        }
+        parts
+    }
+
+    /// Its power reserve, then how the run ended where the watch didn't end
+    /// it, or that its results can't be read; none for any other take.
+    pub(crate) fn reserve_facts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if let Some(r) = &self.power_reserve {
+            parts.push(format!(
+                "Power Reserve {}",
+                // A take's file holds a test's run: "at least" when its
+                // recording failed, as on every surface (#1380).
+                crate::power_reserve::run_words(
+                    crate::power_reserve::reserve_s(r.wind_s, r.run_s),
+                    r.ending,
+                    crate::power_reserve::Source::Test
+                )
+            ));
+            // A run the watch didn't end says how it ended.
+            if r.ending != crate::power_reserve::Ending::Stopped {
+                parts.push(r.ending.text_after(r.silent_s));
+            }
+        } else if self.is_power_reserve() {
+            parts.push("Power Reserve".into());
+            parts.push("Its results can't be read".into());
         }
         parts
     }
@@ -2648,7 +2656,7 @@ fn positions_of(
 }
 
 /// What a take folder says about itself.
-fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
+pub(crate) fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
     let manifest: Option<Manifest> = match fs::read_to_string(dir.join(take::MANIFEST)) {
         Ok(text) => Some(
             toml::from_str(&text)

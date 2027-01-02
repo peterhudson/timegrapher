@@ -34,8 +34,9 @@ pub fn of_files(files: &[PathBuf]) -> Option<f64> {
         .sum()
 }
 
-/// A take's length as every surface writes it: `length_s` seconds in whole
-/// seconds, rounded, as `67:29:10`, or `4:05` under an hour
+/// A take's length as every surface writes it, but the list of takes in a
+/// watch report, which has it to the minute in words: `length_s` seconds in
+/// whole seconds, rounded, as `67:29:10`, or `4:05` under an hour
 /// ([`library::length_text`]).
 pub fn length_text(length_s: f64) -> String {
     library::length_text(length_s)

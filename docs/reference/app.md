@@ -847,22 +847,37 @@ The **takes**, in this order:
   the row picked, **Open**, or a double click on the row, opens the run
   as one run-down (Open Run-Down, below; #3437). Open is greyed out while
   a bench runs the plan, then on a run with fewer than two Cycle takes,
-  its hover saying which; **…** is
-  for takes. Which takes go together is core's
+  its hover saying which; **…**
+  and a right-click give a report of its takes (below). Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
   watch, or added) is listed on its own.
+
+Rows are picked as files are (#1866): Ctrl-click (⌘ on a Mac) adds a row or
+takes it out, Shift-click picks every row shown from the last one clicked, a
+click alone goes back to one, and another watch clears them. A right-click on
+a picked row keeps the picks. With several picked, a plan's row counting as
+all its takes (core `plan::takes::covered`, each once, newest first), Open is
+greyed, the note column is empty, and the menu is one item, **Save Watch
+Report of <n> Takes**. A right-click on a watch in the list gives it for all
+the watch's takes. Those being recorded, or whose sound is being removed, are
+left out and counted under About the Readings; with none left the item is
+greyed, as it is on several in Unsorted Takes. One Positions Test prints its
+own page; anything else prints a list (core `watch_report/list.rs`), a line
+for each take with what its row shows and its ± (a Positions Test's are the
+averages of its own page, which one position alone has none of), or why there
+are no figures, with the take's own lift angle or beat rate where the takes differ. A caveat
+that is not every take's names its take.
 
 Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed while its sound is being
 removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
+**Save Watch Report…** (the take as a PDF for the watch's owner,
 #1866, as the user's report in Settings › Reports has it; with two or more
 reports kept, **Save Watch Report** opens a list of their names in the
 order of their cards; opened in the computer's PDF viewer once saved;
-greyed on any other take and on
-one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
+greyed on one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,
@@ -2878,7 +2893,9 @@ in a layout from an older version too. Its toolbar has **Add Photos…** and
 the **?**. Photos (the formats a watch's take) can be dropped on the
 window too while the pane is drawn; a click opens one, and a right click has
 Open, Show in Finder and Delete… (Remove for one not copied yet, which leaves
-the person's file).
+the person's file). Photos picked go to the take **Add Photos…** was pressed
+for, where it is by then if it was saved or moved while the dialog was open;
+if it was deleted, the status bar says they weren't added (#4863).
 
 There is no Save. The words are written a second after typing stops, and at once
 when the box loses the keys, at Stop, as another tab shows and as the app
@@ -4133,7 +4150,9 @@ the folder as before.
   connects, is opened again the same way, at once: the two send the same
   error. The status bar says "This microphone was unplugged, or the
   computer took it away. The take carries on, and ends if it isn't back in
-  10 min." (#4788). With two stations waiting at once, each one's own tab
+  10 min." (#4788). However soon the sound is back, the time lost is a
+  break, and the log says so: "Station 1: sound is coming from the input
+  again". With two stations waiting at once, each one's own tab
   gives its own message (#4791). Only the same input is opened again, so no other watch
   comes into the take: on Linux, System default only while the sound server
   says it is still the same one. The status bar shows the

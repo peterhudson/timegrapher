@@ -209,8 +209,41 @@ pub(super) fn measure_take(dir: &Path) -> Result<(Reading, Outside), String> {
 /// without it.
 pub(super) fn measure_take_with(
     dir: &Path,
-    mut correction: impl FnMut(&Manifest, &Path) -> Result<Option<(f64, String)>, String>,
+    correction: impl FnMut(&Manifest, &Path) -> Result<Option<(f64, String)>, String>,
 ) -> Result<(Reading, Outside), String> {
+    let (position, x, outside) = measured_with(dir, correction)?;
+    let reading = Reading {
+        position,
+        rate_s_per_day: x.rate_s_per_day,
+        calibrated: x.calibrated,
+        amplitude_deg: x.amplitude_deg,
+        beat_error_ms: x.beat_error_signed(),
+        beat_error_source: x.beat_error_source,
+        caveats: x.caveats,
+        watch_heard: x.watch_heard,
+    };
+    Ok((reading, outside))
+}
+
+/// What the take in `dir`'s own reading ([`Reading`]) is made from: the
+/// position it is of, as its session file names it, and its measurement,
+/// with each figure's ± and the clock it is on, for a report that prints
+/// them.
+pub(crate) fn measured(
+    dir: &Path,
+) -> Result<(Option<String>, crate::session::Measurement), String> {
+    let (position, x, _) = measured_with(dir, |m, first| {
+        crate::take::correction_for(m, first, None, None)
+    })?;
+    Ok((position, x))
+}
+
+/// [`measured`], with the correction from `correction`, and what it was
+/// worked out from outside the take's folder.
+fn measured_with(
+    dir: &Path,
+    mut correction: impl FnMut(&Manifest, &Path) -> Result<Option<(f64, String)>, String>,
+) -> Result<(Option<String>, crate::session::Measurement, Outside), String> {
     use crate::take::{EntryError, NoReading};
     let m = manifest_of(dir)?;
     let linked = linked(dir, &m);
@@ -279,22 +312,18 @@ pub(super) fn measure_take_with(
             }
         }
     }
-    let x = whole.as_ref().unwrap_or(&read.measurement);
-    let reading = Reading {
-        position: e.position.clone(),
-        rate_s_per_day: x.rate_s_per_day,
-        calibrated: x.calibrated,
+    let mut x = whole.unwrap_or(read.measurement);
+    if x.no_run() {
         // No figure beside one missing for want of a run of beats, as the
         // take's cards at its end show none (Norm 262 on #3698).
-        amplitude_deg: x.amplitude_deg.filter(|_| !x.no_run()),
-        beat_error_ms: x.beat_error_signed().filter(|_| !x.no_run()),
-        beat_error_source: x.beat_error_source.filter(|_| !x.no_run()),
-        caveats: x.caveats.clone(),
-        watch_heard: x.watch_heard,
-    };
+        x.amplitude_deg = None;
+        (x.beat_error_ms, x.beat_error_unlock_ms) = (None, None);
+        x.beat_error_source = None;
+    }
     let (first, correction) = used.unzip();
     Ok((
-        reading,
+        e.position.clone(),
+        x,
         outside_from(cal.as_ref(), first, correction.flatten(), linked),
     ))
 }
@@ -341,6 +370,7 @@ fn position_whole(
     x.take_doubts(ctx.settings.stream.analysis.lift_known, ctx.unlisted);
     x.clock_ppm = ctx.clock_ppm;
     x.clock_source = ctx.clock_source;
+    x.clock_applied = ctx.clock_applied;
     Some(x)
 }
 

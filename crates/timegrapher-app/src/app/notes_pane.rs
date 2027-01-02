@@ -27,6 +27,7 @@ const BOX_HINT: &str = "Work done, what you saw, the room: anything the figures 
 const COLUMN_BOX_H: f32 = 156.0;
 const ADD_PHOTOS: &str = "Add Photos\u{2026}";
 const PHOTOS_TITLE: &str = "Add Photos of the Take";
+const PHOTOS_NOT_ADDED: &str = "The photos weren't added: the take isn't there any more.";
 const ADD_HINT: &str = "Copy photos into the take: JPEG, PNG, HEIC or TIFF. Or drop them here.";
 /// Why a recording with no folder of its own takes no note.
 const NO_FOLDER: &str = "This recording isn't a take yet, so it can't keep a note. Keep it in a \
@@ -240,13 +241,23 @@ impl TimegrapherApp {
         match home {
             // Written before Listen, or kept with this sound till now.
             Some(home) if live.is_some() && (n.home.is_none() || n.live == live) => {
-                n.goes_to(live, home);
+                self.note_kept_in(live, home);
             }
             home => {
                 self.note_leaves();
                 self.bench.note = self.note_off_bench(live, home);
             }
         }
+    }
+
+    /// The bench's recording is kept in `home` from now on: its note goes
+    /// there, and the photos being picked for it.
+    fn note_kept_in(&mut self, live: Option<PathBuf>, home: PathBuf) {
+        let asked = &mut self.watches_view.photos_for;
+        if asked.is_some() && *asked == self.bench.note.home {
+            *asked = Some(home.clone());
+        }
+        self.bench.note.goes_to(live, home);
     }
 
     /// The note kept in `home`, no bench's yet: the picked take's or one
@@ -534,7 +545,7 @@ impl TimegrapherApp {
     pub(super) fn note_saved_in(&mut self, dir: &Path) {
         self.note_follow();
         if self.bench.note.home.as_deref() != Some(dir) {
-            self.bench.note.goes_to(self.recording_dir(), dir.into());
+            self.note_kept_in(self.recording_dir(), dir.into());
         }
         if self.bench.note.waits() {
             self.note_write();
@@ -572,14 +583,18 @@ impl TimegrapherApp {
         self.watches_view.note.look();
     }
 
-    /// The folder `from` is at `to` now, and the bench's note with it.
+    /// The folder `from` is at `to` now, and the bench's note with it, and
+    /// photos being picked for a take there.
     pub(super) fn note_moved(&mut self, from: &Path, to: &Path) {
-        let off = std::iter::once(&mut self.watches_view.note).chain(&mut self.notes_owed);
+        let v = &mut self.watches_view;
+        let mut paths: Vec<_> = v.photos_for.iter_mut().collect();
+        let off = std::iter::once(&mut v.note).chain(&mut self.notes_owed);
         for n in std::iter::once(&mut self.bench.note).chain(off) {
-            for p in n.home.iter_mut().chain(&mut n.photos) {
-                if let Ok(rest) = p.strip_prefix(from) {
-                    *p = to.join(rest);
-                }
+            paths.extend(n.home.iter_mut().chain(&mut n.photos));
+        }
+        for p in paths {
+            if let Ok(rest) = p.strip_prefix(from) {
+                *p = to.join(rest);
             }
         }
     }
@@ -661,7 +676,13 @@ impl TimegrapherApp {
 
     /// The take picked on the page the Watches view shows.
     fn note_picked(&self) -> Option<PathBuf> {
-        let (e, picked) = (self.open_group()?, self.bench.keeping.take_picked.as_ref()?);
+        self.take_alone_picked(&self.open_group()?)
+    }
+
+    /// The take picked of `e`'s, where nothing is picked with it.
+    fn take_alone_picked(&self, e: &library::WatchEntry) -> Option<PathBuf> {
+        let rows = self.rows_picked(e);
+        let [picked] = &rows[..] else { return None };
         let mut takes = e.takes.iter().map(|t| e.take_dir(t));
         takes.find(|dir| dir == picked)
     }
@@ -681,24 +702,34 @@ impl TimegrapherApp {
             add |= theme::tool_words_button(ui, ADD_PHOTOS, ADD_HINT, refused.as_deref());
         });
         if add {
-            let home = self.bench.note.home.clone();
-            let live = self.bench.note.live.clone();
-            let d = watches_pane::photos_dialog(PHOTOS_TITLE);
-            self.pick(Picker::files(d, move |a, files| {
-                // The take it was asked for, or the same sound saved since.
-                let n = &a.bench.note;
-                if n.home == home || live.is_some() && n.live == live {
-                    a.add_note_photos(&files);
-                }
-            }));
+            self.ask_photos(self.bench.note.home.clone());
         }
+    }
+
+    /// Add Photos… on the note in `take`, or the bench's with no take yet:
+    /// the photos picked go to the take where it is by then.
+    fn ask_photos(&mut self, take: Option<PathBuf>) {
+        self.watches_view.photos_for = take;
+        let d = watches_pane::photos_dialog(PHOTOS_TITLE);
+        self.pick(Picker::files(d, |a, files| {
+            let take = a.watches_view.photos_for.take();
+            let n = &a.bench.note;
+            // With no take then, the one begun since has the note.
+            if n.home == take || take.is_none() && n.live.is_some() {
+                return a.add_note_photos(&files);
+            }
+            match take.filter(|t| t.is_dir()) {
+                Some(take) => a.with_note_of(&take, |a| a.add_note_photos(&files)),
+                None => a.error(PHOTOS_NOT_ADDED.into()),
+            }
+        }));
     }
 
     /// The picked take's note, at the far right of the Watches view: which
     /// take, then the parts of the pane.
     pub(super) fn take_note_column(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
-        let picked = self.bench.keeping.take_picked.as_deref();
-        let t = e.takes.iter().find(|t| picked == Some(&e.take_dir(t)));
+        let picked = self.take_alone_picked(e);
+        let t = (e.takes.iter()).find(|t| picked.as_ref() == Some(&e.take_dir(t)));
         let second = theme::pal(ui).text_secondary;
         watches::title_row(ui, "Note on This Take", None, |ui| {
             if let Some(t) = t {
@@ -724,12 +755,7 @@ impl TimegrapherApp {
                 .clicked()
         });
         if add {
-            let d = watches_pane::photos_dialog(PHOTOS_TITLE);
-            self.pick(Picker::files(d, move |a, files| {
-                if take.is_dir() {
-                    a.with_note_of(&take, |a| a.add_note_photos(&files));
-                }
-            }));
+            self.ask_photos(Some(take));
         }
         // The note of the take picked before this one.
         if !self.notes_owed.is_empty() {
