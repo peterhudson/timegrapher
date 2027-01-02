@@ -3726,7 +3726,10 @@ them. A Power Reserve Test's page (core `watch_report/reserve_page.rs`) has the
 run's length, the amplitude of its first hour and of the hour 24 h after the full wind, each
 hour's rate and amplitude on the pane's scales with outliers hidden
 (`power_reserve::chart_scale`) and its temperature (`power_reserve::warmth`),
-then the run's words. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
+then the run's words. A Complication Test's (core `watch_report/complication_page.rs`) has
+On less Off for each figure (`complication::TakeResults`) and its finding in words,
+the same two charts as any take with Off, On and Off named over them, and a table
+of the stretches' figures (`complication::figures_of`). Photos, the watch's and then the take's, come after everything. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;
 one that can't be read is said so on the page, left as it was, and no
 report is made until it can. What a newer version of the app has added to the

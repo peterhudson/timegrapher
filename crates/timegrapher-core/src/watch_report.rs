@@ -1012,7 +1012,7 @@ fn draw_parts<'a>(
             Part::Averages(a) => draw_averages(&mut l, a),
             Part::TwoTests(t) => two_tests::draw(&mut l, t),
             Part::Chart(bars) => draw_chart(&mut l, bars, 1),
-            Part::Table(t) => draw_table(&mut l, t),
+            Part::Table(t) => draw_table(&mut l, POSITIONS_HEAD, t),
             Part::Differences(rows) => draw_differences(&mut l, rows),
             Part::Notes(n) => {
                 l.heading("Notes", LINE);
@@ -1223,7 +1223,10 @@ fn draw_bars(l: &mut Layout, (bars, tests): (&[Bar], usize), row: f32, [lo, hi, 
     l.y = foot + 22.0;
 }
 
-fn draw_table(l: &mut Layout, t: &Table) {
+/// What heads a table of positions.
+const POSITIONS_HEAD: [&str; 4] = ["Position", "Rate (s/d)", "Amplitude", "Beat Error (ms)"];
+
+fn draw_table(l: &mut Layout, head: [&str; 4], t: &Table) {
     l.room(14.0 + 2.0 * l.row);
     l.y += 14.0;
     let columns = [0.0, 0.5, 0.725, 1.0].map(|share| SIDE + l.width() * share);
@@ -1235,7 +1238,6 @@ fn draw_table(l: &mut Layout, t: &Table) {
         }
         l.y += l.row;
     };
-    let head = ["Position", "Rate (s/d)", "Amplitude", "Beat Error (ms)"];
     row(l, head, SMALL);
     for r in &t.rows {
         if l.room(l.row) {
@@ -1317,6 +1319,7 @@ fn draw_footers(l: &mut Layout) {
     }
 }
 
+mod complication_page;
 mod example;
 mod list;
 mod reserve_page;
