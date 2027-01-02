@@ -812,8 +812,8 @@ const SAVE_MARKS_HINT: &str = "Save the masked stretches and the positions to th
      recording.";
 const QUICK_LISTEN_HINT: &str = "Listen: the watch on the microphone, with no watch picked \
      first. Each Listen is a new take. It isn't kept unless Save keeps it, in one of your \
-     watches or in a folder: listening again or quitting lets it go without asking, unless it has a \
-     note or photos.";
+     watches or in a folder: listening again or quitting lets it go without asking, unless it is \
+     longer than 5 min or has a note or photos.";
 const STOP_HINT: &str = "Stop listening and let go of the microphone. Everything so far stays \
      on show, and the strip can be dragged back through it. A take of a watch is saved into it.";
 const POSITION_HINT: &str = "The position the watch is in. Changing it while listening marks a \
@@ -863,8 +863,8 @@ const RATE_KEPT: &str =
 const RATE_READ: &str = "This take was kept without its sound, so its beat rate can't be changed.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
-     sound is asked about first, except a Quick Listen's, which goes without a question \
-     unless it has a note or photos.";
+     sound is asked about first, except a Quick Listen's of 5 min or less, which goes \
+     without a question unless it has a note or photos.";
 const SAVE_HINT: &str = "Save the sound of this session so far, with its clock log and \
      settings, to analyse again later. With a watch picked in the Watches view, the take is \
      saved into that watch, named for when it started; after Quick Listen, into Unsorted. \
@@ -875,7 +875,7 @@ const SAVE_HINT: &str = "Save the sound of this session so far, with its clock l
      carries on, and so does the window: the copy is written in the background, with \
      Saving… in the status bar until it is done, and the take saved before stays as it was \
      until then. New Session and quitting ask before unsaved sound is thrown away, except a \
-     Quick Listen's, which goes without a question unless it has a note or photos; a quit \
+     Quick Listen's of 5 min or less, which goes without a question unless it has a note or photos; a quit \
      that can't ask (on macOS, Cmd+Q, the app menu or the Dock) keeps it when there is \
      more than 5 s of it, to offer back at the next start.";
 
@@ -3560,15 +3560,18 @@ impl eframe::App for TimegrapherApp {
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
         self.keep_details_at_exit();
-        // What a bench not on show holds goes only by its own answer at Close
-        // (#4091), else it is kept for the next start to offer back (#1862).
+        // What a bench holds goes only by its own answer at Close (#4091),
+        // else it is kept for the next start to offer back (#1862): one on
+        // show may have gone on listening since nothing of it was asked
+        // about (#4788).
         let shown = self.shown_at;
+        let exit = |a: &mut Self| {
+            a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
+        };
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
-            self.with_bench(i, |a| {
-                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
-            });
+            self.with_bench(i, exit);
         }
-        self.bench_exit(self.may_close);
+        exit(self);
         self.notes_at_exit();
         self.file_when_read(true);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
