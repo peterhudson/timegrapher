@@ -12,14 +12,15 @@ use timegrapher_core::take;
 /// What a take is read on: its session file as it was, the lift on show
 /// with whether it is known, its hours since full wind, the watch on
 /// show, by name and folder: only a take of that watch is read at that
-/// lift; and the user's calibres, whose lift another's can be (#4505). Any
+/// lift; and the user's calibres, whose lift another's can be (#4505), and
+/// clock corrections (#4872). Any
 /// of them otherwise, it is read again (#4028, #2915).
 pub(super) type Basis = (
     poise_pane::Stamp,
     (f64, bool),
     Option<f64>,
     (String, Option<PathBuf>),
-    poise_pane::Stamp,
+    [poise_pane::Stamp; 2],
 );
 
 /// The take Compare With is set against.
@@ -280,6 +281,7 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
                 ses: timegrapher_core::session::FigureSes::of(m),
                 stand_notes: Vec::new(),
                 masked: Vec::new(),
+                correction: m.clock_known,
             })
         })
         .collect()
@@ -341,14 +343,17 @@ impl TimegrapherApp {
         let lift = (self.bench.take.lift_deg, self.lift_known());
         let watch = self.bench.take.watch.clone();
         let watch = (watch, self.open_watch().map(|e| e.dir.clone()));
-        let calibres = timegrapher_core::calibre_store::default_path();
-        let calibres = calibres.and_then(|p| poise_pane::stamp(&p));
-        (poise_pane::stamp(&file), lift, wind_h, watch, calibres)
+        let settings = [
+            timegrapher_core::calibre_store::default_path(),
+            clockstore::path(),
+        ]
+        .map(|p| p.and_then(|p| poise_pane::stamp(&p)));
+        (poise_pane::stamp(&file), lift, wind_h, watch, settings)
     }
 
     /// Read the take set against again once it would be read on anything
     /// else: another lift or watch on show, a mask saved in it (#2915), or a
-    /// calibre changed. One that can't be read then stays followed, so it is
+    /// calibre or a stored clock correction changed. One that can't be read then stays followed, so it is
     /// read once it is mended (#4505). Not one moved or deleted since, nor
     /// while a test runs against it.
     fn compare_take_again(&mut self) {
@@ -556,6 +561,7 @@ mod stand_tests {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
         };
         let mut rows = [row("DU"), row("DD"), row("CU")];
         note_rows(&mut rows, &m, &note::in_entries(&m.recordings));

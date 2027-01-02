@@ -173,6 +173,12 @@ pub struct KeptRow {
     /// (#4223). Absent for none, and in a save from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masked: Vec<[f64; 2]>,
+    /// The clock correction known for its take's input when it was read,
+    /// where its rate could rest on it: read with another now, it is read
+    /// again (#4872). Absent where the take's own clock log or USB lines
+    /// set the rate, and in a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction: Option<timegrapher_core::take::KnownCorrection>,
 }
 
 impl KeptRow {
@@ -183,6 +189,7 @@ impl KeptRow {
         self.beat_error_ms = x.beat_error();
         self.beat_error_source = x.beat_error_source;
         self.ses = FigureSes::of(x);
+        self.correction = x.clock_known;
     }
 
     /// Whether its position was read: with too little to read, its row is

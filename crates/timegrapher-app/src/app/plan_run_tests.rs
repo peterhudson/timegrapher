@@ -491,6 +491,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
         masked: Vec::new(),
+        correction: None,
     };
     guided::FullWind {
         format: guided::RESULTS_FORMAT.into(),

@@ -1,10 +1,12 @@
 //! A Positions Test's results, read again from its take where the take is
 //! read at another lift angle, beat rate or escapement now than they were,
 //! with other masks (#4223) or over other stretches (#4273): moved to a
-//! watch with another, say; or by another engine, after an update (#4859). The Watches list's row (#3691), the pane of a
-//! 24 hour half or a test of positions picked opened (#3696), and a 24 hour
-//! half's full-wind test (#4224) show these; the pane follows a lift angle
-//! or beat rate picked on the Calibre card too (#4211, #4225).
+//! watch with another, say; or by another engine, after an update (#4859),
+//! or with another clock correction stored since (#4872). The Watches
+//! list's row (#3691), the pane of a 24 hour half or a test of positions
+//! picked opened (#3696), and a 24 hour half's full-wind test (#4224) show
+//! these; the pane follows a lift angle or beat rate picked on the Calibre
+//! card too (#4211, #4225).
 //! `positions-test.json` stays as the test wrote it.
 
 use super::*;
@@ -35,7 +37,8 @@ pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
 /// with other masks, or over other stretches than its test marks say it
 /// measured; or were never read from the take as it was last saved
 /// ([`guided::FullWind::listened`]), when nothing says what they were read
-/// at (#4490); or by another engine ([`guided::FullWind::engine`], #4859).
+/// at (#4490); or by another engine ([`guided::FullWind::engine`], #4859),
+/// or with another clock correction known for its input ([`stale`]).
 /// Not where a file can't be read, or doesn't say, nor for the
 /// last three with other positions listed ([`lists_same`]): they can't be
 /// read as the test's.
@@ -46,17 +49,56 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let Ok(now) = library::own_settings(&m) else {
         return false;
     };
-    let stale = |f: &guided::FullWind| f.engine != guided::engine();
-    let another_engine = lists_same(&full, &m)
-        && (stale(&full) || full.against.as_deref().is_some_and(stale))
+    let against = full.against.as_deref();
+    let another_reading = lists_same(&full, &m)
+        && (stale(&full, dir) || against.is_some_and(|f| full_wind_due(f, dir, false)))
         && !recorder::some_sound_gone(dir);
-    another_engine || read_otherwise(&full, dir, &m, &now, None)
+    another_reading || read_otherwise(&full, dir, &m, &now, None)
+}
+
+/// Whether the same sound of the take in `dir`, read on the same settings,
+/// can give other figures now than its results `full`: another engine read
+/// them, or another clock correction is known for its input now, where
+/// their rates could rest on one ([`guided::KeptRow::correction`], #4872).
+fn stale(full: &guided::FullWind, dir: &Path) -> bool {
+    full.engine != guided::engine() || corrected(full, dir)
+}
+
+/// [`stale`] by the correction alone.
+fn corrected(full: &guided::FullWind, dir: &Path) -> bool {
+    use timegrapher_core::take::KnownCorrection;
+    let Ok(Some((m, _))) = read_manifest(dir) else {
+        return false;
+    };
+    let mut rows = full.positions.iter().zip(&m.recordings);
+    rows.any(|(k, e)| {
+        (k.correction)
+            .is_some_and(|was| KnownCorrection::now(dir, &m, e).is_ok_and(|now| now != was))
+    })
+}
+
+/// Whether the full-wind test `against` of the half in `dir` is to be read
+/// again: [`stale`] by its own take. With that gone, its input isn't known:
+/// then where the half is read on another correction now (`half_corrected`)
+/// and this test's rates could rest on one too (Norm 268 on #4872).
+fn full_wind_due(against: &guided::FullWind, dir: &Path, half_corrected: bool) -> bool {
+    against.engine != guided::engine()
+        || match full_wind_take(dir, against) {
+            Some((take, _)) => corrected(against, &take),
+            None => half_corrected && against.positions.iter().any(|k| k.correction.is_some()),
+        }
+}
+
+/// The take of the full-wind test `against`, beside the half's in `dir`,
+/// and the results kept with it.
+fn full_wind_take(dir: &Path, against: &guided::FullWind) -> Option<(PathBuf, guided::FullWind)> {
+    guided::full_winds(dir.parent()?).find(|(_, f)| f.same_test(against))
 }
 
 /// Whether the take in `dir`, session file `m`, read on `now`, is read
-/// otherwise than its results `full` were, but for the engine. `picked`,
-/// where given, is the beat rate on the cards, none inside for Auto: the
-/// take may not hold it yet.
+/// otherwise than its results `full` were, but for what [`stale`]
+/// asks. `picked`, where given, is the beat rate on the cards, none inside
+/// for Auto: the take may not hold it yet.
 fn read_otherwise(
     full: &guided::FullWind,
     dir: &Path,
@@ -115,11 +157,11 @@ pub(super) fn note_masks(full: &mut guided::FullWind, m: &Manifest) {
 /// The results kept with the take in `dir`, session file `m`, with each
 /// position's figures read again from its sound on `settings`, as the
 /// test read them once its take was saved ([`test_read::read_entries`]);
-/// none for one with too little left to read. A full-wind test another
-/// engine read is read again with them ([`full_wind_again`]). Where only
-/// the engine differs, all stay as kept unless all can be read again from
-/// the same sound (Norm 268 on #4859). `picked` is as in
-/// [`read_otherwise`].
+/// none for one with too little left to read. A full-wind test due is read
+/// again with them ([`full_wind_due`]). Where nothing but what [`stale`]
+/// asks differs, all stay as kept unless all that is due can be read again
+/// from the same sound (Norm 268 on #4859). `picked`
+/// is as in [`read_otherwise`].
 pub(super) fn read_again(
     dir: &Path,
     m: &Manifest,
@@ -131,6 +173,7 @@ pub(super) fn read_again(
     if !otherwise && recorder::some_sound_gone(dir) {
         return Ok(kept);
     }
+    let (own, moved) = (stale(&kept, dir), corrected(&kept, dir));
     let read = figures_again(kept.clone(), dir, m, settings);
     let mut full = match read {
         Err(_) if !otherwise => return Ok(kept),
@@ -139,14 +182,13 @@ pub(super) fn read_again(
     if let Some(bph) = picked {
         full.bph = bph;
     }
-    if let Some(against) = (full.against.as_mut()).filter(|f| f.engine != guided::engine()) {
+    if let Some(against) = (full.against.as_mut()).filter(|f| full_wind_due(f, dir, moved)) {
         match full_wind_again(dir, against) {
             Some(now) => **against = now,
             None if otherwise => {}
             None => {
-                let full_wind_unread = kept.engine != guided::engine();
                 return Ok(guided::FullWind {
-                    full_wind_unread,
+                    full_wind_unread: own,
                     ..kept
                 });
             }
@@ -159,14 +201,13 @@ pub(super) fn read_again(
 /// `dir`, is read now: none where that take isn't there, can't be read, or
 /// has lost sound since.
 fn full_wind_again(dir: &Path, against: &guided::FullWind) -> Option<guided::FullWind> {
-    let mut beside = guided::full_winds(dir.parent()?);
-    let (take, full) = beside.find(|(_, f)| f.same_test(against))?;
+    let (take, full) = full_wind_take(dir, against)?;
     let now = match outdated(&take) {
         true if recorder::some_sound_gone(&take) => return None,
         true => read_own(&take, None).ok()?,
         false => full,
     };
-    (now.engine == guided::engine()).then_some(now)
+    (!stale(&now, &take)).then_some(now)
 }
 
 /// `full`, each position's figures read again ([`read_again`]).
@@ -1175,6 +1216,186 @@ pub(super) mod tests {
         assert_eq!(row_of(&mut app, &second), row(&old));
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Another clock correction stored for a test's input since, or none any
+    /// more, is in its table, its row and Compare With, as on the Rate card;
+    /// not for a take whose own clock log measures the card. A 24 hour half
+    /// and its full-wind test each go by their own, and both stay as kept
+    /// where one of them has to be read again and can't be (#4872).
+    #[test]
+    fn a_correction_stored_since_is_in_a_tests_results() {
+        const MARKER: &str = "OTG_CORRECTION_SINCE";
+        if std::env::var_os(MARKER).is_none() {
+            // The corrections are in the settings folder: one of its own, in
+            // a child test process.
+            let name = format!("otg-again-correction-{}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let path = module_path!().split_once("::").unwrap().1;
+            let name = "a_correction_stored_since_is_in_a_tests_results";
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+                .env(MARKER, "1")
+                .env("TIMEGRAPHER_CONFIG_DIR", &root)
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&output.stdout);
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{out}\n{err}");
+            assert!(out.contains("1 passed"), "{out}");
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let settings = clockstore::config_dir().unwrap();
+        let store = |ppm: Option<f64>| {
+            let mut s = clockstore::ClockStore::default();
+            if let Some(ppm) = ppm {
+                let fit = timegrapher_core::clock::ClockFit::fixed(ppm, 1500.0);
+                let at = "2026-12-20T10:00:00Z".into();
+                s.set(clockstore::DeviceClock::from_fit(
+                    "USB Mic", &fit, at, "set",
+                ));
+            }
+            s.save_to(&settings.join("clocks.json")).unwrap();
+        };
+        let base = settings.join("sound");
+        let root = base.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Kermit")).unwrap();
+        let takes = lib.find("Kermit").unwrap().dir.join(library::TAKES);
+        drop(lib);
+        let [first, second, logged] = ["full", "half", "logged"].map(|n| {
+            let dir = takes.join(n);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("session.json"), r#"{"device": "USB Mic"}"#).unwrap();
+            dir
+        });
+        let keep = |dir: &Path, f: &guided::FullWind| {
+            std::fs::write(dir.join(guided::RESULTS_FILE), f.to_json()).unwrap();
+        };
+        let mut full = finished(&first);
+        full.began_unix -= 24.0 * 3600.0;
+        keep(&first, &full);
+        let half = guided::FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(full.clone())),
+            ..finished(&second)
+        };
+        keep(&second, &half);
+        // One with a clock log of its own that measures the card.
+        finished(&logged);
+        let mut log = String::from("unix_s,frames\n");
+        for k in 1..=11 {
+            log += &format!("{},{}\n", 1_700_000_000 + k * 7, k * 7 * 48_000);
+        }
+        std::fs::write(logged.join("clock.csv"), log).unwrap();
+        let manifest = logged.join(timegrapher_core::take::MANIFEST);
+        let text =
+            session(46.0, &["DU", "DD"]).replace("position =", "clock = \"clock.csv\"\nposition =");
+        std::fs::write(manifest, text).unwrap();
+        keep(&logged, &read_own(&logged, None).unwrap());
+
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root));
+        let row = |f: &guided::FullWind| Some(PoiseRow::Positions(watches::test_summary(f)));
+        let rates = |f: &guided::FullWind| -> Vec<f64> {
+            let rows = f
+                .positions
+                .iter()
+                .chain(&f.against.as_ref().unwrap().positions);
+            rows.map(|r| r.rate_s_per_day.unwrap()).collect()
+        };
+        assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
+        let ctx = egui::Context::default();
+        let compared = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            loop {
+                app.compare_with_each_frame(&ctx);
+                if app.bench.test.compare_take.is_none() {
+                    break app.bench.test.guided_earlier.clone().expect("compared");
+                }
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        app.compare_with_results(first.clone(), compare_take::Results::File);
+        assert_eq!(compared(&mut app), full);
+        store(Some(50.0));
+        let compared = compared(&mut app);
+        assert_eq!(
+            [&first, &second, &logged].map(|d| outdated(d)),
+            [true, true, false]
+        );
+        let now = opened(&mut app, &second).expect("read again");
+        // 50 ppm fast: every rate 4.32 s/d higher, in both halves.
+        for (now, was) in rates(&now).iter().zip(rates(&half)) {
+            assert!((now - was - 4.32).abs() < 0.01, "{was} {now}");
+        }
+        assert!(!now.full_wind_unread);
+        assert_eq!(now.against.as_deref(), Some(&compared), "Compare With");
+        assert_eq!(row_of(&mut app, &second), row(&now));
+        assert_eq!(kept(&second).unwrap(), half, "its file");
+        // Kept with it, and forgotten since.
+        let alone = read_own(&first, None).unwrap();
+        keep(&first, &alone);
+        assert!(!outdated(&first), "read with it");
+        store(None);
+        assert!(outdated(&first), "forgotten");
+        assert!(!outdated(&second), "as it was kept");
+        assert_eq!(read_own(&first, None).as_ref(), Ok(&full), "put back");
+        // The full-wind half alone read with it: that one is read again.
+        let mixed = guided::FullWind {
+            against: Some(Box::new(alone)),
+            ..half.clone()
+        };
+        keep(&second, &mixed);
+        assert_eq!(opened(&mut app, &second).as_ref(), Some(&half));
+        // With an hour of the full-wind test gone both stay as kept, and with
+        // all of its take.
+        keep(&second, &half);
+        keep(&first, &full);
+        store(Some(50.0));
+        let as_kept = guided::FullWind {
+            full_wind_unread: true,
+            ..half.clone()
+        };
+        let about = r#"{"device": "USB Mic", "segments": ["take_part01-001.wav",
+            "take_part01-002.wav"]}"#;
+        std::fs::write(first.join("session.json"), about).unwrap();
+        assert!(recorder::some_sound_gone(&first));
+        assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
+        std::fs::rename(&first, base.join("elsewhere")).unwrap();
+        assert_eq!(opened(&mut app, &second).as_ref(), Some(&as_kept));
+        assert_eq!(row_of(&mut app, &second), row(&half));
+        // A half that doesn't rest on one holds the other back no more than
+        // the other way round: the full-wind test's own log set its rate, and
+        // its take is gone.
+        let own_log = kept(&logged).unwrap();
+        let on_log = guided::FullWind {
+            against: Some(Box::new(own_log.clone())),
+            ..half.clone()
+        };
+        keep(&second, &on_log);
+        std::fs::rename(&logged, base.join("logged")).unwrap();
+        let alone = opened(&mut app, &second).expect("read again");
+        assert_eq!(alone.positions, now.positions);
+        assert_eq!(alone.against, on_log.against, "as kept");
+        // The half's own log set its rate, and the full-wind test's didn't.
+        std::fs::rename(base.join("logged"), &logged).unwrap();
+        std::fs::rename(base.join("elsewhere"), &first).unwrap();
+        std::fs::write(first.join("session.json"), r#"{"device": "USB Mic"}"#).unwrap();
+        let logs = guided::FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(full)),
+            ..own_log.clone()
+        };
+        keep(&logged, &logs);
+        let logs = opened(&mut app, &logged).expect("read again");
+        assert_eq!(logs.positions, own_log.positions);
+        assert_eq!(logs.against, now.against);
+        drop(app);
     }
 
     /// Auto picked is read where the half would stay as kept but for it, its

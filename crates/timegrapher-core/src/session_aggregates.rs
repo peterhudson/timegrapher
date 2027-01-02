@@ -889,8 +889,9 @@ impl LiftGap {
 }
 
 /// Said of a 24 hour half and its full-wind test shown as they were kept
-/// by another build, the half's own sound still there: why its rate can
-/// differ from the Rate card's (Norm 268 on #4859).
+/// by another build, or with another clock correction (#4872), the half's own
+/// sound still there: why its rate can differ from the Rate card's (Norm 268
+/// on #4859).
 pub const TESTS_AS_KEPT: &str = "These figures are as the test kept them: \
     the full-wind test's take can't be read again.";
 

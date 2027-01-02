@@ -1777,6 +1777,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
         }],
         stops: Vec::new(),
     };
@@ -2064,6 +2065,7 @@ fn a_ready_tests_full_wind_search_sees_the_time_and_the_takes() {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
         }],
         stops: Vec::new(),
     };

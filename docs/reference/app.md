@@ -1851,6 +1851,12 @@ show were read by different builds, as with results loaded from a file on its
 own, a line there says "The two tests were read by different versions of the
 app, so part of a change can be the app's."
 
+**After another clock correction.** The same goes where the clock correction
+stored for the input a test was recorded on is another than it was read with,
+or there is none any more (#4872), unless the take's own USB lines or a clock
+log that measures the card set its rate. A half whose rate doesn't rest on a
+stored correction stands as it is, and the other is read again alone. A take set against in Compare With is then read again too.
+
 Compare With
 never offers such a file, and Load Full Wind… refuses one. A full-wind test
 picked in Compare With, loaded from its take's folder, or paired by a
@@ -1875,6 +1881,9 @@ set against it. `masked` holds the masks the reading was made with, as
 `session.toml` lists them, only where there were any (#4223).
 `engine` is the version and core source hash of the build that read the
 figures (`1.3.0+3fa2b9c1`); a file from before #4859 has none.
+A position's `correction` is there only where its rate could rest on a stored
+clock correction: `{"ppm": 12.5}`, as it was when the position was read, or
+`{"ppm": null}` with none stored (#4872).
 Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
