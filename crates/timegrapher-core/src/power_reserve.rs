@@ -2341,6 +2341,19 @@ pub fn write(dir: &std::path::Path, r: &Results) -> std::io::Result<()> {
     wrote
 }
 
+/// That the beats stopped and came back `n` times in a run, and what such a
+/// pause is; none for none.
+pub fn pauses_text(n: usize) -> Option<String> {
+    (n > 0).then(|| {
+        format!(
+            "Beats stopped and came back {n} time{} on the way. Silences of {PAUSE_S:.0} s or \
+             more inside the run, after which the beats came back: a watch near the end can \
+             stop and start again with a knock.",
+            crate::measure::plural(n)
+        )
+    })
+}
+
 /// The note that a co-axial's amplitudes are estimates, where any of
 /// `hours` is one's.
 pub fn estimate_note(hours: &[Hour]) -> Option<&'static str> {

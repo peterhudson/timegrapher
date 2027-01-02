@@ -12,7 +12,7 @@ use crate::steady::series_colour;
 use crate::strength::{self, Grid};
 use crate::theme;
 use eframe::egui;
-use timegrapher_core::chart_scale::axis_number;
+use timegrapher_core::chart_scale::{axis_number, HOUR_STEPS};
 use timegrapher_core::power_reserve::{warmth, OffSide};
 use timegrapher_core::steadiness::SeriesKind;
 
@@ -83,9 +83,6 @@ const CHART_GAP: f32 = 10.0;
 /// more so the top tick's label clears the unit (Walter on #1761) and the
 /// plot keeps its height.
 pub const CHART_READ_H: f32 = 98.0;
-
-/// The steps, in hours, the hour axis goes up in.
-const HOUR_STEPS: [f64; 7] = [1.0, 2.0, 3.0, 6.0, 12.0, 24.0, 48.0];
 
 /// The least width of the charts' value axis, points.
 const GUTTER: f32 = 48.0;

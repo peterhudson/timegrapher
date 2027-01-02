@@ -646,26 +646,10 @@ pub(crate) fn info_lines_in(
             lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
         }
     }
-    let n = t.pauses().len();
-    if n > 0 {
-        lines.push(format!(
-            "Beats stopped and came back {n} time{} on the way. {}.",
-            timegrapher_core::measure::plural(n),
-            pause_hint()
-        ));
-    }
+    lines.extend(power_reserve::pauses_text(t.pauses().len()));
     lines.extend(hour_key_text(hours));
     lines.extend(power_reserve::estimate_note(hours).map(String::from));
     lines
-}
-
-/// What the beats' pauses are.
-fn pause_hint() -> String {
-    format!(
-        "Silences of {:.0} s or more inside the run, after which the beats came back: a watch \
-         near the end can stop and start again with a knock",
-        power_reserve::PAUSE_S
-    )
 }
 
 /// The Info panel: its paragraphs under "Run", as [`theme::info_text`]
