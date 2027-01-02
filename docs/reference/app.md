@@ -1837,7 +1837,9 @@ the two compare by the rule two tests' report goes by (`session::test_changes`,
 above, #4878), else blank with the reason under the table; Im and Ie are
 blank too where a rate they are over has no change. The sound cards are those
 the two takes' `session.json` names, and results an older build kept, which don't
-say whether their rates are corrected, give no rate change. Its CSV and Copy add the full-wind test's start, the hours
+say whether their rates are corrected, give no rate change. The charts go by
+the same rule (#4890): where two figures don't compare, neither the full-wind
+one nor its arrow is drawn. Its CSV and Copy add the full-wind test's start, the hours
 since and that table, its text report adds the table under "Against the
 Full-Wind Test", and the session file marks its stretches with
 `wind_h`, the hours since full wind. Saving the session keeps this

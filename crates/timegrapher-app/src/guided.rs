@@ -236,15 +236,6 @@ impl FullWind {
         )
     }
 
-    /// The lifts of the full-wind test this half was set against and of
-    /// this half, None where not recorded: do amplitudes compare (#1923).
-    pub fn lifts(&self) -> [Option<f64>; 2] {
-        [
-            self.against.as_deref().and_then(|f| f.lift_angle_deg),
-            self.lift_angle_deg,
-        ]
-    }
-
     /// Whether `other` is this same test's results, read as they may be.
     pub fn same_test(&self, other: &FullWind) -> bool {
         self.began_unix == other.began_unix
@@ -709,15 +700,6 @@ pub enum SavedRead {
 }
 
 impl Test {
-    /// The lifts of the full-wind test loaded at the start and of this
-    /// one, None where not recorded: do amplitudes compare (#1923).
-    pub fn lifts(&self) -> [Option<f64>; 2] {
-        [
-            self.full.as_ref().and_then(|(f, _)| f.lift_angle_deg),
-            self.lift_deg,
-        ]
-    }
-
     /// What the two were read on: does a change between them mean anything
     /// (#4878). The listening's figures don't say whether they are
     /// corrected for the sound card's clock: what they were read on does.
@@ -3089,23 +3071,23 @@ impl Body<'_> {
     fn lines(&self, shown: [bool; 3]) -> Vec<timegrapher_core::position_line::PositionLine> {
         use crate::position_lanes::lines;
         let read = text_report::figures;
-        let kept = |f: &FullWind| (kept_figures(f), cores(&kept_order(f)));
         match (self.test, self.saved, self.free) {
             (Some(t), ..) => {
-                let full = t.full.as_ref().map(|(f, _)| kept(f));
-                let full = full.as_ref().map(|(f, l)| (f.as_slice(), l.as_slice()));
-                let wind = (t.wind_h(), full, t.lifts());
+                let full = t.full.as_ref().map(|(f, _)| (kept_of(f), t.read_on_each()));
+                let full = full.as_ref().map(|((f, l), on)| ((&f[..], &l[..]), on));
+                let wind = (t.wind_h(), full);
                 let list = cores(t.order());
                 lines((&read(t.readings_so_far()), &list), &[], wind, shown)
             }
             (None, Some(s), _) => {
-                let full = s.against.as_deref().map(kept);
-                let full = full.as_ref().map(|(f, l)| (f.as_slice(), l.as_slice()));
-                let (figures, list) = kept(s);
-                lines((&figures, &list), &[], (s.wind_h, full, s.lifts()), shown)
+                let on = saved_on((s, self.cards.unwrap_or(&[None, None])));
+                let full = s.against.as_deref().map(kept_of);
+                let full = full.as_ref().map(|(f, l)| ((&f[..], &l[..]), &on));
+                let (figures, list) = kept_of(s);
+                lines((&figures, &list), &[], (s.wind_h, full), shown)
             }
             (None, None, Some(f)) => {
-                let wind = (None, None, [None; 2]);
+                let wind = (None, None);
                 match self.opened() {
                     Some(list) => lines((&read(&opened_readings(f)), &list), &[], wind, shown),
                     None => lines(

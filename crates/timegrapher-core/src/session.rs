@@ -2179,6 +2179,7 @@ pub use session_aggregates::{
 
 #[path = "session_changes.rs"]
 mod changes;
+pub(crate) use changes::gap;
 pub use changes::{
     test_changes, why_words, Change, NoChange, RateOn, ReadOn, TestChanges, TestRead,
 };
@@ -2342,7 +2343,8 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
     }
     let on = |st: &StateIndices| {
         let own = (readings.iter()).filter(|r| in_wind_state(r.wind_h, st.wind_h));
-        ReadOn::of(own, None)
+        // One lift for every state, which isn't given here: any says so.
+        ReadOn::of(own, Some(crate::take::DEFAULT_LIFT_DEG))
     };
     let on: Vec<ReadOn> = states.iter().map(on).collect();
     let mut report = evaluate_states(states, &on, findings(readings));
@@ -2355,6 +2357,7 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
     report.position_lines = crate::position_line::state_lines_listed(
         &report.states,
         &over(&lanes),
+        &on,
         list.map(stops).as_deref(),
     );
     if list.is_some_and(|l| !crate::stop::table::holds_the_six(l)) {
@@ -2429,7 +2432,7 @@ fn evaluate_states(
     }
     let [im, im_all, ie] = over_wind(&spanning, |a, b| b - a);
     SessionReport {
-        position_lines: crate::position_line::state_lines(&states),
+        position_lines: Vec::new(),
         states,
         isochronism,
         im,

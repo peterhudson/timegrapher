@@ -1753,6 +1753,52 @@ fn a_rate_corrected_at_one_wind_alone_has_no_change() {
     assert!(json.get("no_change").is_none(), "said in the text alone");
 }
 
+/// A session's charts draw the full-wind figure beside a later state's only
+/// where the two compare, each state by what it was read on, the 45° stops
+/// too (Norm 268 on #4890). All of it is read at the session's one lift, so
+/// the amplitudes compare.
+#[test]
+fn a_sessions_charts_draw_only_the_full_wind_rates_that_compare() {
+    use timegrapher_core::take::{ClockApplied, ClockFrom};
+    let at = |p: Position, wind_h: f64, corrected: bool| {
+        let mut r = reading(p, wind_h, 2.0, 280.0 - wind_h, 0.1);
+        r.measurement.clock_applied = corrected.then_some(ClockApplied {
+            from: ClockFrom::Usb,
+            ppm: 20.0,
+            sd: None,
+        });
+        r
+    };
+    let of = [Position::CH, Position::H12, Position::H1h30];
+    let mut readings = Vec::new();
+    for (wind_h, corrected) in [
+        (0.0, [true, true, true]),
+        (12.0, [true, true, false]),
+        (24.0, [true, false, true]),
+    ] {
+        readings.extend(of.iter().zip(corrected).map(|(p, c)| at(*p, wind_h, c)));
+    }
+    let rep = evaluate(&readings);
+    let drawn: Vec<_> = (rep.position_lines.iter())
+        .map(|st| {
+            [&st.rate, &st.amplitude].map(|line| {
+                of.map(|p| {
+                    let lane = line.lanes.iter().find(|l| l.position == p.common());
+                    lane.unwrap().full_wind.is_some()
+                })
+            })
+        })
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            [[false; 3], [false; 3]],
+            [[true, true, false], [true; 3]],
+            [[true, false, true], [true; 3]],
+        ]
+    );
+}
+
 /// Read at 28,800 beats per hour at full wind and at 21,600 a day later, a
 /// position has no change of any kind, as in any two tests (Norm 268 on
 /// #4878); one read at one beat rate has all three.

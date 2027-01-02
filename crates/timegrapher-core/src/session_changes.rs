@@ -7,6 +7,7 @@
 use super::*;
 use crate::clockstore::InputId;
 use crate::figure_text::{base_digits, printed_change};
+use crate::steadiness::SeriesKind;
 use crate::stop::table::{ListFigures, PositionsFigures};
 
 /// One of the two tests, as its own table has it.
@@ -163,6 +164,11 @@ pub struct TestChanges {
 pub(super) const RATE: usize = 0;
 pub(super) const AMPLITUDE: usize = 1;
 const BEAT_ERROR: usize = 2;
+const KINDS: [SeriesKind; 3] = [
+    SeriesKind::Rate,
+    SeriesKind::Amplitude,
+    SeriesKind::BeatError,
+];
 const DIGITS: [usize; 3] = [
     base_digits::RATE,
     base_digits::AMPLITUDE,
@@ -241,15 +247,19 @@ pub(super) fn amplitude_gap(on: [&ReadOn; 2], p: Position) -> Option<NoChange> {
     beat_rate_gap(on, p).or_else(lifts)
 }
 
-/// Why the two tests' figures of `kind` in `p` don't compare, each read `on`.
-fn gap(tests: &[TestRead; 2], on: [&ReadOn; 2], p: Position, kind: usize) -> Option<NoChange> {
+/// Why the two tests' figures of `kind` in `p` don't compare, each read `on`,
+/// their beat errors there from `sources`.
+pub(crate) fn gap(
+    on: [&ReadOn; 2],
+    sources: [Option<BeatErrorSource>; 2],
+    p: Position,
+    kind: SeriesKind,
+) -> Option<NoChange> {
     match kind {
-        RATE => rate_gap(on, p),
-        AMPLITUDE => amplitude_gap(on, p),
-        _ => beat_rate_gap(on, p).or_else(|| {
-            let source = |t: &TestRead| t.at(p).and_then(|v| v.beat_error_source);
-            (source(&tests[0]) != source(&tests[1])).then_some(NoChange::BeatErrorSources)
-        }),
+        SeriesKind::Rate => rate_gap(on, p),
+        SeriesKind::Amplitude => amplitude_gap(on, p),
+        SeriesKind::BeatError => beat_rate_gap(on, p)
+            .or_else(|| (sources[0] != sources[1]).then_some(NoChange::BeatErrorSources)),
     }
 }
 
@@ -284,11 +294,12 @@ pub fn test_changes(tests: &[TestRead; 2]) -> TestChanges {
     let mut positions = Vec::new();
     for &p in &order {
         let of = tests.each_ref().map(|t| t.at(p).map(figures_of));
+        let sources = tests.each_ref().map(|t| t.at(p)?.beat_error_source);
         positions.push((
             p,
             [RATE, AMPLITUDE, BEAT_ERROR].map(|kind| {
                 let of = of.map(|f| f.map_or((None, None), |f| f[kind]));
-                let gap = gap(tests, on, p, kind);
+                let gap = gap(on, sources, p, KINDS[kind]);
                 if of.iter().all(|f| f.0.is_some()) {
                     both.push((p, kind, gap));
                 }

@@ -5,8 +5,8 @@
 //! two groups, Horizontal then Vertical. The three averages are grey
 //! dashed lines named above the plot by the rule every named line in the
 //! app follows. On a test after full wind, each position's full-wind
-//! figure is a hollow dot with an arrow to this test's, and a key says
-//! which is which. No position is ever joined to another (Norm's chart
+//! figure is a hollow dot with an arrow to this test's where the two
+//! compare, and a key says which is which. No position is ever joined to another (Norm's chart
 //! rule). The hovered position is ringed in every chart, and its figure
 //! is in each chart's title row.
 
@@ -16,7 +16,7 @@ use crate::strength::{self, Grid, Strength};
 use crate::theme;
 use eframe::egui;
 use timegrapher_core::position_line::{kept_axis, pm_bar, test_lines, PositionLine};
-use timegrapher_core::session::{Position, PositionGroup, SourcedFigures};
+use timegrapher_core::session::{Position, PositionGroup, ReadOn, SourcedFigures};
 
 /// The height of each chart's title row, points.
 const TITLE_H: f32 = 18.0;
@@ -350,15 +350,17 @@ pub type Listed<'a> = (&'a [SourcedFigures], &'a [Position]);
 /// The position lines the pane draws, one for each measure `shown` that
 /// has a figure: core's [`test_lines`] for this test's `figures` of its
 /// list at `wind_h`, the 45° stops in `more`, and the full-wind test's
-/// `full` of its own list, each state its table's (Norm 203 on #3150).
+/// `full` of its own list, with what the two were read on, each state its
+/// table's (Norm 203 on #3150).
 /// Their lanes go in the table's order after ([`in_rows_order`]).
 pub fn lines(
     figures: Listed,
     more: &[SourcedFigures],
-    (wind_h, full, lifts): (Option<f64>, Option<Listed>, [Option<f64>; 2]),
+    (wind_h, full): (Option<f64>, Option<(Listed, &[ReadOn; 2])>),
     shown: [bool; 3],
 ) -> Vec<PositionLine> {
-    let all = test_lines(wind_h, figures, more, full, lifts);
+    let full = full.map(|((f, list), on)| (f, list, on));
+    let all = test_lines(wind_h, figures, more, full);
     [all.rate, all.amplitude, all.beat_error]
         .into_iter()
         .zip(shown)
@@ -480,10 +482,18 @@ pub fn stack(
     let lane_h = (spare / tall as f32).clamp(LANE_H, LANE_MAX_H);
     let mut top = rect.top();
     let mut under = None;
+    let keyed = lines.iter().position(|l| l.key.is_some());
     for (i, line) in lines.iter().enumerate() {
         let h = chrome_h() + lanes_tall(line) as f32 * lane_h;
         let area = egui::Rect::from_x_y_ranges(rect.x_range(), top..=top + h);
-        let at = one(ui, area, line, (gutter, groups_w, lane_h), hover, i == 0);
+        let at = one(
+            ui,
+            area,
+            line,
+            (gutter, groups_w, lane_h),
+            hover,
+            (i == 0, keyed == Some(i)),
+        );
         under = under.or(at);
         top += h + CHART_GAP;
     }
@@ -492,7 +502,7 @@ pub fn stack(
 
 /// One chart in `area`: its title row, the averages' names, the lanes
 /// and their names, and the values under it. The `first` chart names the
-/// hovered position in its title row, and holds the key. Gives the
+/// hovered position in its title row, and the `keyed` one holds the key. Gives the
 /// position under the pointer.
 fn one(
     ui: &mut egui::Ui,
@@ -500,7 +510,7 @@ fn one(
     line: &PositionLine,
     (gutter, groups_w, lane_h): (f32, f32, f32),
     hover: Option<&str>,
-    first: bool,
+    (first, keyed): (bool, bool),
 ) -> Option<&'static str> {
     let [lo, hi, step] = line.axis?;
     let pal = theme::pal(ui);
@@ -556,7 +566,7 @@ fn one(
         &named,
         ui.id().with(("position averages", line.title)),
     );
-    title_row(ui, title, line, hover, first);
+    title_row(ui, title, line, hover, (first, keyed));
     // The unit at the value axis's right end (Hugh's rule 7), clear of
     // the last tick's label, which is centred on the end.
     let signed = line.series == timegrapher_core::steadiness::SeriesKind::Rate;
@@ -708,14 +718,14 @@ fn lane_names(
 
 /// A chart's title row in `band`: its name over the lanes' names,
 /// the hovered position's figure after it in its colour (named in the
-/// `first` chart), and in the first chart the key at the right where
-/// there is a comparison.
+/// `first` chart), and in the `keyed` chart, the first with a comparison,
+/// the key at the right.
 fn title_row(
     ui: &egui::Ui,
     band: egui::Rect,
     line: &PositionLine,
     hover: Option<&str>,
-    first: bool,
+    (first, keyed): (bool, bool),
 ) {
     let pal = theme::pal(ui);
     let ink = series_colour(line.series, pal);
@@ -744,7 +754,7 @@ fn title_row(
             ink,
         );
     }
-    let Some([solid, hollow]) = line.key.filter(|_| first) else {
+    let Some([solid, hollow]) = line.key.filter(|_| keyed) else {
         return;
     };
     let small = egui::TextStyle::Small.resolve(ui.style());
@@ -801,7 +811,7 @@ mod tests {
         let card = crate::guided::card_order();
         let table: Vec<&str> = card.iter().map(|p| p.common()).collect();
         assert_eq!(table, ["DU", "DD", "CU", "CD", "CL", "CR"]);
-        let lines = lines((&six, &P::ALL), &more, (None, None, [None; 2]), [true; 3]);
+        let lines = lines((&six, &P::ALL), &more, (None, None), [true; 3]);
         for line in in_rows_order(lines, &card) {
             let lanes: Vec<&str> = line.lanes.iter().map(|l| l.position).collect();
             assert_eq!(lanes[..6], table[..], "{lanes:?}");
@@ -930,7 +940,7 @@ mod tests {
             let lines = lines(
                 (&figures(pm), &Position::ALL),
                 &[],
-                (None, None, [None; 2]),
+                (None, None),
                 [true, false, false],
             );
             let ctx = egui::Context::default();
