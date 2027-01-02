@@ -26,7 +26,7 @@ pub(super) fn take_row(
     let fit = |t: &str, room: f32, font: &egui::FontId| fit_text(&ctx, t, room, font, pal.text);
     let font = egui::FontId::proportional(12.5);
     let dir = e.take_dir(t);
-    let picked = cx.picked == Some(dir.as_path());
+    let picked = cx.is_picked(&dir);
     let means = positions_means(&dir);
     // A note's first line goes under the figures (#2222, #4833).
     let note = (t.notes.as_deref())
@@ -70,15 +70,19 @@ pub(super) fn take_row(
     let mut act = None;
     if r.double_clicked() && being_removed(&dir, cx).is_none() {
         act = Some(TakeAction::Open(dir.clone()));
-    } else if r.clicked() || r.secondary_clicked() {
+    } else if r.clicked() {
+        act = Some(report::click(ui, e, cx, dir.clone()));
+    } else if r.secondary_clicked() && !picked {
         // A right-click picks the row too, so the menu acts on the take
         // that is marked.
         act = Some(TakeAction::Pick(dir.clone()));
     }
     r.context_menu(|ui| {
-        if let Some(a) = take_menu(ui, e, t, cx) {
-            act = Some(a);
-        }
+        let a = match picked && cx.several(e) {
+            true => report::several_menu(ui, e, cx),
+            false => take_menu(ui, e, t, cx),
+        };
+        act = a.or(act.take());
     });
     act
 }

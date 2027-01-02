@@ -2,6 +2,7 @@
 //! of the test's own in core's place.
 
 use super::*;
+use crate::app::e_stop::tests::WAIT;
 use crate::app::stand_turn::tests::{
     open_fakes, open_fakes_failing_at, open_fakes_failing_once, open_fakes_holding,
     open_fakes_unconfirmed, Log,
@@ -71,10 +72,7 @@ pub(in crate::app) fn settles_left_out(app: &TimegrapherApp) {
 pub(in crate::app) fn follow_until_let_go(app: &mut TimegrapherApp, now: Option<f64>) {
     let began = Instant::now();
     while app.bench.test.card_turn.is_some() {
-        assert!(
-            began.elapsed() < Duration::from_secs(5),
-            "the stand never answered"
-        );
+        assert!(began.elapsed() < WAIT, "the stand never answered");
         app.follow_card_turn_at(now);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -168,7 +166,7 @@ fn a_later_pick_keeps_the_turn_masked_from_the_first() {
     // At the first position at click + 5, on to the second.
     let began = Instant::now();
     while app.bench.test.card_turn.as_ref().unwrap().asked.len() > 1 {
-        assert!(began.elapsed() < Duration::from_secs(5), "never there");
+        assert!(began.elapsed() < WAIT, "never there");
         app.follow_card_turn_at(Some(click + 5.0));
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -409,7 +407,7 @@ fn a_test_in_one_position_waits_for_the_cards_turn() {
     app.bench.test.reserve_positions = timegrapher_core::plan::RunDownPositions::Current;
     let began = Instant::now();
     while app.bench.test.card_turn.is_some() {
-        assert!(began.elapsed() < Duration::from_secs(5), "never arrived");
+        assert!(began.elapsed() < WAIT, "never arrived");
         app.follow_card_turn();
     }
     for kind in [NewTake::Complication, NewTake::PowerReserve] {
@@ -703,7 +701,7 @@ fn the_cards_first_turn_asks_whether_the_stand_matches() {
         app.pick_position(Position::CrownDown);
         let began = Instant::now();
         while app.asking_stand().is_none() {
-            assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+            assert!(began.elapsed() < WAIT, "never asked");
             app.follow_card_turn_at(None);
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -752,7 +750,7 @@ fn nothing_says_the_stand_turns_while_it_asks() {
     app.pick_position(Position::CrownDown);
     let began = Instant::now();
     while app.asking_stand().is_none() {
-        assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+        assert!(began.elapsed() < WAIT, "never asked");
         app.follow_card_turn_at(now);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -841,7 +839,7 @@ fn set_up_after_the_cards_no_waits_for_its_stand_to_go() {
     app.pick_position(Position::CrownDown);
     let began = Instant::now();
     while app.asking_stand().is_none() {
-        assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+        assert!(began.elapsed() < WAIT, "never asked");
         app.follow_card_turn_at(None);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -1410,7 +1408,7 @@ fn the_sound_stops_coming_as_the_stand_arrives() {
         release.store(true, Ordering::Relaxed);
         let began = Instant::now();
         while !motion.unheard() {
-            assert!(began.elapsed() < Duration::from_secs(5), "never arrived");
+            assert!(began.elapsed() < WAIT, "never arrived");
             std::thread::sleep(Duration::from_millis(1));
         }
         app.follow_card_turn();
@@ -1564,7 +1562,7 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
         let there = |a: &mut TimegrapherApp| {
             let began = Instant::now();
             while !a.bench_stands()[0].catching_up() {
-                assert!(began.elapsed() < Duration::from_secs(5), "never there");
+                assert!(began.elapsed() < WAIT, "never there");
                 std::thread::sleep(Duration::from_millis(1));
             }
         };
@@ -1574,7 +1572,7 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
             // Read where it stopped, for All Clear, the sound still behind.
             let began = Instant::now();
             while app.bench_held_at().is_none() {
-                assert!(began.elapsed() < Duration::from_secs(5), "never read");
+                assert!(began.elapsed() < WAIT, "never read");
                 app.follow_card_turn_at(Some(HEARD));
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -1582,7 +1580,7 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
                 app.bench_stands()[0].lend();
                 let began = Instant::now();
                 while !app.bench_stands()[0].lent() {
-                    assert!(began.elapsed() < Duration::from_secs(5), "never lent");
+                    assert!(began.elapsed() < WAIT, "never lent");
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 release.store(false, Ordering::Relaxed);
@@ -1743,7 +1741,7 @@ fn while_a_known_stand_asks_the_card_names_no_position() {
     app.pick_position(Position::CrownDown);
     let began = Instant::now();
     while app.asking_stand().is_none() {
-        assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+        assert!(began.elapsed() < WAIT, "never asked");
         app.follow_card_turn_at(now);
         std::thread::sleep(Duration::from_millis(1));
     }

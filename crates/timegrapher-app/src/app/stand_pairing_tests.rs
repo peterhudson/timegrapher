@@ -2,7 +2,7 @@
 //! says, and what Pair keeps. Find itself is `stand_find_tests.rs`'s.
 
 use super::*;
-use crate::app::e_stop::tests::{open_reads, press_esc, wait};
+use crate::app::e_stop::tests::{open_reads, press_esc, wait, GIVES_UP};
 use crate::app::stand_find::tests::{finish, heard_on, on, three};
 use crate::app::stand_find::{Finds, Peaks};
 use crate::app::stand_row::tests::{sim_stand, two_found};
@@ -430,13 +430,13 @@ fn a_moved_microphone_is_asked_about_without_listing_the_inputs() {
 }
 
 /// A sound system that doesn't answer: a listing of `usb(0)` to `usb(2)`
-/// that waits until `LET` lets it go, or 20 s, counted in `BEGUN` and
-/// `ENDED`.
+/// that waits until `LET` lets it go, or [`GIVES_UP`], counted in
+/// `BEGUN` and `ENDED`.
 fn hung() -> Listing {
     BEGUN.fetch_add(1, SeqCst);
     Away::run("hung listing", || {
         let began = std::time::Instant::now();
-        while !LET.load(SeqCst) && began.elapsed().as_secs() < 20 {
+        while !LET.load(SeqCst) && began.elapsed() < GIVES_UP {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         ENDED.fetch_add(1, SeqCst);
@@ -1676,11 +1676,10 @@ fn the_listening_strip_shows_each_microphones_level_when_wide() {
     let mut app = three(["mic-a", "mic-b", "mic-c"], finder);
     let names: Vec<String> = (0..3).map(|i| app.station_title(i)).collect();
     app.find_pairs(&[0, 1]);
-    let until = Instant::now() + Duration::from_secs(5);
-    while app.stands.find.levels().iter().any(|(_, p)| p.is_none()) {
-        assert!(Instant::now() < until, "no levels");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait("no levels", || {
+        let levels = app.stands.find.levels();
+        levels.iter().all(|(_, p)| p.is_some())
+    });
     let levels = app.stands.find.levels();
     assert_eq!(levels.len(), 3);
     for (k, (name, peak)) in levels.iter().enumerate() {

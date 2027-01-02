@@ -49,6 +49,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             keeping: None,
             unsorted: false,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],
@@ -107,7 +108,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         watch_heard: true,
     };
     let dir = PathBuf::from("watch/test");
-    let hover = |t: &Take| {
+    let hover = |t: &Take, mean_of: Option<usize>| {
         let readings = TakeReadings::known([(dir.clone(), TakeReading::Read(Ok(read.clone())))]);
         let cx = TakesContext {
             others: &[],
@@ -115,6 +116,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             keeping: None,
             unsorted: false,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],
@@ -124,9 +126,9 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             reports: &[],
             now_unix: 0.0,
         };
-        take_hover(t, &cx, &dir, None, readings.reading(&dir), Names::Crown)
+        take_hover(t, &cx, &dir, mean_of, readings.reading(&dir), Names::Crown)
     };
-    let h = hover(&take);
+    let h = hover(&take, None);
     // A take not listened to (no session.json start) had no figures live
     // at Stop, so says nothing of them (Hugh 5 on #2075).
     assert!(!h.contains(super::AT_STOP_LINE), "{h}");
@@ -136,7 +138,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         started_utc: Some("2026-11-19T16:00:00Z".into()),
         ..take.clone()
     };
-    let said = hover(&listened);
+    let said = hover(&listened, None);
     assert!(
         said.contains(&format!(" 0.03 ms\n{}", super::AT_STOP_LINE)),
         "{said}"
@@ -151,36 +153,13 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         positions: vec!["DU".into()],
         ..take.clone()
     };
-    let h = hover(&one);
+    let h = hover(&one, None);
     assert!(
         h.contains("\nThe whole take after settling: \u{2212}12.8 s/d"),
         "{h}"
     );
     // A Positions Test's figures are its mean, said apart.
-    let readings = TakeReadings::known([(dir.clone(), TakeReading::Read(Ok(read.clone())))]);
-    let cx = TakesContext {
-        others: &[],
-        writable: true,
-        keeping: None,
-        unsorted: false,
-        picked: None,
-        on_show: None,
-        held: None,
-        writing: &[],
-        readings: &readings,
-        plans_open: &crate::watches::NO_PLANS_OPEN,
-        plans_running: &[],
-        reports: &[],
-        now_unix: 0.0,
-    };
-    let h = take_hover(
-        &take,
-        &cx,
-        &dir,
-        Some(2),
-        readings.reading(&dir),
-        Names::Crown,
-    );
+    let h = hover(&take, Some(2));
     assert!(!h.contains("after settling"), "{h}");
 }
 
@@ -310,6 +289,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             keeping: None,
             unsorted: false,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],
@@ -410,6 +390,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             keeping: None,
             unsorted: false,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],
@@ -489,6 +470,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show,
         held,
         writing: &[],
@@ -553,6 +535,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: Some(dir.as_path()),
         writing,
@@ -774,6 +757,7 @@ fn row_of(take: &Take, dir: &Path, readings: &TakeReadings) -> ([String; 7], boo
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -984,10 +968,11 @@ fn a_dynamic_poise_rows_hover_counts_each_figures_stops() {
     ));
     assert_eq!(&cells[3..6], ["+1.0", "280", ""], "{cells:?}");
     assert!(
-        hover.ends_with(
+        hover.ends_with(&format!(
             "\nBeat Error: the one upright position measured doesn't give one.\n\n\
-             Click to pick this take, double-click to open it. Right-click for more."
-        ),
+             Click to pick this take, double-click to open it. Right-click for more. {}",
+            report::PICK_MORE
+        )),
         "{hover}"
     );
     // Three stops from the unlock and two from the drop: the Beat Error
@@ -1065,6 +1050,15 @@ pub(crate) fn menu_after(
     item: &str,
     press: bool,
 ) -> (Option<TakeAction>, Vec<String>) {
+    drawn_after(|ui| take_menu(ui, e, &e.takes[0], cx), item, press)
+}
+
+/// [`menu_after`] with any menu, as `draw` draws it.
+pub(crate) fn drawn_after(
+    mut draw: impl FnMut(&mut egui::Ui) -> Option<TakeAction>,
+    item: &str,
+    press: bool,
+) -> (Option<TakeAction>, Vec<String>) {
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
@@ -1083,7 +1077,7 @@ pub(crate) fn menu_after(
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                act = take_menu(ui, e, &e.takes[0], cx).or(act.take());
+                act = draw(ui).or(act.take());
             });
         });
         (out.shapes.into_iter())
@@ -1149,10 +1143,10 @@ fn one_take() -> WatchEntry {
     }
 }
 
-/// Save Watch Report… is offered on a Positions Test's take; on any other,
-/// and on one being recorded, it is greyed out and says why (#1866).
+/// Save Watch Report… is offered on a take, a Positions Test's or not; on one
+/// being recorded it is greyed out and says why (#1866).
 #[test]
-fn a_watch_report_is_offered_on_a_positions_test() {
+fn a_watch_report_is_offered_on_a_take() {
     const ITEM: &str = "Save Watch Report…";
     let base = std::env::temp_dir().join(format!("tg-menu-report-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -1169,6 +1163,7 @@ fn a_watch_report_is_offered_on_a_positions_test() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: recording.then_some(dir.as_path()),
         writing: &now[..usize::from(recording)],
@@ -1178,22 +1173,23 @@ fn a_watch_report_is_offered_on_a_positions_test() {
         reports: &names,
         now_unix: 0.0,
     };
-    let says = |recording, words: &str| {
-        let (_, texts) = menu_after(&e, &cx(recording), ITEM, false);
-        assert!(texts.iter().any(|t| t == words), "{texts:?}");
-        assert_eq!(menu_after(&e, &cx(recording), ITEM, true).0, None);
-    };
-    says(false, "A watch report is made from a Positions Test");
+    let offered = || menu_after(&e, &cx(false), ITEM, true).0;
+    let report = Some(TakeAction::Report(dir.clone().into(), "Summary".into()));
+    assert_eq!(offered(), report);
     let results = timegrapher_core::library::POSITIONS_TEST_FILE;
     std::fs::write(dir.join(results), "{}").unwrap();
-    says(true, crate::take_note::RECORDING);
-    let (act, _) = menu_after(&e, &cx(false), ITEM, true);
+    let (_, texts) = menu_after(&e, &cx(true), ITEM, false);
+    let why = crate::take_note::RECORDING;
+    assert!(texts.iter().any(|t| t == why), "{texts:?}");
+    assert_eq!(menu_after(&e, &cx(true), ITEM, true).0, None);
+    let act = offered();
     let _ = std::fs::remove_dir_all(&base);
-    assert_eq!(act, Some(TakeAction::Report(dir, "Summary".into())));
+    assert_eq!(act, report);
 }
 
 /// "Save Watch Report" stays on one line, its arrow after it, in a menu
-/// first opened on a take with no list of reports, and narrower for it.
+/// first opened while the take's sound was being removed, with no list of
+/// reports, and narrower for it.
 #[test]
 fn the_list_of_reports_stays_on_one_line_in_a_menu_opened_before() {
     let base = std::env::temp_dir().join(format!("tg-menu-line-{}", std::process::id()));
@@ -1204,12 +1200,13 @@ fn the_list_of_reports_stays_on_one_line_in_a_menu_opened_before() {
     std::fs::create_dir_all(&dir).unwrap();
     let readings = TakeReadings::default();
     let names = ["Summary", "Standard"].map(String::from);
-    let cx = TakesContext {
+    let cx = |removing: bool| TakesContext {
         others: &[],
         writable: true,
-        keeping: None,
+        keeping: removing.then_some((dir.as_path(), 0.5)),
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -1222,6 +1219,7 @@ fn the_list_of_reports_stays_on_one_line_in_a_menu_opened_before() {
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     // The texts after a click at `at`: each with its place and lines.
+    let removing = std::cell::Cell::new(true);
     let click = |at: egui::Pos2| {
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -1244,7 +1242,9 @@ fn the_list_of_reports_stays_on_one_line_in_a_menu_opened_before() {
             };
             let out = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.menu_button("More", |ui| take_menu(ui, &e, &e.takes[0], &cx));
+                    ui.menu_button("More", |ui| {
+                        take_menu(ui, &e, &e.takes[0], &cx(removing.get()))
+                    });
                 });
             });
             let shapes = out.shapes.into_iter().map(|c| c.shape);
@@ -1268,8 +1268,7 @@ fn the_list_of_reports_stays_on_one_line_in_a_menu_opened_before() {
         "{first:?}"
     );
     click(away);
-    let results = timegrapher_core::library::POSITIONS_TEST_FILE;
-    std::fs::write(dir.join(results), "{}").unwrap();
+    removing.set(false);
     let then = click(more);
     let _ = std::fs::remove_dir_all(&base);
     let at = then.iter().position(|t| t.0 == "Save Watch Report");
@@ -1296,7 +1295,7 @@ fn several_reports_are_a_list_in_the_menu() {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                picked = report_item(ui, &names, None).or(picked.take());
+                picked = report::report_item(ui, &names, None).or(picked.take());
             });
         });
         let texts = out.shapes.into_iter().filter_map(|c| match c.shape {
@@ -1346,6 +1345,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: recording.then_some(dir.as_path()),
         writing: &now[..usize::from(recording)],
@@ -1446,6 +1446,7 @@ fn a_takes_menu_opens_it_unless_its_sound_is_being_removed() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: Some(&dir),
         writing: &now,
@@ -1523,6 +1524,7 @@ fn positions_hover(
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -1700,6 +1702,7 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -1777,6 +1780,7 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -1827,6 +1831,7 @@ fn a_takes_hover_names_positions_as_chosen() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -1927,6 +1932,7 @@ fn a_complication_tests_row_names_the_test_with_no_averaged_figures() {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -2034,6 +2040,7 @@ fn open_and_a_double_click_wait_while_a_takes_sound_is_removed() {
             keeping: removing.then_some((dir.as_path(), 0.5)),
             unsorted: false,
             picked: Some(&dir),
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],

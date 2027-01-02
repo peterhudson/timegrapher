@@ -147,6 +147,8 @@ pub struct TakeContext {
     pub clock_from: Option<ClockFrom>,
     pub clock_ppm: Option<f64>,
     pub clock_source: Option<String>,
+    /// The correction the rates are read with ([`take::ReadClock::applied`]).
+    pub clock_applied: Option<take::ClockApplied>,
     /// The USB lines read, when they don't apply
     /// ([`take::ReadClock::usb_not_used`]).
     pub usb_not_used: Option<crate::usbclock::UsbClock>,
@@ -452,6 +454,7 @@ impl TakeContext {
             clock_from: opened.clock_from,
             clock_ppm: opened.clock_ppm,
             clock_source: opened.clock_source,
+            clock_applied: opened.clock_applied,
             usb_not_used: opened.usb_not_used,
             breaks: opened.breaks,
             unlisted: opened.unlisted,

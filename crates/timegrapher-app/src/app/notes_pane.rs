@@ -676,7 +676,13 @@ impl TimegrapherApp {
 
     /// The take picked on the page the Watches view shows.
     fn note_picked(&self) -> Option<PathBuf> {
-        let (e, picked) = (self.open_group()?, self.bench.keeping.take_picked.as_ref()?);
+        self.take_alone_picked(&self.open_group()?)
+    }
+
+    /// The take picked of `e`'s, where nothing is picked with it.
+    fn take_alone_picked(&self, e: &library::WatchEntry) -> Option<PathBuf> {
+        let rows = self.rows_picked(e);
+        let [picked] = &rows[..] else { return None };
         let mut takes = e.takes.iter().map(|t| e.take_dir(t));
         takes.find(|dir| dir == picked)
     }
@@ -722,8 +728,8 @@ impl TimegrapherApp {
     /// The picked take's note, at the far right of the Watches view: which
     /// take, then the parts of the pane.
     pub(super) fn take_note_column(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
-        let picked = self.bench.keeping.take_picked.as_deref();
-        let t = e.takes.iter().find(|t| picked == Some(&e.take_dir(t)));
+        let picked = self.take_alone_picked(e);
+        let t = (e.takes.iter()).find(|t| picked.as_ref() == Some(&e.take_dir(t)));
         let second = theme::pal(ui).text_secondary;
         watches::title_row(ui, "Note on This Take", None, |ui| {
             if let Some(t) = t {

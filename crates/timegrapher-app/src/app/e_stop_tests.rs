@@ -24,8 +24,12 @@ thread_local! {
     pub(in crate::app) static UNPLUGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// How long a test waits for what another thread does: long, for on a busy
+/// machine an answer has taken 14 s (#4866).
+pub(in crate::app) const WAIT: Duration = Duration::from_secs(60);
+
 /// A test stand's move that nothing stops ends by itself after this, well
-/// past [`wait`]'s limit: a stop is what ends it, not the time.
+/// past [`WAIT`]: a stop is what ends it, not the time.
 pub(in crate::app) const GIVES_UP: Duration = Duration::from_secs(120);
 
 /// A stand in a test: its first turn runs until `stop` is set, as a long
@@ -87,12 +91,11 @@ fn esc(pressed: bool) -> egui::Event {
     }
 }
 
-/// Waits until `done`, or fails with `what`. It waits long, for on a busy
-/// machine another thread's answer has taken 14 s (#4866).
+/// Waits until `done`, [`WAIT`] at most, or fails with `what`.
 pub(in crate::app) fn wait(what: &str, mut done: impl FnMut() -> bool) {
     let began = Instant::now();
     while !done() {
-        assert!(began.elapsed() < Duration::from_secs(60), "{what}");
+        assert!(began.elapsed() < WAIT, "{what}");
         std::thread::sleep(Duration::from_millis(1));
     }
 }

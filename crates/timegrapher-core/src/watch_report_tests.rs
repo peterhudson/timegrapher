@@ -76,6 +76,11 @@ fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> 
     }
 }
 
+/// The report on the Positions Test in `dir`.
+fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
+    report(&[dir.to_path_buf()], 0, about)
+}
+
 /// `make` of the take in `dir`, as its report reads it.
 fn with_session<T>(
     dir: &Path,
@@ -785,3 +790,9 @@ fn six_positions_and_a_shop_are_one_page() {
 
 #[path = "watch_report/take_page_tests.rs"]
 mod take_page_tests;
+
+#[path = "watch_report/list_tests.rs"]
+mod list_tests;
+
+#[path = "watch_report/two_tests_tests.rs"]
+mod two_tests_tests;

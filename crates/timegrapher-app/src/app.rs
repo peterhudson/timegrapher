@@ -3832,7 +3832,11 @@ mod opening_tab_tests;
 
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]
-mod plus_menu_tests;
+pub(crate) mod plus_menu_tests;
+
+#[cfg(test)]
+#[path = "app_takes_picked_tests.rs"]
+mod takes_picked_tests;
 
 #[cfg(test)]
 #[path = "app_long_menu_tests.rs"]

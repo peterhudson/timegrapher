@@ -840,8 +840,8 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 });
 
 pub const REPORTS: &[&str] = &[
-    "Each card is a watch report, which a Positions Test's take is saved as: right-click the \
-     take, then Save Watch Report.",
+    "Each card is a watch report, which one take or several are saved as: right-click the \
+     take, the takes picked or the watch, then Save Watch Report.",
     "## Your Shop",
     "- Its details are at the top of every page of every report, and Footer Text at the foot.",
     "- Paper starts as the one your region uses.",
