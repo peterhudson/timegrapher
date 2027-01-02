@@ -71,6 +71,68 @@ fn the_banner_says_where_the_test_is() {
     assert!(banner_words(&Test::new(), Phase::Turn).is_none());
 }
 
+/// The banner's buttons keep their place and stay inside the pane while
+/// the words beside them change, in the narrowest pane as in a wide one,
+/// and the words stay clear of them.
+#[test]
+fn the_banners_buttons_stay_where_they_are() {
+    let say = |title: &str, doing: &str, place: &str| BannerWords {
+        title: title.into(),
+        doing: doing.into(),
+        place: place.into(),
+        far: 0.5,
+    };
+    let said = [
+        say(
+            "Dial Up",
+            "Settling, 9 s",
+            "Round 1: 2 of 50. About 1 h left",
+        ),
+        say(
+            "11:30 Down, dial 49° down",
+            "Measuring, 10 s",
+            "Round 2: 22 of 50. About 50 min left",
+        ),
+        say("Crown Right", "The stand waits here.", ""),
+    ];
+    for w in [300.0, 448.0, 1000.0, 1800.0] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut at = Vec::new();
+        for words in said.iter().flat_map(|w| [w, w]) {
+            let size = egui::Vec2::new(w, 400.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut buttons = Vec::new();
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    buttons.clear();
+                    plain_banner(ui, words, |ui| {
+                        for b in ["Restart", "Pause"] {
+                            buttons.push(ui.add(theme::secondary(ui, b)).rect);
+                        }
+                    });
+                });
+            });
+            let left = buttons[1].left();
+            assert!(buttons[0].right() <= w && left < buttons[0].left());
+            for s in &out.shapes {
+                let egui::Shape::Text(t) = &s.shape else {
+                    continue;
+                };
+                let text = t.galley.text();
+                let drawn = t.visual_bounding_rect();
+                let button = matches!(text, "Restart" | "Pause");
+                assert!(button || drawn.right() <= left, "{text} at {w}");
+            }
+            at.push(buttons);
+        }
+        assert!(at.iter().all(|b| *b == at[0]), "{w}: {at:?}");
+    }
+}
+
 /// Core's words for the time left, without theirs around it.
 fn left(left_s: f64, visits: usize) -> String {
     let words = left_words(left_s, visits, 20.0, 60.0);

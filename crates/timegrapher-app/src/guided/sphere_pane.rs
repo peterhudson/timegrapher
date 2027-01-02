@@ -16,26 +16,30 @@ pub(crate) struct BannerWords {
     pub far: f32,
 }
 
-/// A banner of one line, `buttons` at its right, over a bar of how far the
-/// test has come; the words fold where the pane is narrow.
+/// A banner of one line over a bar of how far the test has come; the words
+/// fold where the pane is narrow. `buttons`, the rightmost first, are at
+/// its right edge, so they keep their place as the words change.
 pub(crate) fn plain_banner(
     ui: &mut egui::Ui,
     words: &BannerWords,
     buttons: impl FnOnce(&mut egui::Ui),
 ) {
     let pal = theme::pal(ui);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        ui.label(
-            RichText::new(&words.title)
-                .font(theme::semibold(15.0))
-                .color(pal.text),
-        );
-        ui.label(RichText::new(&words.doing).color(pal.text_secondary));
-        if !words.place.is_empty() {
-            ui.label(RichText::new(&words.place).color(pal.text_secondary));
-        }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
         buttons(ui);
+        let wrapped = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+        ui.with_layout(wrapped, |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.label(
+                RichText::new(&words.title)
+                    .font(theme::semibold(15.0))
+                    .color(pal.text),
+            );
+            ui.label(RichText::new(&words.doing).color(pal.text_secondary));
+            if !words.place.is_empty() {
+                ui.label(RichText::new(&words.place).color(pal.text_secondary));
+            }
+        });
     });
     ui.add_space(2.0);
     ui.add(
@@ -57,15 +61,15 @@ pub(super) fn sphere_banner(ui: &mut egui::Ui, test: &Test, phase: Phase) -> Opt
                 action = Some(Action::Resume);
             }
         } else if under_way {
+            let hint = format!("Settle and measure {name} again from now, as after a knock");
+            if (ui.add(theme::secondary(ui, "Restart")).on_hover_text(hint)).clicked() {
+                action = Some(Action::Redo);
+            }
             let hint = format!(
                 "Hold the test here. Resume settles and measures {name} again from the start."
             );
             if (ui.add(theme::secondary(ui, "Pause")).on_hover_text(hint)).clicked() {
                 action = Some(Action::Pause);
-            }
-            let hint = format!("Settle and measure {name} again from now, as after a knock");
-            if (ui.add(theme::secondary(ui, "Restart")).on_hover_text(hint)).clicked() {
-                action = Some(Action::Redo);
             }
         }
     });
