@@ -423,7 +423,7 @@ impl TimegrapherApp {
                 }
                 Some(Ok(())) => {
                     t.at = t.asked.pop_front().map_or(t.at, |a| a.p);
-                    if through.is_some_and(MoveThrough::skipped) {
+                    if through.is_some_and(|m| m.skipped()) {
                         t.asked.clear();
                     }
                     if let Some(a) = t.asked.front().filter(|_| through.is_some()) {
