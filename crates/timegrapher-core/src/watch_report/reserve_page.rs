@@ -5,10 +5,10 @@
 
 use super::take_page::{draw_scale, draw_times, TakePage, SCALE_W};
 use super::*;
-use crate::chart_scale::HOUR_STEPS;
+use crate::chart_scale::{step_for, HOUR_STEPS};
 use crate::position_line::unit_of;
 use crate::power_reserve::{chart_scale, cycle, estimate_note, pauses_text, warmth};
-use crate::power_reserve::{Hour, OffSide, Results};
+use crate::power_reserve::{Hour, OffSide, Results, Source};
 use crate::steadiness::SeriesKind;
 
 /// What is under the three figures at the page's head.
@@ -72,9 +72,21 @@ struct Head {
     thin: Option<String>,
 }
 
-/// The run's first hour's amplitude, and that of the hour a day after it began.
+/// The run's first hour's amplitude, and that of the hour that holds 24 h after
+/// the full wind (Norm 268 on #4882), or after the first beat of a long take,
+/// whose wind isn't known.
 fn heads(r: &Results) -> [Head; 2] {
-    let day = |h: &&Hour| h.start_h() <= 24.0 + 1e-9 && h.start_h() + h.span_s / 3600.0 > 24.0;
+    let later = match r.source {
+        Source::LongTake => "Amplitude, 24 h into the run",
+        Source::Test => "Amplitude 24 h after winding",
+    };
+    let wind_h = match r.wind_s {
+        s if s > 0.0 => s / 3600.0,
+        _ => r.wind_h.unwrap_or(0.0),
+    };
+    // From the first beat, as the hours are.
+    let at_h = 24.0 - wind_h;
+    let day = |h: &&Hour| h.start_h() <= at_h + 1e-9 && h.start_h() + h.span_s / 3600.0 > at_h;
     let of = |name: &str, hour: Option<&Hour>, none: &str| {
         let kind = SeriesKind::Amplitude;
         let value = hour.and_then(|h| h.value(kind));
@@ -94,14 +106,14 @@ fn heads(r: &Results) -> [Head; 2] {
         true => "Amplitude, first round",
         false => "Amplitude, first hour",
     };
-    let short = if r.run_s <= 24.0 * 3600.0 {
-        "it ran for less"
-    } else {
-        "not read"
+    let none = match at_h {
+        h if h < 0.0 => "it began later",
+        h if h >= r.run_s / 3600.0 => "it ran for less",
+        _ => "not read",
     };
     [
         of(first, r.hours.first(), "not read"),
-        of("Amplitude after 24 h", r.hours.iter().rfind(day), short),
+        of(later, r.hours.iter().rfind(day), none),
     ]
 }
 
@@ -125,6 +137,10 @@ fn hours_line(r: &Results, hours: &[Hour]) -> Option<String> {
     if any(&|h, k| h.value(k).is_some() && h.grey(k)) {
         line += " A grey step was read from only part of its hour.";
     }
+    let off = |kind| chart_scale(hours, kind, true).and_then(|s| s.off_words());
+    if KINDS.into_iter().find_map(off).is_some() {
+        line += " A thick bar at a chart's edge is an hour off its scale.";
+    }
     for kind in KINDS {
         if hours.iter().all(|h| h.value(kind).is_none()) {
             line += &format!(" No {} could be read in any hour.", kind.name());
@@ -143,6 +159,21 @@ fn hours_line(r: &Results, hours: &[Hour]) -> Option<String> {
 fn clock(r: &Results, readings: &[Reading]) -> Vec<String> {
     if r.on_card_clock() {
         return vec![UNCORRECTED.into()];
+    }
+    // The hours don't say which stored correction they were read with.
+    let stored = readings.iter().find_map(|x| {
+        let from = x.measurement.clock_applied?.from;
+        matches!(
+            from,
+            ClockFrom::Correction | ClockFrom::LogRatedByCorrection
+        )
+        .then_some(from)
+    });
+    if let Some(from) = stored {
+        let from = clock_from(from);
+        return vec![format!(
+            "The rate is corrected for the sound card's clock, {from}"
+        )];
     }
     let of = |x: &Reading| (x.position.code().into(), x.measurement.clock_applied);
     clock_lines(&readings.iter().map(of).collect::<Vec<_>>())
@@ -259,7 +290,7 @@ fn draw_chart(
     let frame = [left, top, right, foot];
     draw_scale(l, frame, chart.axis, (chart.signed, ""));
     let apart = HOUR_STEPS.into_iter().find(|s| end / s <= 8.0);
-    draw_times(l, frame, (end, apart.unwrap_or(HOUR_STEPS[6])), "h");
+    draw_times(l, frame, (end, apart.unwrap_or_else(|| step_for(end))), "h");
     let mut before: Option<(f32, f32)> = None;
     for (from, to, s) in &steps {
         let at = y(s.value);

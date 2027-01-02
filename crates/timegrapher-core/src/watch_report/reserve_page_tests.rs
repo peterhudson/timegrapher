@@ -81,7 +81,10 @@ fn a_power_reserve_test_has_a_page_of_its_own() {
     assert!(all.contains("Power Reserve · 14 December 2026, 8:00 am"));
     assert_eq!(after(page, "Ran", 1), ["29 h 30 min"]);
     assert_eq!(after(page, "Amplitude, first hour", 2), ["280°", "± 1°"]);
-    assert_eq!(after(page, "Amplitude after 24 h", 2), ["256°", "± 1°"]);
+    assert_eq!(
+        after(page, "Amplitude 24 h after winding", 2),
+        ["256°", "± 1°"]
+    );
     let headings = ["Rate (s/d)", "Amplitude (°)", "Temperature (°C)"];
     let headings = headings.map(|h| h.replace(" (", ", each hour ("));
     let at = headings.map(|h| page.iter().position(|t| *t == h).expect("a chart"));
@@ -93,7 +96,7 @@ fn a_power_reserve_test_has_a_page_of_its_own() {
     assert!(said.contains(r.measured()), "{said}");
     assert!(said.contains("Each step is one hour. A gap is an hour with no figure."));
     assert!(
-        !said.contains("grey") && !said.contains("came back"),
+        !said.contains("grey") && !said.contains("bar") && !said.contains("came back"),
         "{said}"
     );
     done(&dir);
@@ -118,11 +121,12 @@ fn each_hour_is_drawn_as_the_pane_has_it() {
     let (sheet, pages) = report(&dir);
     let said = pages[1].join(" ");
     assert!(said.contains(&scale.off_words().unwrap()), "{said}");
+    assert!(said.contains("A thick bar at a chart's edge is an hour off its scale."));
     assert!(said.contains("A grey step was read from only part of its hour."));
     let why = r.hours[0].thin(crate::confidence::Figure::Amplitude);
     let why = why.unwrap().long(None).unwrap();
     assert!(said.contains(&format!("Amplitude, first hour: {why}")));
-    assert!(said.contains("Amplitude after 24 h – it ran for less"));
+    assert!(said.contains("Amplitude 24 h after winding – it ran for less"));
 
     let marks = &sheet.marks()[1];
     // The level steps, in the order drawn: from, to, height and colour.
@@ -253,7 +257,7 @@ fn a_turned_run_says_what_its_hours_are() {
     done(&dir);
     assert_eq!(after(&page, "Amplitude, first round", 1), ["280°"]);
     // The round from 24 h on, the seventeenth.
-    assert_eq!(after(&page, "Amplitude after 24 h", 1), ["264°"]);
+    assert_eq!(after(&page, "Amplitude 24 h after winding", 1), ["264°"]);
     assert!(page.contains(&"Rate, each round (s/d)".into()), "{page:#?}");
     assert!(page
         .join(" ")
@@ -268,4 +272,64 @@ fn a_report_without_pages_for_takes_has_none_for_it() {
     let pages = all_pages(std::slice::from_ref(&dir), &about(None, &report, &shop));
     assert_eq!(pages.len(), 1, "{pages:#?}");
     done(&dir);
+}
+
+/// The figure a day on is counted from the full wind, and never from the first
+/// beat where the two are apart; a long take, whose wind isn't known, counts
+/// from its first beat and says so.
+#[test]
+fn a_day_on_is_counted_from_the_wind() {
+    let says = |n: usize, own: Value, name: &str| {
+        let (dir, _) = reserve("reserve-day", &hours(n, |_| json!({})), own);
+        let page = report(&dir).1.remove(1);
+        done(&dir);
+        after(&page, name, 2).to_vec()
+    };
+    let wound = "Amplitude 24 h after winding";
+    let plan = || json!({ "wind_s": 10_800.0 });
+    assert_eq!(says(23, plan(), wound), ["259°", "± 1°"]);
+    assert_eq!(says(30, plan(), wound), ["259°", "± 1°"]);
+    for (h, want) in [
+        (5.0, ["261°", "± 1°"]),
+        (24.0, ["280°", "± 1°"]),
+        (30.0, ["–", "it began later"]),
+    ] {
+        assert_eq!(says(30, json!({ "wind_h": h }), wound), want, "{h}");
+    }
+    let short = json!({ "wind_h": 5.0 });
+    assert_eq!(says(12, short, wound), ["–", "it ran for less"]);
+    let long = says(
+        30,
+        json!({ "source": "long_take" }),
+        "Amplitude, 24 h into the run",
+    );
+    assert_eq!(long, ["256°", "± 1°"]);
+}
+
+/// A correction that isn't of the take's own sound is said without its size,
+/// as the hours may have been read with another.
+#[test]
+fn a_stored_correction_is_said_without_its_size() {
+    let (dir, _) = reserve("reserve-stored", &hours(3, |_| json!({})), json!({}));
+    edit(&dir, |t| format!("card_ppm_fast = 100.0\n{t}"));
+    let said = report(&dir).1[1].join(" ");
+    done(&dir);
+    assert!(said.contains("The rate is corrected for the sound card's clock, measured or entered"));
+    assert!(!said.contains("corrected by"), "{said}");
+}
+
+/// An hour written with a number far too large is a few marks on the hours'
+/// axis, not one each two days until memory runs out.
+#[test]
+fn an_hour_far_out_ends_the_page() {
+    for far in [
+        json!({ "hour": 4_000_000_000_u32 }),
+        json!({ "span_s": 1e300 }),
+    ] {
+        let own = |i| if i == 1 { far.clone() } else { json!({}) };
+        let (dir, _) = reserve("reserve-far", &hours(3, own), json!({}));
+        let marks = report(&dir).0.marks()[1].len();
+        done(&dir);
+        assert!(marks < 200, "{marks}");
+    }
 }

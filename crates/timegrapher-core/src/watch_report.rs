@@ -635,7 +635,13 @@ fn clock_text(c: ClockApplied) -> String {
     let added = -crate::clock::rate_error_s_per_day(c.ppm);
     let sd = (c.sd).map(|ppm| crate::clock::rate_error_s_per_day(ppm).abs());
     let added = true_minus(&figure_with_pm(added, sd, base_digits::RATE, true));
-    let from = match c.from {
+    let from = clock_from(c.from);
+    format!("The rate is corrected by {added} s/d for the sound card's clock, {from}")
+}
+
+/// Where a correction came from and how well it is known.
+fn clock_from(from: ClockFrom) -> &'static str {
+    match from {
         ClockFrom::Usb | ClockFrom::LogRatedByUsb => {
             "from the USB timing in the recording. The computer's own clock sets that timing, \
              and its error isn't known."
@@ -644,8 +650,7 @@ fn clock_text(c: ClockApplied) -> String {
         ClockFrom::Correction | ClockFrom::LogRatedByCorrection => {
             "measured or entered outside this test. How well it is known isn't given here."
         }
-    };
-    format!("The rate is corrected by {added} s/d for the sound card's clock, {from}")
+    }
 }
 
 fn row(v: &PositionValue, name: &dyn Fn(Position) -> String) -> [String; 4] {
