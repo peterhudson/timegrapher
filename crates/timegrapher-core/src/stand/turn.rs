@@ -616,9 +616,9 @@ impl Turner {
 
     /// Whether stand `id` can hold the watch at every one of `stops`, no
     /// further than [`CLEAR_DEG`] from 6 Down, by the stands' settings,
-    /// read without opening its controller. Else why not, in the words of
-    /// a turn it refuses, positions in `names`: for the first stop it
-    /// misses, the servo, the angle it needs and the limit.
+    /// read without opening its controller. Else why not, positions in
+    /// `names`: for the first stop it misses, the servo, the angle it needs
+    /// and the limit, in the words of a turn it refuses.
     pub fn reaches(
         id: &StandId,
         stops: &[Stop],
@@ -1017,9 +1017,7 @@ fn reaches_in(
     names: PositionNames,
 ) -> Result<(), String> {
     let (stand, _, _) = kept_set_up(store, unreadable, id)?;
-    (stops.iter())
-        .try_for_each(|stop| reach_clear(&stand, stop))
-        .map_err(|e| e.in_names(names).to_string())
+    (stops.iter()).try_for_each(|stop| reach_clear(&stand, stop, names))
 }
 
 /// A [`PlanError`] of the servo playing `role` on the way to `p`, as a
@@ -1132,25 +1130,25 @@ fn reach(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
     Ok(())
 }
 
-/// Whether `stand` can hold the watch at `stop`, a named position or typed
-/// angles, with the rotation no further than [`CLEAR_DEG`] from 6 Down.
-fn reach_clear(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
-    reach(stand, stop)?;
-    let to = match stop.position() {
-        Some(p) => (stand.angles(p)).map_err(|u| beyond(stop, u.role, u.need_deg, u.limits))?,
-        None => target(stand, stop)?,
-    };
-    let limits = stand.axis(Role::Rotation).limits();
-    let rotation_deg = limits.place(to.rotation_deg).unwrap_or(to.rotation_deg);
-    if rotation_deg.abs() <= CLEAR_DEG {
-        return Ok(());
+/// Why `stand` can't hold the watch at `stop`, a named position or typed
+/// angles, or not with the rotation within [`CLEAR_DEG`] of 6 Down;
+/// positions in `names`.
+fn reach_clear(stand: &Stand, stop: &Stop, names: PositionNames) -> Result<(), String> {
+    let refused = |e: TurnError| e.in_names(names).to_string();
+    reach(stand, stop).map_err(refused)?;
+    if let Some(p) = stop.position() {
+        (stand.angles(p)).map_err(|u| refused(beyond(stop, u.role, u.need_deg, u.limits)))?;
     }
-    let clear = Limits::new(
-        limits.low_deg().max(-CLEAR_DEG),
-        limits.high_deg().min(CLEAR_DEG),
-    );
-    let clear = clear.unwrap_or(limits);
-    Err(beyond(stop, Role::Rotation, rotation_deg, clear))
+    match placed_pose(stand, stop) {
+        Some(at) if at.rotation_deg.abs() > CLEAR_DEG => Err(format!(
+            "the stand would turn to {} for {}, and this test goes no further than {CLEAR_DEG}° \
+             from {}: run Set Up again",
+            angle_words(at.rotation_deg),
+            stop.short_in(names),
+            Position::H12.short_in(names)
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// A stand's two bus IDs.

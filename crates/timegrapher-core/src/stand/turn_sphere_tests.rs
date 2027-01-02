@@ -218,24 +218,42 @@ fn a_stand_that_cant_reach_the_sphere_says_what_it_misses() {
              at −80°",
         ),
         (
-            [-10.0, 340.0],
+            [-163.0, 170.0],
             TILT_LIMITS_DEG,
-            HourDown,
-            "rotation servo can't reach 8:30 Down, dial 55° up: it needs −78.1°, and its limits \
-             stop at −10°",
-        ),
-        // −148.5° is +211.5° here, inside the limits but too far round.
-        (
-            [-130.0, 220.0],
-            TILT_LIMITS_DEG,
-            HourDown,
-            "rotation servo can't reach 11 Down, dial 3° up: it needs +211.5°, and its limits \
-             stop at +200°",
+            HourUp,
+            "rotation servo can't reach 6H: it needs +180°, and its limits stop at +170°",
         ),
     ] {
         let said = why(rotation, tilt, names);
         assert_eq!(said, Some(format!("the stand's {words}")));
     }
+    // Inside the limits, but too far round: −148.5° is +211.5° with the
+    // second, say.
+    for (rotation, names, words) in [
+        (
+            [-10.0, 340.0],
+            HourDown,
+            "+281.9° for 8:30 Down, dial 55° up",
+        ),
+        ([-130.0, 220.0], HourDown, "+211.5° for 11 Down, dial 3° up"),
+        ([-215.0, 135.0], HourUp, "−210° for 6:30 Up, dial 29° down"),
+    ] {
+        let six = ["6 Down", "12H"][usize::from(names == HourUp)];
+        let said = why(rotation, TILT_LIMITS_DEG, names);
+        let want = format!(
+            "the stand would turn to {words}, and this test goes no further than 200° from \
+             {six}: run Set Up again"
+        );
+        assert_eq!(said, Some(want));
+    }
+    // Settings that can't be read are no stand never set up.
+    let (store, id) = kept(ROTATION_LIMITS_DEG, TILT_LIMITS_DEG);
+    let unreadable = Some("no key".to_string());
+    let said = reaches_in(&store, unreadable, &id, &SPHERE_50.stops(), HourDown);
+    assert_eq!(
+        said,
+        Err("the stands' settings can't be read: no key".into())
+    );
 }
 
 /// A stand never set up is refused before any position is looked at.
