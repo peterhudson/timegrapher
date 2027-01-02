@@ -123,7 +123,7 @@ pub(crate) fn leaning_words(a: Angles, names: PositionNames) -> String {
 /// Points the sphere is counted over for [`SphereList::shares`]: about
 /// 1000 to a tile of the 100. Each share is then within 1.3% of its
 /// tile's true area, and an average over the sphere of rates spread
-/// ±10 s/d moves by less than 0.01 s/d.
+/// ±10 s/d moves by 0.02 s/d at the very worst.
 const GRID: usize = 100_000;
 
 /// The share of the sphere nearest each of `sides`, counted over a
