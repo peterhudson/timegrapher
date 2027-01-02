@@ -705,7 +705,8 @@ impl TimegrapherApp {
     }
 
     /// Unsaved sound from Quick Listen goes without a question: listening
-    /// again, opening a recording or quitting lets it go. Save keeps it. A
+    /// again, opening a recording or quitting lets it go. Save keeps it. One
+    /// longer than [`session::QUICK_ASKS_S`] asks (#4788). A
     /// take of a watch, or picking one, asks, and so
     /// does one with a note. One whose last save failed was to be kept, so it isn't let go so (#4660, #4749).
     pub(super) fn quick_unsaved(&self) -> bool {
@@ -713,6 +714,7 @@ impl TimegrapherApp {
             && self.bench.session.mic()
             && self.bench.session.saved_to().is_none()
             && self.bench.keeping.save_said.is_none()
+            && self.unsaved_s() <= session::QUICK_ASKS_S
             && !self.note_unsaved()
     }
 

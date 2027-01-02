@@ -1209,7 +1209,7 @@ fn quick_listen_sound_goes_without_asking() {
         app.recording_state(r, &theme::LIGHT).2
     };
     let goes = "Save keeps this Quick Listen. Quitting, New Session or listening \
-                again throw it away without a question.";
+                again throw it away without a question while it is 5 min or less.";
     assert_eq!(says(&app), goes);
     // It shows with the pointer on the words and on their dot.
     for on_dot in [false, true] {
