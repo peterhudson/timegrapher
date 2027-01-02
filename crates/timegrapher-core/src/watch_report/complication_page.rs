@@ -55,16 +55,17 @@ pub(super) fn page(
         left_out: Vec::new(),
     };
 
-    let mut under = vec![figure_minus(&results.finding())];
-    if results.on_less_off.is_some() {
-        under.push(method());
-    }
+    let mut under = Vec::new();
     if one {
         let order = match results.test {
             Saved::Whole => " with the complication off, on, then off again",
             Saved::Part => "",
         };
         under.push(format!("Measured in {}{order}.", first.words_in(names)));
+    }
+    under.push(figure_minus(&results.finding()));
+    if results.on_less_off.is_some() {
+        under.push(method());
     }
     let drop = Some(BeatErrorSource::Drop);
     if figures.iter().any(|f| f.beat_error_source == drop) {
