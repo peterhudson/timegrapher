@@ -464,26 +464,50 @@ fn report_rows(g: &mut theme::Group<'_>, report: &Template, ticked: &str) -> Opt
             theme::switch(ui, on).on_hover_text(hint);
         });
     }
-    let hint = "What the report has of each take after its first page";
-    g.row("Pages for Each Take", theme::Caption::None, hint, |ui| {
-        let choices = [
-            (&TakePages::None, "None", "The first page alone"),
-            (
-                &TakePages::Results,
-                "Results",
-                "A page with the take's averages, its rate and amplitude over the take, and \
-                 the results that aren't on the first page",
-            ),
-        ];
-        let mut picked = &report.take_pages;
-        if theme::segmented(ui, &mut picked, &choices) {
-            changed.take_pages = picked.clone();
-        }
-    });
+    pages_row(g, &mut changed.take_pages);
     if changed != *report {
         asked = Some(ReportAsk::Changed(changed));
     }
     asked
+}
+
+/// The narrowest rows with Pages for Each Take's name and its three choices
+/// on one line, points.
+const CHOICES_BESIDE: f32 = 380.0;
+
+/// What the report has of each take: its choices beside the name, or under it
+/// on a narrow card.
+fn pages_row(g: &mut theme::Group<'_>, pages: &mut TakePages) {
+    let choices = [
+        (&TakePages::None, "None", "The first page alone"),
+        (
+            &TakePages::Results,
+            "Results",
+            "A page with the take's averages, its rate and amplitude over the take, and \
+             the results that aren't on the first page",
+        ),
+        (
+            &TakePages::Everything,
+            "Everything",
+            "The same, then the steadiness, the isochronism and the cycles in each \
+             position with 5 minutes of beats",
+        ),
+    ];
+    let was = pages.clone();
+    let pick = |ui: &mut egui::Ui| {
+        let mut picked = &was;
+        if theme::segmented(ui, &mut picked, &choices) {
+            *pages = picked.clone();
+        }
+    };
+    let (name, hint) = (
+        "Pages for Each Take",
+        "What the report has of each take after its first page",
+    );
+    match g.ui.available_width() < CHOICES_BESIDE {
+        true => g.row_under(name, theme::Caption::None, hint, pick),
+        false => g.row(name, theme::Caption::None, hint, pick),
+    }
 }
 
 /// A card's foot: Duplicate and Delete Report… at the right, the last

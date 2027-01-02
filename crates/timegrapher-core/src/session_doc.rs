@@ -8,6 +8,7 @@ mod cycled;
 mod entries;
 mod opening;
 mod over_time;
+mod steady;
 mod trial;
 
 pub use entries::{read_entries, read_one, read_one_with_evidence, Ctx, Evidence, LeftOut};
@@ -15,6 +16,7 @@ pub use opening::{
     load_manifest, load_manifest_file, position_of, rel, scan, Options, SessionCalibre,
 };
 pub use over_time::{over_time, OverTime, WindowValue};
+pub use steady::{tested, Found, Tested, Untested};
 pub use trial::PoiseTrial;
 
 use crate::session::{self, Manifest, Position, Reading, SessionReport};

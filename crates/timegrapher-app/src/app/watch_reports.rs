@@ -349,7 +349,7 @@ mod tests {
         let logo = base.join("logo.png");
         image::RgbImage::new(40, 30).save(&logo).unwrap();
         app.logo_picked(&logo);
-        let mut full = Template::new("Full");
+        let mut full = Template::new("For Me");
         full.tick("Purchase Price", true);
         (full.watch_photos, full.take_photos) = (true, true);
         let made_up = full.clone();
@@ -358,7 +358,7 @@ mod tests {
             s.shop.paper = Some(Paper::A4);
             s.save(made_up, None)
         });
-        app.ask_watch_report(take.clone(), "Full");
+        app.ask_watch_report(take.clone(), "For Me");
         let to = base.join("full.pdf");
         let asked = std::sync::Mutex::new(app);
         assert!(crate::pick::answer(&asked, |_, _| vec![to.clone()]));

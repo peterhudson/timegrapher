@@ -83,10 +83,20 @@ pub enum TakePages {
     /// A page with its figures, its rate and amplitude through the take and
     /// its test's results.
     Results,
+    /// The same, then the steadiness, the isochronism and the cycles in each
+    /// position.
+    Everything,
     /// One of a later version of the app, by its word in the file: prints
     /// none here.
     #[serde(untagged)]
     Later(String),
+}
+
+impl TakePages {
+    /// Whether each take has pages.
+    pub(super) fn printed(&self) -> bool {
+        matches!(self, TakePages::Results | TakePages::Everything)
+    }
 }
 
 /// One of the user's reports: what it prints beside what every report
@@ -138,7 +148,11 @@ impl Template {
             take_pages: TakePages::Results,
             ..Template::new("Standard")
         };
-        vec![Template::new("Summary"), standard]
+        let full = Template {
+            take_pages: TakePages::Everything,
+            ..Template::new("Full")
+        };
+        vec![Template::new("Summary"), standard, full]
     }
 
     pub fn ticks(&self, label: &str) -> bool {
@@ -191,6 +205,7 @@ impl Template {
         let takes = match self.take_pages {
             TakePages::None | TakePages::Later(_) => None,
             TakePages::Results => Some("1 for each take"),
+            TakePages::Everything => Some("several for each take"),
         };
         let then = [takes, photos].into_iter().flatten();
         (std::iter::once("1 page").chain(then).collect::<Vec<_>>()).join(", then ")

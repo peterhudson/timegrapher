@@ -217,6 +217,16 @@ pub(super) fn cycles_on(o: &Options, m: &Manifest) -> bool {
     !o.no_cycles && m.cycles != Some(false)
 }
 
+/// The wheels cycles are named after: the calibre's at `bph`, and those the
+/// session file lists.
+pub(super) fn wheels(c: &Ctx, bph: u32) -> Vec<Wheel> {
+    let own = c.m.wheels.iter().map(|(name, &period_s)| Wheel {
+        name: name.clone(),
+        period_s,
+    });
+    c.calibre.wheels(bph).into_iter().chain(own).collect()
+}
+
 /// The cycles found in an entry's reading, from its own windows; none for
 /// noise, or where the search is off ([`cycles_on`]).
 fn cycles_of(c: &Ctx, read: &take::EntryRead) -> Vec<session::Cycle> {
@@ -228,15 +238,7 @@ fn cycles_of(c: &Ctx, read: &take::EntryRead) -> Vec<session::Cycle> {
             (c.say)(Said::Note(note));
         }
         let lc = LongConfig {
-            wheels: c
-                .calibre
-                .wheels(read.log.bph)
-                .into_iter()
-                .chain(c.m.wheels.iter().map(|(name, &period_s)| Wheel {
-                    name: name.clone(),
-                    period_s,
-                }))
-                .collect(),
+            wheels: wheels(c, read.log.bph),
             ..Default::default()
         };
         // The reading's own stretch, cut as the reading is.

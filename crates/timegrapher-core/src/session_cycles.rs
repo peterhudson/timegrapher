@@ -60,6 +60,25 @@ impl Cycle {
         size_words(self.size, self.size_unit)
     }
 
+    /// What a table of cycles has under Wheel: the cycle this is a harmonic
+    /// of, else the wheel whose turn it is, else the nearest wheel; empty
+    /// where there is none of those.
+    pub fn wheel_text(&self) -> String {
+        use crate::figure_text::{fixed_text, signed_text};
+        match (&self.harmonic_of, &self.wheel, &self.nearest_wheel) {
+            (Some(h), _, _) => format!(
+                "harmonic of the {} s cycle (1/{} of its period)",
+                fixed_text(h.period_s, 2),
+                h.n
+            ),
+            (None, Some(w), _) => w.clone(),
+            (None, None, Some((w, off))) => {
+                format!("none; nearest {w} {}%", signed_text(*off, 1))
+            }
+            _ => String::new(),
+        }
+    }
+
     /// The share of the series' variation this cycle explains, in percent,
     /// where it means something: not for a rate cycle. A rate cycle is
     /// found in the beat timing, a walk whose power fills the band, so a
@@ -242,4 +261,40 @@ pub fn cycles(r: &LongReport, wheels: &[Wheel]) -> Vec<Cycle> {
         note: None,
     });
     rate.chain(amp).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A harmonic is never given a wheel of its own, and a near miss is
+    /// never given the wheel it missed.
+    #[test]
+    fn the_wheel_column_names_a_harmonic_then_a_wheel_then_a_near_miss() {
+        let mut c = Cycle {
+            series: "rate",
+            period_s: 30.1,
+            size: 2.0,
+            size_unit: "s/d",
+            significance: 9.0,
+            beyond_simulated: false,
+            explained: 0.2,
+            wheel: Some("seconds wheel".into()),
+            nearest_wheel: Some(("fourth wheel".into(), -2.5)),
+            fraction_of: None,
+            harmonic_of: Some(crate::longterm::Harmonic {
+                n: 2,
+                period_s: 60.2,
+            }),
+            note: None,
+        };
+        let harmonic = "harmonic of the 60.20 s cycle (1/2 of its period)";
+        assert_eq!(c.wheel_text(), harmonic);
+        c.harmonic_of = None;
+        assert_eq!(c.wheel_text(), "seconds wheel");
+        c.wheel = None;
+        assert_eq!(c.wheel_text(), "none; nearest fourth wheel -2.5%");
+        c.nearest_wheel = None;
+        assert_eq!(c.wheel_text(), "");
+    }
 }

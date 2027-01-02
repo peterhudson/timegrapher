@@ -3711,9 +3711,10 @@ many pages it makes, a small page drawn by core from the parts a report is
 drawn from (`watch_report::example`, of an example watch), **Fields, Notes
 and Photos** with what is ticked and **Choose…**, the switches **Table of
 Positions** and **Differences Between Positions**, **Pages for Each Take**
-(**None** or **Results**), **Duplicate**, and
+(**None**, **Results** or **Everything**), **Duplicate**, and
 **Delete Report…** (asking first; greyed on the last report). The reports it
-starts with are Summary, with no such pages, and Standard, with Results. Choose… lists
+starts with are Summary, with no such pages, Standard, with Results, and
+Full, with Everything. Choose… lists
 the fields every watch has, then the watch's **Notes** and
 **Photos**, then the take's **Note** and **Photos**; a new report starts with Customer and
 the take's Note ticked, and a field added to a watch later starts unticked.
@@ -3734,7 +3735,15 @@ hour's rate and amplitude on the pane's scales with outliers hidden
 then the run's words. A Complication Test's (core `watch_report/complication_page.rs`) has
 On less Off for each figure (`complication::TakeResults`) and its finding in words,
 the same two charts as any take with Off, On and Off named over them, and a table
-of the stretches' figures (`complication::figures_of`). Photos, the watch's and then the take's, come after everything. Every change is kept at once in
+of the stretches' figures (`complication::figures_of`). With Everything those
+pages go on (core `watch_report/everything_page.rs`) with what
+`session_doc::tested` finds in each position with 5 minutes of heard beats
+(`joined::MIN_S`), its recordings read as one as `timegrapher series` reads
+them: each series' sentence and its readings' median and spread, the rate at
+each 2° of amplitude or why there is none, and the period search's cycles
+with their wheels. A shorter position says how long it was heard. A run the
+stand turned is tested whole, its isochronism in each position. The take's
+sound is opened once more for it. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;
 one that can't be read is said so on the page, left as it was, and no
 report is made until it can. What a newer version of the app has added to the

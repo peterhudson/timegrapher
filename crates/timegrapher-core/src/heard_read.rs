@@ -8,13 +8,15 @@
 //! Distributions panes, `timegrapher series` and `timegrapher long` all
 //! read through, so they read the same beats.
 
+use crate::analysis::AnalysisConfig;
 use crate::breaks::Break;
 use crate::clean;
 use crate::clock::ClockFit;
 use crate::joined::{join_parts, Part, JOIN_S};
 use crate::live::{LiveAnalyzer, LiveConfig, TrendReading};
+use crate::session::Manifest;
 use crate::stream::BeatLog;
-use crate::take_context::Stretches;
+use crate::take_context::{Stretches, TakeContext};
 
 /// Where a take's readings are cut and what they leave out, in take
 /// seconds, for [`reading_engine`]: its breaks, its changes of position
@@ -49,6 +51,55 @@ pub fn reading_engine(
     live.set_masked_and_holes(cuts.masked, cuts.settles);
     live.set_rate_clock(clock);
     live
+}
+
+/// The readings over time of `log`, each averaged over `average_s`, as
+/// the app's opened take and `analyze --trend` read them: the one set-up
+/// ([`reading_engine`]) on every beat of the take, its rates on `clock`
+/// where it corrects.
+pub fn trend_of(
+    log: &BeatLog,
+    analysis: &AnalysisConfig,
+    cuts: Cuts,
+    clock: Option<&ClockFit>,
+    average_s: f64,
+) -> Vec<TrendReading> {
+    let cfg = LiveConfig {
+        analysis: analysis.clone(),
+        max_beats: usize::MAX,
+        ..Default::default()
+    };
+    let clock = clock.filter(|c| c.corrects());
+    reading_engine(log.clone(), cfg, cuts, clock).trend(average_s)
+}
+
+/// A take's readings over `average_s`, read heard only: as the app's
+/// opened take reads them, cut at its breaks, moves and settlings, with
+/// its masks ([`trend_of`]), less what passes for a watch in the noise before
+/// it in each of its `runs`, or in the whole take with none ([`unhear_lead`]).
+pub fn take_trend(
+    ctx: &TakeContext,
+    m: &Manifest,
+    runs: Option<&Stretches>,
+    log: &BeatLog,
+    analysis: &AnalysisConfig,
+    average_s: f64,
+) -> Vec<TrendReading> {
+    let (moves, settles) = ctx.positions(m);
+    let changes: Vec<f64> = moves.iter().map(|s| s.0).collect();
+    let cuts = Cuts {
+        breaks: &ctx.breaks,
+        changes: &changes,
+        settles: &settles,
+        masked: &ctx.masked,
+    };
+    let clock = ctx.clock.as_ref();
+    let mut trend = trend_of(log, analysis, cuts, clock, average_s);
+    let whole = [(0.0, log.duration_s)];
+    let (spans, holes) = runs.map_or((&whole[..], &[][..]), |s| (&s.read, &s.holes));
+    let out = crate::session::with_holes(&ctx.masked, holes);
+    unhear_lead(&mut trend, log, clock, &ctx.breaks, &out, spans);
+    trend
 }
 
 /// How many readings end to end must hear a watch to be more than chance:

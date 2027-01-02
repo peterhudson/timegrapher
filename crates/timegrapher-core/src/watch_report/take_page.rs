@@ -22,6 +22,7 @@ pub(super) struct TakePage {
     differences: Vec<[String; 2]>,
     /// A Power Reserve Test's, in place of all but its averages.
     pub(super) run: Option<reserve_page::Run>,
+    pub(super) everything: everything_page::Everything,
 }
 
 impl TakePage {
@@ -39,6 +40,7 @@ impl TakePage {
             table: None,
             differences: Vec::new(),
             run: None,
+            everything: Default::default(),
         }
     }
 
@@ -148,6 +150,7 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
     if !p.differences.is_empty() {
         draw_differences(l, &p.differences);
     }
+    everything_page::draw(l, &p.everything);
     l.again = again;
 }
 

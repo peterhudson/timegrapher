@@ -80,7 +80,7 @@ const WIDE: (f32, f32) = (2560.0, 1383.0);
 fn the_page_fits_at_every_width() {
     let ctx = themed();
     let (mut app, dir) = with_reports("fit");
-    for size in [WIDE, (1000.0, 700.0), (800.0, 1400.0)] {
+    for size in [WIDE, (1000.0, 1400.0), (800.0, 1900.0)] {
         let out = frames(&mut app, &ctx, size, 4, vec![]);
         let one = |words: &str| {
             let at = placed(&out, words);
@@ -97,16 +97,21 @@ fn the_page_fits_at_every_width() {
         assert!(one("Your Shop").right() < size.0);
         let (caption, choose) = (one("Customer, Take Note"), one("Choose…"));
         let beside = placed(&out, "Choose…");
-        assert!(beside.len() == 3, "the logo's and the reports': {choose:?}");
+        assert!(beside.len() == 4, "the logo's and the reports': {choose:?}");
         assert!(caption.right() < beside[1].left(), "{size:?}: {caption:?}");
         one("Table of Positions");
         one("Differences Between Positions");
         one("1 page");
         one("1 page, then 1 for each take");
+        one("1 page, then several for each take");
         let (caption, none) = (one("Pages for Each Take"), one("None"));
-        let results = one("Results");
-        assert!(caption.right() < none.left(), "{size:?}: {caption:?}");
+        let (results, all) = (one("Results"), one("Everything"));
+        assert!(caption.height() < 24.0, "{size:?}: one line: {caption:?}");
+        let under = caption.bottom() <= none.top();
+        assert_eq!(under, size.0 == 1000.0, "{size:?}: {caption:?}, {none:?}");
+        assert!(under || caption.right() < none.left(), "{size:?}: {none:?}");
         assert!(none.right() < results.left(), "{size:?}: {results:?}");
+        assert!(results.right() < all.left(), "{size:?}: {all:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -118,7 +123,9 @@ fn the_page_fits_at_every_width() {
 fn a_new_report_is_named_by_typing_and_deleted_once_asked() {
     let ctx = themed();
     let (mut app, dir) = with_reports("new");
-    let start = app.reports.change(Card::New, |s| s.remove("Standard"));
+    let start = app.reports.change(Card::New, |s| {
+        s.remove("Standard").and_then(|()| s.remove("Full"))
+    });
     assert!(start.is_some());
     let out = frames(&mut app, &ctx, WIDE, 4, vec![]);
     let at = placed(&out, "Delete Report…")[0].center();
@@ -208,10 +215,14 @@ fn choose_ticks_what_the_report_prints() {
     );
     assert!(text.contains("Lug Width: Example"), "the page: {text}");
     let out = frames(&mut app, &ctx, WIDE, 2, vec![]);
-    let results = placed(&out, "Results");
-    let first = results.iter().min_by(|a, b| a.left().total_cmp(&b.left()));
-    click(&mut app, &ctx, WIDE, first.unwrap().center());
-    assert_eq!(kept(&app).reports[0].take_pages, TakePages::Results);
+    for (words, level) in [
+        ("Results", TakePages::Results),
+        ("Everything", TakePages::Everything),
+    ] {
+        // Summary's card is the first.
+        click(&mut app, &ctx, WIDE, placed(&out, words)[0].center());
+        assert_eq!(kept(&app).reports[0].take_pages, level);
+    }
 
     // Off every watch, it is on neither the card, its page nor the list,
     // and its tick waits for it, whatever else is changed on the card.
@@ -255,8 +266,8 @@ fn each_change_is_kept_and_a_name_in_use_refused() {
     let drawn = placed(&out, "Example Repair");
     assert_eq!(
         drawn.len(),
-        3,
-        "its field and the two pages: {}",
+        4,
+        "its field and the three pages: {}",
         painted_text(&out)
     );
     let whole = |c: &egui::epaint::ClippedShape| match &c.shape {
@@ -400,7 +411,7 @@ fn a_later_versions_report_says_so_on_its_card() {
     let (mut app, dir) = with_reports("later");
     let path = dir.join("reports.json");
     let text = r#"{"schema": "timegrapher.reports/1", "reports": [
-        {"name": "Full", "fields": ["Customer"], "take_pages": "everything"},
+        {"name": "Full", "fields": ["Customer"], "take_pages": "raw"},
         {"name": "Summary", "fields": []}]}"#;
     std::fs::write(&path, text).unwrap();
     app.reports = Reports::at(Some(path.clone()));
@@ -411,7 +422,7 @@ fn a_later_versions_report_says_so_on_its_card() {
     let text = painted_text(&out);
     assert_eq!(text.matches(words).count(), 1, "{text}");
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("\"everything\""), "{saved}");
+    assert!(saved.contains("\"raw\""), "{saved}");
     let none = placed(&out, "None");
     let first = none.iter().min_by(|a, b| a.left().total_cmp(&b.left()));
     click(&mut app, &ctx, WIDE, first.unwrap().center());

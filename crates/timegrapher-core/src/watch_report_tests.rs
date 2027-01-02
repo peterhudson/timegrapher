@@ -732,6 +732,8 @@ fn the_example_follows_the_reports_ticks_and_the_shop() {
         }
         assert!(!has(&all, "Notes on this watch"), "{all:?}");
     }
+    report.take_pages = TakePages::Everything;
+    assert!(has(&said(&report, Paper::A4), "Page 1 of 3"));
     report.take_pages = TakePages::Results;
     assert!(has(&said(&report, Paper::A4), "Page 1 of 2"));
     // The shop's own paper over the region's.
@@ -805,6 +807,9 @@ mod reserve_page_tests;
 
 #[path = "watch_report/complication_page_tests.rs"]
 mod complication_page_tests;
+
+#[path = "watch_report/everything_page_tests.rs"]
+mod everything_page_tests;
 
 #[path = "watch_report/temperature_tests.rs"]
 mod temperature_tests;

@@ -78,14 +78,14 @@ fn side(dir: &Path, about: &About) -> Result<Side, String> {
     let name = |p: Position| p.words_in(about.names);
     with_take(dir, about.names, |s, ctx| {
         let shown = Shown::of(s, &name);
-        let page = match about.report.take_pages {
-            TakePages::Results => {
+        let page = match about.report.take_pages.printed() {
+            true => {
                 let title = title(s, dir, about);
                 // The first page's table has no ±.
                 let hasnt = [true; 2];
-                Some(results_page((s, ctx), &title, &shown, hasnt, about.names)?)
+                Some(results_page((s, ctx), &title, &shown, hasnt, about)?)
             }
-            _ => None,
+            false => None,
         };
         let note = s.notes.map(str::trim).filter(|n| !n.is_empty());
         let (wind, run) = wind_of(&shown.readings);

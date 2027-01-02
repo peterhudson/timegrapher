@@ -2,6 +2,7 @@
 //! Positions Test (#1866): a line for each, with its figures or why it has
 //! none. A take's figures are its row's in Watches, with their ±.
 
+use super::everything_page::with_everything;
 use super::*;
 use crate::figure_text::figure_minus;
 use crate::library::{Take, TakeTest};
@@ -189,11 +190,12 @@ fn fill(
     let shown = match test {
         _ if take.is_power_reserve() => {
             listed.line.figures = Err("Read hour by hour, so no one figure".into());
-            let pages = about.report.take_pages == TakePages::Results;
-            listed.page = s.power_reserve.as_ref().filter(|_| pages).map(|run| {
+            let pages = about.report.take_pages.printed();
+            if let Some(run) = s.power_reserve.as_ref().filter(|_| pages) {
                 let title = page_title(listed, s, own, (dir, "Power Reserve"), about);
-                reserve_page::page(&title, run, &s.readings, about.names)
-            });
+                let page = reserve_page::page(&title, run, &s.readings, about.names);
+                listed.page = Some(with_everything(page, (s, ctx), about)?);
+            }
             return Ok(());
         }
         Some(TakeTest::Complication) => {
@@ -215,10 +217,12 @@ fn fill(
             listed.temperature = temperature_of(&of_test.cloned().collect::<Vec<_>>());
             let coaxial = text_report::estimate_note(&s.readings);
             listed.said.extend(coaxial.map(String::from));
-            let pages = about.report.take_pages == TakePages::Results;
+            let pages = about.report.take_pages.printed();
             if let Some(results) = s.report.complication.as_ref().filter(|_| pages) {
                 let title = page_title(listed, s, own, (dir, &listed.line.take), about);
-                listed.page = complication_page::page(&title, (s, ctx), results, about.names)?;
+                let page = complication_page::page(&title, (s, ctx), results, about.names)?;
+                let all = |page| with_everything(page, (s, ctx), about);
+                listed.page = page.map(all).transpose()?;
             }
             return Ok(());
         }
@@ -252,14 +256,15 @@ fn fill(
         }
     };
     listed.said.extend(shown.said(s, &name));
-    if about.report.take_pages == TakePages::Results {
+    if about.report.take_pages.printed() {
         let over = crate::session_doc::over_time(ctx, &s.readings)?;
         let title = page_title(listed, s, own, (dir, &listed.line.take), about);
         let page = take_page::TakePage::new(&title, shown.averages).over(s, over, about.names);
-        listed.page = Some(match test {
+        let page = match test {
             Some(_) => page.results(&shown.table, [true; 2], about.names),
             None => page,
-        });
+        };
+        listed.page = Some(with_everything(page, (s, ctx), about)?);
     }
     Ok(())
 }

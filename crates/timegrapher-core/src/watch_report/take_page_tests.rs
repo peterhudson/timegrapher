@@ -131,7 +131,7 @@ fn the_takes_page_has_what_the_first_hasnt() {
 fn a_later_versions_level_prints_no_page_for_the_take() {
     let dir = take("later", &SIX, "{}");
     let later = Template {
-        take_pages: TakePages::Later("everything".into()),
+        take_pages: TakePages::Later("raw".into()),
         ..Template::new("Summary")
     };
     assert_eq!(pages(&dir, &later), pages(&dir, &Template::new("Summary")));
