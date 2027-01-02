@@ -98,13 +98,17 @@ impl Test {
     /// found in each visit's sound, why its saved take has no reading of
     /// one, and what its stand flagged.
     pub(crate) fn sphere_notes(&self, names: Names) -> Vec<String> {
-        // A visit that gave no rate needs no word once another has.
+        // A visit that gave no rate needs no word once another has, nor one
+        // its saved take left out a word but why.
         let rated = |p: session::Position| {
             let of = |r: &Reading| r.position == p && r.measurement.rate_s_per_day.is_some();
             self.readings_so_far().iter().any(of)
         };
-        let mut noted = self.noted();
-        noted.retain(|r| r.measurement.rate_s_per_day.is_some() || !rated(r.position));
+        let mut noted = self.readings_so_far().to_vec();
+        noted.retain(|r| {
+            let blank = self.is_left_out(r.position) && !has_figure(&r.measurement);
+            r.measurement.rate_s_per_day.is_some() || !(blank || rated(r.position))
+        });
         let estimate = text_report::estimate_note(&noted).map(String::from);
         let conditions = noted.iter().flat_map(|r| {
             text_report::conditions(&r.position.label_in(names), r.bph_set, &r.measurement)

@@ -44,7 +44,8 @@ pub const LARGEST_DIFFERENCE: &str = crate::stop::table::LARGEST_DIFFERENCE;
 pub struct SphereTable {
     /// Its rate and amplitude, each where nine positions in ten gave one.
     pub sphere_average: [Option<f64>; 2],
-    /// Beside the sphere average, where some positions weren't read.
+    /// Beside the sphere average, where some positions gave no rate or no
+    /// amplitude.
     pub sphere_note: Option<String>,
     /// Its rate, and that less the sphere average.
     pub usual_six: [Option<f64>; 2],
@@ -130,8 +131,8 @@ impl WholeSphere {
             .collect();
         let amplitudes: Vec<Option<f64>> =
             rows.iter().map(|r| r.figures.and_then(|f| f.2)).collect();
-        let amplitude = (size.list().average(&amplitudes))
-            .filter(|_| amplitudes.iter().flatten().count() >= needed(n));
+        let with_amplitude = amplitudes.iter().flatten().count();
+        let amplitude = (size.list().average(&amplitudes)).filter(|_| with_amplitude >= needed(n));
         let rates: Vec<f64> = rows.iter().filter_map(SphereRow::rate).collect();
         if order == Rows::Fastest {
             rows.sort_by(|a, b| {
@@ -143,7 +144,7 @@ impl WholeSphere {
         }
         SphereTable {
             sphere_average: [average, amplitude],
-            sphere_note: read_words(rates.len(), n),
+            sphere_note: read_words(rates.len(), with_amplitude, n),
             usual_six: [
                 self.usual_six_average_s_per_day,
                 (self.usual_six_average_s_per_day.zip(average)).map(|(u, a)| u - a),
@@ -169,14 +170,25 @@ impl WholeSphere {
     }
 }
 
-/// How many of a test's `n` positions were read, where it isn't all: "From
-/// 48 of 50 positions", or how many the average needs.
-fn read_words(read: usize, n: usize) -> Option<String> {
+/// How many of a test's `n` positions gave a rate, where it isn't all:
+/// "From 48 of 50 positions", or how many the average needs. With an
+/// average rate, also how many of them gave an amplitude, where that is
+/// another number: "From 48 of 50 positions, amplitude from 46".
+fn read_words(rates: usize, amplitudes: usize, n: usize) -> Option<String> {
     let needs = needed(n);
-    match read {
-        r if r >= n => None,
-        r if r >= needs => Some(format!("From {r} of {n} positions")),
-        _ => Some(format!("Needs {needs} of {n} positions")),
+    if rates < needs {
+        return Some(format!("Needs {needs} of {n} positions"));
+    }
+    let amplitude = match amplitudes {
+        a if a == rates => None,
+        a if a < needs => Some(format!("needs {needs}")),
+        a => Some(format!("from {a}")),
+    };
+    let from = format!("From {rates} of {n} positions");
+    match amplitude {
+        Some(a) if rates < n => Some(format!("{from}, amplitude {a}")),
+        Some(a) => Some(format!("Amplitude {a} of {n} positions")),
+        None => (rates < n).then_some(from),
     }
 }
 

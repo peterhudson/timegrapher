@@ -236,3 +236,30 @@ fn a_visit_with_no_rate_is_said_until_another_has_one() {
     // Round 2 begins with that position.
     assert_eq!(notes(27), Vec::<String>::new());
 }
+
+/// A visit the saved take left out takes no word from the position's other
+/// visit, and is said itself only until that one has a rate.
+#[test]
+fn a_visit_left_out_keeps_what_is_said_of_the_other() {
+    let names = Names::default();
+    let mut test = test_at(52);
+    let p = test.order()[4].core();
+    let other = (5..52).find(|i| test.order()[*i].core() == p).unwrap();
+    let whole = test.sphere_notes(names);
+    let of = |notes: Vec<String>| -> Vec<String> {
+        let name = p.label_in(names);
+        notes.into_iter().filter(|n| n.starts_with(&name)).collect()
+    };
+    assert!(!of(whole.clone()).is_empty(), "the fixture's: {whole:?}");
+    let blank = |test: &mut Test, i: usize| {
+        let m = &mut test.done[i].measurement;
+        (m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms) = (None, None, None);
+    };
+    blank(&mut test, 4);
+    test.saved_read = SavedRead::Read;
+    test.left_out = vec![(p, "too short".into())];
+    assert_eq!(of(test.sphere_notes(names)), of(whole));
+    blank(&mut test, other);
+    let said = of(test.sphere_notes(names));
+    assert!(said.len() == 1 && said[0].contains("too short"), "{said:?}");
+}

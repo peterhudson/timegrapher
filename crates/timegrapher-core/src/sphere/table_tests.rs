@@ -125,6 +125,35 @@ fn the_averages_say_how_many_positions_they_are_from() {
     assert_eq!(table(&[0]).usual_six, [None, None]);
 }
 
+/// Where fewer positions gave an amplitude than a rate, the note beside
+/// the sphere average says how many, or how many its amplitude needs.
+#[test]
+fn the_average_amplitude_says_its_own_count() {
+    let note = |unread: &[usize], quiet: std::ops::Range<usize>| {
+        let mut visits = rounds(SphereSize::P50, unread);
+        let keys = SphereSize::P50.keys();
+        for v in &mut visits {
+            if keys[quiet.clone()].contains(&v.figures.0) {
+                v.figures.2 = None;
+            }
+        }
+        let (positions, whole) = SphereSize::P50.read(&visits);
+        let t = whole.table(&positions, Rows::Fastest);
+        (t.sphere_average[1].is_some(), t.sphere_note)
+    };
+    let said = |s: &str| Some(s.to_string());
+    let from = said("Amplitude from 46 of 50 positions");
+    assert_eq!(note(&[], 10..14), (true, from));
+    let needs = said("Amplitude needs 45 of 50 positions");
+    assert_eq!(note(&[], 10..16), (false, needs));
+    let both = said("From 48 of 50 positions, amplitude from 46");
+    assert_eq!(note(&[7, 8], 10..12), (true, both));
+    let none = said("From 48 of 50 positions, amplitude needs 45");
+    assert_eq!(note(&[7, 8], 10..14), (false, none));
+    let few = said("Needs 45 of 50 positions");
+    assert_eq!(note(&[1, 2, 3, 4, 5, 6], 10..14), (false, few));
+}
+
 #[test]
 fn the_table_says_what_it_did_about_drift() {
     let visits = rounds(SphereSize::P26, &[]);
