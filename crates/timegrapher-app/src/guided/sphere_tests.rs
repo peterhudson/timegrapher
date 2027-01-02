@@ -253,7 +253,8 @@ fn a_visit_left_out_keeps_what_is_said_of_the_other() {
     assert!(!of(whole.clone()).is_empty(), "the fixture's: {whole:?}");
     let blank = |test: &mut Test, i: usize| {
         let m = &mut test.done[i].measurement;
-        (m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms) = (None, None, None);
+        (m.rate_s_per_day, m.amplitude_deg) = (None, None);
+        (m.beat_error_ms, m.beat_error_unlock_ms) = (None, None);
     };
     blank(&mut test, 4);
     test.saved_read = SavedRead::Read;
