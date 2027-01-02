@@ -3,7 +3,7 @@
 //! first page.
 
 use super::*;
-use crate::chart_scale::{axis_number, axis_tick, step_for};
+use crate::chart_scale::{axis_number, axis_tick, round_step, step_for};
 use crate::session::PositionGroup;
 use crate::session_doc::{OverTime, WindowValue};
 use crate::steadiness::SeriesKind;
@@ -19,6 +19,8 @@ pub(super) struct TakePage {
     /// The table of positions, where the first page hasn't it.
     table: Option<Table>,
     differences: Vec<[String; 2]>,
+    /// A Power Reserve Test's, in place of all but its averages.
+    pub(super) run: Option<reserve_page::Run>,
 }
 
 impl TakePage {
@@ -35,6 +37,7 @@ impl TakePage {
             stretches: Vec::new(),
             table: None,
             differences: Vec::new(),
+            run: None,
         }
     }
 
@@ -117,6 +120,9 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
     l.y += 2.0;
     l.paragraph(&p.movement, SECONDARY);
     draw_averages(l, &p.averages);
+    if let Some(run) = &p.run {
+        reserve_page::draw(l, run);
+    }
     let drawn = [
         ("Rate over the take", SeriesKind::Rate),
         ("Amplitude over the take", SeriesKind::Amplitude),
@@ -141,7 +147,7 @@ pub(super) fn draw(l: &mut Layout, p: &TakePage) {
 /// How high a chart's plot is, in the page's rows, so it closes up as they
 /// do, and the room left of it for its scale.
 const PLOT_ROWS: f32 = 5.0;
-const SCALE_W: f32 = 44.0;
+pub(super) const SCALE_W: f32 = 44.0;
 /// How high one line of a position's name over them is.
 const NAME_LINE: f32 = 14.0;
 
@@ -182,15 +188,8 @@ fn draw_over_time(l: &mut Layout, heading: &str, kind: SeriesKind, all: &[Stretc
     }
     let y = |v: f64| foot - ((v - lo) / (hi - lo)) as f32 * plot_h;
     let rate = kind == SeriesKind::Rate;
-    for i in 0..=((hi - lo) / step).round() as i32 {
-        let v = lo + step * f64::from(i);
-        let (at, zero) = (y(v), rate && v.abs() < step / 2.0);
-        let colour = if zero { colour::ZERO } else { colour::RULE };
-        l.sheet.line((left, at), (right, at), 1.0, colour);
-        let unit = if rate { "" } else { "°" };
-        let text = format!("{}{unit}", axis_tick(v, step, rate));
-        l.sheet.text_right((left - 8.0, at), &text, SMALL);
-    }
+    let unit = if rate { "" } else { "°" };
+    draw_scale(l, [left, top, right, foot], [lo, hi, step], (rate, unit));
     draw_minutes(l, (left, right, foot), end_s);
     for line in &lines {
         for run in joined(line) {
@@ -206,6 +205,34 @@ fn draw_over_time(l: &mut Layout, heading: &str, kind: SeriesKind, all: &[Stretc
     }
     l.y = foot + 26.0;
     true
+}
+
+/// The scale of a chart in `[left, top, right, foot]` from `lo` to `hi`: a
+/// line across and its figure, with its sign and its unit, at each `step`, or
+/// at a rounder one where those would crowd.
+pub(super) fn draw_scale(
+    l: &mut Layout,
+    [left, top, right, foot]: [f32; 4],
+    [lo, hi, mut step]: [f64; 3],
+    (signed, unit): (bool, &str),
+) {
+    let apart = |step: f64| (step / (hi - lo)) as f32 * (foot - top);
+    while apart(step) < 13.0 {
+        step = round_step(2.0 * step);
+    }
+    let first = (lo / step - 1e-9).ceil() as i32;
+    for i in first..=(hi / step + 1e-9).floor() as i32 {
+        let v = step * f64::from(i);
+        let at = foot - ((v - lo) / (hi - lo)) as f32 * (foot - top);
+        let colour = if signed && i == 0 {
+            colour::ZERO
+        } else {
+            colour::RULE
+        };
+        l.sheet.line((left, at), (right, at), 1.0, colour);
+        let text = format!("{}{unit}", axis_tick(v, step, signed));
+        l.sheet.text_right((left - 8.0, at), &text, SMALL);
+    }
 }
 
 /// A position's name over its stretch, from `top` under the charts'
@@ -270,11 +297,21 @@ fn draw_minutes(l: &mut Layout, (left, right, foot): (f32, f32, f32), end_s: f64
         _ => (60.0, "min"),
     };
     let end = end_s / unit_s;
-    let step = step_for(end);
+    draw_times(l, [left, foot, right, foot], (end, step_for(end)), unit);
+}
+
+/// A chart's time in `[left, top, right, foot]` from 0 to `end` of `unit`,
+/// each `step` named under it and marked from `top` down.
+pub(super) fn draw_times(
+    l: &mut Layout,
+    [left, top, right, foot]: [f32; 4],
+    (end, step): (f64, f64),
+    unit: &str,
+) {
     for i in 0..=((end / step) + 1e-9).floor() as i32 {
         let v = step * f64::from(i);
         let x = left + (v / end) as f32 * (right - left);
-        l.sheet.line((x, foot), (x, foot + 4.0), 1.0, colour::RULE);
+        l.sheet.line((x, top), (x, foot + 4.0), 1.0, colour::RULE);
         let text = match i {
             0 => format!("0 {unit}"),
             _ => axis_number(v, step),

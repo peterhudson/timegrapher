@@ -1314,6 +1314,7 @@ fn draw_footers(l: &mut Layout) {
 
 mod example;
 mod list;
+mod reserve_page;
 mod take_page;
 mod two_tests;
 

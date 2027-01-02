@@ -1,0 +1,254 @@
+use super::*;
+use crate::power_reserve::{Results, FILE, SCHEMA};
+use crate::steadiness::SeriesKind;
+use list_tests::{after, beside, edit, pages as all_pages};
+use serde_json::{json, Value};
+
+/// A Power Reserve Test's take whose results are `own` over those of a run of
+/// `hours`, its last one a half.
+fn reserve(name: &str, hours: &[Value], own: Value) -> (PathBuf, Results) {
+    let test = take(name, &SIX[..1], "{}");
+    let dir = beside(&test, "2026-12-14 08.00 Reserve", &SIX[..1], None);
+    let run_s = 3600.0 * hours.len() as f64 - 1800.0;
+    let mut kept = json!({
+        "schema": SCHEMA, "started_utc": "2026-12-14T16:00:00Z", "position": "DU",
+        "sound_kept": true, "ending": "stopped", "first_beat_s": 0.1,
+        "last_beat_s": run_s + 0.1, "run_s": run_s, "hours": hours,
+    });
+    for (k, v) in own.as_object().unwrap() {
+        kept[k] = v.clone();
+    }
+    // The session file's say on the wind is the one that counts.
+    if let Some(h) = own["wind_h"].as_f64() {
+        let wind = format!("settle_s = 0.0\nwind_h = {h:.1}");
+        edit(&dir, |t| t.replace("settle_s = 0.0", &wind));
+    }
+    std::fs::write(dir.join(FILE), kept.to_string()).unwrap();
+    let r = crate::power_reserve::read_whole(&dir).unwrap().unwrap();
+    (dir, r)
+}
+
+/// Hour `i`, its amplitude falling from 280° by one each hour.
+fn hour(i: usize, own: Value) -> Value {
+    let mut h = json!({
+        "hour": i, "span_s": 3600.0, "rate_s_per_day": 2.0 + 0.3 * (i % 3) as f64, "amplitude_deg": 280.0 - i as f64,
+        "beat_error_ms": 0.1, "rate_se": 0.2, "amplitude_se": 1.0, "read_s": 3600.0,
+    });
+    for (k, v) in own.as_object().unwrap() {
+        h[k] = v.clone();
+    }
+    h
+}
+
+fn hours(n: usize, own: impl Fn(usize) -> Value) -> Vec<Value> {
+    let mut all: Vec<Value> = (0..n).map(|i| hour(i, own(i))).collect();
+    all[n - 1]["span_s"] = json!(1800.0);
+    all
+}
+
+/// The report on the take in `dir` with a page for it, and its texts.
+fn report(dir: &Path) -> (Sheet<'static>, Vec<Vec<String>>) {
+    let report = Template {
+        take_pages: TakePages::Results,
+        ..Template::new("Standard")
+    };
+    let shop = Shop::default();
+    let about = about(None, &report, &shop);
+    let takes = [dir.to_path_buf()];
+    let (title, parts) = list::read(&takes, &about).unwrap();
+    let sheet = draw(&title, &parts, &[], (&shop, None), about.paper, &[]);
+    (sheet, all_pages(&takes, &about))
+}
+
+fn done(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// The figures a run is known by are its length, its first hour's amplitude
+/// and the amplitude of the hour a day on, each with its ±; then a chart of
+/// each of rate, amplitude and temperature, and what the app says of the run.
+#[test]
+fn a_power_reserve_test_has_a_page_of_its_own() {
+    let warm = |i| match i {
+        3 => json!({}),
+        _ => json!({ "temperature_c": 20.0 + i as f64 / 10.0 }),
+    };
+    let (dir, r) = reserve("reserve", &hours(30, warm), json!({}));
+    let (_, pages) = report(&dir);
+    assert_eq!(pages.len(), 2, "{pages:#?}");
+    let page = &pages[1];
+    let all = page.join("\n");
+    assert!(all.contains("Power Reserve · 14 December 2026, 8:00 am"));
+    assert_eq!(after(page, "Ran", 1), ["29 h 30 min"]);
+    assert_eq!(after(page, "Amplitude, first hour", 2), ["280°", "± 1°"]);
+    assert_eq!(after(page, "Amplitude after 24 h", 2), ["256°", "± 1°"]);
+    let headings = ["Rate (s/d)", "Amplitude (°)", "Temperature (°C)"];
+    let headings = headings.map(|h| h.replace(" (", ", each hour ("));
+    let at = headings.map(|h| page.iter().position(|t| *t == h).expect("a chart"));
+    assert!(at.is_sorted(), "{all}");
+    // Every sixth hour is marked under each.
+    assert_eq!(page.iter().filter(|t| *t == "18").count(), 3, "{all}");
+    let said = all.replace('\n', " ");
+    assert!(said.contains(&r.sentence("Dial Up")), "{said}");
+    assert!(said.contains(r.measured()), "{said}");
+    assert!(said.contains("Each step is one hour. A gap is an hour with no figure."));
+    assert!(
+        !said.contains("grey") && !said.contains("came back"),
+        "{said}"
+    );
+    done(&dir);
+}
+
+/// What is drawn: each hour across its own time and at its own height, a gap
+/// where one has no figure, one far off the rest at the edge and counted, one
+/// read from little of its hour in grey.
+#[test]
+fn each_hour_is_drawn_as_the_pane_has_it() {
+    let thin = json!([{ "code": "reading_windows", "reading": "amplitude",
+        "windows_used": 40, "windows_in_span": 1800 }]);
+    let own = |i| match i {
+        0 => json!({ "caveats": thin }),
+        5 => json!({ "rate_s_per_day": null, "amplitude_deg": null }),
+        11 => json!({ "rate_s_per_day": -900.0 }),
+        _ => json!({}),
+    };
+    let (dir, r) = reserve("reserve-steps", &hours(12, own), json!({}));
+    let scale = chart_scale(&r, SeriesKind::Rate);
+    assert_eq!(scale.off[11], Some(crate::power_reserve::OffSide::Below));
+    let (sheet, pages) = report(&dir);
+    let said = pages[1].join(" ");
+    assert!(said.contains(&scale.off_words().unwrap()), "{said}");
+    assert!(said.contains("A grey step was read from only part of its hour."));
+    let why = r.hours[0].thin(crate::confidence::Figure::Amplitude);
+    let why = why.unwrap().long(None).unwrap();
+    assert!(said.contains(&format!("Amplitude, first hour: {why}")));
+    assert!(said.contains("Amplitude after 24 h – it ran for less"));
+
+    let marks = &sheet.marks()[1];
+    // The level steps, in the order drawn: from, to, height and colour.
+    let steps: Vec<(f32, f32, f32, u32)> = (marks.iter())
+        .filter_map(|m| match *m {
+            Mark::Line {
+                from,
+                to,
+                width,
+                colour,
+            } if width > 1.1 && from.1 == to.1 => Some((from.0, to.0, from.1, colour)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps.len(), 22, "eleven hours of each");
+    let (rate, amplitude) = steps.split_at(11);
+    let hour_w = rate[0].1 - rate[0].0;
+    for chart in [rate, amplitude] {
+        // The sixth has none, and the last is half as long.
+        assert!((chart[5].0 - chart[4].1 - hour_w).abs() < 0.01, "{chart:?}");
+        let last = chart[10];
+        assert!((last.1 - last.0 - hour_w / 2.0).abs() < 0.01, "{chart:?}");
+        assert!(chart[..5]
+            .windows(2)
+            .all(|p| (p[1].0 - p[0].1).abs() < 0.01));
+    }
+    assert!(amplitude.windows(2).all(|p| p[1].2 > p[0].2), "it falls");
+    let down = amplitude[1].2 - amplitude[0].2;
+    assert!((amplitude[10].2 - amplitude[0].2 - 11.0 * down).abs() < 0.01);
+    assert_eq!(amplitude[0].3, colour::EARLIER);
+    assert!(amplitude[1..]
+        .iter()
+        .chain(rate)
+        .all(|s| s.3 == colour::INK));
+    let bars = marks.iter().filter_map(|m| match *m {
+        Mark::Block { place, colour } if colour == colour::INK => Some(place),
+        _ => None,
+    });
+    let bars: Vec<[f32; 4]> = bars.collect();
+    assert_eq!(bars.len(), 1, "{bars:?}");
+    assert!((bars[0][0] - rate[10].0).abs() < 0.01);
+    assert!((bars[0][1] + bars[0][3] - rate[10].2).abs() < 0.01);
+    done(&dir);
+}
+
+fn chart_scale(r: &Results, kind: SeriesKind) -> crate::power_reserve::ChartScale {
+    crate::power_reserve::chart_scale(&r.hours, kind, true).unwrap()
+}
+
+/// What limits a run is said on its page: an end before the watch stopped, a
+/// start not at full wind, the beats' pauses, a rate on the sound card's own
+/// clock, no rate at all, and hours left out or too short to draw.
+#[test]
+fn what_limits_the_run_is_said_on_its_page() {
+    let says = |name: &str, hours: &[Value], own: Value| {
+        let (dir, r) = reserve(name, hours, own);
+        let (_, pages) = report(&dir);
+        done(&dir);
+        (r, pages[1].clone())
+    };
+    let clock = |_| json!({ "caveats": [{ "code": "clock_unknown" }] });
+    let (r, page) = says(
+        "reserve-cut",
+        &hours(3, clock),
+        json!({ "ending": "recording_failed", "wind_h": 24.0,
+            "pauses": [{ "from_s": 4000.0, "to_s": 4100.0 }] }),
+    );
+    assert_eq!(after(&page, "Ran at least", 1), ["2 h 30 min"]);
+    let all = page.join(" ");
+    assert!(all.contains(&r.ending_text()), "{all}");
+    assert!(all.contains("from 24 h after winding") && !all.contains("Power reserve "));
+    assert!(all.contains("Beats stopped and came back 1 time on the way."));
+    assert!(all.contains(UNCORRECTED), "{all}");
+
+    let none = |_| json!({ "rate_s_per_day": null });
+    let all = says("reserve-none", &hours(3, none), json!({})).1.join(" ");
+    assert!(all.contains("No rate could be read in any hour."), "{all}");
+    assert!(!all.contains("Rate, each hour") && !all.contains(UNCORRECTED));
+
+    let all = says("reserve-short", &hours(1, |_| json!({})), json!({})).1;
+    assert_eq!(after(&all, "Amplitude, first hour", 1), ["280°"]);
+    let all = all.join(" ");
+    assert!(all.contains("The run has no whole hour, so no hours are drawn."));
+    assert!(!all.contains("each hour ("), "{all}");
+}
+
+/// A run turned through several positions names them, and its page says what
+/// its hours are; rows of a round each are called so.
+#[test]
+fn a_turned_run_says_what_its_hours_are() {
+    let cycle = |each_s: f64| {
+        json!({ "positions": ["DU", "CD"], "settle_s": 20.0, "each_s": each_s, "visits": [],
+            "pause_positions": [], "stopped_in": "CD" })
+    };
+    let own = |each_s| json!({ "position": "DU CD", "cycle": cycle(each_s), "hours_read": "whole_rounds" });
+    let mean = |_| json!({ "mean_of": { "positions": 2, "rounds": 5 } });
+    let (dir, r) = reserve("reserve-turned", &hours(3, mean), own(60.0));
+    let all = report(&dir).1[1].join(" ");
+    done(&dir);
+    assert!(all.contains("in Dial Up, Crown Down."), "{all}");
+    assert!(all.contains(&r.cycle.as_ref().unwrap().text(PositionNames::Crown)));
+    assert!(all.contains(&r.hours_words().unwrap()), "{all}");
+
+    let round = |i: usize| {
+        json!({ "start_s": 5400.0 * i as f64, "span_s": 5400.0, "hour": 3 * i / 2,
+            "mean_of": { "positions": 2, "rounds": 1 } })
+    };
+    let rows: Vec<Value> = (0..20).map(|i| hour(i, round(i))).collect();
+    let (dir, _) = reserve("reserve-rounds", &rows, own(2680.0));
+    let page = report(&dir).1.remove(1);
+    done(&dir);
+    assert_eq!(after(&page, "Amplitude, first round", 1), ["280°"]);
+    // The round from 24 h on, the seventeenth.
+    assert_eq!(after(&page, "Amplitude after 24 h", 1), ["264°"]);
+    assert!(page.contains(&"Rate, each round (s/d)".into()), "{page:#?}");
+    assert!(page
+        .join(" ")
+        .contains("Each step is one whole round, the mean of 2 positions."));
+}
+
+/// With no pages for takes there is its line alone.
+#[test]
+fn a_report_without_pages_for_takes_has_none_for_it() {
+    let (dir, _) = reserve("reserve-off", &hours(3, |_| json!({})), json!({}));
+    let (report, shop) = (Template::new("Summary"), Shop::default());
+    let pages = all_pages(std::slice::from_ref(&dir), &about(None, &report, &shop));
+    assert_eq!(pages.len(), 1, "{pages:#?}");
+    done(&dir);
+}

@@ -123,6 +123,9 @@ pub fn step_for(span: f64) -> f64 {
     round_step((span / SCALE_STEPS).max(1e-12))
 }
 
+/// The steps, in hours, an axis of a run's hours goes up in.
+pub const HOUR_STEPS: [f64; 7] = [1.0, 2.0, 3.0, 6.0, 12.0, 24.0, 48.0];
+
 /// A scale with round ends: `lo` to `hi` snapped out to the nearest
 /// [`round_step`] about a fifth of their span, and that step, as
 /// `(lo, hi, step)`. −91.9 to −21.9 reads −100 to −20 in steps of 20.
