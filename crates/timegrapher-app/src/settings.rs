@@ -109,6 +109,9 @@ pub struct Settings {
     /// `my_list`, or where this build can't read them.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
     pub test_positions: Option<RunDownPositions>,
+    /// The whole-sphere test picked in their place (#3064).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
+    pub test_sphere: Option<timegrapher_core::sphere::SphereSize>,
     /// The Positions Test's menu before #3705, "six", "ten" or "my_list",
     /// and My List's stops: read once ([`Settings::positions_picked`]),
     /// never written.
@@ -576,6 +579,7 @@ impl Default for Settings {
             ten_positions: false,
             reserve_positions: None,
             test_positions: None,
+            test_sphere: None,
             positions_list: serde_json::Value::Null,
             my_list: serde_json::Value::Null,
             custom_calibres: Vec::new(),

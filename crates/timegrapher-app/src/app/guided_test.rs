@@ -104,6 +104,11 @@ pub(super) struct GuidedTest {
     /// The Positions Test's picker: the positions the next test measures
     /// (#3705), kept in the settings. A plan's step has its own.
     pub(super) test_positions: RunDownPositions,
+    /// The whole-sphere test picked in its place (#3064), kept in the
+    /// settings: run only as [`TimegrapherApp::next_sphere`] has it.
+    pub(super) test_sphere: Option<timegrapher_core::sphere::SphereSize>,
+    /// The stand's move-through before a whole-sphere test.
+    pub(super) move_through: Option<super::move_through::MoveThrough>,
     /// The guided test to begin once the ask before listening is
     /// answered, and for the Positions Test whether just after winding
     /// (`None`) or the 24 hour half.
@@ -193,6 +198,8 @@ impl Default for GuidedTest {
             cursor: None,
             guided_measure_s: guided::MEASURE_S,
             test_positions: RunDownPositions::CycleSix,
+            test_sphere: None,
+            move_through: None,
             guided_after_ask: None,
             poise_trial: Default::default(),
             poise_compare: Default::default(),

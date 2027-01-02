@@ -625,3 +625,34 @@ fn a_position_is_labelled_as_it_was_typed() {
     );
     assert_eq!(p.label_as_typed("something else"), p.display_label());
 }
+
+/// A whole-sphere test's leaning position follows the names chosen: the
+/// hour on top in Hour Up, the hour at the bottom in the other three
+/// (#3064). Angles a user named keep that name.
+#[test]
+fn a_leaning_position_follows_the_names_chosen() {
+    use crate::stop::Stop;
+    let typed = |name: &str| {
+        let stop = Stop::Typed {
+            name: name.into(),
+            tilt_deg: 26.9,
+            rotation_deg: 125.0,
+        };
+        stop.key().unwrap()
+    };
+    let p = typed("1:30 Down, dial 22° up");
+    for (names, said) in [
+        (Crown, "1:30 Down, dial 22° up"),
+        (HourUp, "7:30 Up, dial 22° up"),
+        (HourDown, "1:30 Down, dial 22° up"),
+        (Pendant, "1:30 Down, dial 22° up"),
+    ] {
+        assert_eq!(p.words_in(names), said);
+        assert_eq!(p.short_in(names), said);
+        assert_eq!(p.label_in(names), said);
+    }
+    let named = typed("Wrist Out");
+    assert!(PositionNames::ALL
+        .iter()
+        .all(|&n| named.label_in(n) == "Wrist Out"));
+}

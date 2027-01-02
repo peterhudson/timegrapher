@@ -7,19 +7,51 @@
 
 use super::*;
 use timegrapher_core::plan::picks::{self, Set};
+use timegrapher_core::plan::EACH_POSITION_S;
 use timegrapher_core::session::Position as CorePosition;
+use timegrapher_core::sphere::{test as sphere, SphereSize};
+use timegrapher_core::take::SETTLE_S;
 
 /// The gap between two columns of boxes, points.
 const COLUMN_GAP: f32 = 12.0;
 
+/// The whole-sphere tests' row under the sets (#3064): whether the station
+/// has the stand they need, the one picked, what it does, said in place
+/// of the order, and the one a click picks.
+pub(super) struct SphereRow {
+    pub(super) can: bool,
+    pub(super) size: Option<SphereSize>,
+    pub(super) words: Option<String>,
+    pub(super) picked: Option<SphereSize>,
+}
+
+impl SphereRow {
+    fn show(&mut self, ui: &mut egui::Ui) {
+        ui.add_enabled_ui(self.can, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}:", sphere::WHOLE_SPHERE));
+                for size in SphereSize::ALL {
+                    let on = self.size == Some(size);
+                    if (ui.add(egui::Button::selectable(on, size.name()).frame(true))).clicked() {
+                        self.picked = Some(size);
+                    }
+                }
+            });
+        })
+        .response
+        .on_disabled_hover_text(sphere::NEEDS_STAND);
+    }
+}
+
 /// The picker's button, saying `shown`, and its popup on `ps`, their names
-/// in `names`; `above` is drawn over the sets. The positions picked, once
-/// a click changes them.
+/// in `names`; `above` is drawn over the sets, and the whole-sphere row
+/// under them where given. The positions picked, once a click changes them.
 pub(super) fn picker(
     ui: &mut egui::Ui,
     id: egui::Id,
     (shown, hover): (&str, &str),
     (ps, names): (&[CorePosition], position::Names),
+    sphere: Option<&mut SphereRow>,
     above: impl FnOnce(&mut egui::Ui),
 ) -> Option<Vec<CorePosition>> {
     // As wide as its words, or as the row has room for, its hover giving
@@ -41,7 +73,7 @@ pub(super) fn picker(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             above(ui);
-            picker_body(ui, id, ps, names)
+            picker_body(ui, id, (ps, names), sphere)
         });
     r.response.on_hover_text(hover);
     r.inner.flatten()
@@ -51,8 +83,8 @@ pub(super) fn picker(
 fn picker_body(
     ui: &mut egui::Ui,
     id: egui::Id,
-    ps: &[CorePosition],
-    names: position::Names,
+    (ps, names): (&[CorePosition], position::Names),
+    mut sphere: Option<&mut SphereRow>,
 ) -> Option<Vec<CorePosition>> {
     let mut picked = None;
     let now = Set::of(ps);
@@ -66,6 +98,9 @@ fn picker_body(
             }
         }
     });
+    if let Some(row) = sphere.as_mut() {
+        row.show(ui);
+    }
     ui.add_space(4.0);
     // The last one ticked stays: one position listed twice is one.
     let one = picks::in_order(ps).len() == 1;
@@ -95,8 +130,15 @@ fn picker_body(
     let quiet = theme::pal(ui).text_secondary;
     let font = egui::TextStyle::Body.resolve(ui.style());
     let tallest = picks::order_line(&picks::ORDER, names).unwrap_or_default();
-    let room = ui.fonts_mut(|f| f.layout(tallest, font, quiet, w).size().y);
-    let line = picks::order_line(ps, names).unwrap_or_default();
+    let longest = SphereSize::P50.picked_words(SETTLE_S, EACH_POSITION_S);
+    let room = [Some(tallest), sphere.is_some().then_some(longest)]
+        .into_iter()
+        .flatten()
+        .map(|t| ui.fonts_mut(|f| f.layout(t, font.clone(), quiet, w).size().y))
+        .fold(0.0, f32::max);
+    let line = (sphere.and_then(|s| s.words.clone()))
+        .or_else(|| picks::order_line(ps, names))
+        .unwrap_or_default();
     // Left, as a popup's own layout would spread the words of a line.
     let left = egui::Layout::top_down(egui::Align::LEFT);
     ui.allocate_ui_with_layout(egui::vec2(w, room), left, |ui| {

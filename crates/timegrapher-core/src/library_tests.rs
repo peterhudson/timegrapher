@@ -300,6 +300,21 @@ fn a_tests_facts_leave_out_its_last_window() {
         poise.facts(Some(TakeTest::Poise)),
         ["Dynamic Poise Test", "9H, 7H30", "2:00"]
     );
+    // A whole-sphere test's positions are counted, not listed; all ten
+    // named ones are listed (#3064).
+    let of = |positions: Vec<String>| {
+        let t = Take {
+            positions,
+            ..t.clone()
+        };
+        t.facts(Some(TakeTest::Positions))
+    };
+    let stops = crate::sphere::SphereSize::P26.stops();
+    let sphere = stops.iter().map(|s| s.key().unwrap().file_code());
+    let sphere = of(sphere.map(|c| c.to_string()).collect());
+    assert_eq!(sphere, ["Positions Test", "26 positions", "2:00"]);
+    let ten = of(Position::TEN.map(|p| p.code().to_string()).to_vec());
+    assert!(ten[1].starts_with("Dial Up, Dial Down, "), "{ten:?}");
     let r = Take {
         power_reserve: Some(crate::power_reserve::Summary {
             run_s: 5400.0,

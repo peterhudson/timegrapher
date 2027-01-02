@@ -202,9 +202,13 @@ impl TimegrapherApp {
         {
             let of = t.order().len();
             let step = (t.step + 1).min(of);
+            let at = match t.sphere_size() {
+                Some(size) => size.place_words(step - 1, of),
+                None => format!("{step} of {of}"),
+            };
             Some((
                 NewTake::of(t.kind),
-                format!("{}, {step} of {of}", t.step_code(t.step.min(of - 1))),
+                format!("{}, {at}", t.step_code(step - 1)),
             ))
         } else {
             None

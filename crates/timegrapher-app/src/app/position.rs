@@ -207,25 +207,13 @@ impl Position {
     /// `names`, made once each so the strip's bands can keep them.
     fn shown(self, names: Names) -> &'static [String; 6] {
         if let Position::Typed(t) = self {
-            return typed_shown(t);
+            return typed_shown(t, names);
         }
         static SHOWN: std::sync::OnceLock<Vec<[String; 6]>> = std::sync::OnceLock::new();
         let shown = SHOWN.get_or_init(|| {
             Names::ALL
                 .into_iter()
-                .flat_map(|n| {
-                    Position::TEN.iter().map(move |p| {
-                        let c = p.core();
-                        [
-                            c.short_in(n),
-                            c.words_in(n),
-                            c.label_in(n),
-                            c.also_in(n).unwrap_or_default(),
-                            c.short_beside_in(n).unwrap_or_default(),
-                            c.tag_in(n),
-                        ]
-                    })
-                })
+                .flat_map(|n| Position::TEN.iter().map(move |p| words_of(p.core(), n)))
                 .collect()
         });
         let n = Names::ALL.iter().position(|n| *n == names).unwrap_or(0);
@@ -273,25 +261,28 @@ pub fn with_codes(name: &str, codes: &str) -> String {
     }
 }
 
-/// Typed angles' code, name, label, other names, code beside and tag: their own name, in
-/// every choice, and no other names; made once for each typed stop.
-fn typed_shown(t: Typed) -> &'static [String; 6] {
+/// Core's words for `c` in `n`, as [`Position::shown`] keeps them.
+fn words_of(c: Core, n: Names) -> [String; 6] {
+    [
+        c.short_in(n),
+        c.words_in(n),
+        c.label_in(n),
+        c.also_in(n).unwrap_or_default(),
+        c.short_beside_in(n).unwrap_or_default(),
+        c.tag_in(n),
+    ]
+}
+
+/// The same of typed angles, made once for each typed stop and choice.
+fn typed_shown(t: Typed, names: Names) -> &'static [String; 6] {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static SHOWN: OnceLock<Mutex<HashMap<Typed, &'static [String; 6]>>> = OnceLock::new();
+    type Shown = HashMap<(Typed, Names), &'static [String; 6]>;
+    static SHOWN: OnceLock<Mutex<Shown>> = OnceLock::new();
     let mut shown = SHOWN
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    shown.entry(t).or_insert_with(|| {
-        let c = Core::Typed(t);
-        Box::leak(Box::new([
-            c.short_in(Names::Crown),
-            c.words_in(Names::Crown),
-            c.label_in(Names::Crown),
-            String::new(),
-            c.short_beside_in(Names::Crown).unwrap_or_default(),
-            c.tag_in(Names::Crown),
-        ]))
-    })
+    (shown.entry((t, names)))
+        .or_insert_with(|| Box::leak(Box::new(words_of(Core::Typed(t), names))))
 }

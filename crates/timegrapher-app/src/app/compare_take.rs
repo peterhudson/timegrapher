@@ -161,6 +161,7 @@ pub(super) fn full_wind_of_take(
         // A plain take keeps no list: its positions as its table reads
         // them.
         stops: Vec::new(),
+        sphere: None,
     })
 }
 

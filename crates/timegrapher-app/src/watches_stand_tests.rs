@@ -358,6 +358,7 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
             engine: crate::guided::engine(),
             full_wind_unread: false,
             stops: Vec::new(),
+            sphere: None,
         };
         let dir = base.join(name);
         std::fs::create_dir_all(&dir).unwrap();

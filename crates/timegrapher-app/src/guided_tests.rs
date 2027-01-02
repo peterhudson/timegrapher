@@ -74,6 +74,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 clock_corrected: None,
             }],
             stops: Vec::new(),
+            sphere: None,
         };
         std::fs::write(take.join(RESULTS_FILE), f.to_json()).unwrap();
     };
@@ -126,6 +127,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         measure_s: None,
         positions: vec![row("DU")],
         stops: Vec::new(),
+        sphere: None,
     };
     assert_eq!(
         choice_text(&f, Default::default()),
@@ -155,7 +157,7 @@ fn drawn(test: &Test, phase: Phase, live: Option<&FreeCell>) -> Vec<(String, egu
 }
 
 /// [`drawn`] for any test, or none with an opened take's `saved` results.
-fn drawn_with(
+pub(super) fn drawn_with(
     test: Option<&Test>,
     phase: Option<Phase>,
     saved: Option<&FullWind>,
@@ -1456,6 +1458,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         engine: crate::guided::engine(),
         full_wind_unread: false,
         stops: Vec::new(),
+        sphere: None,
     };
     let later = FullWind {
         began_unix: full.began_unix + 24.5 * 3600.0,
@@ -1645,6 +1648,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         engine: crate::guided::engine(),
         full_wind_unread: false,
         stops: Vec::new(),
+        sphere: None,
     };
     let later = FullWind {
         wind_h: Some(24.5),
@@ -2893,6 +2897,7 @@ fn wound(wind_h: f64) -> Option<(FullWind, f64)> {
         measure_s: None,
         positions: Vec::new(),
         stops: Vec::new(),
+        sphere: None,
     };
     Some((full, wind_h))
 }

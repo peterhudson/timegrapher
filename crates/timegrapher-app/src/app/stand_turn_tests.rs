@@ -25,6 +25,10 @@ thread_local! {
     /// While [`OPENER`] is set, whether the stand can't turn the watch, as
     /// core's settings would say ([`super::unready`]).
     pub(crate) static UNREADY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// While [`OPENER`] is set, why the stand can't hold the watch in every
+    /// position asked ([`super::reaches`]).
+    pub(crate) static OUT_OF_REACH: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Stands opened on this thread are `fake`s noting to `log`.

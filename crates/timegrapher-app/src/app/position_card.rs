@@ -467,19 +467,20 @@ impl TimegrapherApp {
             };
             // A menu keeps the size it first opened at: one of its own for
             // six and for ten, or ten open cut to six (#3661).
-            let mut combo = egui::ComboBox::from_id_salt(("position", self.card_ten()));
+            let mut combo = egui::ComboBox::from_id_salt(("position", self.card_ten())).truncate();
             if compact {
                 let s = ui.spacing_mut();
                 (s.icon_width, s.icon_spacing, s.button_padding.x) = (0.0, 0.0, pad);
-                combo = combo.icon(|_, _, _, _| {}).truncate();
+                combo = combo.icon(|_, _, _, _| {});
             }
             let combo = combo
                 .width(menu_w)
                 // Tall enough for all ten: egui's default height hides the
                 // 45° stops below a scroll (Walter, #1491).
                 .height(f32::INFINITY)
-                .selected_text(text)
-                .show_ui(ui, |ui| {
+                .selected_text(text);
+            let menu = |ui: &mut egui::Ui| {
+                combo.show_ui(ui, |ui| {
                     for &p in Position::offered(self.card_ten()) {
                         if ui
                             .selectable_label(p == here && !not_known, p.label_in(names))
@@ -489,8 +490,12 @@ impl TimegrapherApp {
                         }
                     }
                 })
-                .response
-                .on_hover_text(&hint);
+            };
+            // A longer name, of a whole-sphere test's, is cut to the room
+            // the › leaves it: the card says it in full above.
+            let room = Vec2::new(menu_w, theme::CONTROL_H);
+            let combo = ui.allocate_ui(room, menu).inner.response;
+            let combo = combo.on_hover_text(&hint);
             if let Some(c) = cursor {
                 paint_cursor(ui.painter(), combo.rect, c, now, pal.accent);
             }

@@ -44,6 +44,7 @@ fn halves() -> FullWind {
         engine: crate::guided::engine(),
         full_wind_unread: false,
         stops: Vec::new(),
+        sphere: None,
     };
     FullWind {
         began_unix: full.began_unix + 24.1 * 3600.0,

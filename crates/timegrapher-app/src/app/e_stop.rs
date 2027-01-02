@@ -718,8 +718,11 @@ impl TimegrapherApp {
     /// it began (Norm 258 on #3348).
     pub(super) fn resume_bench(&mut self, turning: bool) {
         // The card's turn goes on, and the status bar says so again; one
-        // that had arrived has nothing left to say.
+        // that had arrived has nothing left to say, and a move-through's
+        // banner says where it goes.
+        let through = self.move_through().is_some();
         let going = (self.bench.test.card_turn.as_mut())
+            .filter(|_| !through)
             .and_then(|t| t.going_to().filter(|_| !t.stand_mut().catching_up()));
         let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
         match going {

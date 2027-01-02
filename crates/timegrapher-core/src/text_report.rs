@@ -183,6 +183,34 @@ pub fn positions_listed(
     out
 }
 
+/// The report of a whole-sphere Positions Test (#3064): the heading, its
+/// figures over the sphere, a row for each position as its pane lists them,
+/// with the columns of [`positions`], then `notes`.
+pub fn sphere(header: &Header, t: &crate::sphere::SphereTable, notes: &[String]) -> String {
+    let mut out = heading_of("Positions Test over the Whole Sphere", header, &[]);
+    let summary = t.summary().map(|(name, [rate, from, amplitude])| {
+        // A difference has no sign; an average over the positions has.
+        let sign = name != crate::sphere::table::LARGEST_DIFFERENCE;
+        vec![
+            name.into(),
+            if sign { signed } else { plain }(rate, base_digits::RATE),
+            from.map_or_else(String::new, |v| signed(Some(v), base_digits::RATE)),
+            amplitude.map_or_else(String::new, |v| plain(Some(v), base_digits::AMPLITUDE)),
+            String::new(),
+        ]
+    });
+    let rows = (t.rows.iter())
+        .map(|r| figure_cells(r.position.label_in(header.names), r.figures, r.from_average));
+    let rows: Vec<_> = heads("From Average")
+        .into_iter()
+        .chain(summary)
+        .chain(rows)
+        .collect();
+    out += &table(&rows, 2, t.rows.len());
+    out += &listed(&[t.lines(), notes.to_vec()].concat());
+    out
+}
+
 /// The Dynamic Poise report: the heading, the eight upright stops in the
 /// pane's order ([`Position::UPRIGHT`]) with the same columns as the
 /// Positions Test's table and an Average row, each stop named as the
@@ -292,48 +320,48 @@ fn table_rows(
     from: &str,
     name: &dyn Fn(Position) -> String,
 ) -> Vec<Vec<String>> {
-    let mut rows = vec![
-        vec![
-            "Position".into(),
-            "Rate".into(),
-            from.into(),
-            "Amplitude".into(),
-            "Beat Error".into(),
-        ],
-        vec![
-            String::new(),
-            "s/d".into(),
-            "s/d".into(),
-            "°".into(),
-            "ms".into(),
-        ],
-    ];
+    let mut rows = heads(from);
     let mean = pf.average_row().and_then(|a| a[0]);
-    // Each figure with its ± where core gives one, as the app's table
-    // writes the cell (#2085, #2893).
     for v in &pf.ix.positions {
-        rows.push(vec![
-            name(v.position),
-            with_pm(v.rate_s_per_day, v.ses.rate, base_digits::RATE, true),
-            signed(
-                v.rate_s_per_day.zip(mean).map(|(r, m)| r - m),
-                base_digits::RATE,
-            ),
-            with_pm(
-                v.amplitude_deg,
-                v.ses.amplitude,
-                base_digits::AMPLITUDE,
-                false,
-            ),
-            with_pm(
-                v.beat_error_ms,
-                v.ses.beat_error,
-                base_digits::BEAT_ERROR,
-                false,
-            ),
-        ]);
+        let figures = (
+            v.position,
+            v.rate_s_per_day,
+            v.amplitude_deg,
+            v.beat_error_ms,
+            v.beat_error_source,
+            v.ses,
+        );
+        let from = v.rate_s_per_day.zip(mean).map(|(r, m)| r - m);
+        rows.push(figure_cells(name(v.position), Some(figures), from));
     }
     rows
+}
+
+/// A table's two header rows.
+fn heads(from: &str) -> Vec<Vec<String>> {
+    let names = ["Position", "Rate", from, "Amplitude", "Beat Error"];
+    let units = ["", "s/d", "s/d", "°", "ms"];
+    [names, units].map(|r| r.map(String::from).to_vec()).into()
+}
+
+/// A position's cells under [`heads`], each figure with its ± where core
+/// gives one, as the app's table writes the cell (#2085, #2893).
+fn figure_cells(name: String, figures: Option<SourcedFigures>, from: Option<f64>) -> Vec<String> {
+    let (_, rate, amplitude, beat_error, _, ses) = figures.unwrap_or((
+        Position::CH,
+        None,
+        None,
+        None,
+        None,
+        session::FigureSes::NONE,
+    ));
+    vec![
+        name,
+        with_pm(rate, ses.rate, base_digits::RATE, true),
+        signed(from, base_digits::RATE),
+        with_pm(amplitude, ses.amplitude, base_digits::AMPLITUDE, false),
+        with_pm(beat_error, ses.beat_error, base_digits::BEAT_ERROR, false),
+    ]
 }
 
 /// The Average row, where there is one
@@ -476,12 +504,17 @@ fn notes(
 ) -> String {
     let mut lines = about(readings, ix, left_out, name);
     lines.extend(unread.iter().cloned());
+    listed(&lines)
+}
+
+/// The notes under a report's table, a line each.
+fn listed(lines: &[String]) -> String {
     if lines.is_empty() {
         return String::new();
     }
     let mut out = String::from("\nNotes\n");
     for l in lines {
-        out += &wrap(&l, "- ");
+        out += &wrap(l, "- ");
     }
     out
 }

@@ -511,6 +511,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         engine: guided::engine(),
         full_wind_unread: false,
         stops: Vec::new(),
+        sphere: None,
     }
 }
 
@@ -2724,6 +2725,26 @@ fn a_plans_full_wind_step_runs_its_own_positions_and_its_24_h_step_the_same() {
     let test = b.app.bench.test.guided.as_ref().unwrap();
     assert!(test.full.is_some(), "set against the run's full wind");
     assert_eq!(test.order(), guided::TEN_ORDER);
+}
+
+/// A plan's step runs its own positions, with a whole-sphere test picked
+/// on the Positions Test pane too (#3064).
+#[test]
+fn a_plans_step_runs_its_own_positions_with_a_sphere_picked() {
+    let mut step = Step::positions_test(Wind::FullWind);
+    step.set_positions(plan::picks::kept(&plan::picks::ORDER));
+    let plan = Plan {
+        name: "Ten Check".into(),
+        steps: vec![step],
+    };
+    let mut b = bench("ten-sphere", &[plan]);
+    b.app.bench.test.test_sphere = Some(timegrapher_core::sphere::SphereSize::P26);
+    assert!(b.app.next_sphere().is_some(), "the pane's next test");
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let test = b.app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.order(), guided::TEN_ORDER);
+    assert_eq!(test.sphere_size(), None);
 }
 
 /// Peter's run: a Cycle through Dial Down and 4:30 Down for 36 h. The

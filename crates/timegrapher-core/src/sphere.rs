@@ -10,19 +10,23 @@
 //! A position is a point on the sphere by the side of the watch that
 //! faces up in it ([`up_side`]).
 
-// The steps of #3064 that come next, the test in the app and the report,
-// call this, its figures, its pictures and its route; until they land only
-// the tests do.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::position_names::{hour_words, top_half_hours, PositionNames};
 use crate::session::Position;
 use crate::stand::geometry::{ways, Angles};
+use crate::stop::typed::Typed;
 use crate::stop::Stop;
 
 pub(crate) mod figures;
+// The app and the report draw them in #3064's next steps; until then only
+// the tests call them.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod pictures;
 pub(crate) mod route;
+pub mod table;
+pub mod test;
+
+pub use table::{Rows, SphereRow, SphereTable, Visit, WholeSphere};
+pub use test::{left_words, SphereSize};
 
 /// One row of a list.
 enum Row {
@@ -63,6 +67,7 @@ impl SphereList {
     }
 
     /// Round 2's order, each an index into [`SphereList::stops`].
+    #[cfg(test)]
     pub(crate) fn second_round(&self) -> &'static [usize] {
         self.second
     }
@@ -70,6 +75,7 @@ impl SphereList {
     /// Each position's share of the sphere, in [`SphereList::stops`]'
     /// order, adding up to 1: the part nearer it than any other position,
     /// its tile. Counted over [`GRID`] even points.
+    #[cfg(test)]
     pub(crate) fn shares(&self) -> Vec<f64> {
         shares(&self.sides())
     }
@@ -123,7 +129,22 @@ pub(crate) fn leaning_words(a: Angles, names: PositionNames) -> String {
     format!("{hour}, dial {}° {way}", lean.abs())
 }
 
-/// Points the sphere is counted over for [`SphereList::shares`]: about
+/// What typed angles are called in `names`: their own name, or, where that
+/// is the one a list gives its leaning position, that position's words.
+pub(crate) fn typed_words(t: Typed, names: PositionNames) -> String {
+    let (tilt_deg, rotation_deg) = t.angles();
+    let a = Angles {
+        tilt_deg,
+        rotation_deg,
+    };
+    if t.name() == leaning_words(a, PositionNames::HourDown) {
+        leaning_words(a, names)
+    } else {
+        t.name().to_string()
+    }
+}
+
+/// Points the sphere is counted over for [`shares`]: about
 /// 1000 to a tile of the 100. Each share is then within 1.3% of its
 /// tile's true area, and an average over the sphere of rates spread
 /// ±10 s/d moves by 0.02 s/d at the very worst.

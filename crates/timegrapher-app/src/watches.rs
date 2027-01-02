@@ -1091,6 +1091,15 @@ pub type TestSummary = (usize, [Option<f64>; 3], String);
 
 /// The [`TestSummary`] of the results a test kept.
 pub fn test_summary(f: &crate::guided::FullWind) -> TestSummary {
+    // A whole-sphere test's figures are its averages over the sphere.
+    if let Some(t) = f.sphere_table() {
+        let [rate, amplitude] = t.sphere_average;
+        return (
+            t.rows.len(),
+            [rate, amplitude, None],
+            format!("\n\n{}", t.average_words()),
+        );
+    }
     let t = crate::guided::kept_table(f);
     let means = [t.mean_rate, t.mean_amplitude, t.mean_beat_error];
     let over = [0, 1].map(|i| (t.mean_over[i], means[i].is_some()));
@@ -3138,6 +3147,7 @@ mod tests {
             measure_s: None,
             positions: vec![row("DU", 2.0), row("DD", 4.0), row("CD", -6.0)],
             stops: Vec::new(),
+            sphere: None,
         };
         std::fs::write(dir.join(crate::guided::RESULTS_FILE), full.to_json()).unwrap();
         let t = crate::guided::kept_table(&full);

@@ -565,7 +565,8 @@ fn step_setting_menu(
     } else {
         picks::hover(&ps, names)
     };
-    if let Some(ps) = position_picker::picker(ui, id, (&shown, &hover), (&ps, names), |_| {}) {
+    if let Some(ps) = position_picker::picker(ui, id, (&shown, &hover), (&ps, names), None, |_| {})
+    {
         step.set_positions(picks::kept(&ps));
     }
 }

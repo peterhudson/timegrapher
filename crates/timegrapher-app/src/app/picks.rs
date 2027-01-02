@@ -93,6 +93,9 @@ impl TimegrapherApp {
             .map_err(|e| e.to_string())
             .and_then(|t| guided::FullWind::from_json(&t))
             .and_then(|f| match f.wind_h {
+                _ if f.sphere.is_some() => {
+                    Err(timegrapher_core::sphere::test::FULL_WIND_ONLY.into())
+                }
                 Some(_) => Err(
                     "this file holds a test run 24 hours after winding. Load the full-wind \
                      test's results instead."
