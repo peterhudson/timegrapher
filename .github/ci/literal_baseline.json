@@ -237,12 +237,6 @@
      "constants": 0,
      "defaults": 0
     },
-    "crates/timegrapher-app/src/hour_steps.rs": {
-     "bounds": 0,
-     "comparisons": 0,
-     "constants": 1,
-     "defaults": 0
-    },
     "crates/timegrapher-app/src/icons.rs": {
      "bounds": 5,
      "comparisons": 6,
@@ -373,7 +367,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 86,
-    "constants": 133,
+    "constants": 132,
     "defaults": 1
    }
   },
