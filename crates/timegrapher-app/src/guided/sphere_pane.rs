@@ -28,7 +28,9 @@ pub(crate) fn plain_banner(
     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
         buttons(ui);
         let wrapped = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
-        ui.with_layout(wrapped, |ui| {
+        // As high as a button, or the words sit halfway down the pane.
+        let room = egui::Vec2::new(ui.available_width(), ui.min_rect().height());
+        ui.allocate_ui_with_layout(room, wrapped, |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.label(
                 RichText::new(&words.title)

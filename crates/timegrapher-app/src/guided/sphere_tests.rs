@@ -126,6 +126,9 @@ fn the_banners_buttons_stay_where_they_are() {
                 let drawn = t.visual_bounding_rect();
                 let button = matches!(text, "Restart" | "Pause");
                 assert!(button || drawn.right() <= left, "{text} at {w}");
+                let off = (drawn.center().y - buttons[0].center().y).abs();
+                assert!(text != words.title || off <= 4.0, "{text} at {w}: {off}");
+                assert!(drawn.bottom() <= 130.0, "{text} at {w}: {drawn}");
             }
             at.push(buttons);
         }
