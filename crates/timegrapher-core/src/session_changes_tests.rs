@@ -54,6 +54,12 @@ fn pm(reading: &mut Reading, se: f64) {
     });
 }
 
+/// `reading` with its beat error from the drop.
+fn from_drop(reading: &mut Reading) {
+    let m = &mut reading.measurement;
+    (m.beat_error_ms, m.beat_error_source) = (Some(0.3), Some(BeatErrorSource::Drop));
+}
+
 fn clock(readings: &mut [Reading]) {
     for r in readings {
         r.measurement.clock_applied = Some(ClockApplied {
@@ -179,13 +185,7 @@ fn what_doesnt_compare_has_no_change_and_says_why() {
         r.iter_mut().for_each(f);
         r
     };
-    let drop = with(&|r| r.measurement.beat_error_source = Some(BeatErrorSource::Drop));
-    let drop: Vec<Reading> = (drop.into_iter())
-        .map(|mut r| {
-            r.measurement.beat_error_ms = Some(0.3);
-            r
-        })
-        .collect();
+    let drop = with(&from_drop);
     let slower = with(&|r| r.bph = 21_600);
     // Rate, amplitude, beat error: whether each has a change.
     type Case<'a> = (
@@ -279,6 +279,26 @@ fn figures_of_other_positions_have_no_change() {
     assert_eq!(given(&c.averages), [true, false, true]);
     assert_eq!(given(&c.differences), [true, true, false, true]);
     assert!(c.other_positions && c.why.is_empty());
+
+    // One whose beat error is from the drop is in no average of beat error
+    // from the unlock, so that the other test has none there takes nothing.
+    let (mut none, mut drop) = (a.clone(), a.clone());
+    none[3].measurement.beat_error_unlock_ms = None;
+    none[3].measurement.beat_error_source = None;
+    from_drop(&mut drop[3]);
+    let c = plain(&none, &drop);
+    assert_eq!(given(&c.positions[3].1), [true, true, false]);
+    assert_eq!(given(&c.averages), [true; 3]);
+    assert!(!c.other_positions && c.why.is_empty());
+
+    // A position on the half hour that one test lacks is in its averages and
+    // not in vertical minus horizontal.
+    let half = [&a[..], &[reading(Position::H1h30, [9.0, 280.0, 0.9])]].concat();
+    let list = [&SIX[..], &[Position::H1h30]].concat();
+    let one = card("USB Audio");
+    let c = of([&half, &a], &list, [Some(52.0); 2], [Some(&one); 2]);
+    assert_eq!(given(&c.averages), [false; 3]);
+    assert_eq!(given(&c.differences), [false, true, true, false]);
 
     // As many positions in each, but not the same: the first lacks the
     // second of them and keeps its place in the order.
