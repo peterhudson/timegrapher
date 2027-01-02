@@ -55,6 +55,29 @@ pub struct ClockApplied {
     pub sd: Option<f64>,
 }
 
+/// The correction known for a take's input when it was read
+/// ([`correction_for`]), ppm fast, none where none was: for what keeps its
+/// figures to tell whether they'd be read with another now (#4872).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KnownCorrection {
+    pub ppm: Option<f64>,
+}
+
+impl KnownCorrection {
+    /// The one known now for the entry `e` of the take in `base`, session
+    /// file `m`. It reads no sound.
+    pub fn now(base: &Path, m: &Manifest, e: &RecordingEntry) -> Result<Self, String> {
+        let beside = match names_whole_folder(&e.file) {
+            true => base.join(RECORD),
+            false => recording_of(base, e),
+        };
+        let known = correction_for(m, &beside, None, None)?;
+        Ok(KnownCorrection {
+            ppm: known.map(|(ppm, _)| ppm),
+        })
+    }
+}
+
 /// Where a take's clock comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockFrom {
@@ -1082,6 +1105,8 @@ pub struct OpenedEntry {
     pub clock_source: Option<String>,
     /// The correction the readings are on ([`ReadClock::applied`]).
     pub clock_applied: Option<ClockApplied>,
+    /// The correction its clock could rest on ([`ReadClock::known`]).
+    pub clock_known: Option<KnownCorrection>,
     /// The USB lines read, when they don't apply ([`ReadClock::usb_not_used`]).
     pub usb_not_used: Option<UsbClock>,
     /// The clock log's text, when the entry has one.
@@ -1446,6 +1471,7 @@ fn open_sound(
         ppm: clock_ppm,
         source: clock_source,
         applied: clock_applied,
+        known: clock_known,
         usb_not_used,
     } = entry_clock(
         kept.as_ref(),
@@ -1468,6 +1494,7 @@ fn open_sound(
         clock_ppm,
         clock_source,
         clock_applied,
+        clock_known,
         usb_not_used,
         clock_text,
         breaks,
@@ -1598,6 +1625,9 @@ pub struct ReadClock {
     pub source: Option<String>,
     /// The correction the rates are read with; none on the card's clock.
     pub applied: Option<ClockApplied>,
+    /// The correction asked for, where the clock could rest on it: none
+    /// where the take's own log or USB lines set the rate whatever it is.
+    pub known: Option<KnownCorrection>,
     /// The USB lines read, when they don't apply ([`UsbClock::applies`]):
     /// kept out of the clock, and said ([`Caveat::UsbLinesNotUsed`]).
     ///
@@ -1659,7 +1689,9 @@ pub fn read_clock(
     }
     // A log that only bounds the clock may give way to it too (#4769).
     let sure = |f: &ClockFit| f.corrects() && !(f.bound_ppm().is_some() && usb_applied.is_none());
-    if let Some(ask) = ask.filter(|_| !fit.as_ref().is_some_and(sure)) {
+    let ask = ask.filter(|_| !fit.as_ref().is_some_and(sure));
+    let rests = usb_applied.is_none() && (text.is_none() || ask.is_some());
+    if let Some(ask) = ask {
         correction_known = ask()?;
         if let Some((ppm, _)) = correction_known {
             let logged = fit.is_some();
@@ -1672,6 +1704,9 @@ pub fn read_clock(
             fit = Some(known);
         }
     }
+    let known = rests.then(|| KnownCorrection {
+        ppm: correction_known.as_ref().map(|(p, _)| *p),
+    });
     let ppm = from.and_then(|from| match from {
         ClockFrom::Log => None,
         ClockFrom::LogRatedByUsb | ClockFrom::Usb => usb_applied.map(|c| c.ppm),
@@ -1699,6 +1734,7 @@ pub fn read_clock(
         ppm,
         source,
         applied,
+        known,
         usb_not_used: usb_read.filter(|_| usb_applied.is_none()),
     })
 }
@@ -1939,6 +1975,7 @@ pub fn measure_opened(
         clock_ppm,
         clock_source,
         clock_applied,
+        clock_known,
         usb_not_used,
         clock_text,
         breaks,
@@ -2018,6 +2055,7 @@ pub fn measure_opened(
     let not_used = usb_not_used.map(|c| c.not_used(fit.as_ref()));
     clock_said(&mut measurement, clock_ppm, &clock_source, not_used);
     measurement.clock_applied = clock_applied;
+    measurement.clock_known = clock_known;
     Ok(EntryRead {
         files,
         kept,
@@ -3354,10 +3392,10 @@ mod tests {
             };
             crate::audio::write_wav(&dir.join(name), &a).unwrap();
         }
-        // A line every 4 s, the card 20 ppm slow.
+        // A line every 3 s, the card 20 ppm slow.
         let mut text = String::from("unix_s,frames\n");
-        for k in 0..=10 {
-            let audio_s = k as f64 * 4.0;
+        for k in 0..=13 {
+            let audio_s = k as f64 * 3.0;
             let frames = (audio_s * f64::from(audio.sample_rate)) as u64;
             text.push_str(&format!("{},{frames}\n", 1.7e9 + audio_s * (1.0 + 20e-6)));
         }

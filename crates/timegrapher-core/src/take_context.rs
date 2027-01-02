@@ -147,6 +147,8 @@ pub struct TakeContext {
     pub clock_from: Option<ClockFrom>,
     pub clock_ppm: Option<f64>,
     pub clock_source: Option<String>,
+    /// The correction the rates are read with ([`take::ReadClock::applied`]).
+    pub clock_applied: Option<take::ClockApplied>,
     /// The USB lines read, when they don't apply
     /// ([`take::ReadClock::usb_not_used`]).
     pub usb_not_used: Option<crate::usbclock::UsbClock>,
@@ -159,6 +161,8 @@ pub struct TakeContext {
     /// moved by its recording's offset, in order and merged where they
     /// meet ([`crate::session::masked_spans`]).
     pub masked: Vec<(f64, f64)>,
+    /// The temperature logged as it was recorded (#739), in take seconds.
+    pub temperature: crate::temperature::log::Log,
     /// Each session entry's window, in the session file's order.
     pub entries: Vec<EntryWindow>,
     /// For a take kept as its analysis alone, the Tick Tock profiles it
@@ -450,11 +454,13 @@ impl TakeContext {
             clock_from: opened.clock_from,
             clock_ppm: opened.clock_ppm,
             clock_source: opened.clock_source,
+            clock_applied: opened.clock_applied,
             usb_not_used: opened.usb_not_used,
             breaks: opened.breaks,
             unlisted: opened.unlisted,
             files,
             masked: crate::session::masked_spans(&masked),
+            temperature: crate::temperature::log::Log::of_entry(base, &entry),
             entries,
             profiles: opened.kept.map(|k| k.profiles),
             unkept: opened.unkept,

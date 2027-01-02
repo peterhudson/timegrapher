@@ -6,6 +6,7 @@
 //! After step waits for its time; Stop Plan keeps the take under way.
 
 use super::*;
+use crate::app::e_stop::tests::{wait, WAIT};
 use crate::app::stand_turn::tests::{
     open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding,
     open_fakes_unconfirmed, Log, OPENER,
@@ -490,6 +491,8 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
         masked: Vec::new(),
+        correction: None,
+        clock_corrected: None,
     };
     guided::FullWind {
         format: guided::RESULTS_FORMAT.into(),
@@ -505,6 +508,8 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     }
 }
@@ -1300,7 +1305,7 @@ pub(in crate::app) fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, n
 /// Waits until the run's stand asks whether it matches its drawing: its
 /// thread asks in its own time.
 fn wait_asks(b: &mut Bench) {
-    crate::app::e_stop::tests::wait("the stand never asked", || {
+    wait("the stand never asked", || {
         b.app.reserve_stand_follow(b.app.heard_s());
         b.app.reserve_first_asks()
     });
@@ -1513,16 +1518,12 @@ fn a_run_down_whose_first_turn_fails_stops_the_plan_saying_why() {
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down's input opened", |a| a.reserve_running());
     // The stand's answer is read as the run's beats are.
-    for _ in 0..5000 {
+    wait("the plan never stopped", || {
         b.app.reserve_follow();
         b.app.poll();
         b.app.plan_tick_at(T0);
-        if b.run().stopped.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert!(b.run().stopped.is_some(), "{:?}", b.app.message);
+        b.run().stopped.is_some()
+    });
     assert_eq!(b.turns(), [turn(Position::DialUp)]);
     let r = b.app.bench.test.plan_run.as_ref().unwrap();
     assert_eq!(
@@ -1568,15 +1569,11 @@ fn a_cycled_runs_first_turn_failing_in_the_pane_keeps_no_take_and_says_why() {
     b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
     b.app.start_reserve_asked(true);
     b.until(T0, "the run's input opened", |a| a.reserve_running());
-    for _ in 0..5000 {
+    wait("the run never stopped", || {
         b.app.reserve_follow();
         b.app.poll();
-        if !b.app.reserve_running() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert!(!b.app.reserve_running(), "{:?}", b.app.message);
+        !b.app.reserve_running()
+    });
     assert_eq!(b.turns(), [turn(Position::DialUp)]);
     for _ in 0..50 {
         b.app.poll();
@@ -3020,15 +3017,12 @@ fn a_cycle_of_one_position_until_it_stops_turns_the_watch_there_first() {
     let mut b = bench("du-down", &[plan]);
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down began", |a| a.reserve_running());
-    for _ in 0..5000 {
+    wait("the stand never turned", || {
         b.app.reserve_follow();
         b.app.poll();
         b.app.plan_tick_at(T0);
-        if !b.turns().is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+        !b.turns().is_empty()
+    });
     assert_eq!(b.turns(), [turn(Position::DialUp)]);
     assert_eq!(b.run().positions(0), [CorePosition::CH]);
     assert!(b.app.reserve_running());
@@ -3962,7 +3956,7 @@ fn set_up_at(b: &mut Bench, at: f64) -> egui::Context {
     b.app.set_up_stand(&ctx, 0);
     let began = std::time::Instant::now();
     while b.app.stands.setup.is_none() {
-        assert!(began.elapsed().as_secs() < 5, "Set Up never opened");
+        assert!(began.elapsed() < WAIT, "Set Up never opened");
         b.app.set_up_hold_follow(&ctx);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -3977,7 +3971,7 @@ fn set_up_closed_at(b: &mut Bench, ctx: &egui::Context, at: f64) -> f64 {
     b.app.stands.setup = None;
     let began = std::time::Instant::now();
     while b.app.stands.hold.is_some() {
-        assert!(began.elapsed().as_secs() < 5, "never turned back");
+        assert!(began.elapsed() < WAIT, "never turned back");
         b.app.set_up_hold_follow(ctx);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -6339,6 +6333,7 @@ fn a_take_a_waiting_plan_needs_cant_be_moved_or_deleted() {
             keeping: None,
             unsorted: false,
             picked: None,
+            also: &[],
             on_show: None,
             held: None,
             writing: &[],

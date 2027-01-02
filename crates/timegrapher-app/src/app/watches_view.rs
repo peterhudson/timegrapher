@@ -44,10 +44,17 @@ pub(super) struct WatchesView {
     /// A Keep Analysis Only waiting for what its take lacks to be saved
     /// into it (#3983).
     pub(super) keep_waiting: Option<watches::Ask>,
+    /// The rows picked where there are several, the last one clicked first,
+    /// with the watch they are of (#1866, [`TimegrapherApp::rows_picked`]).
+    pub(super) several: (String, Vec<PathBuf>),
     /// The watch reports being made (#1866).
     pub(super) reports: Vec<watch_reports::Making>,
-    /// The Take Note window on a take, while it is open (#2222).
-    pub(super) take_note: Option<crate::take_note::NoteForm>,
+    /// The note of the take picked, where no tab has the take (#4832).
+    pub(super) note: notes_pane::Note,
+    /// Note… was pressed: the note's box takes the keyboard.
+    pub(super) note_asked: bool,
+    /// The take Add Photos… was pressed for, while its dialog is open.
+    pub(super) photos_for: Option<std::path::PathBuf>,
     /// The takes asked to move while they were saved or read, each with
     /// the last watch asked for (by its id): moved once that ends (#3311,
     /// #3678).
@@ -60,6 +67,22 @@ pub(super) struct WatchesView {
     pub(super) take_readings: watches::TakeReadings,
     /// The watches' photos as thumbnails, read in the background.
     pub(super) thumbs: photos::Thumbs,
+    /// What was picked to show where a page's columns don't all fit: any
+    /// other page opens on its takes.
+    pub(super) side: Option<(Picked, Side)>,
+    /// Details stood beside the takes last frame.
+    pub(super) details_beside: bool,
+    /// So did the picked take's note.
+    pub(super) note_beside: bool,
+    /// Words typed in a watch's boxes and not yet in its file.
+    pub(super) typed: Vec<watch_details::Typed>,
+    /// Settings was opened to change the fields: their group is brought
+    /// into view.
+    pub(super) fields_asked: bool,
+    /// The name being typed for a field of the user's own.
+    pub(super) own_field: Option<String>,
+    /// Why the last change to the list of fields wasn't made.
+    pub(super) fields_refused: Option<String>,
     /// Watches view groups folded down to their caption.
     pub(super) folded: std::collections::BTreeSet<String>,
     /// The plan runs whose takes the Takes table shows under their row
@@ -85,16 +108,35 @@ impl Default for WatchesView {
             watch_form: None,
             take_ask: None,
             keep_waiting: None,
+            several: Default::default(),
             reports: Vec::new(),
-            take_note: None,
+            note: notes_pane::Note::default(),
+            note_asked: false,
+            photos_for: None,
             moves_waiting: Vec::new(),
             filings_waiting: Vec::new(),
             take_readings: watches::TakeReadings::default(),
             thumbs: Default::default(),
+            side: None,
+            details_beside: false,
+            note_beside: false,
+            typed: Vec::new(),
+            fields_asked: false,
+            own_field: None,
+            fields_refused: None,
             folded: Default::default(),
             plans_open: Default::default(),
         }
     }
+}
+
+/// A column of a watch's page, which takes turns with the others where they
+/// don't all fit (#4833).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Side {
+    Details,
+    Takes,
+    Note,
 }
 
 /// What the Watches view has picked: a watch (its id), Unsorted Takes,

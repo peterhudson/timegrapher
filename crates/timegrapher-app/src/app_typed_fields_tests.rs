@@ -7,19 +7,41 @@ use super::*;
 use crate::settings_window::Tab;
 
 /// The whole window, a frame at a time.
-struct Window {
-    app: TimegrapherApp,
-    ctx: egui::Context,
+pub(super) struct Window {
+    pub(super) app: TimegrapherApp,
+    pub(super) ctx: egui::Context,
     /// A click comes in one frame.
-    tap: bool,
+    pub(super) tap: bool,
+    /// How wide the window is, pt.
+    pub(super) wide: f32,
+    /// The keys held down.
+    pub(super) held: egui::Modifiers,
+}
+
+/// `photo` picked in the dialog asked for, once `meanwhile` is done with it
+/// open.
+pub(super) fn picked(
+    app: &mut TimegrapherApp,
+    photo: PathBuf,
+    meanwhile: impl FnOnce(&mut TimegrapherApp),
+) {
+    let none = TimegrapherApp::with_devices(Vec::new(), None);
+    let held = std::sync::Mutex::new(std::mem::replace(app, none));
+    assert!(crate::pick::answer(&held, |_, _| {
+        meanwhile(&mut held.lock().unwrap());
+        vec![photo]
+    }));
+    *app = held.into_inner().unwrap();
 }
 
 impl Window {
-    fn new(app: TimegrapherApp) -> Self {
+    pub(super) fn new(app: TimegrapherApp) -> Self {
         let mut w = Self {
             app,
             ctx: themed(),
             tap: false,
+            wide: 1280.0,
+            held: egui::Modifiers::NONE,
         };
         w.app.setup_sheet = false;
         w.app.setup_tried = true;
@@ -27,14 +49,20 @@ impl Window {
         w
     }
 
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..4 {
             self.frame(vec![]);
         }
     }
 
-    fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
-        let mut input = egui::RawInput { events, ..screen() };
+    pub(super) fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut input = egui::RawInput {
+            events,
+            modifiers: self.held,
+            ..screen()
+        };
+        let window = input.screen_rect.as_mut().unwrap();
+        window.set_width(self.wide);
         eframe::App::raw_input_hook(&mut self.app, &self.ctx, &mut input);
         let mut frame = eframe::Frame::_new_kittest();
         self.ctx.run(input, |ctx| {
@@ -42,7 +70,7 @@ impl Window {
         })
     }
 
-    fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+    pub(super) fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
         for pressed in [true, false] {
             self.frame(vec![egui::Event::Key {
                 key,
@@ -55,7 +83,7 @@ impl Window {
         self.frame(vec![]);
     }
 
-    fn click(&mut self, at: egui::Pos2) {
+    pub(super) fn click(&mut self, at: egui::Pos2) {
         self.frame(vec![egui::Event::PointerMoved(at)]);
         let [press, release] = button(at);
         if self.tap {
@@ -69,7 +97,7 @@ impl Window {
     }
 
     /// The text fields in view, down the window: none behind a sheet.
-    fn fields(&mut self) -> Vec<(egui::Id, egui::Rect)> {
+    pub(super) fn fields(&mut self) -> Vec<(egui::Id, egui::Rect)> {
         self.frame(vec![]);
         let mut all: Vec<_> = self.ctx.viewport(|v| {
             let widgets = &v.prev_pass.widgets;
@@ -87,7 +115,7 @@ impl Window {
     }
 
     /// The text field `i` shows.
-    fn shows(&mut self, i: usize) -> String {
+    pub(super) fn shows(&mut self, i: usize) -> String {
         let Some(&(_, at)) = self.fields().get(i) else {
             return "gone".into();
         };
@@ -102,13 +130,13 @@ impl Window {
     }
 
     /// The mouse clicked in field `i`.
-    fn click_field(&mut self, i: usize) {
+    pub(super) fn click_field(&mut self, i: usize) {
         let at = self.fields()[i].1;
         self.click(at.left_center() + egui::vec2(6.0, 0.0));
     }
 
     /// The mouse clicked on `words`, the first drawn.
-    fn click_words(&mut self, words: &str) {
+    pub(super) fn click_words(&mut self, words: &str) {
         let out = self.frame(vec![]);
         let at = out.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == words => {
@@ -120,7 +148,7 @@ impl Window {
     }
 
     /// The mouse clicked on the tab named `name`, after the menus.
-    fn click_tab(&mut self, name: &str) {
+    pub(super) fn click_tab(&mut self, name: &str) {
         let out = self.frame(vec![]);
         let at = out.shapes.iter().rev().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == name && t.pos.y < 36.0 => {
@@ -132,7 +160,7 @@ impl Window {
     }
 
     /// `typed` typed over all of field `i`, the mouse put in it first.
-    fn type_in(&mut self, i: usize, typed: &str) {
+    pub(super) fn type_in(&mut self, i: usize, typed: &str) {
         self.click_field(i);
         self.key(egui::Key::A, egui::Modifiers::COMMAND);
         self.frame(vec![egui::Event::Text(typed.into())]);

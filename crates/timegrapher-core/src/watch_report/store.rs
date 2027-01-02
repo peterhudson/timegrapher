@@ -3,11 +3,15 @@
 //! [`crate::named_store`] keeps a list. The shop's logo is a copy of its
 //! own beside it. The file holds the names of the fields a report prints,
 //! never what a watch has in them.
+//!
+//! What a later version of the app adds to it is kept as it was: a key this
+//! one doesn't know in `later`, a level of pages in [`TakePages::Later`].
 
 use super::Paper;
-use crate::library::{self, Watch};
+use crate::library::{self, same_field};
 use crate::named_store::{self, Named};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +41,7 @@ const CUSTOMER: &str = "Customer";
 /// The shop, printed on every page of every report. An empty one is left
 /// out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(default)]
 pub struct Shop {
     /// Its logo's file in the settings folder.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +55,8 @@ pub struct Shop {
     /// None until it is chosen: the paper of the computer's region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paper: Option<Paper>,
+    #[serde(flatten)]
+    pub(super) later: Map<String, Value>,
 }
 
 /// The footer as typed or kept: past its most lines a new one goes on along the
@@ -68,10 +74,24 @@ pub fn footer_text(typed: &str) -> String {
     typed.chars().map(&mut keep).collect()
 }
 
+/// What a report has of each take after its first page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakePages {
+    #[default]
+    None,
+    /// A page with its figures, its rate and amplitude through the take and
+    /// its test's results.
+    Results,
+    /// One of a later version of the app, by its word in the file: prints
+    /// none here.
+    #[serde(untagged)]
+    Later(String),
+}
+
 /// One of the user's reports: what it prints beside what every report
 /// does.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Template {
     pub name: String,
     /// The fields of the watch's that are ticked, by label.
@@ -83,14 +103,20 @@ pub struct Template {
     #[serde(default)]
     pub take_note: bool,
     #[serde(default)]
+    pub take_photos: bool,
+    #[serde(default)]
     pub table: bool,
     #[serde(default)]
     pub differences: bool,
+    #[serde(default)]
+    pub take_pages: TakePages,
+    #[serde(flatten)]
+    pub(super) later: Map<String, Value>,
 }
 
 impl Template {
     /// A new report called `name`: the customer, the take's note and every
-    /// part of the page. Everything else is the user's to tick.
+    /// part of the first page. Everything else is the user's to tick.
     pub fn new(name: &str) -> Template {
         Template {
             name: name.to_string(),
@@ -98,33 +124,54 @@ impl Template {
             watch_notes: false,
             watch_photos: false,
             take_note: true,
+            take_photos: false,
             table: true,
             differences: true,
+            take_pages: TakePages::None,
+            later: Map::new(),
         }
     }
 
+    /// The reports the app starts with.
+    fn first() -> Vec<Template> {
+        let standard = Template {
+            take_pages: TakePages::Results,
+            ..Template::new("Standard")
+        };
+        vec![Template::new("Summary"), standard]
+    }
+
     pub fn ticks(&self, label: &str) -> bool {
-        self.fields.iter().any(|f| same_label(f, label))
+        self.fields.iter().any(|f| same_field(f, label))
     }
 
     /// Tick or untick the field `label`.
     pub fn tick(&mut self, label: &str, on: bool) {
-        self.fields.retain(|f| !same_label(f, label));
+        self.fields.retain(|f| !same_field(f, label));
         if on {
             self.fields.push(label.to_string());
         }
     }
 
+    /// The report as it prints: its ticks among the fields every watch has
+    /// (`listed`, [`library::Library::fields`]), in their order. One removed
+    /// from every watch keeps its tick for when it is added again.
+    pub fn printing(&self, listed: &[String]) -> Template {
+        let fields = listed.iter().filter(|f| self.ticks(f)).cloned();
+        Template {
+            fields: fields.collect(),
+            ..self.clone()
+        }
+    }
+
     /// What is ticked, as the report's card lists it: "Customer, Take Note".
-    /// The fields are in the order of its list ([`fields_offered`]).
     pub fn ticked_words(&self) -> String {
-        let offered = fields_offered([], self);
-        let fields = offered.iter().filter(|f| self.ticks(f));
-        let mut all: Vec<&str> = fields.map(String::as_str).collect();
+        let mut all: Vec<&str> = self.fields.iter().map(String::as_str).collect();
         let rest = [
             (self.watch_notes, "Watch Notes"),
             (self.watch_photos, "Watch Photos"),
             (self.take_note, "Take Note"),
+            (self.take_photos, "Take Photos"),
         ];
         all.extend(rest.iter().filter(|r| r.0).map(|r| r.1));
         match all.is_empty() {
@@ -133,41 +180,27 @@ impl Template {
         }
     }
 
-    /// How long the report is: "1 page".
-    pub fn pages_words(&self) -> &'static str {
-        match self.watch_photos {
-            true => "1 page, then the watch's photos",
-            false => "1 page",
-        }
+    /// How long the report is: "1 page, then 1 for each take".
+    pub fn pages_words(&self) -> String {
+        let photos = match (self.watch_photos, self.take_photos) {
+            (true, true) => Some("the photos"),
+            (true, false) => Some("the watch's photos"),
+            (false, true) => Some("the take's photos"),
+            (false, false) => None,
+        };
+        let takes = match self.take_pages {
+            TakePages::None | TakePages::Later(_) => None,
+            TakePages::Results => Some("1 for each take"),
+        };
+        let then = [takes, photos].into_iter().flatten();
+        (std::iter::once("1 page").chain(then).collect::<Vec<_>>()).join(", then ")
     }
-}
 
-/// The same field, as a watch's own are told apart
-/// ([`Watch::set_field`]).
-fn same_label(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
-}
-
-/// The fields `report`'s list offers: Customer, those filled in on any of
-/// `watches`, then any others already ticked. The ones Add Field suggests
-/// come first, in its order.
-pub fn fields_offered<'a>(
-    watches: impl IntoIterator<Item = &'a Watch>,
-    report: &Template,
-) -> Vec<String> {
-    let mut found = vec![CUSTOMER.to_string()];
-    let filled = (watches.into_iter().flat_map(|w| &w.fields))
-        .filter(|f| !f.value.trim().is_empty())
-        .map(|f| f.label.trim());
-    for label in filled.chain(report.fields.iter().map(|f| f.trim())) {
-        if !label.is_empty() && !found.iter().any(|f| same_label(f, label)) {
-            found.push(label.to_string());
-        }
+    /// Said of a report with a part this version of the app doesn't know.
+    pub fn later_words(&self) -> Option<&'static str> {
+        let later = !self.later.is_empty() || matches!(self.take_pages, TakePages::Later(_));
+        later.then_some("Part of this report needs a newer version of Open Timegrapher")
     }
-    let suggested = library::SUGGESTED_FIELDS;
-    let place = |f: &String| suggested.iter().position(|s| same_label(s, f));
-    found.sort_by_key(|f| place(f).unwrap_or(suggested.len()));
-    found
 }
 
 impl Named for Template {
@@ -184,12 +217,13 @@ impl Named for Template {
 
 /// The shop and every report kept, in the order of their cards.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReportStore {
     schema: String,
     #[serde(default)]
     pub shop: Shop,
     pub reports: Vec<Template>,
+    #[serde(flatten)]
+    later: Map<String, Value>,
 }
 
 impl Default for ReportStore {
@@ -197,7 +231,8 @@ impl Default for ReportStore {
         ReportStore {
             schema: SCHEMA.to_string(),
             shop: Shop::default(),
-            reports: vec![Template::new("Summary")],
+            reports: Template::first(),
+            later: Map::new(),
         }
     }
 }
@@ -208,7 +243,7 @@ pub fn path() -> Option<PathBuf> {
 }
 
 impl ReportStore {
-    /// The store file `p`; the one report the app starts with if it does
+    /// The store file `p`; the reports the app starts with if it does
     /// not exist.
     pub fn load_from(p: &Path) -> Result<ReportStore, String> {
         named_store::load(p, ReportStore::check)
@@ -265,12 +300,16 @@ impl ReportStore {
             (&mut kept.watch_notes, was.watch_notes, now.watch_notes),
             (&mut kept.watch_photos, was.watch_photos, now.watch_photos),
             (&mut kept.take_note, was.take_note, now.take_note),
+            (&mut kept.take_photos, was.take_photos, now.take_photos),
             (&mut kept.table, was.table, now.table),
             (&mut kept.differences, was.differences, now.differences),
         ] {
             if was != now {
                 *kept = now;
             }
+        }
+        if was.take_pages != now.take_pages {
+            kept.take_pages = now.take_pages.clone();
         }
         Some(())
     }

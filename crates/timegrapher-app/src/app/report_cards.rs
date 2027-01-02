@@ -9,7 +9,7 @@ use super::report_page::{Logo, Page};
 use super::settings_cards::{self, CARD_GAP, CARD_PAD};
 use super::*;
 use timegrapher_core::watch_report::store::{
-    self, fields_offered, ReportStore, Template, KEEP_ONE, NEW_REPORT_NAME,
+    self, ReportStore, TakePages, Template, KEEP_ONE, NEW_REPORT_NAME,
 };
 use timegrapher_core::watch_report::Paper;
 
@@ -215,12 +215,14 @@ impl TimegrapherApp {
             let read = logo.as_ref().and_then(|l| l.as_ref().ok());
             let region = self.reports.region;
             let page = &mut self.reports.pages[c - 1];
-            page.follow(report, (&store.shop, read, region), self.position_names);
+            let prints = report.printing(&listed(&self.library));
+            page.follow(&prints, (&store.shop, read, region), self.position_names);
             let card = CardIn {
                 page: &self.reports.pages[c - 1],
                 logo: read,
                 error: self.reports.error_on(&Card::Report(report.name.clone())),
                 last: reports.len() == 1,
+                ticked: prints.ticked_words(),
             };
             if let Some(a) = report_card(ui, c - 1, report, w, &card) {
                 asked = Some((c - 1, a));
@@ -309,11 +311,7 @@ impl TimegrapherApp {
             return;
         };
         let was = report.clone();
-        let watches = match &self.library {
-            Ok(Some(l)) => &l.watches[..],
-            _ => &[],
-        };
-        let offered = fields_offered(watches.iter().map(|w| &w.watch), &report);
+        let offered = listed(&self.library);
         let error = self.reports.error_on(&Card::Report(name.clone()));
         let mut done = false;
         let modal = theme::sheet(egui::Id::new("choose printed")).show(ctx, |ui| {
@@ -345,6 +343,14 @@ impl TimegrapherApp {
     }
 }
 
+/// The fields every watch has; before the first watch, those it will have.
+fn listed(library: &Result<Option<library::Library>, String>) -> Vec<String> {
+    match library {
+        Ok(Some(l)) => l.fields().to_vec(),
+        _ => library::FIRST_FIELDS.map(String::from).to_vec(),
+    }
+}
+
 /// Another copy of the app deleted it.
 const GONE: &str = "This report isn't kept any more";
 
@@ -370,6 +376,8 @@ fn printed_list(ui: &mut egui::Ui, offered: &[String], report: &mut Template) {
     head(ui, "On Each Take");
     ui.checkbox(&mut report.take_note, "Note")
         .on_hover_text("The take's note");
+    ui.checkbox(&mut report.take_photos, "Photos")
+        .on_hover_text("The take's photos, on pages of their own after the report");
 }
 
 /// What a report's card draws besides the report.
@@ -379,6 +387,8 @@ struct CardIn<'a> {
     error: Option<&'a str>,
     /// The only report, which can't be deleted.
     last: bool,
+    /// What it prints of what is ticked with Choose….
+    ticked: String,
 }
 
 /// What the name of report `c`, `name` as kept, is typed as.
@@ -397,8 +407,12 @@ fn report_card(
     let mut asked = None;
     settings_cards::card_frame(ui, w, |ui| {
         let name = (name_id(c, &report.name), &report.name[..], NAME_HINT);
-        let pages = report.pages_words();
-        asked = settings_cards::named_head(ui, w, Icon::Document, name, pages, card.error)
+        let words = [
+            Some(report.pages_words()),
+            report.later_words().map(Into::into),
+        ];
+        let caption = words.into_iter().flatten().collect::<Vec<_>>().join("\n");
+        asked = settings_cards::named_head(ui, w, Icon::Document, name, &caption, card.error)
             .map(ReportAsk::Rename);
         let pad = egui::Margin::symmetric(CARD_PAD as i8, 12);
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
@@ -408,7 +422,7 @@ fn report_card(
                 ui.spacing_mut().item_spacing.x = PAGE_GAP;
                 card.page.show(ui, page_w(w + 2.0 * CARD_PAD), card.logo);
                 ui.vertical(|ui| {
-                    if let Some(a) = theme::rows(ui, |g| report_rows(g, report)) {
+                    if let Some(a) = theme::rows(ui, |g| report_rows(g, report, &card.ticked)) {
                         asked = Some(a);
                     }
                 });
@@ -424,11 +438,10 @@ fn report_card(
 
 /// The rows beside a report's page: what is ticked with Choose…, and its
 /// switches.
-fn report_rows(g: &mut theme::Group<'_>, report: &Template) -> Option<ReportAsk> {
+fn report_rows(g: &mut theme::Group<'_>, report: &Template, ticked: &str) -> Option<ReportAsk> {
     let mut asked = None;
-    let ticked = report.ticked_words();
     let hint = "What this report prints of the watch and the take, where it is filled in";
-    g.row(PRINTED, theme::Caption::Text(&ticked), hint, |ui| {
+    g.row(PRINTED, theme::Caption::Text(ticked), hint, |ui| {
         if ui.button("Choose…").on_hover_text(hint).clicked() {
             asked = Some(ReportAsk::Choose);
         }
@@ -451,6 +464,22 @@ fn report_rows(g: &mut theme::Group<'_>, report: &Template) -> Option<ReportAsk>
             theme::switch(ui, on).on_hover_text(hint);
         });
     }
+    let hint = "What the report has of each take after its first page";
+    g.row("Pages for Each Take", theme::Caption::None, hint, |ui| {
+        let choices = [
+            (&TakePages::None, "None", "The first page alone"),
+            (
+                &TakePages::Results,
+                "Results",
+                "A page with the take's averages, its rate and amplitude over the take, and \
+                 the results that aren't on the first page",
+            ),
+        ];
+        let mut picked = &report.take_pages;
+        if theme::segmented(ui, &mut picked, &choices) {
+            changed.take_pages = picked.clone();
+        }
+    });
     if changed != *report {
         asked = Some(ReportAsk::Changed(changed));
     }

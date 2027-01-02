@@ -162,6 +162,7 @@ fn cx<'a>(
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -268,7 +269,7 @@ fn picks(e: &WatchEntry) -> Option<TakeAction> {
 /// before let go; a click on it picked hides its takes and drops the
 /// pick. A run holding the take on the Bench, or the one recording, stays
 /// open, and a click picks it; picked, a click does nothing. A
-/// right-click does nothing (Hugh 166, Hugh 213 on #3437).
+/// right-click picks it (Hugh 166, Hugh 213 on #3437, Hugh 228 on #1866).
 #[test]
 fn a_click_picks_the_run_and_a_second_hides_its_takes() {
     let l = lib("close");
@@ -319,13 +320,13 @@ fn a_click_picks_the_run_and_a_second_hides_its_takes() {
         kept.picked = Some(&file);
         assert_eq!(click(&kept), None, "{which}");
     }
-    // A right-click on the run's row: nothing.
+    // A right-click on the run's row picks it, as it does a take (#1866).
     let t = Table::new();
     let closed = cx(e, &none, &readings);
     let at = t.frame(e, &closed, Vec::new()).at("Morning Check");
     assert_eq!(
         t.click(e, &closed, at, egui::PointerButton::Secondary),
-        None
+        Some(TakeAction::Pick(file))
     );
 }
 
@@ -379,7 +380,7 @@ fn a_picked_run_opens_or_says_why_not() {
 
 /// The title row's Open on a picked run opens the run, its hover saying
 /// what it gives; on one of tests alone it is greyed, its hover saying why;
-/// "…" stays greyed.
+/// "…" has a report of its takes alone (#1866).
 #[test]
 fn the_title_rows_open_opens_the_picked_run() {
     title_row(&two_cycles("title"), None);
@@ -447,7 +448,12 @@ fn title_row(l: &Lib, why: Option<&str>) {
     let says = why.unwrap_or(timegrapher_core::plan::run_down::OPEN_RUN_DOWN_HINT);
     assert!(hover.iter().any(|t| t == says), "{hover:?}");
     assert_eq!(press(more.unwrap()), None);
-    assert!(!egui::Popup::is_any_open(&ctx), "no menu on a run");
+    let menu = frame(Vec::new()).3;
+    let of = "Save Watch Report of 2 Takes…";
+    assert!(menu.iter().any(|t| t == of), "{menu:?}");
+    assert!(!menu.iter().any(|t| t == "Delete…"), "{menu:?}");
+    press(more.unwrap());
+    assert!(!egui::Popup::is_any_open(&ctx), "shut again");
     let opens = why.is_none().then(|| TakeAction::OpenRun {
         run: RUN.into(),
         pick: Some(file.clone()),

@@ -574,6 +574,8 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         format: guided::RESULTS_FORMAT.to_string(),
         began_utc: "2026-10-25T09:00:00.000Z".into(),
         began_unix: 1_792_918_800.0,
@@ -592,6 +594,8 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
+            clock_corrected: None,
         }],
         stops: Vec::new(),
     };
@@ -620,6 +624,8 @@ fn a_cancelled_test_leaves_no_full_wind_results() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         format: guided::RESULTS_FORMAT.to_string(),
         began_utc: "2026-10-25T09:00:00.000Z".into(),
         began_unix: 1_792_918_800.0,
@@ -659,6 +665,8 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         format: guided::RESULTS_FORMAT.to_string(),
         began_utc: "2026-10-25T09:00:00.000Z".into(),
         began_unix: 1_792_918_800.0,
@@ -679,6 +687,8 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
                 masked: Vec::new(),
+                correction: None,
+                clock_corrected: None,
             })
             .collect(),
         stops: Vec::new(),
@@ -791,16 +801,22 @@ fn an_opened_24_hour_half_brings_back_its_results() {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
+            clock_corrected: None,
         }],
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     let half = guided::FullWind {
         wind_h: Some(24.0),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         ..full.clone()
     };
     let take = dir.join("take.flac");

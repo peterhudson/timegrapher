@@ -257,7 +257,8 @@ is `wind_s + run_s`); `wind_h`, the hours after winding the test began at, left
 out at full wind (with it, `run_s` is how long the watch was heard, not its power
 reserve: don't call it one); the silences of 30 s or more that the watch didn't run on through; `times`, `sound`: every
 time is in seconds of the take's own sound; `hours[]`, each
-measured as `session` measures a stretch; one with `start_s` is a whole round of
+measured as `session` measures a stretch, with `temperature_c`, the mean logged by a USB sensor in the hour,
+left out where under nine tenths of it was logged, and no figure corrected for it; one with `start_s` is a whole round of
 the stand's positions, or with `mean_of.rounds` 0 a part round with no figure,
 from `start_s` for `span_s` seconds: say its time from those, not from `hour`).
 Without a FOLDER the test

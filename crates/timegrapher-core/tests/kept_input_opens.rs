@@ -62,6 +62,9 @@ fn an_unplugged_input_does_not_open_another_whose_name_starts_with_its() {
     let mut rest = std::iter::from_fn(|| c.rx.recv_timeout(std::time::Duration::from_secs(5)).ok());
     assert!(rest.any(refused));
     c.stream.as_ref().unwrap().open_again().unwrap();
+    // A break first, however soon it is back (#4788).
+    let first = c.rx.recv_timeout(std::time::Duration::from_secs(5));
+    assert!(matches!(first, Ok(capture::Event::Glitch)), "no break");
     assert!(heard());
     // Gone, it is looked for by its own id each time, and no other is
     // opened for it (#4788). ALSA reads its inputs afresh once none is open.

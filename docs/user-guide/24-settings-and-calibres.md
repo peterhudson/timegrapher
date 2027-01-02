@@ -21,11 +21,11 @@ Its pages are across the top. **Stations** is in
 
 ## General
 
-![Settings at General, marks 1 to 6](images/settings-general.png)
+![Settings at General, marks 1 to 7](images/settings-general.png)
 
 The marks are the page's groups: 1 **Appearance**, 2 **Position Names**,
-3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below) and 6
-**More**. The picture has some switches off that are on in a new
+3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below), 6
+**Fields on Every Watch** (below) and 7 **More**. The picture has some switches off that are on in a new
 installation; the table says which start on.
 
 | Setting | What it does | Why you'd change it |
@@ -79,6 +79,22 @@ microphone or stand to different stations, the one saved last is kept.
 A change to a calibre the other copy has just renamed or deleted isn't
 kept, and Manage Calibres says so.
 
+### Fields on Every Watch
+
+Every watch has the same boxes on its page in the Watches view
+([chapter 22](22-watches-view.md)), and this is the list of them:
+**Customer**, **Job Number** and **Serial Number** to begin with.
+
+- **Add Field** gives every watch one more: a suggested one, such as
+  **Owner** or **Received**, or **Your Own…**, whose name you type.
+- **×** on a field takes its box off every watch, and the field out of the
+  search and **List Shows**. What you filled in is kept in each watch's
+  file, and comes back if you add the field again.
+
+If you filled in other fields with an earlier version, they are in the list
+already. The list is kept in the Watches folder, so it goes with your
+watches.
+
 ### If the Settings Can't Be Read
 
 If the app's settings file is damaged, the app moves it aside and never
@@ -91,20 +107,29 @@ folder, pick it again with **Choose Another…**.
 
 ## Reports
 
-![Settings at Reports: Your Shop's card and a report's, marks 1 to 6](images/settings-reports.png)
+![Settings at Reports: Your Shop's card and two reports', marks 1 to 7](images/settings-reports.png)
 
 What **Save Watch Report** prints
 ([chapter 22](22-watches-view.md)). Each card is a report you
-can save; the first card is your shop. Every change is kept at once.
+can save; the first card is your shop. You start with **Summary**, one
+page, and **Standard**, the same page and then one for the take. Every
+change is kept at once.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Your Shop** | Your logo (a PNG or JPEG), name, address, phone, email and website at the top of every page, and **Footer Text** at the foot. An empty field is left out. | So the owner knows who tested the watch, and your terms. |
 | 2 | **Paper** | **Letter** or **A4**. It starts as the one your region uses. | When you print on the other. |
-| 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu once you have two reports. |
+| 3 | The name | Click it, or the pencil after it, to type another. | It is the name in the take's menu. |
 | 4 | The small page | What the report prints, for an example watch. It changes as you change the card. | To see a report without saving one. |
-| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists every field your watches have filled in, the watch's notes and photos, and the take's note. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
+| 5 | **Fields, Notes and Photos** | What is ticked; **Choose…** lists the fields every watch has (**General**, above), the watch's notes and photos, and the take's. A ticked one is printed where it is filled in. A new report starts with **Customer** and the take's **Note**; a field you add to a watch later starts unticked. | A purchase price on your own report, not on the customer's. |
 | 6 | **Table of Positions**, **Differences Between Positions** | Adds that part. | Off for a customer who wants only the averages and the chart. |
+| 7 | **Pages for Each Take** | **Results** adds a page for each take after the first: its averages again, its rate and its amplitude over the whole take, and the results the first page doesn't have. Those are the largest difference in rate between the horizontal positions and between the vertical ones, and the table or the differences where you have them off. **None** leaves the first page alone. | For an owner who wants to see how steady each position was. |
+
+On the take's page each position has a grey band for the time it was
+measured. The rate is drawn for every 10 seconds and the amplitude for every
+2. A gap in the line is where no whole step could be read: between two
+positions, round a stretch you masked, and often at a position's start and
+end.
 
 Photos go two across on pages after the report. One that can't be read is
 left out, and the status bar names it.
@@ -292,6 +317,7 @@ begins "The Watches folder can't move while …" and ends with what to do,
 | "Your watches can't be read: …" | The Watches folder couldn't be opened, often because its drive isn't connected. Nothing is deleted. | Connect the drive, or see the reason after the colon. |
 | "Not being kept awake: the system didn't allow it." | **Keep Awake** is on, but the computer refused, so it can still go to sleep. | Turn off sleep in the computer's own settings for a long take. |
 | "Not kept awake, and sound is taken only while the window shows." | The app couldn't start the part that keeps the computer awake and takes sound with the window hidden. | Keep the window in view, and restart the app. |
+| "Part of this report needs a newer version of Open Timegrapher" | A newer version of the app added something to the report that this one doesn't have. It stays in the report, and the rest prints. | Use the newer version to print it all. |
 | "Couldn't read the reports kept: …" | `reports.json`, beside the settings, is damaged or can't be opened. It is left as it is, and no watch report is saved until it can be read. | Repair or move the file, then restart the app. |
 | "Your calibres couldn't be read: …. Catalogue edits are only in memory; the existing file will not be overwritten. …" | `calibres.json` is damaged or can't be opened. Changes made now are lost when the app closes. | Repair or move the file, then restart the app before making changes you want to keep. |
 | "Your calibres couldn't be saved: …. Catalogue edits are only in memory." | The change shows, but isn't on the disk. | See the reason after the colon, such as a full disk. |

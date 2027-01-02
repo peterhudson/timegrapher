@@ -323,7 +323,8 @@ pub struct Beat {
     /// Time of the beat's reference point (the drop), seconds.
     pub time: f64,
     /// Correlation with the beat template at that point, relative to the
-    /// median over the recording; ~1 for a typical beat, near 0 when lost.
+    /// usual beat of the sound about it ([`typical_peak`],
+    /// [`grade_quiet_stretches`]); ~1 for a typical beat, near 0 when lost.
     pub quality: f32,
 }
 
@@ -1090,23 +1091,52 @@ pub(crate) fn drop_looking_back(
 fn typical_peak(beats: &[Beat], beat: f64, locked: bool) -> f32 {
     let median = |mut peaks: Vec<f32>| median_f32(&mut peaks);
     let all = median(beats.iter().map(|b| b.quality).collect());
-    let sides = [0, 1].map(|s| {
-        let of_side = beats.iter().filter(|b| side(b.index) == s);
-        of_side.copied().collect::<Vec<Beat>>()
-    });
-    let keeps_time = |of_side: &Vec<Beat>| {
-        let off = |w: &[Beat]| w[1].time - w[0].time - (w[1].index - w[0].index) as f64 * beat;
-        let steps: Vec<f64> = of_side.windows(2).map(off).collect();
-        steps.len() >= crate::confidence::MIN_VALUES
-            && crate::dsp::robust_sd_from_steps(&steps) < NOISE_DOUBT_FRACTION * beat
-    };
-    let typical = if locked && sides.iter().all(keeps_time) {
-        let [a, b] = sides.map(|s| median(s.iter().map(|b| b.quality).collect()));
+    let typical = if locked && (0..2).all(|s| keeps_time(beats, s, beat)) {
+        let of_side = |s| beats.iter().filter(move |b| side(b.index) == s);
+        let [a, b] = [0, 1].map(|s| median(of_side(s).map(|b| b.quality).collect()));
         all.min((a + b) / 2.0)
     } else {
         all
     };
     typical.max(f32::MIN_POSITIVE)
+}
+
+/// Whether the beats of side `s` of `beats` keep time at `beat` seconds
+/// each: the steps between them scatter under [`NOISE_DOUBT_FRACTION`] of
+/// the beat, and there are enough of them to tell.
+fn keeps_time(beats: &[Beat], s: usize, beat: f64) -> bool {
+    let of_side = beats.iter().filter(|b| side(b.index) == s);
+    let of_side: Vec<Beat> = of_side.copied().collect();
+    let off = |w: &[Beat]| w[1].time - w[0].time - (w[1].index - w[0].index) as f64 * beat;
+    let steps: Vec<f64> = of_side.windows(2).map(off).collect();
+    steps.len() >= crate::confidence::MIN_VALUES
+        && crate::dsp::robust_sd_from_steps(&steps) < NOISE_DOUBT_FRACTION * beat
+}
+
+/// Grade the beats of a quiet stretch by its own typical beat (#2921). A
+/// read grades each beat by the typical one of all its sound, so where the
+/// watch is turned in it and sounds much quieter after, every beat there
+/// was found in its place and was poor, and a position of 20 s had no rate.
+/// Where the typical beat of the [`crate::measure::RATE_WINDOW_S`] about a
+/// beat (the read's first or last near its ends) is not good, though both
+/// sides keep time there ([`keeps_time`]), which noise doesn't, the beat's
+/// quality is its share of that one. No beat is graded lower for it.
+fn grade_quiet_stretches(beats: &mut [Beat], beat: f64) {
+    let n = (crate::measure::RATE_WINDOW_S / beat).round() as usize;
+    if beats.len() < n {
+        return;
+    }
+    let quiet = |w: &[Beat]| {
+        let typical = typical_peak(w, beat, false);
+        let poor = typical > f32::MIN_POSITIVE && typical <= JUMP_QUALITY;
+        (poor && (0..2).all(|s| keeps_time(w, s, beat))).then_some(typical)
+    };
+    let typical: Vec<Option<f32>> = beats.windows(n).map(quiet).collect();
+    for (i, b) in beats.iter_mut().enumerate() {
+        if let Some(t) = typical[i.saturating_sub(n / 2).min(typical.len() - 1)] {
+            b.quality /= t;
+        }
+    }
 }
 
 /// A read's `peaks` (each its time and its height first) as beats, `beat`
@@ -1157,6 +1187,10 @@ pub(crate) struct ReadOn {
     /// Whether listening reads on, a few beats at a time, with the beat it
     /// has locked on to ([`typical_peak`]).
     pub locked: bool,
+    /// Whether a template is cut from the beats found: a quiet stretch's
+    /// are then not graded by their own, which would mix its sound into
+    /// the one the louder stretch is timed on ([`grade_quiet_stretches`]).
+    pub for_template: bool,
 }
 
 /// Find every beat by correlating with a given template, on sound that
@@ -1183,6 +1217,7 @@ pub(crate) fn detect_carried(
         level,
         carried,
         locked,
+        for_template,
     }: ReadOn,
 ) -> (Vec<Beat>, Option<f32>, Option<Carried>) {
     let beat = 3600.0 / bph as f64;
@@ -1246,6 +1281,9 @@ pub(crate) fn detect_carried(
         b.quality /= typical;
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
+    if !for_template {
+        grade_quiet_stretches(&mut beats, beat);
+    }
     // A slid beat is never good ([`Slide`]), unless keeping its side on
     // one sound moved it back onto the line, where the watch's beat is.
     let slid: Vec<bool> = beats
@@ -2069,6 +2107,27 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a stretch whose typical beat isn't good is graded by its own, at
+    /// a read's start and its end, and up to where it ends: the beats of a
+    /// louder one beside it, and of one that is quieter yet good, keep their
+    /// grade to the bit (#2921).
+    #[test]
+    fn only_a_stretch_too_quiet_to_be_good_is_graded_by_its_own() {
+        let was = |i: i64| [0.3, 1.0, 1.0, 0.6, 0.6, 0.3][i as usize / 100];
+        let beat = |i| Beat {
+            index: i,
+            time: i as f64 * 0.125,
+            quality: was(i),
+        };
+        let mut beats: Vec<Beat> = (0..600).map(beat).collect();
+        grade_quiet_stretches(&mut beats, 0.125);
+        for b in &beats {
+            let of_own = b.index < 100 || b.index > 500;
+            let due = if of_own { 1.0 } else { was(b.index) };
+            assert_eq!(b.quality, due, "{}", b.index);
+        }
+    }
 
     /// A read's typical peak: the median, and on after a lock the lower of
     /// it and the mean of the two sides' medians, so no beat is graded

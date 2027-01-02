@@ -1,5 +1,4 @@
 use super::*;
-use crate::library::{Field, FieldKind};
 
 /// A settings folder of the test's own, empty.
 fn folder(name: &str) -> PathBuf {
@@ -9,7 +8,12 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-/// A file that can't be read, one of a later version of the app or one
+/// A file of one report, with `more` in it.
+fn kept_with(more: &str) -> String {
+    format!(r#"{{"schema": "{SCHEMA}", "reports": [{{"name": "A", "fields": [], {more}}}]}}"#)
+}
+
+/// A file that can't be read, one of a later schema, one damaged or one
 /// changed by hand to lead out of its folder is said so and left as it was,
 /// whatever is asked.
 #[test]
@@ -24,7 +28,8 @@ fn a_file_that_cant_be_read_is_left_as_it_was() {
         r#"{"schema": "timegrapher.reports/2", "reports": []}"#.to_string(),
         format!(r#"{{"schema": "{SCHEMA}", "reports": []}}"#),
         format!(r#"{{"schema": "{SCHEMA}", "reports": [{report}, {report}]}}"#),
-        format!(r#"{{"schema": "{SCHEMA}", "reports": [{report}], "colour": 1}}"#),
+        kept_with(r#""table": "yes""#),
+        kept_with(r#""take_pages": 4"#),
         format!(
             r#"{{"schema": "{SCHEMA}", "shop": {{"logo": "../report-logo-1.png"}}, "reports": [{report}]}}"#
         ),
@@ -40,7 +45,84 @@ fn a_file_that_cant_be_read_is_left_as_it_was() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// With no file there is one report, Summary. New Report, Duplicate, a
+/// What a later version of the app adds to the file stays in it whatever is
+/// changed here, and goes with a copy of its report. That report alone says
+/// so, and prints what this version knows of it.
+#[test]
+fn what_a_later_version_keeps_is_never_lost() {
+    let dir = folder("later");
+    let p = dir.join(STORE_FILE);
+    let text = r#"{"schema": "timegrapher.reports/1", "labels": {"size": [62, 29]},
+        "shop": {"name": "Example", "tax_number": "12"},
+        "reports": [{"name": "Full", "fields": ["Customer"], "table": true,
+            "take_pages": "everything", "spectrum": true},
+            {"name": "Summary", "fields": []}]}"#;
+    fs::write(&p, text).unwrap();
+    let full = ReportStore::load_from(&p).unwrap().reports[0].clone();
+    let mut known = full.clone();
+    (known.take_pages, known.later) = (TakePages::None, Map::new());
+    assert_eq!(full.pages_words(), known.pages_words());
+    let drawn = |r: &Template| {
+        let names = crate::watch_report::PositionNames::Crown;
+        crate::watch_report::example(r, &Shop::default(), None, Paper::A4, names)
+    };
+    assert_eq!(drawn(&full), drawn(&known));
+    assert!(full.later_words().is_some() && known.later_words().is_none());
+    known.take_pages = TakePages::Later("everything".into());
+    assert!(known.later_words().is_some(), "the level alone");
+
+    let logo = dir.join("logo.png");
+    fs::write(&logo, b"\x89PNG and the rest").unwrap();
+    let mut off = full.clone();
+    off.table = false;
+    ReportStore::update_at(&p, |s| {
+        s.change(&full, &off).unwrap();
+        s.duplicate("Full").unwrap();
+        let mut renamed = s.get("Full").unwrap().clone();
+        renamed.name = "Complete".into();
+        s.add();
+        s.save(renamed, Some("Full"))
+    })
+    .unwrap();
+    set_logo(&p, &logo).unwrap();
+    remove_logo(&p).unwrap();
+    let file = || serde_json::from_str::<Value>(&fs::read_to_string(&p).unwrap()).unwrap();
+    let now = file();
+    assert_eq!(now["labels"]["size"][1], 29);
+    assert_eq!(now["shop"]["tax_number"], "12");
+    for (i, name) in ["Complete", "Full copy"].into_iter().enumerate() {
+        let r = &now["reports"][i];
+        assert_eq!((&r["name"], &r["table"]), (&name.into(), &false.into()));
+        assert_eq!(
+            (&r["take_pages"], &r["spectrum"]),
+            (&"everything".into(), &true.into())
+        );
+    }
+    for other in ["Summary", NEW_REPORT_NAME] {
+        let s = ReportStore::load_from(&p).unwrap();
+        assert_eq!(s.get(other).unwrap().later_words(), None);
+    }
+
+    // A level picked here takes its place, and the key stays.
+    let (_, s) = ReportStore::update_at(&p, |s| {
+        let was = s.reports[0].clone();
+        let now = Template {
+            take_pages: TakePages::Results,
+            ..was.clone()
+        };
+        s.change(&was, &now).ok_or(String::new())
+    })
+    .unwrap();
+    assert!(s.reports[0].later_words().is_some(), "its key");
+    let r = &file()["reports"][0];
+    assert_eq!(
+        (&r["take_pages"], &r["spectrum"]),
+        (&"results".into(), &true.into())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// With no file there are two reports, Summary and Standard. New Report, Duplicate, a
 /// rename and Delete are kept as made; a name another has is refused, and
 /// so is deleting the last.
 #[test]
@@ -50,14 +132,20 @@ fn reports_are_kept_and_the_last_one_stays() {
     let names =
         |s: &ReportStore| -> Vec<String> { s.reports.iter().map(|r| r.name.clone()).collect() };
     let start = ReportStore::load_from(&p).unwrap();
-    assert_eq!(names(&start), ["Summary"]);
+    assert_eq!(names(&start), ["Summary", "Standard"]);
     let (_, s) = ReportStore::update_at(&p, |s| {
         s.duplicate("Summary");
         s.add();
         Ok(s.add())
     })
     .unwrap();
-    let all = ["Summary", "Summary copy", "New Report", "New Report 2"];
+    let all = [
+        "Summary",
+        "Summary copy",
+        "Standard",
+        "New Report",
+        "New Report 2",
+    ];
     assert_eq!(names(&s), all);
     assert_eq!(ReportStore::load_from(&p).unwrap(), s);
     let twice = Template::new(" summary ");
@@ -67,8 +155,8 @@ fn reports_are_kept_and_the_last_one_stays() {
     let unnamed = ReportStore::update_at(&p, |s| s.save(Template::new(" "), Some("Summary")));
     assert!(unnamed.is_err());
     let (last, s) = ReportStore::update_at(&p, |s| {
-        all[..3].iter().try_for_each(|n| s.remove(n))?;
-        Ok(s.remove(all[3]))
+        all[..4].iter().try_for_each(|n| s.remove(n))?;
+        Ok(s.remove(all[4]))
     })
     .unwrap();
     assert_eq!(last.unwrap_err(), KEEP_ONE);
@@ -109,44 +197,25 @@ fn the_logo_is_a_copy_and_the_one_before_it_goes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A report's list offers Customer, what is filled in on any watch, and
-/// what is ticked though no watch has it now; and a field filled in later
-/// is offered unticked.
+/// A report prints its ticks among the fields every watch has, in their
+/// order. One added to them later isn't ticked; one taken off them isn't
+/// printed, and is once it is back.
 #[test]
 fn a_field_filled_in_later_is_offered_and_not_ticked() {
-    let watch = |fields: &[(&str, &str)]| {
-        let mut w = Watch::new("Explorer");
-        w.fields = (fields.iter())
-            .map(|(label, value)| Field {
-                label: label.to_string(),
-                kind: FieldKind::Text,
-                value: value.to_string(),
-            })
-            .collect();
-        w
-    };
     let mut report = Template::new("Summary");
     report.tick("Strap", true);
-    let watches = [
-        watch(&[("Lug Width", "20"), ("Year", ""), ("Job Number", "12")]),
-        watch(&[("job number", "13"), ("Purchase Price", "9100")]),
-    ];
-    let offered = fields_offered(&watches, &report);
-    let names = [
-        "Purchase Price",
-        "Customer",
-        "Job Number",
-        "Lug Width",
-        "Strap",
-    ];
-    assert_eq!(offered, names);
-    let ticked: Vec<&String> = offered.iter().filter(|f| report.ticks(f)).collect();
-    assert_eq!(ticked, ["Customer", "Strap"]);
-    assert_eq!(report.ticked_words(), "Customer, Strap, Take Note");
+    let words = |report: &Template, listed: &[&str]| {
+        let listed: Vec<String> = listed.iter().map(|f| f.to_string()).collect();
+        report.printing(&listed).ticked_words()
+    };
+    let all = ["Strap", "Job Number", "customer", "Lug Width"];
+    assert_eq!(words(&report, &all), "Strap, customer, Take Note");
+    assert_eq!(words(&report, &all[1..]), "customer, Take Note");
+    assert!(report.ticks("strap"), "for when it is back");
     report.tick("customer", false);
     report.tick("strap", false);
     report.take_note = false;
-    assert_eq!(report.ticked_words(), "None");
+    assert_eq!(words(&report, &all), "None");
 }
 
 /// Two copies of the app open: a change made in one is the only thing it
@@ -169,10 +238,40 @@ fn a_change_leaves_what_another_copy_changed() {
     let mut all = Template::new("Summary");
     all.tick("Strap", true);
     (all.take_note, all.table) = (false, false);
-    assert_eq!(s.reports, [all]);
+    assert_eq!(s.reports[0], all);
     s.reports[0].name = "For the Owner".into();
     assert_eq!(change(&mut s, |r| r.table = false), None);
-    assert_eq!(s.reports.len(), 1);
+    assert_eq!(s.reports.len(), 2);
+}
+
+/// The reports the app starts with are as the spec has them: one page, and
+/// one with a page for each take. The take's pages and its photos are kept
+/// as they are picked, and a report kept before there were any has neither.
+#[test]
+fn the_takes_pages_and_photos_are_kept_as_picked() {
+    let mut s = ReportStore::default();
+    let [summary, standard] = &s.reports[..] else {
+        panic!("{:?}", s.reports);
+    };
+    assert_eq!(summary, &Template::new("Summary"));
+    assert_eq!(summary.pages_words(), "1 page");
+    assert_eq!(standard.pages_words(), "1 page, then 1 for each take");
+    assert_eq!(standard.ticked_words(), "Customer, Take Note");
+    let was = summary.clone();
+    let mut now = was.clone();
+    (now.take_pages, now.take_photos) = (TakePages::Results, true);
+    s.change(&was, &now).unwrap();
+    assert_eq!(s.reports[0], now);
+    assert_eq!(now.ticked_words(), "Customer, Take Note, Take Photos");
+    let long = "1 page, then 1 for each take, then the take's photos";
+    assert_eq!(now.pages_words(), long);
+    now.watch_photos = true;
+    assert!(now.pages_words().ends_with(", then the photos"));
+    let text = serde_json::to_string(&now).unwrap();
+    assert_eq!(serde_json::from_str::<Template>(&text).unwrap(), now);
+    let before: Template = serde_json::from_str(r#"{"name": "Old", "fields": []}"#).unwrap();
+    assert_eq!(before.take_pages, TakePages::None);
+    assert!(!before.take_photos);
 }
 
 /// The footer leaves the page room for the report, and loses nothing typed.

@@ -868,25 +868,45 @@ impl LiftGap {
     /// them (Trevor on #1922).
     pub fn note(self, later_h: crate::reading_text::WindHours) -> String {
         let h = later_h.short();
+        let why = self.why_of(["full-wind", &h], ["at full wind", &format!("at {h}")]);
+        format!("No amplitude change: {why}")
+    }
+
+    /// Why, of any two tests, the earlier first: what each is called before
+    /// "test" ("15 Dec"), and `at` it ("on 15 Dec").
+    pub(crate) fn why_of(self, tests: [&str; 2], at: [&str; 2]) -> String {
         match self {
             // As typed, in whole or tenth degrees: rounded to the degree,
             // two lifts that differ could read the same. Hugh on #1922:
             // "read at 52°" under an amplitude reads as one.
             LiftGap::Differ(full, later) => format!(
-                "No amplitude change: the two tests used different lift angles \
-                 ({full}° at full wind, {later}° at {h})."
+                "the two tests used different lift angles \
+                 ({full}° {}, {later}° {}).",
+                at[0], at[1]
             ),
             LiftGap::NotRecorded(full, later) => {
                 let whose = match (full, later) {
                     (true, true) => "neither test's lift angle was".to_string(),
-                    (true, false) => "the full-wind test's lift angle wasn't".to_string(),
-                    _ => format!("the {h} test's lift angle wasn't"),
+                    (true, false) => format!("the {} test's lift angle wasn't", tests[0]),
+                    _ => format!("the {} test's lift angle wasn't", tests[1]),
                 };
-                format!("No amplitude change: {whose} recorded.")
+                format!("{whose} recorded.")
             }
         }
     }
 }
+
+/// Said of a 24 hour half and its full-wind test shown as they were kept
+/// by another build, or with another clock correction (#4872), the half's own
+/// sound still there: why its rate can differ from the Rate card's (Norm 268
+/// on #4859).
+pub const TESTS_AS_KEPT: &str = "These figures are as the test kept them: \
+    the full-wind test's take can't be read again.";
+
+/// Said of two tests set against each other whose figures were read by
+/// different builds (Norm 268 on #4859).
+pub const TWO_VERSIONS: &str = "The two tests were read by different versions \
+    of the app, so part of a change can be the app's.";
 
 impl Comparison {
     /// [`LiftGap::note`], where the amplitude change is not given.

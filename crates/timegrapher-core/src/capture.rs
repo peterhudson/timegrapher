@@ -347,8 +347,9 @@ impl Stream {
     }
 
     /// Close the stream and open the same input again, its sound going on
-    /// in the same queue: what was lost between shows in the times of the
-    /// blocks, as after a sleep ([`crate::breaks::GapWatch`]). Waits for the
+    /// in the same queue after an [`Event::Glitch`]: how much was lost
+    /// between shows in the times of the blocks, as after a sleep
+    /// ([`crate::breaks::GapWatch`]). Waits for the
     /// sound system, so never on the window's frame. Once the capture is
     /// let go it opens nothing.
     pub fn open_again(&self) -> Result<(), String> {
@@ -1476,7 +1477,7 @@ mod device {
                     (true, true) => still_same(&stood_for).map(|()| dev)?,
                     (true, false) => kept_device(&kept)?,
                 };
-                start_input(&dev, config, format, read, tx, tap)
+                start_input(&dev, config, format, read, tx, tap, again)
             })?;
             Ok(Box::new(held) as OpenStream)
         })?;
@@ -1505,7 +1506,7 @@ mod device {
     }
 
     /// Build `dev`'s stream in `format`, its reads `read` frames long where
-    /// it takes that.
+    /// it takes that. Opened `again`, its first sound is a break.
     fn start_input(
         dev: &cpal::Device,
         cfg: cpal::StreamConfig,
@@ -1513,17 +1514,18 @@ mod device {
         read: Option<u32>,
         tx: SyncSender<Event>,
         tap: Arc<Tap>,
+        again: bool,
     ) -> Result<cpal::Stream, String> {
         let build_with = |cfg: &cpal::StreamConfig, tx: SyncSender<Event>| {
             let tap = tap.clone();
             match format {
-                SampleFormat::I16 => Ok(build::<i16>(dev, cfg, tx, tap)),
-                SampleFormat::U16 => Ok(build::<u16>(dev, cfg, tx, tap)),
-                SampleFormat::I32 => Ok(build::<i32>(dev, cfg, tx, tap)),
-                SampleFormat::F32 => Ok(build::<f32>(dev, cfg, tx, tap)),
-                SampleFormat::I8 => Ok(build::<i8>(dev, cfg, tx, tap)),
-                SampleFormat::U8 => Ok(build::<u8>(dev, cfg, tx, tap)),
-                SampleFormat::F64 => Ok(build::<f64>(dev, cfg, tx, tap)),
+                SampleFormat::I16 => Ok(build::<i16>(dev, cfg, tx, tap, again)),
+                SampleFormat::U16 => Ok(build::<u16>(dev, cfg, tx, tap, again)),
+                SampleFormat::I32 => Ok(build::<i32>(dev, cfg, tx, tap, again)),
+                SampleFormat::F32 => Ok(build::<f32>(dev, cfg, tx, tap, again)),
+                SampleFormat::I8 => Ok(build::<i8>(dev, cfg, tx, tap, again)),
+                SampleFormat::U8 => Ok(build::<u8>(dev, cfg, tx, tap, again)),
+                SampleFormat::F64 => Ok(build::<f64>(dev, cfg, tx, tap, again)),
                 other => Err(format!("unsupported sample format {other}")),
             }
         };
@@ -1956,6 +1958,7 @@ mod device {
         config: &cpal::StreamConfig,
         tx: SyncSender<Event>,
         tap: Arc<Tap>,
+        again: bool,
     ) -> Result<cpal::Stream, cpal::Error>
     where
         T: SizedSample,
@@ -1965,6 +1968,10 @@ mod device {
         let err_tx = tx.clone();
         let queue = LiveQueue::new(tx, config.sample_rate);
         let glitched = queue.glitches();
+        // Sound was lost while it was closed, however little: under
+        // [`crate::breaks::MIN_GAP_S`] the blocks' times alone say nothing
+        // of it (#4788).
+        glitched.store(again, Ordering::Relaxed);
         let mut take = taker::<T>(ch, queue, tap, raise_thread);
         device.build_input_stream(
             *config,

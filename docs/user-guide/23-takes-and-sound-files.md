@@ -23,8 +23,8 @@ the Save menu. Beyond it:
 - **A test with no watch picked asks where it goes** when it ends:
   **Keep in Unsorted** (the default), **Keep in a Watch…** or **Throw
   Away**. A test's sound is always asked about; a Quick Listen take's
-  is asked about only before a watch is picked or a New Test set up
-  over it.
+  is asked about once it is longer than 5 min, and before a watch is
+  picked or a New Test set up over it.
 - **Save**, in the File menu, keeps the take: into the watch picked,
   into Unsorted after Quick Listen, and otherwise into a folder you
   pick. **Save Again** (Ctrl+S) brings that copy up to date, and **Save
@@ -35,7 +35,8 @@ the Save menu. Beyond it:
 
 **Sound not yet saved** waits in a folder of the app's own, which the
 system doesn't clear. If the app is stopped without asking (a crash, a
-logout, a shutdown), a test's unsaved sound, or a Power Reserve Test's
+logout, a shutdown), a test's unsaved sound, a Quick Listen's longer
+than 5 min, or a Power Reserve Test's
 analysis kept with Analysis Only (chapter 21), is offered at the next
 start (after a logout or shutdown, only if over 5 s): the status bar
 shows **Unsaved Take Found…**:

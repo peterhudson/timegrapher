@@ -10,7 +10,9 @@ pub(super) enum UpdateDialog {
 
 /// Why a take just stopped has no run to save yet.
 pub(super) const RUN_WAITS: &str = "The take is being read again at its new beat rate.";
-/// The same, where another beat rate, set since and not saved, is let go.
+/// Quit's button that lets go of what isn't saved.
+pub(super) const QUIT_UNSAVED: &str = "Quit Without Saving";
+/// As [`RUN_WAITS`], where another beat rate, set since and not saved, is let go.
 const SAVED_RUN_WAITS: &str = "The take is being read again at the beat rate it was saved with.";
 
 impl TimegrapherApp {
@@ -21,6 +23,9 @@ impl TimegrapherApp {
             self.back_to_picked_rate();
             return self.closing_dialog(ctx);
         };
+        if what == Confirm::QuitNotes {
+            return self.quit_notes_dialog(ctx);
+        }
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
         // (it failed, and the status bar says why, or there is sound since)
@@ -145,7 +150,7 @@ impl TimegrapherApp {
             ) => "Don't Save",
             (false, Confirm::CloseBench) if !self.bench.take_only => REMOVE_UNSAVED.1,
             (false, Confirm::CloseBench) => "Close Without Saving",
-            (false, Confirm::Quit) => "Quit Without Saving",
+            (false, Confirm::Quit | Confirm::QuitNotes) => QUIT_UNSAVED,
         }
     }
 
@@ -472,9 +477,12 @@ impl TimegrapherApp {
             Confirm::Quit => {
                 self.bench.keeping.quit_answered = Some(self.needs_save_confirmation());
                 if !self.quit_asks_next() {
-                    self.may_close = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.confirmed(Confirm::QuitNotes, ctx);
                 }
+            }
+            Confirm::QuitNotes => {
+                self.may_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Confirm::CloseBench => self.close_bench_now(true),
         }
@@ -1411,7 +1419,7 @@ pub(super) fn confirm_title(what: &Confirm) -> &'static str {
         }
         // A watch picked on the Watch line is the next take's.
         Confirm::PickWatch(_) => "Start a new take without saving?",
-        Confirm::Quit => "Quit without saving?",
+        Confirm::Quit | Confirm::QuitNotes => "Quit without saving?",
         Confirm::Open { .. } => "Open the recording without saving?",
         Confirm::Microphone | Confirm::QuickListen => "Start listening without saving?",
         Confirm::CloseToListen(_) => "Close the recording and listen?",

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::tests::{painted_text, themed};
+use crate::app::typed_fields_tests::picked;
 use egui::Event;
 
 /// A library with the watch Pepsi, and the app on it.
@@ -168,7 +169,7 @@ fn what_is_written_before_listen_goes_with_the_next_take() {
     let row = &lib.find("Pepsi").unwrap().takes[0];
     assert_eq!(row.notes.as_deref(), Some("New mainspring.\nLoud room"));
 
-    // Changed elsewhere, Take Note or the CLI, it is read again.
+    // Changed elsewhere, as by the CLI, it is read again.
     take_note::set_take_notes(&first, "Changed").unwrap();
     b.app.scan_library();
     assert_eq!(b.app.bench.note.words, "Changed");
@@ -346,7 +347,7 @@ fn with_a_take(name: &str) -> (Bench, PathBuf) {
 fn asks_for_a_report(b: &mut Bench, take: &Path) {
     let report = timegrapher_core::watch_report::store::Template::new("Summary");
     let to = b.base.join("report.pdf");
-    b.app.start_watch_report(take.into(), to, report);
+    b.app.start_watch_report(PathBuf::from(take), to, report);
     b.app.make_watch_reports();
 }
 
@@ -361,12 +362,12 @@ fn report_ends(b: &mut Bench, take: &Path) {
 
 /// A watch report asked for as the last words are typed waits for them, and
 /// for what holds the take, before it reads the take (#1866): whether the
-/// take is still on its bench or not.
+/// take is still on its bench, its note is the Watches view's, or neither
+/// has it any more.
 #[test]
 fn a_report_has_the_last_words_typed() {
-    for leaves in [false, true] {
+    for (off_bench, picked) in [(false, false), (true, true), (true, false)] {
         let (mut b, take) = with_a_take("report");
-        b.types("New mainspring");
         let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
         let held = AnalysisSave {
             rx,
@@ -374,10 +375,22 @@ fn a_report_has_the_last_words_typed() {
             cancel: Default::default(),
             total_s: 1.0,
         };
-        b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
-        if leaves {
-            b.app.note_leaves();
+        if off_bench {
+            b.app.new_session();
+            b.app.note_tick();
         }
+        b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+        b.app.with_note_of(&take, |a| {
+            let n = &mut a.bench.note;
+            n.words = "New mainspring".into();
+            (n.dirty, n.typed) = (true, Some(Instant::now()));
+        });
+        if off_bench && !picked {
+            let other = b.base.join("other");
+            b.app.with_note_of(&other, |_| {});
+        }
+        assert_eq!(b.app.watches_view.note.waits(), picked);
+        assert_eq!(b.app.notes_owed.len(), usize::from(off_bench && !picked));
         asks_for_a_report(&mut b, &take);
         assert_eq!(in_file(&take), None);
         b.app.bench.keeping.take_keep = None;
@@ -386,6 +399,62 @@ fn a_report_has_the_last_words_typed() {
         assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
         report_ends(&mut b, &take);
     }
+}
+
+/// A report of several takes waits for what holds any of them, for the words
+/// typed on it and for what it lacks to be saved, not only the newest's, and
+/// has its photos.
+#[test]
+fn a_report_of_several_waits_for_each_of_them() {
+    let (mut b, take) = with_a_take("report-several");
+    let newest = b.base.join("2026-12-31 09.00 Dial Up");
+    crate::app::plus_menu_tests::a_take(&newest);
+    std::fs::create_dir_all(take.join("photos")).unwrap();
+    (image::RgbImage::new(20, 40).save(take.join("photos/Dial.png"))).unwrap();
+    let (_tx, rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+    let held = AnalysisSave {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        total_s: 1.0,
+    };
+    b.app.bench.keeping.take_keep = Some((take.clone(), String::new(), held));
+    b.app.with_note_of(&take, |a| {
+        let n = &mut a.bench.note;
+        n.words = "New mainspring".into();
+        (n.dirty, n.typed) = (true, Some(Instant::now()));
+    });
+    let of = crate::watches::ReportOf {
+        takes: [newest, take.clone()].to_vec(),
+        left_out: 0,
+    };
+    let mut report = timegrapher_core::watch_report::store::Template::new("Summary");
+    report.take_photos = true;
+    let to = b.base.join("report.pdf");
+    b.app
+        .start_watch_report(of.clone(), to.clone(), report.clone());
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take), None);
+    b.app.bench.keeping.take_keep = None;
+    b.app.make_watch_reports();
+    assert_eq!(in_file(&take).as_deref(), Some("New mainspring"));
+    report_ends(&mut b, &take);
+    let pdf = std::fs::read(&to).unwrap();
+    assert!(pdf.windows(6).any(|w| w == b"/Image"), "its photo");
+
+    // A lift angle not saved yet is in the file before the report reads it.
+    b.app.set_lift(44.0);
+    assert!(b.app.metadata_unsaved());
+    std::fs::remove_file(&to).unwrap();
+    b.app.start_watch_report(of, to.clone(), report);
+    for _ in 0..200 {
+        b.app.make_watch_reports();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!to.exists() && b.app.report_reading_under(&take), "waits");
+    b.app.wait_for_save();
+    report_ends(&mut b, &take);
+    assert!(!b.app.metadata_unsaved() && to.is_file());
 }
 
 /// Saving JSON immediately after typing writes the note before the worker
@@ -537,6 +606,10 @@ fn undo_stays_in_its_own_note() {
     b.hears("live-1", 20);
     b.stops();
     let first = b.saved();
+    // Left long enough to be a step Undo goes back to.
+    for _ in 0..90 {
+        frame(&ctx, &mut b.app, vec![]);
+    }
     b.app.new_session();
     b.app.note_tick();
     click_in_box(&ctx, &mut b.app);
@@ -595,17 +668,41 @@ fn a_take_that_cant_be_read_keeps_its_note() {
     );
 }
 
-/// Take Note opens with the words kept beside a take's sound, as its row
-/// shows them.
+/// The picked take's note in Watches and the Bench's are one note: words not
+/// written yet go with the take into the tab it is opened in, and what is
+/// typed there or in Watches is the same.
 #[test]
-fn take_note_shows_words_kept_beside_the_sound() {
-    let mut b = Bench::new("beside");
+fn watches_and_the_bench_have_one_note() {
+    let mut b = Bench::new("one");
     let take = b.base.join("take");
-    std::fs::create_dir(&take).unwrap();
-    take_note::set_words(&take, "Oiled", true).unwrap();
-    b.app.open_take_note(take);
-    let form = b.app.watches_view.take_note.as_ref();
-    assert_eq!(form.map(|f| f.text.as_str()), Some("Oiled"));
+    crate::take_readings::clock_take(&take, 8000);
+    let type_in_watches = |b: &mut Bench, words: &str| {
+        b.app.with_note_of(&take, |a| {
+            let n = &mut a.bench.note;
+            n.words = words.into();
+            (n.dirty, n.typed) = (true, Some(Instant::now()));
+        });
+    };
+    type_in_watches(&mut b, "Oiled");
+    b.app.note_tick();
+    assert_eq!(b.app.watches_view.note.words, "Oiled");
+    assert_eq!(in_file(&take), None, "still typing");
+    b.app.open_recording(&take, false);
+    b.app.note_tick();
+    assert_eq!(b.app.bench.note.words, "Oiled");
+    assert!(b.app.watches_view.note.home.is_none());
+    type_in_watches(&mut b, "Oiled, then wound");
+    assert_eq!(b.app.bench.note.words, "Oiled, then wound");
+    assert!(b.app.watches_view.note.home.is_none(), "no second note");
+    crate::app::take_tab_tests::read_whole(&mut b.app);
+    b.later(2);
+    assert_eq!(in_file(&take).as_deref(), Some("Oiled, then wound"));
+    // On a tab behind the one on show too.
+    let i = b.app.add_take_bench(&b.base.join("other"));
+    b.app.show_bench(i);
+    type_in_watches(&mut b, "Oiled");
+    assert_eq!(b.app.bench_at(0).note.words, "Oiled");
+    assert!(b.app.bench.note.words.is_empty());
 }
 
 /// A photo gone since it was picked is said and let go of, and the next
@@ -662,4 +759,35 @@ fn photos_dropped_go_on_the_note() {
     let _ = ctx.run(crate::app::tests::screen(), |ctx| b.app.panels(ctx));
     assert!(b.app.drop_photos(&photos));
     assert_eq!(b.app.bench.note.adding, photos);
+}
+
+/// Photos picked in the pane go on the take they were asked for: the next
+/// one, one whose first sound came while the dialog was open, and one saved
+/// meanwhile, before another began (#4863).
+#[test]
+fn photos_picked_in_the_pane_go_on_their_take() {
+    let mut b = Bench::new("picked");
+    let [side, dial, back] = ["Side.jpg", "Dial.jpg", "Back.jpg"].map(|n| b.photo(n));
+    let watch = b.pepsi.clone();
+    b.app.pick_watch(&watch);
+    b.app.ask_photos(None);
+    picked(&mut b.app, side, |_| {});
+    b.app.ask_photos(None);
+    b.hears("live", 20);
+    b.app.note_tick();
+    picked(&mut b.app, dial, |_| {});
+    b.app.ask_photos(b.app.bench.note.home.clone());
+    b.stops();
+    let first = b.saved();
+    assert_eq!(names(&first), ["Dial.jpg", "Side.jpg"]);
+
+    b.app.new_session();
+    b.hears("next", 20);
+    b.app.note_tick();
+    picked(&mut b.app, back, |_| {});
+    b.app.note_tick();
+    b.stops();
+    assert_ne!(b.saved(), first);
+    assert_eq!(names(&first), ["Back.jpg", "Dial.jpg", "Side.jpg"]);
+    assert!(names(&b.saved()).is_empty());
 }

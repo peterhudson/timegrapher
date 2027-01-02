@@ -50,6 +50,7 @@ fn cx(readings: &TakeReadings) -> TakesContext<'_> {
         keeping: None,
         unsorted: false,
         picked: None,
+        also: &[],
         on_show: None,
         held: None,
         writing: &[],
@@ -337,6 +338,8 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
+            clock_corrected: None,
         };
         let full = crate::guided::FullWind {
             format: crate::guided::RESULTS_FORMAT.into(),
@@ -352,6 +355,8 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
             wind_h: None,
             against: None,
             listened: false,
+            engine: crate::guided::engine(),
+            full_wind_unread: false,
             stops: Vec::new(),
         };
         let dir = base.join(name);

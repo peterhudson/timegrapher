@@ -58,7 +58,7 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
         error: None,
     });
     let form = pane(&ctx, &mut app);
-    for t in ["New Watch", "Add Field", "Add Watch", "Lift Angle"] {
+    for t in ["New Watch", "Add Watch", "Lift Angle"] {
         assert!(form.contains(t), "{t}: {form}");
     }
     assert!(!form.contains("Archived"), "no Archived mark: {form}");
@@ -2113,6 +2113,7 @@ fn a_quit_that_cannot_ask_keeps_unsaved_sound_to_offer_back() {
 
     // A quit the user answered ("Quit Without Saving") throws it away.
     let (mut app, dir) = listening(&base);
+    app.bench.keeping.quit_answered = Some(true);
     app.may_close = true;
     eframe::App::on_exit(&mut app, None);
     assert!(!dir.exists());

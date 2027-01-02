@@ -17,6 +17,8 @@ fn halves() -> FullWind {
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
         masked: Vec::new(),
+        correction: None,
+        clock_corrected: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -39,6 +41,8 @@ fn halves() -> FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     FullWind {
@@ -54,6 +58,8 @@ fn halves() -> FullWind {
         wind_h: Some(24.1),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         ..full
     }
 }

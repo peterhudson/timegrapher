@@ -509,6 +509,10 @@ pub struct Measurement {
     /// ([`crate::take::ReadClock::applied`]). Not written out.
     #[serde(skip)]
     pub clock_applied: Option<crate::take::ClockApplied>,
+    /// The correction its clock could rest on ([`crate::take::ReadClock::known`]).
+    /// Not written out.
+    #[serde(skip)]
+    pub clock_known: Option<crate::take::KnownCorrection>,
     pub rate_s_per_day: Option<f64>,
     /// Signed beat error from the drop (the fitted beat times), ms (even
     /// beats late is positive).
@@ -1522,6 +1526,7 @@ pub(crate) fn measure_reading_joined(
         clock_ppm: None,
         clock_source: None,
         clock_applied: None,
+        clock_known: None,
         rate_s_per_day: fit.map(|f| f.rate_s_per_day),
         // None on a co-axial: the beat times' beat error is no drop's (#2313).
         beat_error_ms: log
@@ -2156,8 +2161,12 @@ pub use session_aggregates::{
     settled_s, six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison,
     FigureSes, LargestBeatError, LiftGap, Own, PositionGroup, PositionRow, PositionsTable,
     Recording, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
-    SIX_ONLY_NOTE,
+    SIX_ONLY_NOTE, TESTS_AS_KEPT, TWO_VERSIONS,
 };
+
+#[path = "session_changes.rs"]
+mod changes;
+pub use changes::{test_changes, Change, NoChange, TestChanges, TestRead};
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.max_by(|a, b| a.abs().total_cmp(&b.abs()))

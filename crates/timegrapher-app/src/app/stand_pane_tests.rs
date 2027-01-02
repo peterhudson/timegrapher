@@ -1,7 +1,13 @@
 use super::*;
+use crate::app::e_stop::tests::wait;
 use crate::app::menus::MenuCommand;
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::tests::themed;
+
+/// The most frames a test draws, 5 ms apart, while it waits for what the
+/// pane reads or draws: 10 s at least. Counted in frames, as a busy machine
+/// takes longer over each.
+const READ_FRAMES: usize = 2000;
 
 /// The texts drawn by one frame of the Stand pane, `w` by `h`, each with
 /// its rect on screen and how many rows it wraps to.
@@ -820,7 +826,7 @@ fn details_of_a_held_stand_come_from_its_thread() {
     app.stands.details_open = true;
     let before = reads();
     let mut texts = Vec::new();
-    for _ in 0..200 {
+    for _ in 0..READ_FRAMES {
         texts = frame(&mut app, &ctx, Vec::new()).0;
         if has(&texts, "Voltage") {
             break;
@@ -963,12 +969,12 @@ fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
     std::thread::sleep(std::time::Duration::from_millis(100));
     app.bench.test.stand = None;
     let mut texts = Vec::new();
-    for _ in 0..50 {
+    for _ in 0..READ_FRAMES {
         texts = frame(&mut app, &ctx, Vec::new()).0;
         if has(&texts, "Voltage") {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     // A second read alone would start in one of these.
     for _ in 0..5 {
@@ -1263,7 +1269,7 @@ fn details_of_a_stand_waiting_to_be_confirmed_are_read() {
     app.stands.details_open = true;
     let before = reads();
     let mut texts = Vec::new();
-    for _ in 0..200 {
+    for _ in 0..READ_FRAMES {
         texts = frame(&mut app, &ctx, Vec::new()).0;
         if has(&texts, "Voltage") {
             break;
@@ -1547,14 +1553,15 @@ fn stalled_stand(
     ctx: &egui::Context,
 ) -> std::sync::Arc<stand_turn::Motion> {
     let motion = turning_stand(app);
-    turn_to(app, 60.0);
+    // So far, 9 s, that a busy machine can't be too late to stop it.
+    turn_to(app, 170.0);
     let turned = |app: &TimegrapherApp| {
         let d = app.stands.pane_drawn.as_ref();
         d.map_or(-90.0, |d| d.1.rotation_deg)
     };
-    for _ in 0..2000 {
+    for _ in 0..READ_FRAMES {
         frame(app, ctx, Vec::new());
-        if (-85.0..0.0).contains(&turned(app)) {
+        if turned(app) > -85.0 {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -1638,7 +1645,7 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
         app.stands.details_on_drawing = over;
         app.stands.read_every = every.unwrap_or_default();
         let wait = || std::thread::sleep(Duration::from_millis(5));
-        for _ in 0..200 {
+        for _ in 0..READ_FRAMES {
             if app.stands.details.got.is_some() || every.is_none() {
                 break;
             }
@@ -1647,9 +1654,10 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
             wait();
         }
         motion.set_lost(true);
-        turn_to(&mut app, -80.0);
+        // Far enough, 2 s, for a busy machine to draw it on its way.
+        turn_to(&mut app, -30.0);
         let (mut angles, mut drawn, mut lit) = (Vec::new(), Vec::new(), 0);
-        for _ in 0..2000 {
+        for _ in 0..READ_FRAMES {
             let (texts, out) = frame(&mut app, &ctx, Vec::new());
             if !motion.moving() {
                 break;
@@ -1672,7 +1680,7 @@ fn details_and_the_drawing_follow_the_stand_as_it_turns() {
         let (texts, _) = frame(&mut app, &ctx, Vec::new());
         assert!(has(&texts, "Dial Down"), "arrived: {texts:?}");
         let on_the_way = |v: &mut Vec<f64>| {
-            v.retain(|d| (-89.9..-80.1).contains(d));
+            v.retain(|d| (-89.9..-30.1).contains(d));
             v.dedup();
             v.len()
         };
@@ -1698,7 +1706,7 @@ fn details_keep_the_heaviest_load_after_a_turn() {
     app.stands.details_open = true;
     turn_to(&mut app, -80.0);
     let mut seen = Vec::new();
-    for _ in 0..2000 {
+    for _ in 0..READ_FRAMES {
         seen = frame(&mut app, &ctx, Vec::new()).0;
         let read = app.stands.details.reading.is_none();
         if !motion.moving() && read && app.stands.details.turns_read == 1 {
@@ -1724,7 +1732,7 @@ fn the_drawing_stays_where_a_turn_stalled() {
     let motion = stalled_stand(&mut app, &ctx);
     let (texts, _) = frame(&mut app, &ctx, Vec::new());
     let last = motion.live.last().unwrap().1.pose().unwrap();
-    assert!((-85.0..0.0).contains(&last.rotation_deg), "{last:?}");
+    assert!((-85.0..169.0).contains(&last.rotation_deg), "{last:?}");
     assert_eq!(app.stands.pane_drawn.as_ref().map(|d| d.1), Some(last));
     let pick = "Pick a position on the Current Position card to turn the stand there.";
     assert!(has(&texts, "Not known") && has(&texts, pick), "{texts:?}");
@@ -2017,7 +2025,7 @@ fn nothing_from_before_a_hidden_turn_is_shown_after_it() {
     still_stand(&mut app);
     app.stands.details_open = true;
     let drawn = |app: &mut TimegrapherApp| {
-        for _ in 0..2000 {
+        for _ in 0..READ_FRAMES {
             let (texts, out) = frame(app, &ctx, Vec::new());
             if has(&texts, "Voltage") && pictures(&out) == 1 {
                 return true;
@@ -2097,7 +2105,7 @@ fn a_stand_knocked_in_a_test_is_not_known() {
         assert_eq!(app.position_editable(), !in_test);
         app.stands.details_open = true;
         let mut texts = Vec::new();
-        for _ in 0..400 {
+        for _ in 0..READ_FRAMES {
             texts = frame(&mut app, &ctx, Vec::new()).0;
             if has(&texts, "Voltage") {
                 break;
@@ -2129,20 +2137,9 @@ fn what_a_turn_read_last_stays_once_the_sound_catches_up() {
         let hears = |app: &TimegrapherApp, to| app.bench.test.stand.as_ref().unwrap().hears(to);
         hears(&app, Some(std::time::Instant::now()));
         turn_to(&mut app, -80.0);
-        for _ in 0..5000 {
-            if motion.live.last().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        wait("never read", || motion.live.last().is_some());
         frame(&mut app, &ctx, Vec::new());
-        for _ in 0..5000 {
-            if motion.unheard() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(motion.unheard(), "never arrived");
+        wait("never arrived", || motion.unheard());
         if between {
             frame(&mut app, &ctx, Vec::new());
         }
@@ -2173,7 +2170,7 @@ fn the_pane_draws_the_stand_where_the_question_has_it() {
     let (id, _, there) = app.stands.pane_pose.take().unwrap();
     app.stands.pane_pose = Some((id, pick, there));
     app.pick_position(pick);
-    for _ in 0..1000 {
+    for _ in 0..READ_FRAMES {
         app.follow_card_turn();
         if app.asking_stand().is_some() {
             break;

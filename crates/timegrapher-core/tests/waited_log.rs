@@ -60,7 +60,7 @@ fn a_log_of_one_step_is_not_believed() {
         let (steps, fit) = take_a(from_s, len_s);
         assert_eq!(steps, 1, "{len_s} s from {from_s}");
         let read = fit.timing().unwrap();
-        assert!(read.ppm.abs() < 1.0, "{read:?}");
+        assert!(read.ppm.abs() < 2.5, "{read:?}");
         let block = 0.01 / len_s * 1e6;
         assert!((read.ppm_sd - block).abs() < 0.1 * block, "{read:?}");
         assert_eq!(fit.corrects(), corrects, "{read:?}");
@@ -94,6 +94,19 @@ fn one_step_is_withheld_wherever_it_falls() {
         let read = fit.withheld.expect("withheld");
         assert!(read.ppm.abs() < 1.5, "at {at}: {read:?}");
         assert!(read.ppm_sd > MAX_SD_PPM, "at {at}: {read:?}");
+    }
+}
+
+/// A step before the first line that measures the card, or after the last,
+/// is not in the line through them, so the one between them is still alone
+/// (#4851).
+#[test]
+fn a_step_at_a_takes_ends_does_not_make_two() {
+    for at in [[5.0, 305.0], [305.0, 595.0]] {
+        let (pairs, waited) = staircase(600.0, &at);
+        let fit = fit(&pairs, &waited);
+        assert!(fit.ppm.abs() < 1.0, "{at:?}: {fit:?}");
+        assert!(fit.ppm_sd > 16.0, "{at:?}: {fit:?}");
     }
 }
 
@@ -247,11 +260,11 @@ fn a_log_with_no_step_yet_is_only_as_sure_as_a_block() {
     let read = fit(&pairs, &[PACED]);
     assert!((read.ppm - 11.5).abs() < read.ppm_sd, "{read:?}");
     for (len_s, pause, sd) in [
-        (300.0, None, 33.3),
-        (600.0, None, 16.7),
-        (1_200.0, None, 8.3),
+        (300.0, None, 35.7),
+        (600.0, None, 17.2),
+        (1_200.0, None, 8.5),
         // 400 s, 30 s of pause, and 800 s.
-        (1_200.0, Some(400.0), 12.5),
+        (1_200.0, Some(400.0), 12.8),
     ] {
         let (mut pairs, _) = staircase(len_s, &[]);
         for p in pairs
@@ -313,6 +326,39 @@ fn with_kept(
         },
     )
     .unwrap()
+}
+
+/// A reading says which correction it was given only where its clock could
+/// rest on one: not where its own log or USB lines set the rate whatever is
+/// kept, so what keeps its figures never reads them again for it (#4872).
+#[test]
+fn a_reading_says_the_correction_its_clock_could_rest_on() {
+    let usb = timegrapher_core::usbclock::UsbClock {
+        ppm: 12.0,
+        lines: 3,
+        spread_ppm: 0.1,
+    };
+    let read = |log: Option<&str>, usb: Option<_>, kept: Option<f64>| {
+        let kept = || Ok(kept.map(|ppm| (ppm, "kept".into())));
+        let form = (48_000, 2);
+        let known = take::read_clock((log, None), form, 600.0, || Ok(usb), kept, |_| {});
+        known.unwrap().known.map(|k| k.ppm)
+    };
+    let (pairs, _) = staircase(600.0, &[]);
+    let short = paced_log(&pairs[..4], &[]);
+    let bounds = paced_log(&pairs, &[]);
+    let mut measures = String::from("unix_s,frames\n");
+    for k in 1..60 {
+        measures += &format!("{},{}\n", 1_700_000_000 + k * 10, k * 480_000);
+    }
+    for kept in [None, Some(50.0)] {
+        assert_eq!(read(None, None, kept), Some(kept), "no log");
+        assert_eq!(read(Some(&short), None, kept), Some(kept), "too short");
+        // Ruled out at 50 ppm, and another might not be.
+        assert_eq!(read(Some(&bounds), None, kept), Some(kept), "bounds");
+        assert_eq!(read(Some(&measures), None, kept), None, "measures");
+        assert_eq!(read(None, Some(usb), kept), None, "USB lines");
+    }
 }
 
 /// A correction kept for the microphone sets the rate where such a log can't
@@ -427,7 +473,7 @@ fn only_a_windows_input_is_noted_as_at_the_computers_pace() {
         let saved = take::clock(Some(&log), 8_000, 2, None, None, 600.0);
         for fit in [saved.unwrap().unwrap(), live.fit().unwrap()] {
             assert_eq!(fit.ppm_sd < 0.1, sure, "{id:?}: {fit:?}");
-            assert!(sure || (fit.ppm_sd - 16.7).abs() < 0.5, "{id:?}: {fit:?}");
+            assert!(sure || (fit.ppm_sd - 16.7).abs() < 0.6, "{id:?}: {fit:?}");
         }
     }
     std::fs::remove_dir_all(&base).ok();

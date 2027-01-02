@@ -191,7 +191,7 @@ impl TimegrapherApp {
             Some((NewTake::PowerReserve, self.state_words().to_string()))
         } else if let Some(kind) = self.test_to_keep() {
             // Ended, and Keep This … Test? asked: still that test's take
-            // (#2003), never Quick Listen's, which is never asked about.
+            // (#2003), never Quick Listen's, which isn't asked about.
             Some((kind, self.state_words().to_string()))
         } else if let Some(t) = self
             .bench

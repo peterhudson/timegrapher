@@ -9,7 +9,7 @@
 //!   a key they don't know and drop the take from their list (#3801), and
 //!   pass over one here.
 
-use crate::figure_text::fixed_text;
+use crate::figure_text::{fixed_text, true_minus};
 use crate::session::{Manifest, Position, RecordingEntry};
 use crate::session_doc::position_of;
 use crate::take;
@@ -29,6 +29,10 @@ const TYPED_KEY: &str = "typed_temperature_c";
 /// The temperatures that can be typed in, °C (the spec on #739): wider
 /// than any room a watch is timed in, so only a slip is refused.
 pub const TYPED_RANGE_C: std::ops::RangeInclusive<f64> = -40.0..=125.0;
+
+/// The least a chart's scale of it spans, °C (the spec on #739), so that a
+/// steady room's tenths don't look like a swing.
+pub const LEAST_SPAN_C: f64 = 2.0;
 
 /// Where a temperature came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,13 +101,27 @@ impl Temperature {
     /// "22.4 to 22.9 °C", or "22.5 °C, typed in", and how many readings it is
     /// of where some have none: "22.5 °C, typed in, for 1 of 3 readings".
     pub fn words(&self) -> String {
-        let of = self.readings.map_or_else(String::new, |[given, all]| {
-            format!(", for {given} of {all} readings")
-        });
-        match self.source {
-            Source::Typed => format!("{} °C, typed in{of}", self.figures()),
-            Source::Logged => format!("{} °C{of}", self.figures()),
+        let said = self.said();
+        let said = said.iter().map(|s| format!(", {s}"));
+        format!("{} °C{}", self.figures(), said.collect::<String>())
+    }
+
+    /// The same in a printed line of several facts (the spec on #739):
+    /// "22.5 °C (typed in)".
+    pub(crate) fn printed(&self) -> String {
+        let figures = true_minus(&self.figures());
+        match &self.said()[..] {
+            [] => format!("{figures} °C"),
+            said => format!("{figures} °C ({})", said.join(", ")),
         }
+    }
+
+    /// What is said of its figures: that it was typed in, and how many
+    /// readings it is of where some have none.
+    fn said(&self) -> Vec<String> {
+        let typed = (self.source == Source::Typed).then(|| "typed in".to_string());
+        let of = (self.readings).map(|[given, all]| format!("for {given} of {all} readings"));
+        typed.into_iter().chain(of).collect()
     }
 
     /// The line under a Positions Test: "Temperature: 22.5 °C, typed in."

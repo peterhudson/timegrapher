@@ -364,7 +364,7 @@ fn a_recording_without_a_session_file_is_added_as_a_new_take() {
     let _ = fs::remove_dir_all(&outside);
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(crate) fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("tg-library-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     d

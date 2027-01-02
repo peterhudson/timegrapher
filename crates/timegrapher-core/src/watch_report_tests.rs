@@ -66,6 +66,7 @@ fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> 
     About {
         watch,
         photos: &[],
+        take_photos: &[],
         report,
         shop,
         logo: None,
@@ -73,6 +74,20 @@ fn about<'a>(watch: Option<&'a Watch>, report: &'a Template, shop: &'a Shop) -> 
         names: PositionNames::Crown,
         read: &|_, _| Err("no picture is asked for".into()),
     }
+}
+
+/// The report on the Positions Test in `dir`.
+fn positions_test(dir: &Path, about: &About) -> Result<Report, String> {
+    report(&[dir.to_path_buf()], 0, about)
+}
+
+/// `make` of the take in `dir`, as its report reads it.
+fn with_session<T>(
+    dir: &Path,
+    names: PositionNames,
+    make: impl FnOnce(&Session) -> T,
+) -> Result<T, String> {
+    with_take(dir, names, |s, _| Ok(make(s)))
 }
 
 /// The page of the take in `dir`, one text a line, and the text report's
@@ -227,6 +242,7 @@ fn made<'a>(
         watch: watch.into(),
         details: vec!["Calibre 3285".into(), "Customer: A. Rossi".into()],
         test: "Positions Test".into(),
+        temperature: None,
     };
     let bar = |i: usize| Bar {
         name: format!("Position {i}"),
@@ -361,6 +377,23 @@ fn a_letter_the_font_lacks_is_drawn_with_this_computers_font() {
     // The small page in Settings has no such font and the same places.
     let small = draw(&title, &parts, &[], (&shop, None), Paper::A4, &[]);
     assert_eq!(small.marks(), sheet.marks());
+    // And the watch's name on the take's page.
+    let title = Title {
+        watch: "Seiko 日秒".into(),
+        ..example::title(&Template::new(""))
+    };
+    let page = take_page::TakePage::new(&title, example::averages());
+    let parts = [Part::Take(Box::new(page))];
+    let sheet = draw(
+        &title,
+        &parts,
+        &[],
+        (&Shop::default(), None),
+        Paper::A4,
+        &spare,
+    );
+    assert!(sheet.missing.is_empty());
+    assert!(texts(&sheet)[1].iter().any(|t| t.1 == title.watch));
 }
 
 /// The file is named for the watch and the day of the test, and a name
@@ -516,6 +549,7 @@ fn the_shop_is_on_every_page_and_an_empty_one_on_none() {
         watch: "Explorer".into(),
         details: Vec::new(),
         test: "Positions Test".into(),
+        temperature: None,
     };
     let notes: Vec<String> = (0..60).map(|i| format!("Note {i}.")).collect();
     let parts = [Part::Notes(notes.join("\n"))];
@@ -606,6 +640,7 @@ fn the_longest_shop_stays_inside_the_page() {
             watch: report.name,
             details: Vec::new(),
             test: "Positions Test".into(),
+            temperature: None,
         };
         inside(
             &draw(&title, &parts, &[], (&shop, logo), paper, &[]),
@@ -697,6 +732,8 @@ fn the_example_follows_the_reports_ticks_and_the_shop() {
         }
         assert!(!has(&all, "Notes on this watch"), "{all:?}");
     }
+    report.take_pages = TakePages::Results;
+    assert!(has(&said(&report, Paper::A4), "Page 1 of 2"));
     // The shop's own paper over the region's.
     let a4 = Shop {
         paper: Some(Paper::A4),
@@ -753,3 +790,15 @@ fn six_positions_and_a_shop_are_one_page() {
         assert!((rows(&short) - ROW).abs() < 0.1, "{paper:?}");
     }
 }
+
+#[path = "watch_report/take_page_tests.rs"]
+mod take_page_tests;
+
+#[path = "watch_report/list_tests.rs"]
+mod list_tests;
+
+#[path = "watch_report/two_tests_tests.rs"]
+mod two_tests_tests;
+
+#[path = "watch_report/temperature_tests.rs"]
+mod temperature_tests;

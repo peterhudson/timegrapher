@@ -275,6 +275,9 @@ readings' takes differ it gives the lowest and highest, and where some have
 none, how many it is of. The plain-text reports and `report.html` don't
 give it yet.
 
+A Power Reserve run's `hours[]` have a mean of their own, `temperature_c`
+([app.md](app.md), Power Reserve), from the logged rows only.
+
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
 1 kHz apart on the sound card's clock, and takes each out over a band 0.1 Hz

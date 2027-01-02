@@ -825,8 +825,8 @@ function sessionView(doc, limits, reserve, pm) {
 // The narrowest the charts are drawn beside the table (Hugh's 320 pt).
 const PANE_MIN_CHART = 320;
 // The measures a pane's toggles show, all on at first; kept across redraws.
-const paneShown = { rate: true, amplitude: true, beat_error: true };
-const PANE_KINDS = [["rate", "--rate"], ["amplitude", "--amplitude"], ["beat_error", "--beat-error"]];
+const paneShown = { rate: true, amplitude: true, beat_error: true, temperature: true };
+const PANE_KINDS = [["rate", "--rate"], ["amplitude", "--amplitude"], ["beat_error", "--beat-error"], ["temperature", "--text2"]];
 
 // The pane: its heading, the table and the charts beside it.
 function testPane(title, table, charts, toggles) {
@@ -843,10 +843,11 @@ function icon(name, size) {
   return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${(ICONS || {}).width || 1.7}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 }
 
-// The three series toggles over a pane's charts: the app's hare, swing and
-// seesaw (theme::icon_toggle), tinted in the series' colour while on.
+// The series toggles over a pane's charts: the app's hare, swing and
+// seesaw (theme::icon_toggle), tinted in the series' colour while on, and
+// its thermometer where a temperature was logged.
 function paneToggles(titles) {
-  return `<div class="icon-seg pane-seg">${PANE_KINDS.map(([k, color]) =>
+  return `<div class="icon-seg pane-seg">${PANE_KINDS.filter(([k]) => k !== "temperature" || titles[k]).map(([k, color]) =>
     `<button class="icon-toggle" data-series="${k}" aria-pressed="${paneShown[k]}" title="${esc(titles[k] || k)}" aria-label="${esc(titles[k] || k)}" style="--tint:var(${color})">${icon(k, 18)}</button>`).join("")}</div>`;
 }
 

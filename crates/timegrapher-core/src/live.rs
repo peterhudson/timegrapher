@@ -1983,7 +1983,7 @@ impl LiveAnalyzer {
                 let (b, t) = (d.beats, d.template);
                 let win_s = x.len() as f64 / fs;
                 if self.may_lock(bph, &b, win_s) && locks_on(x, env, fs, &b, self.cfg.min_snr) {
-                    self.template = Some(t.with_sides(env, fs, &b));
+                    self.template = Some(t.with_sides(env, fs, bph));
                     self.bph = Some(bph);
                     self.found_bph = bph_set.is_none();
                     self.logged_bph = Some(bph);

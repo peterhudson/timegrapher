@@ -1,6 +1,6 @@
 //! Settings › General (#3240): how the app looks and names positions,
 //! each choice a picture of what it does; listening; the headphones; the
-//! Watches folder; and the rest. Two columns on a wide window, one below.
+//! Watches folder and the fields every watch has; and the rest. Two columns on a wide window, one below.
 
 use super::position::Names;
 use super::*;
@@ -116,7 +116,7 @@ impl TimegrapherApp {
         super::position::set_names(ui.ctx(), self.position_names);
     }
 
-    /// Listening, Headphones, the Watches folder and More.
+    /// Listening, Headphones, the Watches folder, its fields and More.
     fn general_rest(&mut self, ui: &mut egui::Ui) {
         self.listening_group(ui);
         self.hearing_group(ui);
@@ -135,6 +135,7 @@ impl TimegrapherApp {
         if let Some(act) = act {
             self.library_action(act);
         }
+        self.fields_group(ui);
         self.more_group(ui);
     }
 

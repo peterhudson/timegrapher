@@ -20,12 +20,12 @@ View menu.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **Series** (three icons) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts left on share the room; with all three off, the table stands alone. | To give one chart the whole height, or the table the whole pane. |
+| 1 | **Series** (four icons) | Turns each chart on or off: Rate, Amplitude, Beat Error, Temperature. The charts left on share the room; with all of them off, the table stands alone. Temperature is greyed when no hour has enough of it logged. | To give one chart the whole height, or the table the whole pane. |
 | 2 | **Hide Outliers** | Scales each chart to the run. Hours far off it, such as the last ones before the watch stops, are marked at the chart's edge with a bar and an arrow, and that chart's title row counts them: "Off the scale: 1 h". The table keeps every figure. On unless switched off; greyed when no hour is far off the rest ("No hour here is far off the rest"). | Off, to see every hour on the scale, though a few wild ones can flatten the rest. |
 | 3 | The position | "Runs in Dial Up (DU), set on the Current Position card". The test runs in the position on that card; the pane has no position setting of its own. With no position known yet it reads "Runs in the position set on the Current Position card"; while a test runs, "Runs in Dial Up (DU)". | Set the position on the card before you start. |
 | 4 | **Keep Sound** or **Analysis Only** | Keep Sound keeps the run's sound in the take. Analysis Only keeps its analysis alone and never writes the sound, as if Keep Analysis Only had been used (chapter 23): tens of MB (megabytes), which every pane still reads, but which can't be measured again. Fixed while a test runs. | A run of 40 hours or more is a large file. Before a test, hover the line in the empty pane for the space free against the most an 80-hour run writes: 0.35 GB (gigabytes) an hour at 48 kHz, 16-bit. With too little room for that, a warning says so. |
 | 5 | **New Test** | Sets the test up on a clear Bench and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** then takes its place. | To start a run. |
-| 6 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column and a "BE Angle (deg)" column. | For a spreadsheet or a service record. |
+| 6 | **Save as CSV…** | Saves the watch, the run and the hour table, with a "Beat error from" column, a "BE Angle (deg)" column and, where it was logged, a "Temperature (°C)" column. | For a spreadsheet or a service record. |
 | 7 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. This pane has no **Export…** or **Save as Text…**. |
 | 8 | **i** (Info) | Opens the Info panel: the run in full ("No beat heard since 17 Nov 22:42" when it ended that way), where the take is kept, the beats' pauses, and what grey means in the table. | For the whole story behind the title's short form. |
 
@@ -174,6 +174,20 @@ off; the ms does not. It is grey where its beat error or amplitude is,
 and a dash where there is no amplitude. [M5](m5-beat-error.md) says
 more.
 
+![A made-up run of 4.5 hours with the temperature logged, but for 18 minutes of its third hour](images/power-reserve-temperature.png)
+
+**Temperature.** When a USB temperature sensor logged the run
+([chapter 5](05-the-readings-cards.md#temperature)), a fourth chart under
+the beat error shows the temperature against the same hours, and the table
+has a **Temp.** (°C) column before Read. Each hour's figure is the mean of
+what was logged in it. It needs nine tenths of the hour logged; with less,
+or with none, the table shows a dash and the chart a gap. Masking a stretch
+of sound takes nothing away from it. The chart's scale always covers at
+least 2 °C. Use it to see whether the rate moved as the room did: no
+reading is corrected for temperature. When no hour has enough logged there is
+no chart and no column. A temperature typed in is one value for the whole take, so
+it isn't in the hours.
+
 **Gaps and dashes.** A rate or an amplitude read from under a tenth of the
 hour's windows isn't given at all: the cell shows a dash, and its chart
 leaves that hour out. A few windows are too few to stand for an hour; the
@@ -189,10 +203,12 @@ of the hour's 2 s windows, or a rate from under 60% of its 10 s windows, is
 grey too, and its hover says how many
 ("read from 459 of 1798 windows"). A figure grey in the table is a grey step in its chart too.
 
-**A beat error from the drop can be wrong late in a long run.** One hour
-can read far from the hours beside it though the watch did nothing, as the
-56–57 h hour does in the picture [below](#from-a-long-take). Weigh one grey
-hour against its neighbours, not alone.
+**A beat error from the drop isn't the same figure as one from the unlock.**
+They are timed on different sounds of the beat, so the beat error can step
+where the table changes from one to the other, with no change in the watch.
+In the picture [below](#from-a-long-take) it goes from 0.58 ms in the
+54–55 h hour, from the unlock, to 0.39 ms in the next, from the drop.
+Compare an hour only with hours of the same source.
 
 Scrolled down, the table's titles stay at the top.
 
@@ -219,13 +235,11 @@ the take's start". Nothing is written into the take.
 stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard".
 The Paper Strip above it shows the whole take, the amplitude line falling
 to the right. Hour by hour, the amplitude falls from 253° in the first hour
-to about 210° at 42 hours, then faster, to 121° in the 56–57 h
+to about 210° at 42 hours, then faster, to 120° in the 56–57 h
 hour: the steady fall and the late drop of a mainspring letting down. The
 last two steps of the amplitude chart are grey; the table's
-last hours, below, say why. Three hours' beat errors are off the scale of
-the others, so arrows at the chart's edges mark them: 0.14 ms in the
-56–57 h hour, 0.88 ms in the 58–59 h hour and 1.90 ms in the last part
-hour. The rate is −50 s/d in the first hour,
+last hours, below, say why. The last part hour's beat error, 1.90 ms, is
+off the scale of the others, so an arrow at the chart's edge marks it. The rate is −50 s/d in the first hour,
 between −65 and −73 s/d from then to 15 hours, about −103 s/d at
 42 hours, then climbs to about −35 s/d from 51 to 54 hours, and falls to
 −144 s/d in the last part hour. So this watch's rate moves by about 70 s/d over its reserve: what it
@@ -243,11 +257,9 @@ keeps on the wrist depends on how far down it is allowed to run.
 The amplitude falls from 179° in the 50–51 h hour to 85° in the last. As
 the beats grow faint, the unlock that the amplitude and the beat error
 are timed from is found in fewer of the hour's windows: the beat error
-is grey from 54 hours, and the amplitude from 58. The dip to 0.14 ms in
-the 56–57 h hour is a misreading, not the watch: for a few minutes the app
-timed one side on a sound before the drop. Without them the hour reads
-0.47 ms. The wide band on the amplitude chart there comes from the same
-minutes. The rate, timed from the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
+is grey from 54 hours, and the amplitude from 58. From 55 hours the beat
+error is from the drop, and grows from 0.39 ms to 0.88 ms in the 58–59 h
+hour, then 1.90 ms in the last part hour. The rate, timed from the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
 −144.1 s/d in the last part hour as the watch stops.
 
 ## What the App Says

@@ -12,14 +12,15 @@ use timegrapher_core::take;
 /// What a take is read on: its session file as it was, the lift on show
 /// with whether it is known, its hours since full wind, the watch on
 /// show, by name and folder: only a take of that watch is read at that
-/// lift; and the user's calibres, whose lift another's can be (#4505). Any
+/// lift; and the user's calibres, whose lift another's can be (#4505), and
+/// clock corrections (#4872). Any
 /// of them otherwise, it is read again (#4028, #2915).
 pub(super) type Basis = (
     poise_pane::Stamp,
     (f64, bool),
     Option<f64>,
     (String, Option<PathBuf>),
-    poise_pane::Stamp,
+    [poise_pane::Stamp; 2],
 );
 
 /// The take Compare With is set against.
@@ -148,6 +149,8 @@ pub(super) fn full_wind_of_take(
         wind_h: None,
         against: None,
         listened: false,
+        engine: guided::engine(),
+        full_wind_unread: false,
         // A plain take keeps no list: its positions as its table reads
         // them.
         stops: Vec::new(),
@@ -268,17 +271,12 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
         .filter_map(|p| {
             let want = timegrapher_core::session::Position::parse(p.code())?;
             let r = table.six.0.iter().find(|r| r.position == want)?;
-            let m = &r.measurement;
-            Some(guided::KeptRow {
+            let mut row = guided::KeptRow {
                 position: p.code().to_string(),
-                rate_s_per_day: m.rate_s_per_day,
-                amplitude_deg: m.amplitude_deg,
-                beat_error_ms: m.beat_error(),
-                beat_error_source: m.beat_error_source,
-                ses: timegrapher_core::session::FigureSes::of(m),
-                stand_notes: Vec::new(),
-                masked: Vec::new(),
-            })
+                ..Default::default()
+            };
+            row.read(&r.measurement);
+            Some(row)
         })
         .collect()
 }
@@ -339,14 +337,17 @@ impl TimegrapherApp {
         let lift = (self.bench.take.lift_deg, self.lift_known());
         let watch = self.bench.take.watch.clone();
         let watch = (watch, self.open_watch().map(|e| e.dir.clone()));
-        let calibres = timegrapher_core::calibre_store::default_path();
-        let calibres = calibres.and_then(|p| poise_pane::stamp(&p));
-        (poise_pane::stamp(&file), lift, wind_h, watch, calibres)
+        let settings = [
+            timegrapher_core::calibre_store::default_path(),
+            clockstore::path(),
+        ]
+        .map(|p| p.and_then(|p| poise_pane::stamp(&p)));
+        (poise_pane::stamp(&file), lift, wind_h, watch, settings)
     }
 
     /// Read the take set against again once it would be read on anything
     /// else: another lift or watch on show, a mask saved in it (#2915), or a
-    /// calibre changed. One that can't be read then stays followed, so it is
+    /// calibre or a stored clock correction changed. One that can't be read then stays followed, so it is
     /// read once it is mended (#4505). Not one moved or deleted since, nor
     /// while a test runs against it.
     fn compare_take_again(&mut self) {
@@ -554,6 +555,8 @@ mod stand_tests {
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
             masked: Vec::new(),
+            correction: None,
+            clock_corrected: None,
         };
         let mut rows = [row("DU"), row("DD"), row("CU")];
         note_rows(&mut rows, &m, &note::in_entries(&m.recordings));
@@ -594,6 +597,8 @@ mod stand_tests {
             .map(|r| (r.position.as_str(), r.stand_notes.len()))
             .collect();
         assert_eq!(notes, [("DU", 0), ("DD", 1)]);
+        // Read just now, so never said to be another version's (#4859).
+        assert_eq!(full.engine, guided::engine());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -408,7 +408,9 @@ A clock log (`--clock`, or a recording's `clock` in its session file)
 under 10 entries or measured to a standard error over 20 ppm corrects
 nothing. It then only places its breaks, and the rates go on the
 correction given or stored for the input, as with no log, or stay on the
-card's clock when there is none. `session` gives that correction in
+card's clock when there is none. A log's entries in the first 3 s of sound
+and its last one only show breaks: they don't count towards the 10 or measure
+the card (#4851). `session` gives that correction in
 `clock_ppm` and names both in `clock_source`; `series` in `clock.ppm` and
 `clock.from`; `long` in `clock.ppm` and
 `input.settings.clock_correction`. Whichever was used, the fit's `withheld` gives `ppm`, `ppm_sd`, `points`, `span_s`
@@ -565,7 +567,7 @@ more inside the run that the watch didn't run on through, and
 `read_s`, its seconds of whole 10 s readings, and `rate_se`,
 `amplitude_se` and `beat_error_se`, each figure's ±: the standard error in
 its own unit, as a stretch's `confidence` gives it, left out where the hour
-has none and in results saved before them), and `times`, `sound`: every
+has none and in results saved before them, and `temperature_c`, below), and `times`, `sound`: every
 time is in seconds of the take's own sound ([app.md](app.md) says how a file
 without it is read). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one (core
@@ -597,6 +599,12 @@ file has them.
 Hours read at another lift angle, escapement or masks can't be read again with a
 sound file gone from the take's start or middle: `hours` is empty, `read_at` still says what the file's were read at, and
 the text says so.
+`temperature_c` of an hour is the mean, in °C to a tenth, of the temperature a USB
+sensor logged in it ([sessions.md](sessions.md), A take's temperature). It is there
+only where nine tenths of the hour's `span_s` was logged, and left out otherwise;
+time the take was paused counts as not logged, and a mask takes nothing from it. It
+is always logged, never typed in: a typed figure is the take's own `temperature`,
+with `source` `typed`. No figure is corrected for it. `record` logs none.
 A run turned through several positions (its `cycle`) has `hours_read`
 `whole_rounds`: each of its `hours[]` is the mean of its positions over
 whole rounds, null in one with none ([app.md](app.md), Power Reserve). Each has
@@ -624,9 +632,9 @@ A microphone that has sent sound and then sends none for 5 s, with no
 error, is opened again, then every 10 s while it stays silent, and stderr says
 so (#4541). One that is unplugged, or that Windows takes away as Remote
 Desktop connects, is opened again at once in the same way (#4788). The same
-take goes on, the time lost left out as a break. Only the same input is opened
-again. Once 10 min pass with no sound, or the input fails for another reason,
-the take ends where its sound did: it is kept, checked and added to the
+take goes on, the time lost left out as a break, however short. Only the same
+input is opened again. Once 10 min pass with no sound, or the input fails for
+another reason, the take ends where its sound did: it is kept, checked and added to the
 session file as any other (exit 0), with why in `check.input_failed`, on
 stderr and in the note above its entry (#4755); a Power Reserve Test's
 `ending` is `input_failed`. An input that never sent any sound, or sends it
@@ -862,7 +870,9 @@ user's own calibres (`calibres --search` finds it; `""` on `edit` sets
 none), and the lift angle and beat rate it gives become the watch's, as
 in the app's form: `--bph` or `--lift` for a figure the calibre gives is
 refused. `--field` sets a field the watch has (its label ignoring case),
-or adds it as text. `add-take` copies a take folder (a `session.toml` or
+or adds it as text. Every watch has the same fields, listed in the app's
+Settings › General (#4833): a label not among them yet, or taken out of
+them, joins them. `add-take` copies a take folder (a `session.toml` or
 `session.json` with its sound, or `analysis/` for one kept as its
 analysis) into a watch's `takes/`, or moves it with `--move`; it is put
 together beside its place and moved in whole, so a copy cut short is

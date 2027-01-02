@@ -10,6 +10,7 @@
 //! which microphones listened.
 
 use super::*;
+use crate::app::e_stop::tests::WAIT;
 use crate::app::input_meter::InputMeter;
 use crate::app::stand_pairing::State;
 use crate::app::stand_row::tests::{sim_stand, two_found};
@@ -72,7 +73,7 @@ pub(in crate::app) fn three(mics: [&str; 3], finder: Finder) -> TimegrapherApp {
 /// Wait for Find to end, as the window would draw on.
 pub(in crate::app) fn finish(app: &mut TimegrapherApp) {
     let ctx = egui::Context::default();
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + WAIT;
     while app.stands.find.running() {
         assert!(Instant::now() < until, "Find never ended");
         app.poll_find(&ctx);
@@ -412,7 +413,7 @@ fn a_metered_microphone_passes_its_sound_on_and_keeps_its_peak() {
     tx.send(block(vec![0.0, -0.5, 0.25])).unwrap();
     tx.send(block(vec![0.1, -0.05])).unwrap();
     for want in [vec![0.0, -0.5, 0.25], vec![0.1, -0.05]] {
-        match c.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match c.rx.recv_timeout(WAIT).unwrap() {
             capture::Event::Audio(b) => assert_eq!(b.samples, want),
             e => panic!("{e:?}"),
         }

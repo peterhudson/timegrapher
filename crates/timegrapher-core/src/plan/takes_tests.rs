@@ -221,3 +221,36 @@ fn a_finished_plan_with_steps_after_a_run_down_shows_no_tag() {
     r.end(0, "2026-12-12T22:00:00Z", Some("a")).unwrap();
     assert_eq!(words::group_tags(&r, false, now), "");
 }
+
+/// A plan's row covers all its takes, and with one of them picked too each
+/// is still covered once; the takes come newest first, in whatever order
+/// they were picked, and a folder no longer there is no take.
+#[test]
+fn rows_picked_cover_each_take_once_newest_first() {
+    let root = scratch("covered");
+    let mut lib = Library::create(&root).unwrap();
+    let dir = lib.add(&Watch::new("W")).unwrap();
+    let takes = dir.join(TAKES);
+    take(&takes.join("a"), "2026-12-11T08:00:00Z", Some((R1, 1)));
+    take(&takes.join("b"), "2026-12-11T08:30:00Z", None);
+    take(&takes.join("c"), "2026-12-11T09:00:00Z", Some((R1, 2)));
+    take(&takes.join("d"), "2026-12-11T10:00:00Z", None);
+    store::create_run(&dir, &run(R1, "Morning Check", 2)).unwrap();
+    drop(lib);
+    let lib = Library::open(&root).unwrap();
+    let e = &lib.watches[0];
+    let names = |picked: &[PathBuf]| -> Vec<&str> {
+        let of = covered(e, picked).into_iter();
+        of.map(|i| e.takes[i].name.as_str()).collect()
+    };
+    let at = |name: &str| e.take_dir(e.takes.iter().find(|t| t.name == name).unwrap());
+    let plan = store::run_path(&e.dir, R1).unwrap();
+    assert!(names(&[]).is_empty());
+    assert_eq!(names(&[at("b"), at("d")]), ["d", "b"]);
+    assert_eq!(names(std::slice::from_ref(&plan)), ["c", "a"]);
+    assert_eq!(
+        names(&[at("a"), plan, at("b"), takes.join("x")]),
+        ["c", "b", "a"]
+    );
+    let _ = fs::remove_dir_all(&root);
+}

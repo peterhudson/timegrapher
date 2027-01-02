@@ -522,7 +522,7 @@ microphone without picking or adding a watch first, for a watch handed
 over the counter: it clears the take's name, shows **Unsorted Takes** in the
 Watches view and starts a new session. It asks first only about what
 isn't Quick Listen's: changed masks on a recording opened, or a watch's
-unsaved details. Over a recording opened with nothing unsaved, Listen
+unsaved details; and about an unsaved Quick Listen longer than 5 min (#4788). Over a recording opened with nothing unsaved, Listen
 (a watch's take or a Quick Listen) asks **Close the recording and
 listen?**, since it closes it (#2108). One icon starts and stops it; there
 is no pause, and listening again starts a new take. Its take is not kept
@@ -582,7 +582,7 @@ back at the next start after a crash. A guided test's finished positions are
 kept beside that sound as each ends, in a `session.toml` as a take's, so
 they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording (one with a note or photos asks, and once
+take or open a recording (one longer than 5 min, or with a note or photos, asks, #4788, and once
 Unsorted Takes is clicked, so does opening one), and is not kept for the next start to offer back. Starting a take
 of a watch ends Quick Listen.
 
@@ -597,15 +597,17 @@ goes back to the list with that watch still marked and the search kept.
 The list has **Unsorted Takes**, always first, then one row per watch
 (see The Watches folder, below): its first photo (by name; a tile with
 its initial while it has none, or one that can't be read), its name, its
-calibre (or, with **List Shows** in the toolbar, one of the fields added
-to the watches, such as Customer; the choice is kept between runs, and
-shows the calibre while no watch has that field), how many takes it has and the date of the last, and the space
+calibre (or, with **List Shows** in the toolbar, one of the fields
+every watch has, such as Customer; the choice is kept between runs, and
+shows the calibre while the list of fields lacks it), how many takes it has and the date of the last, and the space
 they use once it is 1 MB or more; a "—" while the Bench records a take
 into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. Under the rows, a line with a warning mark names
 each watch or take whose folder can't be read (its `watch.toml` damaged or missing, say, or a take's `session.toml`; an empty folder is passed over, #4432): "Explorer II can't be read". A
 search leaves these lines. Its hover gives the file and what is wrong with it, and a click shows the folder, which is left as it is (#4038). While a search is typed, a line under the
 list says how many it shows of how many, "1 of 4 watches", and what it
-found in each row's name and the line under it is in the accent blue.
+found in each row's name and the line under it is in the accent blue. A
+watch found by a field alone shows that field there, "Customer: R.
+Hughes" (#4833).
 While the bench on show listens, a Quick Listen or a watch's take, a
 click on a watch or on Unsorted Takes only shows its page, as adding one
 with New Watch… here does: nothing is filed in it, and the bench goes on
@@ -636,7 +638,7 @@ and it has a microphone picked (the only station may listen to the System Defaul
 show's, then the stations with a tab in tab order, then the rest in
 station order (app `free_station`). Its toolbar has, left to right, **New Watch…**
 (a watch and a plus), a search (a loupe; in the name, calibre, notes and
-fields), **Sort** by Name, Last Take or Size, and **List Shows** (only while a watch has a field added: otherwise the calibre is its one choice). In a narrow window, Sort and List Shows fold
+fields), **Sort** by Name, Last Take or Size, and **List Shows** (only while there is a watch). In a narrow window, Sort and List Shows fold
 into the "…" menu first; New Watch… and the search always stay
 in the row. The Watches folder's location, and Show in Finder (Explorer on
 Windows, File Manager on Linux) for it, are in Settings. Clicking **Unsorted Takes** goes back to Quick Listen: no
@@ -648,8 +650,8 @@ takes Quick Listen kept. Those takes have the same menu as a watch's, with **Fil
 the watch picked from it) in place of Move To, so a take
 waits there until it is filed or deleted. No watch can be called
 Unsorted. **New Watch…** opens a form:
-only the **Name** is needed. Name, Calibre, Lift Angle, Beat Rate and
-Notes are always in the form, set or not. Lift Angle and Beat Rate are
+it has Name, Calibre, Lift Angle and Beat Rate, and
+only the **Name** is needed. Lift Angle and Beat Rate are
 either the calibre's or yours:
 
 - **With a calibre**, each figure the calibre table gives is shown ("50°
@@ -658,13 +660,57 @@ either the calibre's or yours:
   the form: the lift angle as a number (52° until set), the beat rate
   from a menu that starts at Auto.
 
-**Add Field** adds a suggested field or one of your own, and
-only those can be removed, with their ×. A watch is kept or deleted:
+A watch is kept or deleted:
 there is no hiding one (a watch an older version marked Archived is
 listed like any other, and saving it clears the mark). The first watch makes the Watches folder, where none was chosen in Settings.
-The watch shown has a header: its first photo or initial, its name, and
-under it its calibre, beat rate, lift angle and added fields, with
-**Edit…** and **Add Photos…** at the right. Then, in this order:
+
+**A watch's page** (#4833) stands in columns right of the list, each
+scrolling by itself: its **details**, 380 points wide, its **takes**, from
+650 to 1,100, and the picked take's **note**, from 340 to 440. The note
+gives way first: in a window narrower than about 1,760, **Takes 12 | Note**
+stands at the top of the takes' column. Where the takes would have less than
+650 beside the details too (narrower than about 1,390), one column holds all
+three, with **Details | Takes 12 | Note** under the watch's name: a watch
+opens on its takes, and one just added with New Watch… on its details.
+Clicking a take there picks it and stays on the takes. Unsorted Takes has its
+takes and their note, with no details, side by side down to about 1,350.
+The details
+column, or the one column, is headed by the watch's first photo or
+initial, its name, and under it its calibre, beat rate and lift angle,
+with **Edit…** at the right: the New Watch form, filled in.
+
+The **details**, in this order:
+
+- **The fields**: a box for each field every watch has, its name at the
+  left. Every watch has the same ones, in the order Settings lists them
+  (below). A watch an earlier version gave one field twice has a box for
+  each value, and a value it kept with no name is in a box called **No
+  Name**, on that watch only.
+- **Edit Fields…** opens Settings at that list.
+- **Notes on This Watch**: a box of as many lines as are typed.
+- **Photos**, with **Add Photos…** at the right of its title: a strip of
+  thumbnails (clicking one opens it in the
+  computer's own viewer; right-clicking offers **Open**, **Show in
+  Finder** (Show in Explorer on Windows, Show in File Manager on Linux)
+  and **Delete…**, asking first; one that can't be read shows
+  its name and "Can't be shown" instead).
+
+There is no Save: what is typed is written into the watch's file as its
+box is left, by Return (a new line in the notes), Tab, a click anywhere
+else, another watch or tab, or the app closing. A box emptied takes the
+value off the watch. What can't be written stays in its box, and the
+status bar says why; it is tried again once something else typed is
+written, and as the app closes. In a copy of the app that can only read
+the watches the boxes are greyed, their hover saying so.
+
+The **note** of the take picked (#4832) is headed **Note on This Take** with
+the take's start, and has the same box, photos and **Add Photos…** as the
+Bench's Notes pane (below). It is one note: where a tab has the take, what is
+typed here shows there, and the other way round. It is written as the pane's
+is, with no Save, and at once when another take is picked. With none picked it
+says "Pick a take to see its note."
+
+The **takes**, in this order:
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
   Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
@@ -746,7 +792,7 @@ under it its calibre, beat rate, lift angle and added fields, with
   worked out again from the take, blank meanwhile, where the take is read
   at another lift angle, beat rate or escapement now than the test's results
   were, with other masks (#4223), or with a change of position dragged since (#4273), or where they
-  say `listened: true` (#4490), as
+  say `listened: true` (#4490), or were read by another build's engine (#4859), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -801,28 +847,47 @@ under it its calibre, beat rate, lift angle and added fields, with
   the row picked, **Open**, or a double click on the row, opens the run
   as one run-down (Open Run-Down, below; #3437). Open is greyed out while
   a bench runs the plan, then on a run with fewer than two Cycle takes,
-  its hover saying which; **…** is
-  for takes. Which takes go together is core's
+  its hover saying which; **…**
+  and a right-click give a report of its takes (below). Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
   watch, or added) is listed on its own.
-- **Details**: the fields added to the watch and its notes.
-- **Photos**: a strip of thumbnails (clicking one opens it in the
-  computer's own viewer; right-clicking offers **Open**, **Show in
-  Finder** (Show in Explorer on Windows, Show in File Manager on Linux)
-  and **Delete…**, asking first; one that can't be read shows
-  its name and "Can't be shown" instead).
+
+Rows are picked as files are (#1866): Ctrl-click (⌘ on a Mac) adds a row or
+takes it out, Shift-click picks every row shown from the last one clicked, a
+click alone goes back to one, and another watch clears them. A right-click on
+a picked row keeps the picks. With several picked, a plan's row counting as
+all its takes (core `plan::takes::covered`, each once, newest first), Open is
+greyed, the note column is empty, and the menu is one item, **Save Watch
+Report of <n> Takes**. A right-click on a watch in the list gives it for all
+the watch's takes. Those being recorded, or whose sound is being removed, are
+left out and counted under About the Readings; with none left the item is
+greyed, as it is on several in Unsorted Takes. One Positions Test prints its
+own page. Two print side by side (core `watch_report/two_tests.rs`), the
+earlier first and grey whichever was picked first, where it is known which
+that is and both can be read: each average, position and difference of both
+with its change (core `session::test_changes`), the two figures' difference
+as printed, an average's with the ± √(a² + b²). A change is blank, and About
+the Readings says why once, at two beat rates or lift angles, where one rate
+is corrected for the sound card's clock and the other isn't or neither is and
+they aren't known to be of one sound card, where one beat error is from the
+unlock and the other from the drop, and for an average or a difference of
+other positions in each test. Anything else prints a list (core `watch_report/list.rs`), a line
+for each take with what its row shows and its ± (a Positions Test's are the
+averages of its own page, which one position alone has none of), or why there
+are no figures, with the take's own lift angle or beat rate where the takes differ. A caveat
+that is not every take's names its take.
 
 Right-clicking a take, or **…**, offers **Open** (in a tab of its own; greyed while its sound is being
 removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Save Watch Report…** (a Positions Test as a PDF for the watch's owner,
+**Save Watch Report…** (the take as a PDF for the watch's owner,
 #1866, as the user's report in Settings › Reports has it; with two or more
 reports kept, **Save Watch Report** opens a list of their names in the
 order of their cards; opened in the computer's PDF viewer once saved;
-greyed on any other take and on
-one being recorded), **Keep Analysis Only…**, **Move To** (the other watches, then
+greyed on one being recorded; a take's temperature is printed with it, as
+"22.4 to 22.9 °C" or "22.5 °C (typed in)", #739), **Keep Analysis Only…**, **Move To** (the other watches, then
 **Unsorted Takes**, where the take names no watch, and each calibre, lift
 angle or beat rate that its watch sets goes back to the one it was
 recorded with, #3506, #4268), **Set Wind**,
@@ -848,17 +913,10 @@ other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
 Keep in a Watch on a take kept in Unsorted Takes waits too, while the take
 is being read, saying "… moves to … once its figures are read." (#4300).
-**Note…** opens **Take Note**, on the same words as the Bench's Notes pane:
-one box of several lines, filled with the take's note, Return making a
-new line, then **Cancel** and **Save**; Save writes it as the top-level
-`notes` of the take's `session.toml` (core `take_note::set_take_notes`,
-the rest of the file kept), and saving it empty removes it. The take's
-row then shows the note under its figures, dim and wrapped in full,
-never cut short. It is greyed out on a read-only copy and on a take
-being recorded or having its sound removed; on a take being moved, read
-or played it says why in the status bar, and a write that fails says
-"Couldn't save the take's note: …". The take the Bench saved into keeps
-its note through its next save. A note never changes how the take is
+**Note…** picks the take and puts the cursor in its note, showing the note
+where it takes turns with the takes. It is greyed out only on a read-only
+copy. The take's row has the first line of its note under its figures, dim
+and cut short with "…". A note never changes how the take is
 read, and the take's kept reading stays kept. Moving the take on show, or
 filing it from Unsorted Takes, takes the Watches view to the watch it went
 to, and the Bench's card and the status line name that watch. A take
@@ -1795,7 +1853,30 @@ a change of position dragged (#4273), or closed before its saved take was
 analysed again (`listened: true`, #4490), its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696), a
 position with under 10 s left having none; the
-full-wind test's stay as they were. Compare With
+full-wind test's stay as they were, unless another build's engine read them.
+
+**After an update.** Results another build's engine read (`engine`, below)
+are read again by this one when the take is opened, listed in Watches or
+set against a new test, so they agree with the Rate card, the report and
+`session` (#4859). `positions-test.json` stays as the test wrote it. A half
+and its full-wind test are read again together: that test is found by when
+it began, among the takes beside the half's, and read as its own take is
+read now. Where it can't be, both stay as kept, and a line under Full Wind
+Against N Hours says "These figures are as the test kept them: the full-wind
+test's take can't be read again." Results also stay as kept where their
+sound can't be read or a file the take lists is gone. Where the two tests on
+show were read by different builds, as with results loaded from a file on its
+own, a line there says "The two tests were read by different versions of the
+app, so part of a change can be the app's."
+
+**After another clock correction.** The same goes where the clock correction
+stored for the input a test was recorded on is another than it was read with,
+or there is none any more (#4872), unless the take's own USB lines or a clock
+log that measures the card set its rate. A half whose rate doesn't rest on a
+stored correction stands as it is, and the other is read again alone. A take
+set against in Compare With is then read again too.
+
+Compare With
 never offers such a file, and Load Full Wind… refuses one. A full-wind test
 picked in Compare With, loaded from its take's folder, or paired by a
 plan's 24 Hours After step is likewise read again first where its take is
@@ -1817,6 +1898,13 @@ only on a reading a motorised stand flagged (#3053): the faults, as
 them show under the saved table and under the Full Wind table of a test
 set against it. `masked` holds the masks the reading was made with, as
 `session.toml` lists them, only where there were any (#4223).
+`engine` is the version and core source hash of the build that read the
+figures (`1.3.0+3fa2b9c1`); a file from before #4859 has none.
+A position's `correction` is there only where its rate could rest on a stored
+clock correction: `{"ppm": 12.5}`, as it was when the position was read, or
+`{"ppm": null}` with none stored (#4872). Its `clock_corrected` says whether
+the rate was corrected for the sound card's clock at all, by a clock log, USB
+lines or a stored correction; absent where that isn't known.
 Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
@@ -2295,8 +2383,8 @@ is in tenths of an hour, "2–2.4 h", never 2.0 or the next whole hour (Hugh on
 the charts gain a point as each hour is whole and show from the first whole
 hour, ended or not; a run with none shows its table alone, the pane keeping
 room for its rows. A figure no hour has (no amplitude read) draws no chart
-(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude and
-Beat Error, on to begin with and kept in Settings, scales each chart to the
+(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude,
+Beat Error and Temperature, on to begin with and kept in Settings, scales each chart to the
 run (#4520, core `power_reserve::chart_scale`): its axis is that of the hours
 joined to the body of the run by the rule the Distributions pane uses (core
 `dsp::joined_range`), each measure on its own. Hours off that scale are
@@ -2325,7 +2413,7 @@ its whole 10 s readings cover (core `clean`). The table starts at the
 charts' plot edge, their value labels alone in the margin to its left, is
 no wider than the plots (scrolling sideways when it would be), and gives
 the units in its titles: Rate (s/d), Amplitude (°), Beat Error (ms),
-**BE Angle** (°) and Read (%), the figures right-aligned and written by
+**BE Angle** (°), Temp. (°C) where any was logged, and Read (%), the figures right-aligned and written by
 core `figure_text`. BE Angle (#1576) is the hour's beat error as an angle
 of the balance's swing, amplitude × π × bph/7200 × beat error (core
 `be_angle`, `Hour::be_angle`): it stays the same as the amplitude falls,
@@ -2339,9 +2427,22 @@ beat errors: from the drop, or source not recorded." in the Info panel
 (and in the Beat Error title's hover), and every beat error's hover names
 its source (core `session::beat_error_source_label`). Each title's hover
 shows over its whole cell, name and unit.
+**Temperature** (#739, core `power_reserve::warmth`) is the fourth chart,
+under the beat error, a step an hour in the secondary-text grey, and the
+table's Temp. column: the mean of the rows logged in the hour, each counting
+the same, given to a tenth where nine tenths of the hour's `span_s` was
+logged, one 10 s row allowed for its ends (`temperature::log::HOUR_SHARE`).
+Time the take was paused counts as not logged, and a mask takes nothing
+away. Otherwise the table has a dash and the chart a gap. Its axis covers at
+least 2 °C, and it is never scaled by Hide Outliers. Where no hour
+has a figure there is no chart and no column, and the toolbar's Temperature
+is greyed.
+Hours kept in `power-reserve.json` before it have none until they are read
+again.
 **Save as CSV…** and **Copy** give the watch, the run and the table, with
 a "Beat error from" column (unlock or drop; empty when not recorded, as
-for a figure not measured) and a "BE Angle (deg)" column. The take
+for a figure not measured), a "BE Angle (deg)" column and, where any was
+logged, a "Temperature (°C)" column. The take
 is kept in the picked watch's history, named by its local start time and
 "Power Reserve", with
 `power-reserve.json` beside the standard files; with Analysis Only its
@@ -2538,7 +2639,8 @@ through, time under noise that may have hidden it not counted), `times` (below) 
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. In a run turned through positions each also has `mean_of`
+when not read, and `temperature_c`, the mean logged in the hour (°C, to a
+tenth), left out where too little was logged (#739). In a run turned through positions each also has `mean_of`
 (`positions`, and `rounds`, how many whole rounds it is the mean of: 0 in a part
 round or an hour with none, where `read_s` says nothing). A run shown by round
 (#4637) has a row a round in `hours[]`: `start_s`, true seconds from the first
@@ -2695,7 +2797,7 @@ the Charts are all corrected for that take's own sound card, so one take
 has one rate and it is what the command line reads. A take just stopped
 is read on its log the same way (#2151, #3895). The Rate's hover
 says first that the figure is on the take's clock log, and by how many ppm. A log
-of under 10 entries, or one measuring the clock to a standard error over
+of under 10 entries (those of the first 3 s and the last one don't count, #4851), or one measuring the clock to a standard error over
 20 ppm, corrects nothing, nor does a short one made on Windows that can't
 rule that correction out (#4769): the take is read on the correction its session
 file gives, else the one kept for its input, as while listening (#3623),
@@ -2821,7 +2923,9 @@ in a layout from an older version too. Its toolbar has **Add Photos…** and
 the **?**. Photos (the formats a watch's take) can be dropped on the
 window too while the pane is drawn; a click opens one, and a right click has
 Open, Show in Finder and Delete… (Remove for one not copied yet, which leaves
-the person's file).
+the person's file). Photos picked go to the take **Add Photos…** was pressed
+for, where it is by then if it was saved or moved while the dialog was open;
+if it was deleted, the status bar says they weren't added (#4863).
 
 There is no Save. The words are written a second after typing stops, and at once
 when the box loses the keys, at Stop, as another tab shows and as the app
@@ -2832,7 +2936,8 @@ crash's Unsaved Take Found bring both along. Written before Listen, they wait
 in the window and go with the take that starts next; a new take's box is
 empty. While the take can't be written (it is being saved, read, copied, or
 having its sound removed) the words wait and are written after; a write that
-fails says "Couldn't save the take's note: …" and is tried again. The box is
+fails says "Couldn't save the take's note: …" and is tried again;
+quitting before it is written asks first. The box is
 greyed out, with the reason, on a recording that is no take (a sound file
 opened by itself) and on a read-only copy.
 
@@ -2946,8 +3051,8 @@ recording, it shows the last beats, read from the recording. Only the few second
 the recording: a WAV seeks there and a FLAC is searched by its frame
 headers (`span.rs`). No crosshair, as on the other sound plots.
 
-**Paper Strip.** Its toolbar runs, left to right: Rate, Amplitude and Beat
-Error (Draw Over the Strip, below); Width and Length, each one field with
+**Paper Strip.** Its toolbar runs, left to right: Rate, Amplitude, Beat
+Error and Temperature (Draw Over the Strip, below); Width and Length, each one field with
 its presets under its ▾, then Fit; Centre and Auto-Centre; Rate Line and
 Parallel Guides; the Mask tool (scissors) and the Position Brush;
 Direction and Still Paper; and Export. One dot per beat, tick and tock in two colours. Across
@@ -2974,7 +3079,14 @@ that comes with a dip in amplitude shows at a glance. The lines use
 readings spaced a four-hundredth of the strip's length apart (about 4.5 s
 on a 30-minute strip, never closer than half a second), or the
 recording's own when those are no more than twice as far apart, and
-break only where the readings do.
+break only where the readings do. The fourth, **Temperature** (on by
+default, #739), is the temperature logged in the take (core
+`temperature::log::Log::line`), in the neutral secondary-text grey on an axis
+named "Temp." with "(°C)" under it, over at least 2 °C
+(`temperature::LEAST_SPAN_C`). It breaks where nothing was logged. With
+nothing logged the switch is greyed and the strip keeps the axis's room. The
+log is in seconds of the take's sound; on a take still on the Bench, whose
+strip counts its pauses too, it is put on the strip's time.
 Running **across** (the default), time goes left to right with the newest
 beats on the right, and early is up, with the strip above the charts.
 Running **down**, as on tg, the newest beats are at the top, a watch on
@@ -3601,17 +3713,29 @@ card has its name (changed in place, refused if another report has it), how
 many pages it makes, a small page drawn by core from the parts a report is
 drawn from (`watch_report::example`, of an example watch), **Fields, Notes
 and Photos** with what is ticked and **Choose…**, the switches **Table of
-Positions** and **Differences Between Positions**, **Duplicate**, and
-**Delete Report…** (asking first; greyed on the last report). Choose… lists
-every field filled in on any watch, then the watch's **Notes** and
-**Photos**, then the take's **Note**; a new report starts with Customer and
+Positions** and **Differences Between Positions**, **Pages for Each Take**
+(**None** or **Results**), **Duplicate**, and
+**Delete Report…** (asking first; greyed on the last report). The reports it
+starts with are Summary, with no such pages, and Standard, with Results. Choose… lists
+the fields every watch has, then the watch's **Notes** and
+**Photos**, then the take's **Note** and **Photos**; a new report starts with Customer and
 the take's Note ticked, and a field added to a watch later starts unticked.
-What is ticked prints where it is filled in. A caveat on the readings
+What is ticked prints where it is filled in. A field removed from every
+watch leaves the list, the card and the report, and has its tick again
+once it is added back. A caveat on the readings
 prints whatever is off: with the table off, the reason a position is
-missing goes under About the Readings. Every change is kept at once in
+missing goes under About the Readings. With Results the take has a page
+(core `watch_report/take_page.rs`) after the first: the averages, the rate of
+each 10 s and the amplitude of each 2 s window its readings are taken from
+(`session_doc::over_time`), on the take's time and broken at every gap, the
+largest difference in rate within the horizontal and within the vertical
+positions, and the table and the differences where the first page hasn't
+them. Photos, the watch's and then the take's, come after everything. Every change is kept at once in
 `reports.json` beside the settings, by the field's name, never its value;
 one that can't be read is said so on the page, left as it was, and no
-report is made until it can.
+report is made until it can. What a newer version of the app has added to the
+file stays in it, and a report with such a part says so under its name and
+prints the rest.
 **General** is in two columns from 1600 wide (Appearance and Position
 Names at the left, wide enough for four Position Names tiles where the
 right column keeps 600 points), one below, at most 1000 points wide and centred. **Appearance** is three tiles, **Auto**,
@@ -3641,7 +3765,8 @@ app: only the station on show is heard, and switching tab moves the
 hearing to the station now shown; on Linux an output on a USB sound card is
 kept by its USB port, as a microphone is, #4170, and moved to another port
 is found by its card's name, unless another card was listed with it that can
-have that name); **Watches Folder** (below); **More**,
+have that name); **Watches Folder** (below); **Fields on Every Watch**
+(below); **More**,
 with Check for Updates at Start and **Run After Saving a Take** (a command
 of the user's own, empty unless set, run through the system's shell, `sh` or
 `cmd`, each time a save of a take is written with listening stopped: a
@@ -3957,7 +4082,8 @@ was done; the stands' settings file is written as each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one
 folder, `Timegrapher Data` in the home folder unless another is chosen:
-`library.toml` at the top, then a folder for each watch holding its
+`library.toml` at the top, with the list of the fields every watch has,
+then a folder for each watch holding its
 details (`watch.toml`), its `photos/` and its `takes/`, and `Unsorted/`,
 whose `takes/` holds the Quick Listen takes kept with Save in the File
 menu until each is filed;
@@ -4011,6 +4137,24 @@ another copy has it open. A take
 heard on a watch in that second copy isn't saved into it: the status bar
 says why as Listen starts, and so does the hover on "Not saved" (#3844). The Watches view adds watches to it and saves takes into them.
 
+**The fields every watch has** (#4833). Settings' **Fields on Every
+Watch** group, under Watches Folder, is the one list of them, kept in
+`library.toml` (`fields`, and `removed_fields`), so it goes with the
+watches (core `library::Library::fields`, `add_field`, `remove_field`).
+Each is a chip with a **×**, and **Add Field** offers Make, Model,
+Reference, Serial Number, Year, Purchased, Purchase Price, Owner,
+Customer, Job Number, Received, Returned and Service History, those in
+the list left out, then **Your Own…**, whose name is typed. No two have
+the same name, whatever their capitals: one already there is refused,
+and why is said under its box. Removing a field takes its box
+off every watch, and the field out of the search and List Shows; what was filled in for it stays in
+each watch's `watch.toml`, and comes back once a field of that name is
+added again. A folder with no list, an earlier version's, has Customer,
+Job Number and Serial Number, then every other field filled in on any of
+its watches; so has any field filled in later that is neither in the list
+nor removed, as from the command line's `--field`. Earlier versions open
+the folder as before.
+
 - **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file
   opened from the File menu. On Linux the menu offers each microphone once:
@@ -4036,7 +4180,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   connects, is opened again the same way, at once: the two send the same
   error. The status bar says "This microphone was unplugged, or the
   computer took it away. The take carries on, and ends if it isn't back in
-  10 min." (#4788). With two stations waiting at once, each one's own tab
+  10 min." (#4788). However soon the sound is back, the time lost is a
+  break, and the log says so: "Station 1: sound is coming from the input
+  again". With two stations waiting at once, each one's own tab
   gives its own message (#4791). Only the same input is opened again, so no other watch
   comes into the take: on Linux, System default only while the sound server
   says it is still the same one. The status bar shows the
@@ -4427,7 +4573,7 @@ the same take there, unless that take is open in a tab of its own or was changed
 saved in it there, say): then that take stays as it is and a new one is made beside it (#4494). Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session,
 starting a take of a watch, closing the window and File > Quit
-ask whether to save it first, while unsaved Quick Listen sound goes
+ask whether to save it first, while unsaved Quick Listen sound of 5 min or less goes
 without a question, unless it has a note or photos, a watch is picked, a New Test set up over it
 or its station removed, and the hover on its "Not saved" says so. Closing
 the window and File > Quit ask by the same rule on every tab, about changes
@@ -4453,7 +4599,7 @@ Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
 the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
 the Dock, which can't be held back; on any system, a logout or a
 shutdown) with more than 5 s of unsaved sound other than a Quick Listen
-take's, unless a save of that failed (#4749), or is stopped by a crash,
+take's of 5 min or less, unless a save of that failed (#4749), or is stopped by a crash,
 the sound stays there, and so does any its take's last save couldn't add,
 all of it where the take's folder is gone (Remove Station keeps it the same
 way, its question saying so, and so does whatever starts a new session with

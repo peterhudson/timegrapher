@@ -154,6 +154,7 @@ mod test_body;
 mod test_read;
 mod to_open;
 pub(crate) mod tucked;
+mod watch_details;
 mod watch_reports;
 mod watches_pane;
 mod wind;
@@ -423,6 +424,8 @@ enum Confirm {
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
     Quit,
+    /// Quit, over a note no tab has, which couldn't be written into its take.
+    QuitNotes,
     /// Start listening to the microphone, over a recording whose masks changed.
     Microphone,
     /// Quick Listen: a new session on the microphone, with no watch.
@@ -809,8 +812,8 @@ const SAVE_MARKS_HINT: &str = "Save the masked stretches and the positions to th
      recording.";
 const QUICK_LISTEN_HINT: &str = "Listen: the watch on the microphone, with no watch picked \
      first. Each Listen is a new take. It isn't kept unless Save keeps it, in one of your \
-     watches or in a folder: listening again or quitting lets it go without asking, unless it has a \
-     note or photos.";
+     watches or in a folder: listening again or quitting lets it go without asking, unless it is \
+     longer than 5 min or has a note or photos.";
 const STOP_HINT: &str = "Stop listening and let go of the microphone. Everything so far stays \
      on show, and the strip can be dragged back through it. A take of a watch is saved into it.";
 const POSITION_HINT: &str = "The position the watch is in. Changing it while listening marks a \
@@ -825,6 +828,15 @@ pub(crate) const WATCH_LIST_W: f32 = 280.0;
 /// How wide the watch's side grows, pt: across a 2560 window a figure
 /// would sit far from its date.
 const WATCH_SIDE_MAX: f32 = 1100.0;
+/// The Watches view's details column, pt.
+const WATCH_DETAILS_W: f32 = 380.0;
+/// The least the takes have beside the details, pt: with less, the two
+/// take turns.
+const WATCH_TAKES_LEAST: f32 = 650.0;
+/// The least and the most the picked take's note has beside the takes, pt:
+/// with less, it takes turns with them.
+const TAKE_NOTE_LEAST: f32 = 340.0;
+const TAKE_NOTE_MAX: f32 = 440.0;
 /// The Watches view's width from which the list and the watch sit side by
 /// side; narrower, one shows at a time.
 const WATCHES_SIDE_BY_SIDE: f32 = 900.0;
@@ -851,8 +863,8 @@ const RATE_KEPT: &str =
 const RATE_READ: &str = "This take was kept without its sound, so its beat rate can't be changed.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
-     sound is asked about first, except a Quick Listen's, which goes without a question \
-     unless it has a note or photos.";
+     sound is asked about first, except a Quick Listen's of 5 min or less, which goes \
+     without a question unless it has a note or photos.";
 const SAVE_HINT: &str = "Save the sound of this session so far, with its clock log and \
      settings, to analyse again later. With a watch picked in the Watches view, the take is \
      saved into that watch, named for when it started; after Quick Listen, into Unsorted. \
@@ -863,7 +875,7 @@ const SAVE_HINT: &str = "Save the sound of this session so far, with its clock l
      carries on, and so does the window: the copy is written in the background, with \
      Saving… in the status bar until it is done, and the take saved before stays as it was \
      until then. New Session and quitting ask before unsaved sound is thrown away, except a \
-     Quick Listen's, which goes without a question unless it has a note or photos; a quit \
+     Quick Listen's of 5 min or less, which goes without a question unless it has a note or photos; a quit \
      that can't ask (on macOS, Cmd+Q, the app menu or the Dock) keeps it when there is \
      more than 5 s of it, to offer back at the next start.";
 
@@ -3485,6 +3497,7 @@ impl eframe::App for TimegrapherApp {
         self.no_beat_follow();
         theme::focus_in_view(ctx);
         self.panels(ctx);
+        self.keep_details(ctx.memory(|m| m.focused()));
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);
         self.kept_delete_dialog(ctx);
@@ -3504,7 +3517,6 @@ impl eframe::App for TimegrapherApp {
         // After it: Return pressing OK here is not Done there.
         self.settings_unread_dialog(ctx);
         self.take_ask_dialog(ctx);
-        self.take_note_dialog(ctx);
         self.move_when_read();
         self.file_when_read(false);
         self.keep_when_saved();
@@ -3547,15 +3559,19 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
-        // What a bench not on show holds goes only by its own answer at Close
-        // (#4091), else it is kept for the next start to offer back (#1862).
+        self.keep_details_at_exit();
+        // What a bench holds goes only by its own answer at Close (#4091),
+        // else it is kept for the next start to offer back (#1862): one on
+        // show may have gone on listening since nothing of it was asked
+        // about (#4788).
         let shown = self.shown_at;
+        let exit = |a: &mut Self| {
+            a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
+        };
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
-            self.with_bench(i, |a| {
-                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
-            });
+            self.with_bench(i, exit);
         }
-        self.bench_exit(self.may_close);
+        exit(self);
         self.notes_at_exit();
         self.file_when_read(true);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
@@ -3755,6 +3771,10 @@ mod lift_tests;
 mod typed_fields_tests;
 
 #[cfg(test)]
+#[path = "app_watch_details_tests.rs"]
+mod watch_details_tests;
+
+#[cfg(test)]
 #[path = "app_typed_rate_tests.rs"]
 mod typed_rate_tests;
 
@@ -3812,7 +3832,11 @@ mod opening_tab_tests;
 
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]
-mod plus_menu_tests;
+pub(crate) mod plus_menu_tests;
+
+#[cfg(test)]
+#[path = "app_takes_picked_tests.rs"]
+mod takes_picked_tests;
 
 #[cfg(test)]
 #[path = "app_long_menu_tests.rs"]

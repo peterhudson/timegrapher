@@ -33,6 +33,8 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
             wind_h,
             against: None,
             listened: false,
+            engine: crate::guided::engine(),
+            full_wind_unread: false,
             format: RESULTS_FORMAT.into(),
             began_utc: String::new(),
             began_unix: now - hours * 3600.0,
@@ -51,6 +53,8 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
                 masked: Vec::new(),
+                correction: None,
+                clock_corrected: None,
             }],
             stops: Vec::new(),
         };
@@ -85,11 +89,15 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
         masked: Vec::new(),
+        correction: None,
+        clock_corrected: None,
     };
     let mut f = FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         format: RESULTS_FORMAT.into(),
         began_utc: "2026-10-27T18:58:04.120Z".into(),
         began_unix: 0.0,
@@ -1363,6 +1371,8 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
         masked: Vec::new(),
+        correction: None,
+        clock_corrected: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1378,6 +1388,8 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     let later = FullWind {
@@ -1386,6 +1398,8 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         wind_h: Some(24.5),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         ..full.clone()
     };
     let c = saved_comparison(&later).unwrap();
@@ -1419,6 +1433,8 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
         masked: Vec::new(),
+        correction: None,
+        clock_corrected: None,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1434,12 +1450,16 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         stops: Vec::new(),
     };
     let later = FullWind {
         wind_h: Some(24.5),
         against: Some(Box::new(full.clone())),
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         ..full
     };
     let texts: Vec<String> = drawn_with(None, None, Some(&later), None)
@@ -1464,6 +1484,24 @@ pub(crate) fn whole(t: Test, rate: Option<f64>, amplitude: Option<f64>) -> Test 
     let n = t.order().len();
     assert!(t.finish_saved(vec![(2.0, 28_800, m); n]));
     t
+}
+
+/// A kept rate says whether it was corrected for the card's clock, once it
+/// is the saved take's: the listening's doesn't say (for #4878).
+#[test]
+fn only_the_saved_takes_rates_say_whether_their_clock_was_corrected() {
+    let mut t = whole(Test::new(), Some(4.0), None);
+    let said = |t: &Test| t.kept(&About::default()).unwrap().positions[0].clock_corrected;
+    assert_eq!(said(&t), Some(false));
+    t.readings.as_mut().unwrap()[0].measurement.clock_applied =
+        Some(timegrapher_core::take::ClockApplied {
+            from: timegrapher_core::take::ClockFrom::Log,
+            ppm: 50.0,
+            sd: None,
+        });
+    assert_eq!(said(&t), Some(true));
+    t.saved_read = SavedRead::Pending;
+    assert_eq!(said(&t), None);
 }
 
 /// A position the saved take has no reading of keeps a row with no
@@ -1669,6 +1707,30 @@ fn the_text_report_is_cores() {
     half.readings = Some(readings);
     let text = report_text(&half, &about, true, None).unwrap();
     assert!(text.contains("Against the Full-Wind Test"), "{text}");
+}
+
+/// A test's results name the build that read them, and a half set against
+/// another build's says the two versions can differ (#4859).
+#[test]
+fn a_half_set_against_another_builds_results_says_so() {
+    let mut t = Test::new();
+    t.readings = Some(six_readings());
+    let full = t.kept(&About::default()).unwrap();
+    assert!(full.engine.is_some());
+    assert_eq!(full.engine, engine(), "as its file says");
+    for (by, said) in [(engine(), false), (None, true)] {
+        let mut half = Test::after(FullWind {
+            engine: by,
+            ..full.clone()
+        });
+        half.readings = Some(six_readings());
+        let texts = drawn(&half, Phase::Finished, None);
+        assert!(texts
+            .iter()
+            .any(|(t, _)| t.starts_with("Full Wind Against")));
+        let drawn = texts.iter().any(|(t, _)| t == session::TWO_VERSIONS);
+        assert_eq!(drawn, said);
+    }
 }
 
 /// An opened 24 hour half's saved results are saved and copied as the
@@ -2624,6 +2686,8 @@ fn wound(wind_h: f64) -> Option<(FullWind, f64)> {
         wind_h: None,
         against: None,
         listened: false,
+        engine: crate::guided::engine(),
+        full_wind_unread: false,
         format: RESULTS_FORMAT.into(),
         began_utc: String::new(),
         began_unix: 0.0,

@@ -300,7 +300,7 @@
     "crates/timegrapher-app/src/session.rs": {
      "bounds": 0,
      "comparisons": 2,
-     "constants": 1,
+     "constants": 2,
      "defaults": 0
     },
     "crates/timegrapher-app/src/settings_window.rs": {
@@ -373,7 +373,7 @@
    "total": {
     "bounds": 112,
     "comparisons": 86,
-    "constants": 132,
+    "constants": 133,
     "defaults": 1
    }
   },

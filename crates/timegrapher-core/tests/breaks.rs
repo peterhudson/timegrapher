@@ -739,6 +739,22 @@ fn a_glitch_is_a_break_live_and_saved() {
         (found[0].0 - 45.0).abs() < 1e-6 && (found[0].1 - 1.0).abs() < 1e-6,
         "{found:?}"
     );
+    // An input opened again at once (#4788): 0.4 s lost at 30 s, then 0.2 s
+    // more, or one block 0.1 s late, 2 s on. No loss is counted twice.
+    let lost = |k: usize| if k >= 300 { 0.4 } else { 0.0 };
+    let saved = |name: &str, arrive: &dyn Fn(usize) -> f64, glitches: &[usize]| {
+        let (_, saved) = record_and_reopen_glitching(name, arrive, true, true, glitches, &[]);
+        let ms = |s: f64| (s * 1000.0).round() as i64;
+        let saved = saved.iter().map(|b| (ms(b.audio_s), ms(b.gap_s)));
+        saved.collect::<Vec<_>>()
+    };
+    let twice = |k| steady(k) + lost(k) + if k >= 320 { 0.2 } else { 0.0 };
+    assert_eq!(
+        saved("glitch-twice", &twice, &[300, 320]),
+        [(30_000, 400), (32_000, 200)]
+    );
+    let late = |k| steady(k) + lost(k) + if k == 320 { 0.1 } else { 0.0 };
+    assert_eq!(saved("glitch-late", &late, &[300]), [(30_000, 400)]);
 }
 
 #[test]

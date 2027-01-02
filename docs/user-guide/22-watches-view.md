@@ -1,10 +1,11 @@
 # 22. The Watches View
 
-![The Watches view with a watch picked and one of its takes, marks 1 to 15](images/watches-view.png)
+![The Watches view with a watch picked and one of its takes, marks 1 to 17](images/watches-view.png)
 
-**What it shows:** your watches, each with its details, photos and every
-take made of it, newest first, with each take's rate, amplitude and beat
-error.
+**What it shows:** from left to right, your watches, the details and
+photos of the one picked, every take made of it, newest first, with
+each take's rate, amplitude and beat error, and the note on the take
+picked.
 
 **Why you'd use it:** a watch's history in one place. Comparing a take
 from before a service with one from after, or this month's with last
@@ -21,12 +22,18 @@ type in. The picture holds two watches and one unsorted take.
 | Mark | Part | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **New Watch…** | Opens the New Watch form (below). | To start a watch's history. |
-| 2 | Search | Finds watches by name, calibre, notes or an added field. A line under the list says how many it shows while something is typed, "1 of 4 watches", and the words found are in blue. | To find one watch among many. |
+| 2 | Search | Finds watches by name, calibre, notes or a field. A line under the list says how many it shows while something is typed, "1 of 4 watches", and the words found are in blue. A watch found by a field shows that field under its name, such as "Customer: R. Hughes". | To find one watch among many. |
 | 3 | **Sort** | By **Name**, **Last Take** or **Size**. | Last Take for the watches on the bench now; Size to find what fills the disk. |
-| 4 | **List Shows** | What the line under each name gives: the calibre, or one of the fields added to the watches, such as Customer. Kept between runs. | To see whose watch each one is at a glance. |
+| 4 | **List Shows** | What the line under each name gives: the calibre, or one of the fields every watch has, such as Customer. Kept between runs. | To see whose watch each one is at a glance. |
 | 5 | **Unsorted Takes** | Always first: the Quick Listen takes kept but not yet filed under a watch. Picking it goes back to Quick Listen (no watch, no calibre, 52°). | To file takes made before the watch was added. |
 | 6 | A watch's row | Its first photo or its initial (when any watch in the list has a photo), its name, its calibre, how many takes and the date of the last, and the space they use from 1 MB (megabyte), or "—" while a take is being recorded into it. The row picked is shaded. | Pick a watch to see its takes. |
 
+In a window narrower than about 1,760 points the takes and the note share
+one column: **Takes** and **Note** at its top pick which one shows. Under
+about 1,390 points the watch's details share it too, and **Details**,
+**Takes** and **Note** are under the watch's name. A watch opens on its
+takes, and a new one on its details. **Unsorted Takes** has no details, so
+its takes and note stand side by side down to about 1,350 points.
 With the view under 900 points wide the list and the watch take turns:
 picking a watch shows it, and **‹ All Watches** goes back. While the bench
 listens, picking a watch only shows its page: the bench goes on with its
@@ -41,15 +48,25 @@ stays with its own watch, and so does a test plan until it ends. To keep a Quick
 
 | Mark | Part | What it does or shows | Why you'd use it |
 | --- | --- | --- | --- |
-| 7 | The header | The name; under it the calibre, beat rate, lift angle and added fields. | To check the settings its takes will start with. |
-| 8 | **Edit…** | The same form as New Watch, filled in. | To change a detail, add a field, or set the calibre. |
-| 9 | **Add Photos…** | Copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
-| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Power Reserve Test**, **Complication Test** or **Test Plan** (several tests one after another, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
-| 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open reads it whole, in a tab of its own. |
-| 12 | A take | Click to pick it; double-click to open it. **Stand Fault** (a reading the motorised stand flagged; hover for its note), **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one, Stand Fault first. In a narrow window the tags that don't fit are left out (hover the row for them), but Stand Fault always shows. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
-| 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
-| 14 | **Details** | The added fields and the notes. | |
-| 15 | **Photos** | The photos as thumbnails. Click one to open it in the computer's viewer; right-click to show it in its folder or delete it. | |
+| 7 | The header | The name; under it the calibre, beat rate and lift angle. | To check the settings its takes will start with. |
+| 8 | **Edit…** | The same form as New Watch, filled in. | To rename the watch, or set its calibre, lift angle or beat rate. |
+| 9 | The fields | A box for each field, such as **Customer**. Click in one and type. Every watch has the same boxes. | To keep what your work needs, find a watch by it, and show it in **List Shows**. |
+| 10 | **Edit Fields…** | Opens **Settings > General** at the list of fields ([chapter 24](24-settings-and-calibres.md#fields-on-every-watch)). | To add a field to every watch, or take one off. |
+| 11 | **Notes on This Watch** | A box for anything else, as long as you like. | Service history, the customer's complaint. |
+| 12 | **Photos** | The photos as thumbnails. Click one to open it in the computer's viewer; right-click to show it in its folder or delete it. **Add Photos…** copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
+| 13 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Power Reserve Test**, **Complication Test** or **Test Plan** (several tests one after another, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
+| 14 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open reads it whole, in a tab of its own. |
+| 15 | A take | Click to pick it; double-click to open it. **Stand Fault** (a reading the motorised stand flagged; hover for its note), **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one, Stand Fault first. In a narrow window the tags that don't fit are left out (hover the row for them), but Stand Fault always shows. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
+| 16 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
+| 17 | **Note on This Take** | Your own words and photos on the take picked, the same as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)). The first line also shows under the take's figures. Click a photo to open it; right-click to delete it. | The work done, what you saw, the room: what the figures can't say. |
+
+**There is no Save** for the fields and the notes. What you type is kept as
+you leave the box (a take's note also a moment after you stop typing):
+press Return (in the notes, Return starts a new line)
+or Tab, or click anywhere else, another watch included. Empty a box to take the value off the
+watch. If it can't be kept, the words stay in the box and the status bar
+says why. Boxes are greyed where this copy of the app can only read your
+watches.
 
 ## Several Stations
 
@@ -112,12 +129,12 @@ hover names the stops, 9H to 10H30, and how many stops each figure is
 an Average of.
 
 **In the picture,** the four takes are one watch in four positions, on
-four days, before its service: the rate ranges from +16.5 s/d dial up to
-+65.6 s/d crown left.
+four days, before its service: the rate ranges from +19.2 s/d dial up to
++65.2 s/d crown left.
 
 ## New Watch
 
-![The New Watch form, a name typed and a calibre picked, marks 1 to 7](images/new-watch.png)
+![The New Watch form, a name typed and a calibre picked, marks 1 to 5](images/new-watch.png)
 
 | Mark | Field | What it does | Why you'd use it |
 | --- | --- | --- | --- |
@@ -125,9 +142,7 @@ four days, before its service: the rate ranges from +16.5 s/d dial up to
 | 2 | **Calibre** | The calibre menu, as on the Calibre card (chapter 5). | So the lift angle and beat rate come from the calibre, and Steadiness names the wheels. |
 | 3 | **Lift Angle** | The calibre's, shown as "50° from the calibre" and not changed here; with no calibre, or one that doesn't give it, a figure you type (52° until set). | The amplitude depends on it (M4). |
 | 4 | **Beat Rate** | The calibre's, or a menu starting at Auto. | Auto finds it from the beats. |
-| 5 | **Notes** | Free text. | Service history, the customer's complaint. |
-| 6 | **Add Field** | Adds a suggested field (such as Customer) or one of your own: text, a date, a number or money. Only these can be removed. | To keep what your work needs, and to show it in List Shows. |
-| 7 | **Add Watch** | Adds it. **Cancel** leaves the form. | |
+| 5 | **Add Watch** | Adds it, and shows its page, where its fields, notes and photos go. **Cancel** leaves the form. | |
 
 The app has no way to delete or hide a watch; only takes and photos
 can be deleted.
@@ -141,15 +156,19 @@ Right-click a take, or press **…** over the table.
 - **Open**: read whole, in a tab of its own beside the stations' tabs.
   That tab doesn't listen.
 - **Show in File Manager** (Finder on a Mac, Explorer on Windows).
-- **Save Watch Report…**: a Positions Test as a PDF for the watch's
-  owner, on one page unless there is a lot to say. It has the watch's
-  name, calibre, beat rate and lift angle, the average rate, amplitude
+- **Save Watch Report…**: the take as a PDF for the watch's
+  owner. A Positions Test's first page has the watch's
+  name, calibre, beat rate and lift angle, the test's date and its
+  [temperature](05-the-readings-cards.md#temperature) where one was logged
+  or typed in, the average rate, amplitude
   and beat error, and each position in a chart, then what you choose for
   that report in **Settings › Reports**
   ([chapter 24](24-settings-and-calibres.md#reports)), where your shop's
-  name and logo are too. With two or more reports there, pick one from the
-  list that opens. The report opens in your PDF viewer once it is saved.
-  Greyed out on any other take.
+  name and logo are too, and whether the take has a page of its own after
+  it. Pick the report from the list that opens; with only one kept there is
+  no list. The report opens in your PDF viewer once it is saved.
+  For any other take, and for several, see
+  [One Report of Several Takes](#one-report-of-several-takes).
 - **Keep Analysis Only…**: deletes the take's sound, keeping its
   readings ([chapter 23](23-takes-and-sound-files.md#keeping-the-analysis-only)).
 - **Move To**: another watch, or back to **Unsorted Takes**. In Unsorted
@@ -161,11 +180,9 @@ Right-click a take, or press **…** over the table.
   given is never counted as full wind. Not on a take being
   recorded or saved on the Bench, whose next save would undo it: set
   that one in the Listen card's Wind box (chapter 5).
-- **Note…**: a note of your own on the take, such as work done on the
-  watch or the room it was in. Type it in **Take Note** (Return starts a
-  new line) and press **Save**. It shows under the take's figures, and
-  goes with the take when it is moved. Save it empty to remove it. It is the
-  same note as in the Bench's **Notes** pane ([chapter 4](04-the-window.md#panes)).
+- **Note…**: goes to the take's note, ready to type in: a note of your own,
+  such as work done on the watch or the room it was in. It goes with the
+  take when it is moved. Empty it to remove it.
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle
@@ -177,6 +194,39 @@ set the same or replaced it. If you changed the wrong watch's settings
 while the take was in it, check the take's: it can keep the old ones.
 A take kept as its analysis alone takes only the new watch's name, and
 keeps what it was measured with.
+
+## One Report of Several Takes
+
+Pick takes as you pick files: a click picks one, **Ctrl**-click (**⌘** on a
+Mac) adds one or takes it out, and **Shift**-click picks every row from the
+last one you clicked. A test plan's row counts as all its takes. Then
+right-click the takes picked, or press **…**, for **Save Watch Report of 3
+Takes**. To report on every take of a watch, right-click the watch in the
+list.
+
+The report lists the takes, newest first: when each was taken, what it was
+and for how long, and its rate, amplitude and beat error, with their ± where
+the take is long enough for one. A take with no figures says why. Under a
+take is the temperature logged or typed in for it. A take of several
+positions that isn't a test has its last position's figures and its last
+position's temperature. What you
+ticked for the report is printed for every take, its note under its line.
+With **Pages for Each Take** at **Results**, the takes' own pages follow in
+the same order; a Power Reserve Test, a Complication Test and a take with no
+figures have only their line.
+
+Two Positions Tests print side by side instead, the earlier first and in
+grey: their averages, the rate in each position, the table and the
+differences, each with its change, the later figure less the earlier. Each
+test's temperature is after its date, with no change given for it. A
+change is left blank where the two figures don't compare, as with two lift
+angles, and **About the Readings** says why. Their own pages follow with the
+earlier first.
+
+One take that isn't a Positions Test is saved the same way, as a list of
+one. A take still being recorded, or whose sound is being removed, is left
+out, and the report says how many were. Takes in **Unsorted Takes** go under
+a watch first, as a report is of one watch.
 
 ## When a Take Is Busy
 

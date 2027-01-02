@@ -350,6 +350,8 @@ impl TimegrapherApp {
                 None => listen,
             };
             if pressed(&listen) && armed {
+                // So a log tells a press from a start by itself (#4788).
+                applog::info("Listen pressed");
                 if closes {
                     // Listen beside a recording opened can read as playing
                     // it: closing it is asked about first (#2108).
@@ -357,9 +359,9 @@ impl TimegrapherApp {
                 } else if watch.is_some() {
                     self.new_take(NewTake::Listen, false);
                 } else {
-                    // Asks only about what isn't Quick Listen's: changed
-                    // masks on a recording opened, a watch's unsaved
-                    // details.
+                    // Asks about what isn't Quick Listen's (changed masks on
+                    // a recording opened, a watch's unsaved details), and
+                    // about one longer than 5 min (#4788).
                     self.quick_listen(false);
                 }
             }

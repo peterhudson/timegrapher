@@ -6,6 +6,7 @@ use super::*;
 pub(super) use timegrapher_core::recording_order::order_warning;
 use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take_context::{EntryWindow, FilePart};
+use timegrapher_core::temperature::log::Log;
 
 /// An ask that goes ahead once the save being written is done
 /// ([`TimegrapherApp::behind_save`]).
@@ -669,7 +670,7 @@ impl TimegrapherApp {
             let other = (0..self.bench_count())
                 .find(|&i| i != shown && self.with_bench(i, loses) == Some(true));
             let Some(i) = other else {
-                return false;
+                return self.quit_asks_of_notes();
             };
             self.show_bench(i);
         }
@@ -704,7 +705,8 @@ impl TimegrapherApp {
     }
 
     /// Unsaved sound from Quick Listen goes without a question: listening
-    /// again, opening a recording or quitting lets it go. Save keeps it. A
+    /// again, opening a recording or quitting lets it go. Save keeps it. One
+    /// longer than [`session::QUICK_ASKS_S`] asks (#4788). A
     /// take of a watch, or picking one, asks, and so
     /// does one with a note. One whose last save failed was to be kept, so it isn't let go so (#4660, #4749).
     pub(super) fn quick_unsaved(&self) -> bool {
@@ -712,6 +714,7 @@ impl TimegrapherApp {
             && self.bench.session.mic()
             && self.bench.session.saved_to().is_none()
             && self.bench.keeping.save_said.is_none()
+            && self.unsaved_s() <= session::QUICK_ASKS_S
             && !self.note_unsaved()
     }
 
@@ -1868,7 +1871,7 @@ impl TimegrapherApp {
         t.saved = Some(dir.to_path_buf());
         t.hours_due = hours_due;
         t.off_sound = off_sound;
-        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_shown());
         t.results = Some(r);
         self.bench.test.reserve = Some(t);
         self.reserve_cycle_card();
@@ -3305,12 +3308,14 @@ impl TimegrapherApp {
                         usb_not_used,
                         breaks,
                         unlisted,
+                        temperature,
                         profiles,
                         unkept: _,
                     } = o;
                     self.put_take_clock(clock, clock_source);
                     self.bench.take.take_usb_not_used = usb_not_used;
                     self.put_take_breaks(Some(breaks), unlisted);
+                    self.bench.take.take_temperature = temperature;
                     // Read again at a new beat rate: the positions as they were.
                     let carried = self.bench.take.carried_positions.take();
                     let (stretches, settles) = match &carried {
@@ -3634,6 +3639,8 @@ pub(super) struct Opened {
     pub(super) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
+    /// The temperature logged with it.
+    temperature: Log,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,
     /// The beats as the sound gave them, when it was still being written:
     /// the Stop read's, for its saved copy to keep (#2167).
@@ -3930,6 +3937,7 @@ pub(super) fn open_in_background(
                         usb_not_used: o.usb_not_used,
                         breaks: o.breaks,
                         unlisted: o.unlisted,
+                        temperature: o.temperature,
                         profiles: o.profiles,
                         unkept: o.unkept,
                     })

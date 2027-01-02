@@ -247,6 +247,53 @@ fn a_quick_listen_whose_save_fails_is_asked_about() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// An unsaved Quick Listen longer than 5 min is asked about before
+/// listening again or quitting throws it away, and one of 5 min isn't
+/// (#4788). A quit that can't ask keeps it for the next start.
+#[test]
+fn a_quick_listen_over_five_minutes_is_asked_about() {
+    for (more_s, asks) in [(297, false), (298, true)] {
+        let (mut app, base, _capture) = listening(&format!("close-quick-long-{more_s}"));
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(more_s, 3)).unwrap();
+        let dir = r.dir().to_path_buf();
+        assert_eq!(app.quit_loses(), asks, "listening, {more_s}");
+        app.stop_listening();
+        assert!((app.unsaved_s() - 3.0 - more_s as f64).abs() < 1e-6);
+        assert_eq!(app.quit_loses(), asks, "{more_s}");
+        assert_eq!(app.exit_keeps(false), asks, "{more_s}");
+        assert_eq!(app.quick_listen_ready(false), !asks, "{more_s}");
+        assert_eq!(app.confirm == Some(Confirm::QuickListen), asks, "{more_s}");
+        assert_eq!(dir.exists(), asks, "{more_s}");
+        if asks {
+            let (_, said) = app.confirm_says(&Confirm::QuickListen, None, false, false);
+            assert!(said.contains("This Quick Listen's 5:01 of sound"), "{said}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Quick Listen still listening on show, under 5 min as Quit asks nothing
+/// of it and over by the time the quit goes on, held by the question about
+/// a note, is kept for the next start (#4788).
+#[test]
+fn a_quick_listen_grown_while_a_quit_waited_is_kept() {
+    for (more_s, kept) in [(1, false), (60, true)] {
+        let (mut app, base, _capture) = listening(&format!("close-quick-grew-{more_s}"));
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(287, 3)).unwrap();
+        assert!(!app.quit_loses(), "4:50 isn't asked about");
+        // As Quit Without Saving answers the question about the note.
+        app.may_close = true;
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(more_s, 290)).unwrap();
+        let dir = r.dir().to_path_buf();
+        eframe::App::on_exit(&mut app, None);
+        assert_eq!(dir.exists(), kept, "{more_s}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A quit that can't ask (the Mac's Dock, a logout) keeps a Quick Listen
 /// whose save failed, before it or during it, for the next start to offer
 /// back (#4749). One nobody tried to save goes, as ever.

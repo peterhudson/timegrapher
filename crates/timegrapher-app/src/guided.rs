@@ -101,6 +101,15 @@ pub struct FullWind {
     /// them again (#4490). Absent when they are the take's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listened: bool,
+    /// The [`engine`] that read the figures: a take kept by another is read
+    /// again by this one (#4859). Absent in a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// Read from its file as kept by another engine, as the full-wind
+    /// test's take can't be read again: the two halves are read again
+    /// together or not at all (#4859).
+    #[serde(skip)]
+    pub full_wind_unread: bool,
     /// The stops of a test of positions picked, in order (#3705; typed angles
     /// too, in one made before it): its 24 hour half runs them again.
     /// Absent for the six or ten, and from every file saved before; read as absent where this build
@@ -112,6 +121,13 @@ pub struct FullWind {
         deserialize_with = "kept_stops"
     )]
     pub stops: Vec<Stop>,
+}
+
+/// The engine this build reads figures with, as core tells two apart
+/// ([`timegrapher_core::library::engine`]).
+pub fn engine() -> Option<String> {
+    let (version, source) = timegrapher_core::library::engine();
+    Some(format!("{version}+{source}"))
 }
 
 /// A results file's `stops`, none where this build can't read them.
@@ -157,6 +173,18 @@ pub struct KeptRow {
     /// (#4223). Absent for none, and in a save from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masked: Vec<[f64; 2]>,
+    /// The clock correction known for its take's input when it was read,
+    /// where its rate could rest on it: read with another now, it is read
+    /// again (#4872). Absent where the take's own clock log or USB lines
+    /// set the rate, and in a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction: Option<timegrapher_core::take::KnownCorrection>,
+    /// Whether its rate was corrected for the sound card's clock, by
+    /// whatever means ([`Measurement::clock_applied`]), for a change between
+    /// two tests (#4878). Absent for no rate, for the listening's figures,
+    /// which don't say, and in a save from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_corrected: Option<bool>,
 }
 
 impl KeptRow {
@@ -167,6 +195,8 @@ impl KeptRow {
         self.beat_error_ms = x.beat_error();
         self.beat_error_source = x.beat_error_source;
         self.ses = FigureSes::of(x);
+        self.correction = x.clock_known;
+        self.clock_corrected = (x.rate_s_per_day).map(|_| x.clock_applied.is_some());
     }
 
     /// Whether its position was read: with too little to read, its row is
@@ -957,6 +987,7 @@ impl Test {
             return None;
         }
         let readings = self.readings_so_far();
+        let listened = self.readings.is_none() || self.listened();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -979,12 +1010,15 @@ impl Test {
                         ..Default::default()
                     };
                     row.read(&r.measurement);
+                    row.clock_corrected = row.clock_corrected.filter(|_| !listened);
                     row
                 })
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.readings.is_none() || self.listened(),
+            listened,
+            engine: engine(),
+            full_wind_unread: false,
             stops: if self.list == List::Picked {
                 self.stops.clone()
             } else {
@@ -3170,6 +3204,11 @@ impl Body<'_> {
                 .and_then(|(f, h)| comparison(f, *h, t.readings_so_far(), t.lifts())),
             None => self.saved.and_then(saved_comparison),
         };
+        let engines = match (self.test, self.saved) {
+            (Some(t), _) => t.full.as_ref().map(|(f, _)| (&f.engine, engine())),
+            (None, s) => s.and_then(|s| Some((&s.against.as_ref()?.engine, s.engine.clone()))),
+        };
+        let as_kept = self.test.is_none() && self.saved.is_some_and(|s| s.full_wind_unread);
         if let Some(c) = &c {
             ui.add_space(10.0);
             heading(
@@ -3179,6 +3218,15 @@ impl Body<'_> {
                  winding or wearing the watch in between",
             );
             comparison_grid(ui, c);
+            let apart = engines.is_some_and(|(full, own)| *full != own);
+            for (on, line) in [
+                (as_kept, session::TESTS_AS_KEPT),
+                (apart, session::TWO_VERSIONS),
+            ] {
+                if on {
+                    ui.label(RichText::new(line).color(theme::pal(ui).text_secondary));
+                }
+            }
         }
     }
 }

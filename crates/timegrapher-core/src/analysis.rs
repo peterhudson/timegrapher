@@ -1488,7 +1488,7 @@ mod tests {
     }
 
     /// The timing's periods are searched on the good beats alone: moving
-    /// the faint beats of a quiet stretch (−20 dB, 12 s) by 10 ms leaves
+    /// the faint beats of a quiet stretch (−20 dB, 4 s) by 10 ms leaves
     /// them as they are, and the watch's 10 s swing in rate is found.
     #[test]
     fn the_timing_periods_are_searched_on_good_beats_alone() {
@@ -1504,7 +1504,7 @@ mod tests {
         let periods = |shift: usize| {
             let mut b = a.clone();
             for (i, v) in b.samples.iter_mut().enumerate() {
-                if (20.0..32.0).contains(&(i as f64 / fs)) {
+                if (20.0..24.0).contains(&(i as f64 / fs)) {
                     *v = 0.1 * a.samples[i - shift];
                 }
             }

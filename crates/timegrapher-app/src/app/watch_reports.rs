@@ -1,8 +1,9 @@
-//! Save Watch Report… in a take's menu (#1866): where to save it, then the
-//! take read and the report written on a thread of its own, and opened once
+//! Save Watch Report… in the Watches view (#1866): where to save it, then the
+//! takes read and the report written on a thread of its own, and opened once
 //! it is saved. Core makes the page ([`timegrapher_core::watch_report`]).
 
 use super::*;
+use crate::watches::ReportOf;
 use timegrapher_core::watch_report::store::Template;
 use timegrapher_core::watch_report::{self, About, Report};
 
@@ -12,12 +13,12 @@ pub(super) const READ_FOR_REPORT: &str =
 
 /// A watch report being made.
 pub(super) struct Making {
-    take: PathBuf,
+    of: ReportOf,
     /// The file it is saved as.
     to: PathBuf,
     /// Which of the user's reports it is.
     report: Template,
-    /// The thread's answer. None while what the take lacks is saved into it
+    /// The thread's answer. None while what a take lacks is saved into it
     /// first.
     rx: Option<Made>,
 }
@@ -26,21 +27,24 @@ pub(super) struct Making {
 type Made = std::sync::mpsc::Receiver<Result<Report, String>>;
 
 impl TimegrapherApp {
-    /// Ask where the user's report `report` on `take` goes, unless the take
-    /// is recorded or played now, or the reports couldn't be read, which the
-    /// status bar says.
-    pub(super) fn ask_watch_report(&mut self, take: PathBuf, report: &str) {
-        if self.refused_before_asking(&take, true) || self.moving_refuses(&take) {
+    /// Ask where the user's report `report` on the takes `of` goes, unless
+    /// one is recorded or played now, or the reports couldn't be read, which
+    /// the status bar says.
+    pub(super) fn ask_watch_report(&mut self, of: impl Into<ReportOf>, report: &str) {
+        let of = of.into();
+        let mut held = (of.takes.iter())
+            .map(|t| self.refused_before_asking(t, true) || self.moving_refuses(t));
+        let (false, Some(newest)) = (held.any(|h| h), of.takes.first()) else {
             return;
-        }
+        };
         let kept = self.reports.kept.as_ref();
         let kept = kept.map(|s| s.get(report).unwrap_or(&s.reports[0]).clone());
         let report = match kept.map_err(|e| format!("Couldn't read the reports kept: {e}")) {
             Ok(r) => r,
             Err(e) => return self.error(e),
         };
-        let name = self.watch_filed(&take).map(|w| w.watch.name);
-        let name = watch_report::file_name(name.as_deref().unwrap_or("Watch"), &take);
+        let name = self.watch_filed(newest).map(|w| w.watch.name);
+        let name = watch_report::file_name(name.as_deref().unwrap_or("Watch"), newest);
         let mut dialog = rfd::FileDialog::new()
             .set_title("Save Watch Report")
             .set_file_name(name)
@@ -50,28 +54,40 @@ impl TimegrapherApp {
             dialog = dialog.set_directory(start);
         }
         self.pick(Picker::one(dialog, Pick::Save, move |a, to| {
-            a.start_watch_report(take, to, report);
+            a.start_watch_report(of, to, report);
         }));
     }
 
-    /// The watch `take` is filed under; none for one in Unsorted Takes.
-    fn watch_filed(&self, take: &Path) -> Option<library::WatchEntry> {
-        match &self.library {
-            Ok(Some(l)) => l.watch_of(take).cloned(),
-            _ => None,
-        }
+    /// The watch `take` is filed under, with the fields its page shows: a
+    /// removed one's value has no box to be seen or cleared in. None for a
+    /// take in Unsorted Takes.
+    pub(super) fn watch_filed(&self, take: &Path) -> Option<library::WatchEntry> {
+        let Ok(Some(l)) = &self.library else {
+            return None;
+        };
+        let mut e = l.watch_of(take)?.clone();
+        e.watch = l.with_listed_fields(&e.watch);
+        Some(e)
     }
 
-    /// Make `report` on `take` and save it as `to`, once what the take lacks
-    /// is saved into it.
-    pub(super) fn start_watch_report(&mut self, take: PathBuf, to: PathBuf, report: Template) {
-        if self.moving_refuses(&take) {
+    /// Make `report` on the takes `of` and save it as `to`, once what they
+    /// lack is saved into them.
+    pub(super) fn start_watch_report(
+        &mut self,
+        of: impl Into<ReportOf>,
+        to: PathBuf,
+        report: Template,
+    ) {
+        let of = of.into();
+        if of.takes.iter().any(|t| self.moving_refuses(t)) {
             return;
         }
         self.info_msg(format!("Making the watch report \"{}\"…", file_name(&to)));
-        self.saves_first(&take);
+        for take in &of.takes {
+            self.saves_first(take);
+        }
         let making = Making {
-            take,
+            of,
             to,
             report,
             rx: None,
@@ -82,26 +98,26 @@ impl TimegrapherApp {
     /// Whether a report is being made from a take in `dir`.
     pub(super) fn report_reading_under(&self, dir: &Path) -> bool {
         let reports = &self.watches_view.reports;
-        reports.iter().any(|r| r.take.starts_with(dir))
+        let mut takes = reports.iter().flat_map(|r| &r.of.takes);
+        takes.any(|t| t.starts_with(dir))
     }
 
-    /// Start each report whose take is saved, and say how each one ended.
+    /// Start each report whose takes are saved, and say how each one ended.
     pub(super) fn make_watch_reports(&mut self) {
         for mut r in std::mem::take(&mut self.watches_view.reports) {
             let Some(rx) = &r.rx else {
-                if self
-                    .any_bench(|a| a.saving_into(&r.take).then_some(()))
-                    .is_none()
-                {
-                    // Not saved: the save said why.
-                    if self
-                        .any_bench(|a| a.holds_unsaved(&r.take).then_some(()))
+                let takes = &r.of.takes;
+                let mut held = |on: fn(&Self, &Path) -> bool| {
+                    self.any_bench(|a| takes.iter().any(|t| on(a, t)).then_some(()))
                         .is_some()
-                    {
+                };
+                if !held(Self::saving_into) {
+                    // Not saved: the save said why.
+                    if held(Self::holds_unsaved) {
                         continue;
                     }
                     // Typed as the take was saved, or just before.
-                    if !self.note_awaited(&r.take) {
+                    if !takes.iter().any(|t| self.note_awaited(t)) {
                         r.rx = Some(self.make_watch_report(&r));
                     }
                 }
@@ -145,15 +161,18 @@ impl TimegrapherApp {
 
     fn make_watch_report(&self, r: &Making) -> Made {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (take, to, report) = (r.take.clone(), r.to.clone(), r.report.clone());
-        let (filed, names) = (self.watch_filed(&take), self.position_names);
+        let (of, to, report) = (r.of.clone(), r.to.clone(), r.report.clone());
+        let filed = of.takes.first().and_then(|t| self.watch_filed(t));
+        let names = self.position_names;
         let kept = self.reports.kept.as_ref();
         let shop = kept.map(|s| s.shop.clone()).unwrap_or_default();
         let (logo, paper) = (self.reports.logo_path(), self.reports.region);
         std::thread::spawn(move || {
+            let photos = |t: &PathBuf| timegrapher_core::take_note::photos(t);
             let about = About {
                 watch: filed.as_ref().map(|e| &e.watch),
                 photos: filed.as_ref().map_or(&[], |e| &e.photos),
+                take_photos: &of.takes.iter().flat_map(photos).collect::<Vec<_>>(),
                 report: &report,
                 shop: &shop,
                 logo,
@@ -161,7 +180,7 @@ impl TimegrapherApp {
                 names,
                 read: &crate::photos::for_report,
             };
-            let made = watch_report::positions_test(&take, &about)
+            let made = watch_report::report(&of.takes, of.left_out, &about)
                 .and_then(|r| library::write_atomic(&to, &r.pdf).map(|()| r));
             let _ = tx.send(made);
         });
@@ -279,8 +298,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A report has the fields of the watch's page, in their order there: one
+    /// removed from every watch is off it, and back once it is added again.
+    #[test]
+    fn a_report_has_the_fields_of_the_watchs_page() {
+        let base = std::env::temp_dir().join(format!("tg-report-fields-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut lib = library::Library::create(&base).unwrap();
+        let mut w = library::Watch::new("Explorer");
+        w.fill_field("Strap", "", "NATO").unwrap();
+        w.fill_field("customer", "", "A. Rossi").unwrap();
+        let take = lib.add(&w).unwrap().join(library::TAKES).join("1");
+        std::fs::create_dir_all(&take).unwrap();
+        drop(lib);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(base.clone()));
+        let (first, last) = (["Customer", "Strap"], ["Strap", "Customer"]);
+        for (listed, printed) in [(true, &first[..]), (false, &["Strap"]), (true, &last)] {
+            if let Ok(Some(l)) = &mut app.library {
+                let _ = match listed {
+                    true => l.add_field("Customer"),
+                    false => l.remove_field("Customer"),
+                };
+            }
+            let w = app.watch_filed(&take).unwrap().watch;
+            let labels: Vec<&str> = w.fields.iter().map(|f| f.label.as_str()).collect();
+            assert_eq!(labels, printed);
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The report picked in the menu is the one made, with the shop, its
-    /// logo and paper, and the watch's fields and photos.
+    /// logo and paper, the watch's fields and photos, and the take's.
     #[test]
     fn the_report_picked_is_made_with_the_shop_and_the_watch() {
         let base = std::env::temp_dir().join(format!("tg-app-picked-{}", std::process::id()));
@@ -289,6 +339,9 @@ mod tests {
         let photo = image::RgbImage::from_pixel(60, 20, image::Rgb([9, 99, 9]));
         std::fs::create_dir_all(entry.join(library::PHOTOS)).unwrap();
         (photo.save(entry.join(library::PHOTOS).join("dial.png"))).unwrap();
+        let movement = base.join("movement.png");
+        image::RgbImage::new(30, 50).save(&movement).unwrap();
+        timegrapher_core::take_note::add_photos(&take, &[movement]).unwrap();
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.use_library(Some(root));
         app.reports = report_cards::Reports::at(Some(base.join("reports.json")));
@@ -298,7 +351,7 @@ mod tests {
         app.logo_picked(&logo);
         let mut full = Template::new("Full");
         full.tick("Purchase Price", true);
-        full.watch_photos = true;
+        (full.watch_photos, full.take_photos) = (true, true);
         let made_up = full.clone();
         (app.reports).change(report_cards::Card::New, |s| {
             s.shop.name = "Example Repair".into();
@@ -320,6 +373,7 @@ mod tests {
         let about = About {
             watch: Some(&filed.watch),
             photos: &filed.photos,
+            take_photos: &timegrapher_core::take_note::photos(&take),
             report: &full,
             shop: &shop,
             logo: app.reports.logo_path(),
@@ -328,12 +382,16 @@ mod tests {
             read: &crate::photos::for_report,
         };
         assert!(about.logo.is_some() && shop.name == "Example Repair");
-        let core = watch_report::positions_test(&take, &about).unwrap();
+        let core = watch_report::report(&[take], 0, &about).unwrap();
         assert!(core.unread.is_empty(), "{:?}", core.unread);
         assert!(pdf == core.pdf, "not what was picked");
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/MediaBox [0 0 595."), "not A4");
-        for size in [("/Width 40", "/Height 30"), ("/Width 60", "/Height 20")] {
+        for size in [
+            ("/Width 40", "/Height 30"),
+            ("/Width 60", "/Height 20"),
+            ("/Width 30", "/Height 50"),
+        ] {
             assert!(text.contains(size.0) && text.contains(size.1), "{size:?}");
         }
         drop(app);
@@ -364,12 +422,12 @@ mod tests {
     fn no_report_is_made_while_the_kept_ones_cant_be_read() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.reports.kept = Err("not JSON".into());
-        app.ask_watch_report("/nowhere/take".into(), "");
+        app.ask_watch_report(PathBuf::from("/nowhere/take"), "");
         let (said, error) = app.message.take().unwrap();
         assert!(error && said.contains("not JSON"), "{said}");
         assert!(app.take_picker().is_none());
         app.reports.kept = Ok(Default::default());
-        app.ask_watch_report("/nowhere/take".into(), "Summary");
+        app.ask_watch_report(PathBuf::from("/nowhere/take"), "Summary");
         assert!(app.take_picker().is_some());
     }
 }

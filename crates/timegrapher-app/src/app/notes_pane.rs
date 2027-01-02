@@ -6,8 +6,13 @@
 //! What the note is and where it is kept is core's
 //! ([`timegrapher_core::take_note`]). This follows the take: from the bench
 //! before Listen, to the unsaved sound, to the take it is saved in.
+//!
+//! The Watches view has the picked take's note in a column of its own, the
+//! same box and photos ([`TimegrapherApp::take_note_column`]). Where a tab
+//! has the take, it is that tab's note.
 
 use super::*;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use timegrapher_core::take_note;
 
@@ -18,7 +23,11 @@ const AFTER_TYPING: Duration = Duration::from_secs(1);
 const PHOTOS_H: f32 = watches::PHOTO_H + 8.0;
 
 const BOX_HINT: &str = "Work done, what you saw, the room: anything the figures can't say";
+/// The least height of the box in the Watches view, points.
+const COLUMN_BOX_H: f32 = 156.0;
 const ADD_PHOTOS: &str = "Add Photos\u{2026}";
+const PHOTOS_TITLE: &str = "Add Photos of the Take";
+const PHOTOS_NOT_ADDED: &str = "The photos weren't added: the take isn't there any more.";
 const ADD_HINT: &str = "Copy photos into the take: JPEG, PNG, HEIC or TIFF. Or drop them here.";
 /// Why a recording with no folder of its own takes no note.
 const NO_FOLDER: &str = "This recording isn't a take yet, so it can't keep a note. Keep it in a \
@@ -36,7 +45,8 @@ impl Default for Nth {
     }
 }
 
-/// The note on a bench's take, as the pane has it.
+/// The note on a take, as it is written: a bench's, or the one picked in the
+/// Watches view.
 #[derive(Debug, Default)]
 pub(super) struct Note {
     nth: Nth,
@@ -99,6 +109,17 @@ impl Note {
         }
         n.home = home;
         n
+    }
+
+    /// Read again, unless it has something of its own still to write: it may
+    /// have been changed by the CLI or another copy of the app.
+    fn look(&mut self) {
+        if self.home.is_some() && !self.unsaved() && !self.waits() {
+            // The same note, so the box keeps the keyboard.
+            let nth = std::mem::take(&mut self.nth);
+            *self = Note::read(self.live.take(), self.home.take());
+            self.nth = nth;
+        }
     }
 
     /// Write what waits into `home`.
@@ -220,17 +241,58 @@ impl TimegrapherApp {
         match home {
             // Written before Listen, or kept with this sound till now.
             Some(home) if live.is_some() && (n.home.is_none() || n.live == live) => {
-                n.goes_to(live, home);
+                self.note_kept_in(live, home);
             }
             home => {
                 self.note_leaves();
-                let owed = self.notes_owed.iter().position(|o| o.home == home);
-                self.bench.note = match owed.filter(|_| home.is_some()) {
-                    Some(i) => self.notes_owed.remove(i),
-                    None => Note::read(live, home),
-                };
+                self.bench.note = self.note_off_bench(live, home);
             }
         }
+    }
+
+    /// The bench's recording is kept in `home` from now on: its note goes
+    /// there, and the photos being picked for it.
+    fn note_kept_in(&mut self, live: Option<PathBuf>, home: PathBuf) {
+        let asked = &mut self.watches_view.photos_for;
+        if asked.is_some() && *asked == self.bench.note.home {
+            *asked = Some(home.clone());
+        }
+        self.bench.note.goes_to(live, home);
+    }
+
+    /// The note kept in `home`, no bench's yet: the picked take's or one
+    /// with words still to write, as it is here, else read.
+    fn note_off_bench(&mut self, live: Option<PathBuf>, home: Option<PathBuf>) -> Note {
+        let owed = self.notes_owed.iter().position(|o| o.home == home);
+        let mut note = match owed.filter(|_| home.is_some()) {
+            Some(i) => self.notes_owed.remove(i),
+            None if home.is_some() && self.watches_view.note.home == home => {
+                std::mem::take(&mut self.watches_view.note)
+            }
+            None => return Note::read(live, home),
+        };
+        note.live = live;
+        note
+    }
+
+    /// Run `f` with the note of `take` as the bench's: that of the bench
+    /// which has the take, else the Watches view's own, which is then this
+    /// take's. So a take never has two notes being written.
+    fn with_note_of<R>(&mut self, take: &Path, f: impl FnOnce(&mut Self) -> R) -> R {
+        let has = |n: &Note| n.home.as_deref() == Some(take);
+        if let Some(i) = (0..self.bench_count()).find(|&i| has(&self.bench_at(i).note)) {
+            return self.with_bench(i, f).expect("a bench found by its number");
+        }
+        if !has(&self.watches_view.note) {
+            let n = std::mem::take(&mut self.watches_view.note);
+            self.owe_note(n);
+            self.watches_view.note = self.note_off_bench(None, Some(take.into()));
+        }
+        std::mem::swap(&mut self.bench.note, &mut self.watches_view.note);
+        // Put back through a crash too, as [`Self::with_bench`] does.
+        let r = catch_unwind(AssertUnwindSafe(|| f(self)));
+        std::mem::swap(&mut self.bench.note, &mut self.watches_view.note);
+        r.unwrap_or_else(|crash| resume_unwind(crash))
     }
 
     /// The take goes from the bench: what of its note isn't written yet
@@ -241,7 +303,14 @@ impl TimegrapherApp {
             return;
         }
         let n = std::mem::take(&mut self.bench.note);
+        self.owe_note(n);
+    }
+
+    /// `n` is off the screen: what waits of it is written once its take is
+    /// free, not waiting for a pause in the typing.
+    fn owe_note(&mut self, mut n: Note) {
         if n.waits() && n.home.as_ref().is_some_and(|h| h.is_dir()) {
+            n.typed = None;
             self.notes_owed.push(n);
         }
     }
@@ -304,31 +373,97 @@ impl TimegrapherApp {
     pub(super) fn note_awaited(&mut self, take: &Path) -> bool {
         self.notes_try();
         self.any_bench(|a| {
-            let mut notes = std::iter::once(&a.bench.note).chain(&a.notes_owed);
+            let off = std::iter::once(&a.watches_view.note).chain(&a.notes_owed);
+            let mut notes = std::iter::once(&a.bench.note).chain(off);
             let waits = notes.any(|n| n.waits() && n.home.as_deref() == Some(take));
             (waits && a.note_held(take)).then_some(())
         })
         .is_some()
     }
 
-    /// What no bench has any more, written where its take is free: with
-    /// `now` whether due or not.
+    /// What no bench has, written where its take is free: with `now` whether
+    /// due or not.
     fn write_owed(&mut self, now: bool) {
+        let mut picked = std::mem::take(&mut self.watches_view.note);
+        self.write_off_bench(&mut picked, now);
+        self.watches_view.note = picked;
         for mut n in std::mem::take(&mut self.notes_owed) {
-            let Some(home) = n.home.clone().filter(|h| h.is_dir()) else {
+            if !n.home.as_ref().is_some_and(|h| h.is_dir()) {
                 continue; // deleted with its take
-            };
-            if !(now || n.due()) || self.note_held(&home) {
-                self.notes_owed.push(n);
-            } else if let Err(e) = n.write() {
-                let said = n.failed.replace(Instant::now()).is_some();
-                if n.waits() {
-                    self.notes_owed.push(n);
-                }
-                if !said {
-                    self.error(crate::take_note::failed(&e));
-                }
             }
+            self.write_off_bench(&mut n, now);
+            if n.waits() {
+                self.notes_owed.push(n);
+            }
+        }
+    }
+
+    fn write_off_bench(&mut self, n: &mut Note, now: bool) {
+        let free = (n.home.as_ref()).is_some_and(|h| !self.note_held(h));
+        if free && n.waits() && (now || n.due()) {
+            self.write_note(n);
+        }
+    }
+
+    /// What Quit says of each note no bench has that couldn't be written.
+    fn notes_failed_text(&self) -> Option<String> {
+        let notes = std::iter::once(&self.watches_view.note).chain(&self.notes_owed);
+        let said: Vec<String> = notes
+            .filter(|n| n.failed.is_some() && n.waits())
+            .filter_map(|n| {
+                let (what, _) = named(n.dirty, !n.adding.is_empty());
+                let take = file_name(n.home.as_ref()?);
+                Some(format!(
+                    "The {what} of \"{take}\" couldn't be written to the take and will be \
+                     thrown away."
+                ))
+            })
+            .collect();
+        (!said.is_empty()).then(|| said.join("\n"))
+    }
+
+    /// Ask before quitting about those, once no tab has anything to ask
+    /// (#4862), each tried again first. Returns whether it asks.
+    pub(super) fn quit_asks_of_notes(&mut self) -> bool {
+        self.write_owed(true);
+        let asks = self.notes_failed_text().is_some();
+        if asks {
+            self.watches_view.view = View::Watches;
+            self.confirm = Some(Confirm::QuitNotes);
+        }
+        asks
+    }
+
+    /// The question, until they are written or let go.
+    pub(super) fn quit_notes_dialog(&mut self, ctx: &egui::Context) {
+        let Some(text) = self.notes_failed_text() else {
+            self.confirm = None;
+            return self.confirmed(Confirm::QuitNotes, ctx);
+        };
+        let mut choice = None;
+        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = dialogs::confirm_title(&Confirm::QuitNotes);
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(text);
+            ui.add_space(8.0);
+            let buttons = [
+                DialogButton::new(Role::Default, "Save", ""),
+                DialogButton::new(Role::Destructive, dialogs::QUIT_UNSAVED, ""),
+                DialogButton::new(Role::Cancel, "Cancel", ""),
+            ];
+            choice = theme::dialog_buttons(ui, &buttons);
+        });
+        match choice {
+            // Carried on above once they are written.
+            Some(0) => self.write_owed(true),
+            Some(1) => {
+                self.confirm = None;
+                self.confirmed(Confirm::QuitNotes, ctx);
+            }
+            Some(_) => self.confirm = None,
+            None => {}
         }
     }
 
@@ -338,6 +473,8 @@ impl TimegrapherApp {
         for i in 0..self.bench_count() {
             self.with_bench(i, Self::note_leaves);
         }
+        let picked = std::mem::take(&mut self.watches_view.note);
+        self.owe_note(picked);
         let mut failed = None;
         let began = Instant::now();
         while began.elapsed() < e_stop::QUIT_WAIT {
@@ -355,15 +492,22 @@ impl TimegrapherApp {
     }
 
     fn note_write(&mut self) {
-        let words = self.bench.note.dirty;
-        let written = self.bench.note.write();
-        if words && !self.bench.note.dirty {
-            self.note_in_list();
+        let mut n = std::mem::take(&mut self.bench.note);
+        self.write_note(&mut n);
+        self.bench.note = n;
+    }
+
+    /// Write what waits of `n`, its take's row in Watches with it; or say
+    /// once why not.
+    fn write_note(&mut self, n: &mut Note) {
+        let words = n.dirty;
+        let written = n.write();
+        if words && !n.dirty {
+            self.note_in_list(n);
         }
         match written {
-            Ok(()) => self.bench.note.failed = None,
+            Ok(()) => n.failed = None,
             Err(e) => {
-                let n = &mut self.bench.note;
                 let said = n.failed.is_some();
                 n.failed = n.waits().then(Instant::now);
                 if !said {
@@ -373,9 +517,8 @@ impl TimegrapherApp {
         }
     }
 
-    /// The words written on the take, in its row in Watches.
-    fn note_in_list(&mut self) {
-        let n = &self.bench.note;
+    /// The words of `n`, in its take's row in Watches.
+    fn note_in_list(&mut self, n: &Note) {
         let (Some(home), Ok(Some(lib))) = (&n.home, &mut self.library) else {
             return;
         };
@@ -402,7 +545,7 @@ impl TimegrapherApp {
     pub(super) fn note_saved_in(&mut self, dir: &Path) {
         self.note_follow();
         if self.bench.note.home.as_deref() != Some(dir) {
-            self.bench.note.goes_to(self.recording_dir(), dir.into());
+            self.note_kept_in(self.recording_dir(), dir.into());
         }
         if self.bench.note.waits() {
             self.note_write();
@@ -425,30 +568,33 @@ impl TimegrapherApp {
         }
     }
 
-    /// Each bench's note read again as the watches are: it may have been
-    /// changed since, in Take Note, by the CLI or another copy of the app.
-    /// Not one with words of its own still to write.
-    pub(super) fn notes_look(&mut self) {
-        for i in 0..self.bench_count() {
-            self.with_bench(i, |a| {
-                let n = &mut a.bench.note;
-                if n.home.is_some() && !n.unsaved() && !n.waits() {
-                    // The same note, so the box keeps the keyboard.
-                    let nth = std::mem::take(&mut n.nth);
-                    *n = Note::read(n.live.take(), n.home.take());
-                    n.nth = nth;
-                }
-            });
+    /// `take` was deleted, and its note in Watches with it.
+    pub(super) fn note_deleted(&mut self, take: &Path) {
+        if self.watches_view.note.home.as_deref() == Some(take) {
+            self.watches_view.note = Note::default();
         }
     }
 
-    /// The folder `from` is at `to` now, and the bench's note with it.
+    /// Each note here read again, as the watches are.
+    pub(super) fn notes_look(&mut self) {
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| a.bench.note.look());
+        }
+        self.watches_view.note.look();
+    }
+
+    /// The folder `from` is at `to` now, and the bench's note with it, and
+    /// photos being picked for a take there.
     pub(super) fn note_moved(&mut self, from: &Path, to: &Path) {
-        for n in std::iter::once(&mut self.bench.note).chain(&mut self.notes_owed) {
-            for p in n.home.iter_mut().chain(&mut n.photos) {
-                if let Ok(rest) = p.strip_prefix(from) {
-                    *p = to.join(rest);
-                }
+        let v = &mut self.watches_view;
+        let mut paths: Vec<_> = v.photos_for.iter_mut().collect();
+        let off = std::iter::once(&mut v.note).chain(&mut self.notes_owed);
+        for n in std::iter::once(&mut self.bench.note).chain(off) {
+            paths.extend(n.home.iter_mut().chain(&mut n.photos));
+        }
+        for p in paths {
+            if let Ok(rest) = p.strip_prefix(from) {
+                *p = to.join(rest);
             }
         }
     }
@@ -510,16 +656,35 @@ impl TimegrapherApp {
         read_only.or_else(unread)
     }
 
-    /// Images dropped on the window while the pane is drawn go on the note:
+    /// Images dropped on the window while a note is drawn go on it:
     /// no desktop says where in the window they were dropped, and an image
     /// opens as nothing else. Whether they were taken.
     pub(super) fn drop_photos(&mut self, dropped: &[PathBuf]) -> bool {
         let drawn = std::mem::take(&mut self.notes_drawn);
         let images = !dropped.is_empty() && dropped.iter().all(|p| library::is_image(p));
         if drawn && images {
-            self.add_note_photos(dropped);
+            let picked = self
+                .note_picked()
+                .filter(|_| self.watches_view.view == View::Watches);
+            match picked {
+                Some(take) => self.with_note_of(&take, |a| a.add_note_photos(dropped)),
+                None => self.add_note_photos(dropped),
+            }
         }
         drawn && images
+    }
+
+    /// The take picked on the page the Watches view shows.
+    fn note_picked(&self) -> Option<PathBuf> {
+        self.take_alone_picked(&self.open_group()?)
+    }
+
+    /// The take picked of `e`'s, where nothing is picked with it.
+    fn take_alone_picked(&self, e: &library::WatchEntry) -> Option<PathBuf> {
+        let rows = self.rows_picked(e);
+        let [picked] = &rows[..] else { return None };
+        let mut takes = e.takes.iter().map(|t| e.take_dir(t));
+        takes.find(|dir| dir == picked)
     }
 
     fn add_note_photos(&mut self, files: &[PathBuf]) {
@@ -537,49 +702,110 @@ impl TimegrapherApp {
             add |= theme::tool_words_button(ui, ADD_PHOTOS, ADD_HINT, refused.as_deref());
         });
         if add {
-            let home = self.bench.note.home.clone();
-            let live = self.bench.note.live.clone();
-            let d = watches_pane::photos_dialog("Add Photos of the Take");
-            self.pick(Picker::files(d, move |a, files| {
-                // The take it was asked for, or the same sound saved since.
-                let n = &a.bench.note;
-                if n.home == home || live.is_some() && n.live == live {
-                    a.add_note_photos(&files);
-                }
-            }));
+            self.ask_photos(self.bench.note.home.clone());
+        }
+    }
+
+    /// Add Photos… on the note in `take`, or the bench's with no take yet:
+    /// the photos picked go to the take where it is by then.
+    fn ask_photos(&mut self, take: Option<PathBuf>) {
+        self.watches_view.photos_for = take;
+        let d = watches_pane::photos_dialog(PHOTOS_TITLE);
+        self.pick(Picker::files(d, |a, files| {
+            let take = a.watches_view.photos_for.take();
+            let n = &a.bench.note;
+            // With no take then, the one begun since has the note.
+            if n.home == take || take.is_none() && n.live.is_some() {
+                return a.add_note_photos(&files);
+            }
+            match take.filter(|t| t.is_dir()) {
+                Some(take) => a.with_note_of(&take, |a| a.add_note_photos(&files)),
+                None => a.error(PHOTOS_NOT_ADDED.into()),
+            }
+        }));
+    }
+
+    /// The picked take's note, at the far right of the Watches view: which
+    /// take, then the parts of the pane.
+    pub(super) fn take_note_column(&mut self, ui: &mut egui::Ui, e: &library::WatchEntry) {
+        let picked = self.take_alone_picked(e);
+        let t = (e.takes.iter()).find(|t| picked.as_ref() == Some(&e.take_dir(t)));
+        let second = theme::pal(ui).text_secondary;
+        watches::title_row(ui, "Note on This Take", None, |ui| {
+            if let Some(t) = t {
+                ui.label(RichText::new(watches::started_words(t)).color(second));
+            }
+        });
+        let Some(take) = t.map(|t| e.take_dir(t)) else {
+            ui.label(RichText::new("Pick a take to see its note.").color(second));
+            return;
+        };
+        self.notes_drawn = true;
+        let focus = std::mem::take(&mut self.watches_view.note_asked);
+        let add = self.with_note_of(&take, |a| {
+            let refused = a.note_refused();
+            let r = a.note_box(ui, refused.as_deref(), COLUMN_BOX_H);
+            if focus {
+                r.request_focus();
+            }
+            a.note_photos(ui, refused.as_deref());
+            ui.add_enabled(refused.is_none(), theme::secondary(ui, ADD_PHOTOS))
+                .on_hover_text(ADD_HINT)
+                .on_disabled_hover_text(refused.unwrap_or_default())
+                .clicked()
+        });
+        if add {
+            self.ask_photos(Some(take));
+        }
+        // The note of the take picked before this one.
+        if !self.notes_owed.is_empty() {
+            ui.ctx().request_repaint_after(AFTER_TYPING);
         }
     }
 
     pub(super) fn notes_pane(&mut self, ui: &mut egui::Ui) {
         self.notes_drawn = true;
         let refused = self.note_refused();
-        let photos = [&self.bench.note.photos[..], &self.bench.note.adding].concat();
-        let strip = if photos.is_empty() { 0.0 } else { PHOTOS_H };
+        let n = &self.bench.note;
+        let photos = !n.photos.is_empty() || !n.adding.is_empty();
+        let strip = if photos { PHOTOS_H } else { 0.0 };
         let h = (ui.available_height() - strip - 4.0).max(ui.spacing().interact_size.y);
-        let n = &mut self.bench.note;
         let salt = ("take note", n.home.is_some() && n.live.is_none());
         let area = theme::scroll(egui::ScrollArea::vertical());
         area.id_salt(salt).max_height(h).show(ui, |ui| {
-            let edit = egui::TextEdit::multiline(&mut n.words)
-                .id_salt(("take note words", &n.nth))
-                .hint_text(refused.as_deref().unwrap_or(BOX_HINT))
-                .interactive(refused.is_none())
-                .margin(egui::Margin::symmetric(10, 8));
-            let size = Vec2::new(ui.available_width(), h);
-            let r = ui.add_sized(size, edit);
-            if r.changed() {
-                (n.dirty, n.typed) = (true, Some(Instant::now()));
-            }
-            if r.lost_focus() {
-                n.typed = None;
-            }
-            if let Some(why) = &refused {
-                r.on_hover_text(why);
-            }
+            self.note_box(ui, refused.as_deref(), h);
         });
+        self.note_photos(ui, refused.as_deref());
+    }
+
+    /// The box of the note's words, `h` points tall or as the words need;
+    /// `refused`, why none can be typed.
+    fn note_box(&mut self, ui: &mut egui::Ui, refused: Option<&str>, h: f32) -> egui::Response {
+        let n = &mut self.bench.note;
+        let edit = egui::TextEdit::multiline(&mut n.words)
+            .id_salt(("take note words", &n.nth))
+            .hint_text(refused.unwrap_or(BOX_HINT))
+            .interactive(refused.is_none())
+            .margin(egui::Margin::symmetric(10, 8));
+        let r = ui.add_sized(Vec2::new(ui.available_width(), h), edit);
+        if r.changed() {
+            (n.dirty, n.typed) = (true, Some(Instant::now()));
+        }
+        if r.lost_focus() {
+            n.typed = None;
+        }
         if n.waits() {
             ui.ctx().request_repaint_after(AFTER_TYPING);
         }
+        match refused {
+            Some(why) => r.on_hover_text(why),
+            None => r,
+        }
+    }
+
+    /// The note's photos in a row, where it has any.
+    fn note_photos(&mut self, ui: &mut egui::Ui, refused: Option<&str>) {
+        let photos = [&self.bench.note.photos[..], &self.bench.note.adding].concat();
         if photos.is_empty() {
             return;
         }
@@ -587,7 +813,7 @@ impl TimegrapherApp {
         let strip = watches::Strip {
             photos: &photos,
             of: "take",
-            refused: refused.as_deref(),
+            refused,
             not_copied: &self.bench.note.adding,
         };
         let act = watches::photo_strip(ui, &strip, &mut self.watches_view.thumbs);
@@ -606,15 +832,16 @@ impl TimegrapherApp {
 
     /// Delete `photo` from the take it is on, asked about already.
     pub(super) fn delete_note_photo(&mut self, photo: &Path) {
-        let deleted = self.any_bench(|a| {
+        let Some(take) = photo.parent().and_then(Path::parent) else {
+            return;
+        };
+        let deleted = self.with_note_of(take, |a| {
             let n = &mut a.bench.note;
-            let home = n
-                .home
-                .clone()
-                .filter(|_| n.photos.iter().any(|p| p == photo))?;
-            let done = take_note::delete_photo(&home, photo);
-            n.photos = take_note::photos(&home);
-            Some(done)
+            (n.photos.iter().any(|p| p == photo)).then(|| {
+                let done = take_note::delete_photo(take, photo);
+                n.photos = take_note::photos(take);
+                done
+            })
         });
         match deleted {
             Some(Ok(())) => {

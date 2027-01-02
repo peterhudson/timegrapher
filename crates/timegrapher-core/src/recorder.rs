@@ -62,8 +62,8 @@ pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub(crate) use on_disk::hour_in_take;
 pub use on_disk::{
     gone_before_s, hours_gone, is_another_take, keep_placed, mend_positions, mend_stopped,
-    of_sound_left, placed_to_s, sound_gone_at_s, sound_not_in, sound_on_disk_s, NotIn,
-    OF_SOUND_LEFT, SOUND_GONE, SO_FAR,
+    of_sound_left, placed_to_s, some_sound_gone, sound_gone_at_s, sound_not_in, sound_on_disk_s,
+    NotIn, OF_SOUND_LEFT, SOUND_GONE, SO_FAR,
 };
 pub use recorded::{
     auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
@@ -238,9 +238,8 @@ const CLOCK_EVERY_S: f64 = 10.0;
 /// Over the first seconds of a take the clock log gets a line every
 /// [`CLOCK_EARLY_EVERY_S`] instead, so a take of a few seconds still has
 /// the entries a clock fit needs ([`crate::clock::ClockFit`] wants three
-/// after it drops a stray one). Few enough that a log still reaches
-/// [`crate::clock::MIN_POINTS`] entries, where it may correct a rate,
-/// only after about a minute.
+/// after it drops a stray one). They show breaks, and never measure the
+/// card ([`crate::clock::ClockFit::of_take`]).
 pub const CLOCK_EARLY_S: f64 = 3.0;
 const CLOCK_EARLY_EVERY_S: f64 = 1.0;
 

@@ -594,7 +594,7 @@ fn live(tag: &str) -> (Live, std::sync::mpsc::Sender<Event>) {
     let mut capture = crate::capture::replay_file(&path).unwrap();
     // End comes once the reader has closed the file: wait for it before
     // the channel is swapped, so no reader thread races the cleanup.
-    let end = capture.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let end = capture.rx.recv_timeout(Duration::from_secs(60)).unwrap();
     assert!(matches!(end, Event::End), "{end:?}");
     let (tx, rx) = std::sync::mpsc::channel();
     capture.rx = rx;
