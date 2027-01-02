@@ -84,8 +84,9 @@ fn start_test_goes_to_every_position_then_waits_at_6_down() {
     assert_eq!(test.order().len(), 52);
 }
 
-/// Skip, from the start, goes straight to round 1: the stand goes nowhere
-/// else of the move-through.
+/// Skip, from the start, goes straight to round 1: the stand ends the turn
+/// under way, so its position stays known, and goes nowhere else of the
+/// move-through.
 #[test]
 fn skip_goes_straight_to_round_1() {
     let held = Arc::new(AtomicBool::new(false));
@@ -106,16 +107,21 @@ fn skip_goes_straight_to_round_1() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         held.store(true, Ordering::SeqCst);
     });
-    app.end_move_through();
+    app.skip_move_through();
+    assert!(app.moving_through(), "the turn under way isn't cut short");
+    while app.move_through().is_some() {
+        assert!(began.elapsed().as_secs() < 60, "never skipped");
+        app.follow_card_turn();
+        app.follow_move_through();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     arrives.join().unwrap();
+    assert_eq!(app.shown_position(), to, "where the turn ended");
+    assert!(!app.position_not_known());
     HOLD_OPEN.with(|h| h.set(false));
     assert!(app.move_through().is_none() && app.bench.test.card_turn.is_none());
     assert_eq!(app.bench.test.ready_while_opening, Some(NewTake::Positions));
-    let gone_to = log.lock().unwrap().clone();
-    assert!(
-        way().starts_with(&gone_to) && gone_to.len() <= NAMED + 1,
-        "{gone_to:?}"
-    );
+    assert_eq!(log.lock().unwrap()[..], way()[..=NAMED]);
 }
 
 /// A stand whose limits leave a position out moves nothing: Start Test is
@@ -123,9 +129,10 @@ fn skip_goes_straight_to_round_1() {
 #[test]
 fn a_position_out_of_reach_moves_nothing() {
     let (mut app, log) = set_up(open_fakes);
-    let why = "4 Down is past the tilt limit".to_string();
-    OUT_OF_REACH.with(|r| *r.borrow_mut() = Some(why.clone()));
-    assert_eq!(app.start_test_why_not(), Some(why));
+    let why = "the stand can't reach 4 Down".to_string();
+    OUT_OF_REACH.with(|r| *r.borrow_mut() = Some(why));
+    let said = app.start_test_why_not();
+    assert_eq!(said.as_deref(), Some("The stand can't reach 4 Down"));
     app.start_ready_test();
     assert!(app.move_through().is_none() && app.bench.test.card_turn.is_none());
     // The six positions are another test's.

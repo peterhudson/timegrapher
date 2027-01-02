@@ -289,10 +289,11 @@ impl TimegrapherApp {
             from: None,
             back: false,
         };
-        for &p in ps {
-            turn.stand.turn(p.core().into());
-            turn.asked.push_back(Asked { p, picked: None });
-        }
+        // The stand is asked one at a time, so Skip ends with the turn
+        // under way done.
+        turn.stand.turn(ps[0].core().into());
+        turn.asked
+            .extend(ps.iter().map(|&p| Asked { p, picked: None }));
         self.bench.test.card_turn = Some(turn);
         self.card_takes(ps[0]);
         true
@@ -403,6 +404,7 @@ impl TimegrapherApp {
         if self.stand_taken() && !back {
             self.bench.test.card_turn = None;
         }
+        let through = self.move_through();
         while let Some(t) = self.bench.test.card_turn.as_mut() {
             match t.stand.answer() {
                 // Still turning: nothing heard counts yet.
@@ -421,6 +423,12 @@ impl TimegrapherApp {
                 }
                 Some(Ok(())) => {
                     t.at = t.asked.pop_front().map_or(t.at, |a| a.p);
+                    if through.is_some_and(MoveThrough::skipped) {
+                        t.asked.clear();
+                    }
+                    if let Some(a) = t.asked.front().filter(|_| through.is_some()) {
+                        t.stand.turn(a.p.core().into());
+                    }
                     let last = t.asked.is_empty().then_some(t.at);
                     let next = t.asked.front().map(|a| a.p);
                     let left = t.asked.len();
@@ -430,7 +438,7 @@ impl TimegrapherApp {
                         self.bench.test.card_turn = None;
                     }
                     self.settle_from_arrival(from, now);
-                    if self.move_through().is_some() {
+                    if through.is_some() {
                         self.moved_through(left);
                         if let Some(p) = next {
                             self.card_takes(p);

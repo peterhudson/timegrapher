@@ -608,7 +608,7 @@ impl Drop for StandSetup {
 }
 
 /// `words` with a capital first letter.
-fn capital(words: &str) -> String {
+pub(super) fn capital(words: &str) -> String {
     let mut c = words.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())

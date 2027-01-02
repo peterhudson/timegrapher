@@ -444,12 +444,8 @@ impl TimegrapherApp {
         if let Some(h) = length_hint {
             hint += h;
         }
-        let go = match self.move_through() {
-            Some(_) => "Start Listening",
-            None => "Start Test",
-        };
         let start = go_button(ui_b, why.is_none(), |ui| {
-            ui.add(words(theme::primary(ui, go)))
+            ui.add(words(theme::primary(ui, "Start Test")))
         })
         .on_hover_text(hint)
         .on_disabled_hover_text(why.unwrap_or_default());

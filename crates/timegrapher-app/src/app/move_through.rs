@@ -15,13 +15,24 @@ pub(super) struct MoveThrough {
     size: SphereSize,
     /// The positions it has been to.
     been: usize,
-    /// The stand is back at 6 Down, where round 1 begins.
+    /// The stand is back at 6 Down, or where Skip left it, and round 1 can begin.
     done: bool,
+    /// Skip: round 1 begins once the turn under way is done.
+    skip: bool,
 }
 
-/// Start Listening's hover, greyed, while the stand goes through.
+impl MoveThrough {
+    pub(super) fn skipped(self) -> bool {
+        self.skip
+    }
+}
+
+/// Start Test's hover, greyed, while the stand goes through.
 pub(super) const STILL_MOVING: &str =
     "The stand is going through the positions. Skip goes straight to round 1.";
+
+/// The banner's, in place of the count, once Skip is pressed.
+const SKIPPED: &str = "Round 1 begins after this turn.";
 
 impl TimegrapherApp {
     /// The whole-sphere test the next Positions Test is, where the menu's
@@ -52,7 +63,8 @@ impl TimegrapherApp {
             return None;
         }
         let names = self.position_names;
-        stand_turn::reaches(id, &size.stops_in(names), names).err()
+        let why = stand_turn::reaches(id, &size.stops_in(names), names).err()?;
+        Some(stand_setup::capital(&why))
     }
 
     /// Start Test with a whole-sphere test set up: the stand goes through
@@ -66,6 +78,7 @@ impl TimegrapherApp {
                 size,
                 been: 0,
                 done: false,
+                skip: false,
             });
         }
     }
@@ -80,6 +93,7 @@ impl TimegrapherApp {
 
     /// The move-through ends with the test set up over it, and with the
     /// stand let go before it was done: a turn that failed, or Set Up.
+    /// Skipped, round 1 begins once the turn under way is done.
     pub(super) fn follow_move_through(&mut self) {
         let Some(m) = self.move_through() else { return };
         let set_up = self.ready_test() == Some(NewTake::Positions);
@@ -89,18 +103,26 @@ impl TimegrapherApp {
         }
         if !set_up || lost {
             self.bench.test.move_through = None;
+        } else if m.done && m.skip {
+            self.end_move_through();
         }
     }
 
-    /// Skip, or Start Listening once the stand has been through: round 1
-    /// begins.
+    /// Skip: the stand ends the turn under way, not stopped part way, where
+    /// its position would no longer be known, and round 1 begins.
+    pub(super) fn skip_move_through(&mut self) {
+        if let Some(m) = self.bench.test.move_through.as_mut() {
+            m.skip = true;
+        }
+    }
+
+    /// Start Listening, the stand having been through: round 1 begins.
     pub(super) fn end_move_through(&mut self) {
         let was = self.bench.test.move_through.take();
         if self.start_test_why_not().is_some() {
             self.bench.test.move_through = was;
             return;
         }
-        self.card_turn_stops();
         self.begin_ready_test(NewTake::Positions);
     }
 
@@ -114,14 +136,20 @@ impl TimegrapherApp {
         let words = match m.done {
             true => guided::BannerWords {
                 title: to.into(),
-                doing: format!("The stand has been to all {n} positions and waits here."),
+                doing: match m.skip {
+                    true => "The stand waits here.".into(),
+                    false => format!("The stand has been to all {n} positions and waits here."),
+                },
                 place: String::new(),
                 far: 1.0,
             },
             false => guided::BannerWords {
                 title: to.into(),
                 doing: WATCH_THE_CABLES.into(),
-                place: format!("{count} of {n}"),
+                place: match m.skip {
+                    true => SKIPPED.into(),
+                    false => format!("{count} of {n}"),
+                },
                 far: m.been as f32 / n as f32,
             },
         };
@@ -133,13 +161,15 @@ impl TimegrapherApp {
                     .on_hover_text("Begin round 1: each position settles, then is measured")
                     .clicked(),
                 false => ui
-                    .add(theme::secondary(ui, "Skip"))
+                    .add_enabled(!m.skip, theme::secondary(ui, "Skip"))
                     .on_hover_text("Go straight to round 1, without moving through the rest")
                     .clicked(),
             };
         });
-        if pressed {
-            self.end_move_through();
+        match pressed {
+            true if m.done => self.end_move_through(),
+            true => self.skip_move_through(),
+            false => {}
         }
     }
 }
