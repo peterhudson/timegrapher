@@ -29,9 +29,10 @@ use std::path::{Path, PathBuf};
 /// instead of full wind's, `session/4` gave `bph` null where the rate was
 /// only guessed from noise (#2566), `session/5` counts a reading's
 /// `measurement.beats` 0 and its `clean_fraction` 0 where no watch is
-/// heard (#2738), and `session/6` gives a Complication Test's take no
-/// averages (`report.states` empty, #3945).
-pub const VERSION: u32 = 6;
+/// heard (#2738), `session/6` gives a Complication Test's take no
+/// averages (`report.states` empty, #3945), and `session/7` has
+/// `rate_change` null where the two rates don't compare (#4878).
+pub const VERSION: u32 = 7;
 
 /// What a take's reader is told while it is read. The command line prints
 /// it on stderr.
@@ -396,13 +397,15 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let readings: Vec<Reading> = shown.into_iter().cloned().collect();
     let full = against.as_ref().map(|(full, hours)| {
         let full: Vec<Reading> = full.iter().map(|r| (*r).clone()).collect();
-        (text_report::figures(&full), *hours)
+        let on = crate::session::ReadOn::of(&full, Some(s.lift_deg));
+        (text_report::figures(&full), on, *hours)
     });
-    let earlier = full.as_ref().map(|(figures, hours)| Earlier {
+    // Both states are of one session, read at its one lift.
+    let now = crate::session::ReadOn::of(&readings, Some(s.lift_deg));
+    let earlier = full.as_ref().map(|(figures, on, hours)| Earlier {
         figures,
         hours: crate::reading_text::WindHours::given(0.0, *hours),
-        // Both states are of one session, read at its one lift.
-        lifts: [Some(s.lift_deg); 2],
+        on: [on, &now],
         // Recordings given by hand pick nothing: over those of the six.
         picked: (s.report.test_positions.as_deref()).unwrap_or(&Position::ALL),
     });

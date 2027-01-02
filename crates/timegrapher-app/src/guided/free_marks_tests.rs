@@ -617,6 +617,7 @@ fn an_opened_test_of_ten_is_one_test_in_its_table_lines_and_full_wind() {
         phase: None,
         earlier: Some(&full),
         saved: None,
+        cards: None,
         free: Some(&t),
         marks: Some(&marks),
         live: None,

@@ -29,6 +29,7 @@ impl Test {
             self.done.clear();
         }
         self.read_ppm = ppm;
+        self.read_corrected = clock.is_some_and(ClockFit::corrects);
         let settled = self.spans.iter().take_while(|s| s.2 <= settled_s).count();
         if settled > self.done.len() || self.read_beside_given_up() {
             self.done = self.read_first(settled, log, clock, masked);

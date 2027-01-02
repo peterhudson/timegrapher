@@ -59,6 +59,8 @@ pub(super) struct GuidedTest {
     pub(super) guided_earlier: Option<guided::FullWind>,
     /// An opened 24 hour half's saved results, which the pane shows again.
     pub(super) guided_saved: Option<guided::FullWind>,
+    /// The sound cards its full-wind test and it were recorded on.
+    pub(super) saved_cards: guided::Cards,
     /// For a watch set up for 24 Hours After, its full-wind tests from 12
     /// to 36 hours ago, newest first, for Compare With to pick from.
     pub(super) guided_choices: Vec<guided::FullWind>,
@@ -176,6 +178,7 @@ impl Default for GuidedTest {
             guided_measured: Vec::new(),
             guided_earlier: None,
             guided_saved: None,
+            saved_cards: [None, None],
             guided_choices: Vec::new(),
             guided_earlier_file: false,
             compare_take: None,

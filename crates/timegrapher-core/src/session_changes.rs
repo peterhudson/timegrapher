@@ -1,6 +1,8 @@
 //! What changed between two Positions Tests (#1866, #2201; Norm 268's ruling
 //! on #1866): each figure of both, its change as their printed figures
-//! differ, the change's ±, and why there is none where there is none.
+//! differ, the change's ±, and why there is none where there is none. A
+//! full-wind test and its later half go by the same reasons
+//! ([`super::comparison`], Norm 268 on #4878).
 
 use super::*;
 use crate::clockstore::InputId;
@@ -16,8 +18,59 @@ pub struct TestRead<'a> {
     pub averages: &'a ListFigures,
     /// What its amplitudes are read at; `None` where that wasn't recorded.
     pub lift_deg: Option<f64>,
-    /// The sound card it was recorded on, where that is known.
-    pub card: Option<&'a InputId>,
+}
+
+/// What a test's figures rest on: whether two tests' compare goes by it.
+#[derive(Debug, Clone, Default)]
+pub struct ReadOn {
+    /// One for each reading.
+    pub rates: Vec<RateOn>,
+    /// What its amplitudes are read at; `None` where that wasn't recorded.
+    pub lift_deg: Option<f64>,
+}
+
+/// What a reading's rate rests on, each `None` where it isn't known.
+#[derive(Debug, Clone)]
+pub struct RateOn {
+    pub position: Position,
+    pub bph: Option<u32>,
+    /// Whether it is corrected for the sound card's clock.
+    pub corrected: Option<bool>,
+    /// The sound card it was recorded on.
+    pub card: Option<InputId>,
+    /// The file it was read from, where that is one.
+    pub file: Option<std::path::PathBuf>,
+}
+
+impl RateOn {
+    /// Whether both were recorded on one sound card, where that is known: one
+    /// recording is, whatever its card is.
+    fn one_card(&self, other: &RateOn) -> Option<bool> {
+        if self.file.is_some() && self.file == other.file {
+            return Some(true);
+        }
+        Some(self.card.as_ref()?.same(other.card.as_ref()?))
+    }
+}
+
+impl ReadOn {
+    pub fn of<'a>(readings: impl IntoIterator<Item = &'a Reading>, lift_deg: Option<f64>) -> Self {
+        let rates = readings.into_iter().map(|r| RateOn {
+            position: r.position,
+            bph: Some(r.bph),
+            corrected: Some(r.measurement.clock_applied.is_some()),
+            card: r.measurement.recorded_on.clone(),
+            file: r.measurement.read_from.clone(),
+        });
+        ReadOn {
+            rates: rates.collect(),
+            lift_deg,
+        }
+    }
+
+    fn in_position(&self, p: Position) -> impl Iterator<Item = &RateOn> {
+        self.rates.iter().filter(move |r| r.position == p)
+    }
 }
 
 /// A figure of both tests, the earlier first.
@@ -36,6 +89,8 @@ pub enum NoChange {
     BeatRates,
     /// One rate is corrected for the sound card's clock and the other isn't.
     OneCorrected,
+    /// Whether one of them is isn't known: kept by an older build.
+    CorrectionNotKnown,
     /// Neither is, and they were recorded on two sound cards.
     OtherCard,
     /// Neither is, and it isn't known that they were recorded on one.
@@ -56,6 +111,11 @@ impl NoChange {
             NoChange::OneCorrected => {
                 "No rate change is given: the rate is corrected for the sound \
                  card's clock in only one of the two tests."
+                    .into()
+            }
+            NoChange::CorrectionNotKnown => {
+                "No rate change is given: it isn't known whether both rates are \
+                 corrected for the sound card's clock."
                     .into()
             }
             NoChange::OtherCard => {
@@ -100,8 +160,8 @@ pub struct TestChanges {
 }
 
 /// Rate, amplitude and beat error, as the figures here are ordered.
-const RATE: usize = 0;
-const AMPLITUDE: usize = 1;
+pub(super) const RATE: usize = 0;
+pub(super) const AMPLITUDE: usize = 1;
 const BEAT_ERROR: usize = 2;
 const DIGITS: [usize; 3] = [
     base_digits::RATE,
@@ -132,46 +192,64 @@ impl TestRead<'_> {
     fn behind(&self, kind: usize) -> Vec<(Position, usize)> {
         let twice = (1..self.list.len()).any(|i| self.list[..i].contains(&self.list[i]));
         let source = self.averages.beat_error_source;
+        let gives = |r: &&Reading| match kind {
+            RATE => r.measurement.rate_s_per_day.is_some(),
+            AMPLITUDE => r.measurement.amplitude_deg.is_some(),
+            _ => r.measurement.beat_error().is_some() && r.measurement.beat_error_source == source,
+        };
+        let times = |p| self.read_in(p).filter(gives).count();
         (self.table.ix.positions.iter())
             .filter(|v| self.list.contains(&v.position) && figures_of(v)[kind].0.is_some())
             .filter(|v| kind != BEAT_ERROR || v.beat_error_source == source)
-            .map(|v| (v.position, if twice { v.readings } else { 1 }))
+            .map(|v| (v.position, if twice { times(v.position) } else { 1 }))
             .collect()
     }
 }
 
-/// Why the rates in `p` don't compare, and nothing else.
-fn rate_gap(tests: &[TestRead; 2], p: Position) -> Option<NoChange> {
-    let corrected = |t: &TestRead| {
-        let mut each = t.read_in(p).map(|r| r.measurement.clock_applied.is_some());
-        let first = each.next()?;
-        each.all(|c| c == first).then_some(first)
-    };
-    match [corrected(&tests[0]), corrected(&tests[1])] {
-        [Some(true), Some(true)] => None,
-        [Some(false), Some(false)] => match [tests[0].card, tests[1].card] {
-            [Some(a), Some(b)] if a.same(b) => None,
-            [Some(_), Some(_)] => Some(NoChange::OtherCard),
-            _ => Some(NoChange::CardNotKnown),
-        },
-        _ => Some(NoChange::OneCorrected),
-    }
+/// Why nothing read in `p` compares.
+pub(super) fn beat_rate_gap(on: [&ReadOn; 2], p: Position) -> Option<NoChange> {
+    let mut rates = on.into_iter().flat_map(|t| t.in_position(p));
+    let first = rates.find_map(|r| r.bph);
+    (rates.any(|r| r.bph.is_some() && r.bph != first)).then_some(NoChange::BeatRates)
 }
 
-/// Why the two tests' figures of `kind` in `p` don't compare.
-fn gap(tests: &[TestRead; 2], p: Position, kind: usize) -> Option<NoChange> {
-    let mut rates = tests.iter().flat_map(|t| t.read_in(p)).map(|r| r.bph);
-    let first = rates.next();
-    if rates.any(|r| Some(r) != first) {
-        return Some(NoChange::BeatRates);
-    }
+/// Why the two tests' rates in `p` don't compare.
+/// A test that says nothing of `p` doesn't say what its figure there rests on.
+pub(super) fn rate_gap(on: [&ReadOn; 2], p: Position) -> Option<NoChange> {
+    let all = || on.into_iter().flat_map(|t| t.in_position(p));
+    let corrected = |is| all().any(|r| r.corrected == is);
+    let unread = on.iter().any(|t| t.in_position(p).next().is_none());
+    beat_rate_gap(on, p).or_else(|| {
+        if unread || corrected(None) {
+            Some(NoChange::CorrectionNotKnown)
+        } else if corrected(Some(true)) {
+            corrected(Some(false)).then_some(NoChange::OneCorrected)
+        } else {
+            let first = all().next()?;
+            let one: Option<Vec<bool>> = all().skip(1).map(|r| r.one_card(first)).collect();
+            match one {
+                None => Some(NoChange::CardNotKnown),
+                Some(one) => one.contains(&false).then_some(NoChange::OtherCard),
+            }
+        }
+    })
+}
+
+/// Why their amplitudes don't.
+pub(super) fn amplitude_gap(on: [&ReadOn; 2], p: Position) -> Option<NoChange> {
+    let lifts = || LiftGap::of(on.map(|t| t.lift_deg)).map(NoChange::Lifts);
+    beat_rate_gap(on, p).or_else(lifts)
+}
+
+/// Why the two tests' figures of `kind` in `p` don't compare, each read `on`.
+fn gap(tests: &[TestRead; 2], on: [&ReadOn; 2], p: Position, kind: usize) -> Option<NoChange> {
     match kind {
-        RATE => rate_gap(tests, p),
-        AMPLITUDE => LiftGap::of(tests.each_ref().map(|t| t.lift_deg)).map(NoChange::Lifts),
-        _ => {
+        RATE => rate_gap(on, p),
+        AMPLITUDE => amplitude_gap(on, p),
+        _ => beat_rate_gap(on, p).or_else(|| {
             let source = |t: &TestRead| t.at(p).and_then(|v| v.beat_error_source);
             (source(&tests[0]) != source(&tests[1])).then_some(NoChange::BeatErrorSources)
-        }
+        }),
     }
 }
 
@@ -190,6 +268,8 @@ fn change(of: [(Option<f64>, Option<f64>); 2], digits: usize, compare: bool) -> 
 
 /// `tests`, the earlier first, set against each other.
 pub fn test_changes(tests: &[TestRead; 2]) -> TestChanges {
+    let on = tests.each_ref().map(|t| ReadOn::of(t.readings, t.lift_deg));
+    let on = on.each_ref();
     let mut order: Vec<Position> = Vec::new();
     let listed = tests.iter().flat_map(|t| t.list.iter().copied());
     let read = (tests.iter()).flat_map(|t| t.table.ix.positions.iter().map(|v| v.position));
@@ -208,7 +288,7 @@ pub fn test_changes(tests: &[TestRead; 2]) -> TestChanges {
             p,
             [RATE, AMPLITUDE, BEAT_ERROR].map(|kind| {
                 let of = of.map(|f| f.map_or((None, None), |f| f[kind]));
-                let gap = gap(tests, p, kind);
+                let gap = gap(tests, on, p, kind);
                 if of.iter().all(|f| f.0.is_some()) {
                     both.push((p, kind, gap));
                 }
@@ -226,7 +306,8 @@ pub fn test_changes(tests: &[TestRead; 2]) -> TestChanges {
             behind
         });
         let same = a.len() == b.len() && a.iter().all(|p| b.contains(p));
-        let clear = (both.iter()).all(|(p, k, gap)| *k != kind || !of.contains(p) || gap.is_none());
+        let is_behind = |p| a.iter().chain(&b).any(|b| b.0 == p);
+        let clear = (both.iter()).all(|(p, k, gap)| *k != kind || !is_behind(*p) || gap.is_none());
         let given = values.iter().all(|v| v.0.is_some());
         other_positions |= given && clear && !same;
         change(values, DIGITS[kind], same && clear)
@@ -263,7 +344,9 @@ pub fn test_changes(tests: &[TestRead; 2]) -> TestChanges {
 
 /// Each reason in `both`, once, with the positions it is for
 /// ([`TestChanges::why`]).
-fn reasons(both: &[(Position, usize, Option<NoChange>)]) -> Vec<(NoChange, Vec<Position>)> {
+pub(super) fn reasons(
+    both: &[(Position, usize, Option<NoChange>)],
+) -> Vec<(NoChange, Vec<Position>)> {
     let mut why: Vec<(NoChange, Vec<Position>)> = Vec::new();
     for (p, _, gap) in both {
         let Some(gap) = gap else { continue };
@@ -281,6 +364,24 @@ fn reasons(both: &[(Position, usize, Option<NoChange>)]) -> Vec<(NoChange, Vec<P
         }
     }
     why
+}
+
+/// Why no change is given, in words ([`NoChange::text`]): what is said of all
+/// that both tests have, and of some positions, each called `name`.
+pub fn why_words(
+    why: &[(NoChange, Vec<Position>)],
+    (tests, at): ([&str; 2], [&str; 2]),
+    name: &dyn Fn(Position) -> String,
+) -> [Vec<String>; 2] {
+    let (of_all, of_some): (Vec<_>, Vec<_>) = why.iter().partition(|w| w.1.is_empty());
+    let words = |(why, of): &(NoChange, Vec<Position>)| {
+        let of: Vec<String> = of.iter().map(|p| name(*p)).collect();
+        match &of[..] {
+            [] => why.text(tests, at),
+            of => format!("{}: {}", of.join(", "), why.text(tests, at)),
+        }
+    };
+    [of_all, of_some].map(|w| w.into_iter().map(words).collect())
 }
 
 #[cfg(test)]
