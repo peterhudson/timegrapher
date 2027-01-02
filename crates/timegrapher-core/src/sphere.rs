@@ -17,6 +17,10 @@ use crate::stop::typed::Typed;
 use crate::stop::Stop;
 
 pub(crate) mod figures;
+// The app and the report draw them in #3064's next steps; until then only
+// the tests call them.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod pictures;
 pub(crate) mod route;
 pub mod table;
 pub mod test;
