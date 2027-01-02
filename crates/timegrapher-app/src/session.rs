@@ -138,6 +138,10 @@ impl RecordingFault {
     }
 }
 
+/// An unsaved Quick Listen longer than this, seconds, is asked about before
+/// it is thrown away; a shorter one goes without a question (#4788).
+pub const QUICK_ASKS_S: f64 = 300.0;
+
 /// Whether `unsaved_s` is more than the last seconds, which go unasked.
 pub fn more_than_seconds(unsaved_s: f64) -> bool {
     unsaved_s > 5.0

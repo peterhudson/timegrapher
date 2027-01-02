@@ -2164,6 +2164,10 @@ pub use session_aggregates::{
     SIX_ONLY_NOTE, TESTS_AS_KEPT, TWO_VERSIONS,
 };
 
+#[path = "session_changes.rs"]
+mod changes;
+pub use changes::{test_changes, Change, NoChange, TestChanges, TestRead};
+
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.max_by(|a, b| a.abs().total_cmp(&b.abs()))
 }

@@ -3,7 +3,12 @@ use crate::library::{POISE_TEST_FILE, POSITIONS_TEST_FILE};
 
 /// A take beside `test`'s, its folder called `name`, of `stops`, which
 /// `marked` names a guided test's.
-fn beside(test: &Path, name: &str, stops: &[(&str, Option<f64>)], marked: Option<&str>) -> PathBuf {
+pub(super) fn beside(
+    test: &Path,
+    name: &str,
+    stops: &[(&str, Option<f64>)],
+    marked: Option<&str>,
+) -> PathBuf {
     let top = test.parent().unwrap();
     let own = top.file_name().unwrap().to_string_lossy();
     let made = take(&format!("{own}-{name}"), stops, "{}");
@@ -17,13 +22,13 @@ fn beside(test: &Path, name: &str, stops: &[(&str, Option<f64>)], marked: Option
     dir
 }
 
-fn add(dir: &Path, top: &str) {
+pub(super) fn add(dir: &Path, top: &str) {
     let toml = dir.join(crate::take::MANIFEST);
     let text = std::fs::read_to_string(&toml).unwrap();
     std::fs::write(&toml, format!("{top}\n{text}")).unwrap();
 }
 
-fn edit(dir: &Path, change: impl Fn(&str) -> String) {
+pub(super) fn edit(dir: &Path, change: impl Fn(&str) -> String) {
     let toml = dir.join(crate::take::MANIFEST);
     let text = std::fs::read_to_string(&toml).unwrap();
     std::fs::write(&toml, change(&text)).unwrap();
@@ -38,7 +43,7 @@ fn pages(takes: &[PathBuf], about: &About) -> Vec<Vec<String>> {
 }
 
 /// The texts after `what` on a page.
-fn after<'a>(page: &'a [String], what: &str, n: usize) -> &'a [String] {
+pub(super) fn after<'a>(page: &'a [String], what: &str, n: usize) -> &'a [String] {
     let at = page.iter().position(|t| t == what).expect(what);
     &page[at + 1..][..n]
 }

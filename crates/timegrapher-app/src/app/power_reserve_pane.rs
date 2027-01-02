@@ -350,8 +350,8 @@ impl TimegrapherApp {
         }
         self.bench.take.position = pos;
         self.bench.recording.input = Input::Microphone;
-        // Never Quick Listen, whose sound goes without a question: a test
-        // keeps its take.
+        // Never Quick Listen, whose sound can go without a question: a
+        // test keeps its take.
         self.bench.recording.quick_listen = false;
     }
 
