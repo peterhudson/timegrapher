@@ -3,6 +3,7 @@ use super::super::figures::Reading;
 use super::super::tests::LISTS;
 use super::super::SPHERE_50;
 use super::*;
+use crate::palette::oklab;
 use crate::synth::Rng;
 
 const FRONT: Turn = Turn {
@@ -327,6 +328,25 @@ fn placed_labels_keep_clear_of_each_other() {
             );
             if high > 800.0 {
                 assert_eq!(placed.len(), marks.labels.len());
+            }
+        }
+    }
+}
+
+/// The grey of a position with no reading is not the colour of any rate, in
+/// either theme, however the ball's shading darkens the two.
+#[test]
+fn unread_grey_is_no_rate_s_colour() {
+    let shaded = |c: Rgb, light: f64| Rgb { r: 0, g: 0, b: 0 }.toward(c, light);
+    let lights = || (0..=10).map(|i| 0.8 + 0.02 * f64::from(i));
+    for dark in [true, false] {
+        for unread in lights().map(|l| shaded(palette(dark).sphere_unread, l)) {
+            let [l, a, b] = oklab(unread);
+            for at in (-100..=100).map(|i| f64::from(i) / 100.0) {
+                for rate in lights().map(|l| oklab(shaded(rate_colour(at), l))) {
+                    let d = (rate[0] - l).hypot(rate[1] - a).hypot(rate[2] - b);
+                    assert!(d > 0.08, "dark {dark}: {unread:?} at {at}, {d}");
+                }
             }
         }
     }

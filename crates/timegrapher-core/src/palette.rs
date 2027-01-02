@@ -199,8 +199,8 @@ pub const LIGHT: Palette = Palette {
     // the way to the grid, the outline about two thirds.
     case_face_opacity: 0.022,
     case_line_opacity: 0.06,
-    sphere_unread: rgb(0xcdd0d6),
-    sphere_seam: rgb(0x787c84),
+    sphere_unread: rgb(0x82807e),
+    sphere_seam: rgb(0x595c63),
     sphere_outline: rgb(0x141414),
 };
 
