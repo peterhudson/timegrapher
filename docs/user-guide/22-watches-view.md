@@ -210,6 +210,13 @@ With **Pages for Each Take** at **Results**, the takes' own pages follow in
 the same order; a Power Reserve Test, a Complication Test and a take with no
 figures have only their line.
 
+Two Positions Tests print side by side instead, the earlier first and in
+grey: their averages, the rate in each position, the table and the
+differences, each with its change, the later figure less the earlier. A
+change is left blank where the two figures don't compare, as with two lift
+angles, and **About the Readings** says why. Their own pages follow with the
+earlier first.
+
 One take that isn't a Positions Test is saved the same way, as a list of
 one. A take still being recorded, or whose sound is being removed, is left
 out, and the report says how many were. Takes in **Unsorted Takes** go under

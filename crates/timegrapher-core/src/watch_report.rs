@@ -1,6 +1,7 @@
 //! A report on a watch, for its owner, as a PDF (#1866): one Positions Test on
-//! one page, or any other takes as a list ([`list`]), then each on a page of
-//! its own where the report asks for it ([`take_page`]). Core reads the take as `timegrapher session` does
+//! one page, two side by side ([`two_tests`]), or any other takes as a list
+//! ([`list`]), then each on a page of its own where the report asks for it
+//! ([`take_page`]). Core reads the take as `timegrapher session` does
 //! ([`crate::session_doc`]), takes every figure from what the Positions Test
 //! table and the text report show, and draws the page; the caller only says
 //! where to save it.
@@ -93,16 +94,23 @@ pub fn file_name(name: &str, dir: &Path) -> String {
 }
 
 /// The report on the takes in the folders `takes`, newest first: a Positions
-/// Test alone on its page, anything else as a list. `left_out` more were
+/// Test alone on its page, two side by side with the earlier first, also in
+/// what follows that page, anything else as a list. `left_out` more were
 /// picked and can't be read now.
 pub fn report(takes: &[PathBuf], left_out: usize, about: &About) -> Result<Report, String> {
     let alone = match takes {
         [dir] if crate::library::is_positions_test(dir) => Some(dir),
         _ => None,
     };
-    let (title, mut parts) = match alone {
-        Some(dir) => with_take(dir, about.names, |s, ctx| read(s, ctx, dir, about))?,
-        None => list::read(takes, about)?,
+    // Two with one that can't be read are a list, which says why.
+    let two = two_tests::in_order(takes)
+        .and_then(|two| Some((two_tests::read(&two, about).ok()?, two.map(|t| t.0))));
+    let (made, in_order) = two.unzip();
+    let takes = in_order.as_ref().map_or(takes, |two| &two[..]);
+    let (title, mut parts) = match (made, alone) {
+        (Some(two), _) => two,
+        (None, Some(dir)) => with_take(dir, about.names, |s, ctx| read(s, ctx, dir, about))?,
+        (None, None) => list::read(takes, about)?,
     };
     if left_out > 0 {
         let about = parts.iter_mut().find_map(|p| match p {
@@ -180,15 +188,27 @@ fn read(s: &Session, ctx: &Ctx, dir: &Path, about: &About) -> Result<(Title, Vec
     let title = title(s, dir, about);
     let mut parts = parts(s, about.names, about.report);
     if about.report.take_pages == TakePages::Results {
-        let over = crate::session_doc::over_time(ctx, &s.readings)?;
         let shown = Shown::of(s, &|p| p.words_in(about.names));
-        let (table, differences) = (!about.report.table, !about.report.differences);
-        let page = take_page::TakePage::new(&title, shown.averages)
-            .over(s, over, about.names)
-            .results(&shown.table, [table, differences], about.names);
+        let hasnt = [!about.report.table, !about.report.differences];
+        let page = results_page((s, ctx), &title, &shown, hasnt, about.names)?;
         parts.push(Part::Take(Box::new(page)));
     }
     Ok((title, parts))
+}
+
+/// The page of its own of the Positions Test `s`, read in `ctx`, with its
+/// table and its differences where the first page `hasnt` each.
+fn results_page(
+    (s, ctx): (&Session, &Ctx),
+    title: &Title,
+    shown: &Shown,
+    hasnt: [bool; 2],
+    names: PositionNames,
+) -> Result<take_page::TakePage, String> {
+    let over = crate::session_doc::over_time(ctx, &s.readings)?;
+    Ok(take_page::TakePage::new(title, shown.averages.clone())
+        .over(s, over, names)
+        .results(&shown.table, hasnt, names))
 }
 
 /// `make` of the take in `dir`, read as `timegrapher session` reads it.
@@ -238,6 +258,8 @@ struct Title {
 enum Part {
     /// A line for each take.
     List(Vec<list::Line>),
+    /// Two Positions Tests side by side.
+    TwoTests(Box<two_tests::TwoTests>),
     Averages(Box<Averages>),
     Chart(Vec<Bar>),
     Table(Table),
@@ -253,7 +275,7 @@ enum Part {
 }
 
 /// The three averages, and what is said under them.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Averages {
     /// Its name, its figure and its ± with its unit: "Average Rate", "−1.6",
     /// "± 0.2 s/d".
@@ -286,10 +308,7 @@ fn title(s: &Session, dir: &Path, about: &About) -> Title {
     let (readings, _) = shown(s);
     let mut details = vec![in_a_line(movement(s, &readings))];
     details.extend(of_the_watch(about));
-    let run = readings
-        .iter()
-        .find_map(|r| Some(r.run.as_ref()?.text.as_str()));
-    let wind = readings.first().and_then(|r| r.wind_h);
+    let (wind, run) = wind_of(&readings);
     let test = test_at(crate::library::TakeTest::Positions, wind, run);
     Title {
         watch: watch_name(about, s.watch),
@@ -298,14 +317,24 @@ fn title(s: &Session, dir: &Path, about: &About) -> Title {
     }
 }
 
+/// The state of wind `readings` are of, and the cycled run they are over.
+fn wind_of(readings: &[Reading]) -> (Option<f64>, Option<&str>) {
+    let run = (readings.iter()).find_map(|r| Some(r.run.as_ref()?.text.as_str()));
+    (readings.first().and_then(|r| r.wind_h), run)
+}
+
 /// A test with its state of wind, where either is known: "Positions Test at
 /// full wind".
 fn test_at(test: crate::library::TakeTest, wind: Option<f64>, run: Option<&str>) -> String {
     let test = test.name();
-    match wind.is_some() || run.is_some() {
-        true => format!("{test} {}", crate::session_doc::wind_state(wind, run)),
-        false => test.into(),
+    match wind_words(wind, run) {
+        Some(wind) => format!("{test} {wind}"),
+        None => test.into(),
     }
+}
+
+fn wind_words(wind: Option<f64>, run: Option<&str>) -> Option<String> {
+    (wind.is_some() || run.is_some()).then(|| crate::session_doc::wind_state(wind, run))
 }
 
 /// `take` with when the take in `dir` began, where that is known.
@@ -417,6 +446,15 @@ impl Shown {
         about.extend(clocks.map(|f| f.evidence.clone()));
         about
     }
+
+    /// All that is said of them on a page of more than one take.
+    fn said(&self, s: &Session, name: &dyn Fn(Position) -> String) -> Vec<String> {
+        let mut said = self.averages.under.clone();
+        said.extend(self.averages.beside_rate.map(|_| UNCORRECTED.to_string()));
+        said.extend(self.about(s, name));
+        said.extend(unread_lines(s, |_| true));
+        said
+    }
 }
 
 fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
@@ -458,34 +496,47 @@ fn parts(s: &Session, names: PositionNames, report: &Template) -> Vec<Part> {
     parts
 }
 
+/// A figure at the head of a page, and what follows it there: "−1.6" and
+/// "± 0.2 s/d". The degree sign stays with its figure.
+fn large(
+    (value, se): (Option<f64>, Option<f64>),
+    digits: usize,
+    signed: bool,
+    unit: &str,
+) -> [String; 2] {
+    let Some(v) = value else {
+        return [NONE.to_string(), String::new()];
+    };
+    let pm = se.and_then(|se| pm_text(se, digits));
+    let v = true_minus(&figure(v, se, digits, signed));
+    match unit {
+        "°" => [
+            format!("{v}°"),
+            pm.map_or_else(String::new, |p| format!("± {p}°")),
+        ],
+        u => [v, pm.map_or_else(|| u.into(), |p| format!("± {p} {u}"))],
+    }
+}
+
+/// The digits, the sign and the unit of a rate, an amplitude and a beat
+/// error, as [`large`] takes them.
+const HEADS: [(usize, bool, &str); 3] = [
+    (base_digits::RATE, true, "s/d"),
+    (base_digits::AMPLITUDE, false, "°"),
+    (base_digits::BEAT_ERROR, false, "ms"),
+];
+
 /// The three of `of`, named `names`, for the head of a page.
 fn headline(names: [&str; 3], of: &ListFigures) -> [[String; 3]; 3] {
-    let one = |title: &str, o: OverStops, digits, signed, unit: &str| {
-        let value = (o.mean).map(|v| true_minus(&figure(v, o.mean_se, digits, signed)));
-        let pm = o.mean.and(o.mean_se).and_then(|se| pm_text(se, digits));
-        // The degree sign stays with its figure.
-        let (figure, after) = match (value, unit) {
-            (None, _) => (NONE.to_string(), String::new()),
-            (Some(v), "°") => (
-                format!("{v}°"),
-                pm.map_or_else(String::new, |p| format!("± {p}°")),
-            ),
-            (Some(v), u) => (v, pm.map_or_else(|| u.into(), |p| format!("± {p} {u}"))),
-        };
-        [title.to_string(), figure, after]
-    };
-    [
-        one(names[0], of.rate, base_digits::RATE, true, "s/d"),
-        one(names[1], of.amplitude, base_digits::AMPLITUDE, false, "°"),
-        one(
-            names[2],
-            of.beat_error,
-            base_digits::BEAT_ERROR,
-            false,
-            "ms",
-        ),
-    ]
+    let of = [of.rate, of.amplitude, of.beat_error];
+    [0, 1, 2].map(|i| {
+        let (digits, signed, unit) = HEADS[i];
+        let [figure, after] = large((of[i].mean, of[i].mean_se), digits, signed, unit);
+        [names[i].to_string(), figure, after]
+    })
 }
+
+const AVERAGES: [&str; 3] = ["Average Rate", "Average Amplitude", "Average Beat Error"];
 
 fn averages_part(
     (of, measured): (&ListFigures, usize),
@@ -504,8 +555,7 @@ fn averages_part(
     } else {
         capital(&words.map(|(n, w)| format!("{n}: {w}")).join("; ")) + "."
     }];
-    let names = ["Average Rate", "Average Amplitude", "Average Beat Error"];
-    headed(headline(names, of), under, readings, name)
+    headed(headline(AVERAGES, of), under, readings, name)
 }
 
 /// `figures` with `under` them, then how the rates of their `readings` are
@@ -612,36 +662,44 @@ fn cells([rate, amplitude, beat_error]: [(Option<f64>, Option<f64>); 3]) -> [Str
     ]
 }
 
+/// A difference between positions: what it is called, its digits, whether it
+/// has a sign, and its unit.
+type Difference = (&'static str, usize, bool, &'static str);
+
+/// Those of `ix` in the rows under the table, the largest beat error apart.
+fn between_positions(ix: &crate::session::StateIndices) -> [(Difference, Option<f64>); 3] {
+    let (rate, degrees) = (base_digits::RATE, base_digits::AMPLITUDE);
+    let largest = "Largest difference in rate between positions";
+    let amplitude = "Vertical minus horizontal, amplitude";
+    [
+        ((largest, rate, false, " s/d"), ix.d_rate),
+        (
+            ("Vertical minus horizontal, rate", rate, true, " s/d"),
+            ix.dvh_rate,
+        ),
+        ((amplitude, degrees, true, "°"), ix.dvh_amplitude),
+    ]
+}
+
+/// A figure as the rows under the table have it, with no ±.
+fn bare(v: f64, digits: usize, signed: bool, unit: &str) -> String {
+    format!("{}{unit}", true_minus(&figure(v, None, digits, signed)))
+}
+
 /// The rows under the table, each where the test gives it: vertical minus
 /// horizontal only for one of all six.
 fn differences(table: &PositionsFigures, name: &dyn Fn(Position) -> String) -> Vec<[String; 2]> {
     let ix = &table.ix;
-    let text = |v: Option<f64>, digits, signed, unit: &str| {
-        v.map(|v| format!("{}{unit}", true_minus(&figure(v, None, digits, signed))))
-    };
     let largest = ix.beat_error_max.map(|m| {
         let pm = ix.beat_error_max_se();
         let figure = figure_with_pm(m.beat_error_ms, pm, base_digits::BEAT_ERROR, false);
         format!("{figure} ms in {}", name(m.position))
     });
-    [
-        (
-            "Largest difference in rate between positions",
-            text(ix.d_rate, base_digits::RATE, false, " s/d"),
-        ),
-        (
-            "Vertical minus horizontal, rate",
-            text(ix.dvh_rate, base_digits::RATE, true, " s/d"),
-        ),
-        (
-            "Vertical minus horizontal, amplitude",
-            text(ix.dvh_amplitude, base_digits::AMPLITUDE, true, "°"),
-        ),
-        ("Largest beat error", largest),
-    ]
-    .into_iter()
-    .filter_map(|(what, value)| Some([what.to_string(), value?]))
-    .collect()
+    let rows = between_positions(ix)
+        .map(|((what, digits, signed, unit), v)| (what, v.map(|v| bare(v, digits, signed, unit))));
+    (rows.into_iter().chain([("Largest beat error", largest)]))
+        .filter_map(|(what, value)| Some([what.to_string(), value?]))
+        .collect()
 }
 
 mod colour {
@@ -652,6 +710,7 @@ mod colour {
     pub const ZERO: u32 = 0x4a5459;
     pub const GAINS: u32 = 0xb80c7e;
     pub const LOSES: u32 = 0xe39ac8;
+    pub const EARLIER: u32 = 0xa9aeb2;
     pub const LINK: u32 = 0x0b62c4;
     pub const MEASURED: u32 = 0xf4f6f7;
 }
@@ -841,11 +900,16 @@ impl Layout<'_> {
 
     /// `text` over as many lines, and pages, as it takes.
     fn paragraph(&mut self, text: &str, style: Style) {
+        self.paragraph_of(text, style, LINE);
+    }
+
+    /// The same, its lines `line` high.
+    fn paragraph_of(&mut self, text: &str, style: Style, line: f32) {
         let lines = self.sheet.wrapped(text, self.width(), style);
         for l in lines {
-            self.room(LINE);
-            self.sheet.text((SIDE, self.y + LINE / 2.0), &l, style);
-            self.y += LINE;
+            self.room(line);
+            self.sheet.text((SIDE, self.y + line / 2.0), &l, style);
+            self.y += line;
         }
     }
 
@@ -914,16 +978,26 @@ fn draw_parts<'a>(
         again: format!("{} · {}", title.watch, title.test),
     };
     draw_title(&mut l, title);
+    // Two tests have more to say, so it is all one paragraph.
+    let two = parts.iter().any(|p| matches!(p, Part::TwoTests(_)));
     for p in parts {
         match p {
             Part::List(lines) => list::draw(&mut l, lines),
             Part::Averages(a) => draw_averages(&mut l, a),
-            Part::Chart(bars) => draw_chart(&mut l, bars),
+            Part::TwoTests(t) => two_tests::draw(&mut l, t),
+            Part::Chart(bars) => draw_chart(&mut l, bars, 1),
             Part::Table(t) => draw_table(&mut l, t),
             Part::Differences(rows) => draw_differences(&mut l, rows),
             Part::Notes(n) => {
                 l.heading("Notes", LINE);
                 l.paragraph(n, BODY);
+            }
+            Part::AboutReadings(lines) if two => {
+                let key = key(parts);
+                let all = lines.iter().chain(&key).map(|line| sentence(line));
+                let all = all.collect::<Vec<_>>().join(" ");
+                l.heading("About the readings", LINE);
+                l.paragraph_of(&all, SMALL, 16.0);
             }
             Part::AboutReadings(lines) => {
                 l.heading("About the readings", LINE);
@@ -934,8 +1008,13 @@ fn draw_parts<'a>(
             Part::Take(_) | Part::TakePhotos(_) | Part::PhotosOf(..) => {}
         }
     }
-    let lines = |p: &Part| matches!(p, Part::Chart(bars) if bars.iter().any(|b| b.pm.is_some()));
-    draw_key(&mut l, parts.iter().any(lines));
+    if !two {
+        l.room(10.0 + 2.0 * LINE);
+        l.y += 10.0;
+        for line in key(parts) {
+            l.paragraph(&line, SMALL);
+        }
+    }
     for p in parts {
         if let Part::Take(p) = p {
             take_page::draw(&mut l, p);
@@ -1020,11 +1099,13 @@ fn draw_averages(l: &mut Layout, a: &Averages) {
     }
 }
 
-/// The most bars drawn as one piece: more go on in the next, on the same
+/// The most positions drawn as one piece: more go on in the next, on the same
 /// scale, so a long list is never cut off at the foot of a page.
 const BARS: usize = 20;
 
-fn draw_chart(l: &mut Layout, bars: &[Bar]) {
+/// `bars` with `tests` to a position: one test's, or the earlier's and the
+/// later's.
+fn draw_chart(l: &mut Layout, bars: &[Bar], tests: usize) {
     let pm = |b: &Bar| b.pm.unwrap_or(0.0);
     let ends = bars
         .iter()
@@ -1032,21 +1113,31 @@ fn draw_chart(l: &mut Layout, bars: &[Bar]) {
     let values: Vec<f64> = ends.flatten().chain([0.0]).collect();
     let axis = position_line::value_axis(crate::steadiness::SeriesKind::Rate, &values);
     let axis = axis.expect("0 is a value");
-    for (i, piece) in bars.chunks(BARS).enumerate() {
-        let height = l.row * piece.len() as f32 + 22.0;
+    let row = l.row * if tests == 2 { 1.3 } else { 1.0 };
+    for (i, piece) in bars.chunks(BARS * tests).enumerate() {
+        let height = row * (piece.len() / tests) as f32 + 22.0;
         if i == 0 {
             l.heading("Rate in each position", height);
         } else {
             l.room(height);
         }
-        draw_bars(l, piece, axis);
+        draw_bars(l, (piece, tests), row, axis);
     }
 }
 
-fn draw_bars(l: &mut Layout, bars: &[Bar], [lo, hi, step]: [f64; 3]) {
+/// `bars`, `tests` to a position, each position `row` high.
+fn draw_bars(l: &mut Layout, (bars, tests): (&[Bar], usize), row: f32, [lo, hi, step]: [f64; 3]) {
+    let two = tests == 2;
+    let high = if two { 0.42 * row } else { 15.0 };
+    // The middle of bar `i`, or of its figure, those of one position `apart`.
+    let (top, right_edge) = (l.y, l.right());
+    let middle = |i: usize, apart: f32| {
+        let of = (i % tests) as f32 - (tests - 1) as f32 / 2.0;
+        top + row * ((i / tests) as f32 + 0.5) + apart * of
+    };
     let (left, right) = (SIDE + 112.0, l.right() - 96.0);
     let at = |v: f64| left + ((v - lo) / (hi - lo)) as f32 * (right - left);
-    let (top, foot) = (l.y, l.y + l.row * bars.len() as f32);
+    let foot = top + row * (bars.len() / tests) as f32;
     let ticks = ((hi - lo) / step).round() as i32;
     let tick = |i: i32| lo + step * f64::from(i);
     let is_zero = |v: f64| v.abs() < step / 2.0;
@@ -1061,27 +1152,35 @@ fn draw_bars(l: &mut Layout, bars: &[Bar], [lo, hi, step]: [f64; 3]) {
         l.sheet.text_centred((at(v), foot + 14.0), &text, SMALL);
     }
     for (i, b) in bars.iter().enumerate() {
-        let y = top + l.row * (i as f32 + 0.5);
-        l.sheet.text((SIDE, y), &b.name, BODY);
+        let (y, figure_y) = (middle(i, 0.46 * row), middle(i, 0.48 * row));
+        let earlier = two && i % tests == 0;
+        if i % tests == 0 {
+            l.sheet.text((SIDE, middle(i, 0.0)), &b.name, BODY);
+        }
+        let of_it = match (two, earlier) {
+            (false, _) => BODY,
+            (_, true) => SMALL,
+            _ => style(SMALL.px, colour::INK),
+        };
         let Some(rate) = b.rate else {
-            l.sheet.text_right((l.right(), y), NONE, BODY);
+            l.sheet.text_right((right_edge, figure_y), NONE, of_it);
             continue;
         };
-        let fill = if rate >= 0.0 {
-            colour::GAINS
-        } else {
-            colour::LOSES
+        let fill = match rate >= 0.0 {
+            _ if earlier => colour::EARLIER,
+            true => colour::GAINS,
+            false => colour::LOSES,
         };
         let (from, to) = (at(rate.min(0.0)), at(rate.max(0.0)));
-        l.sheet.block([from, y - 7.5, to - from, 15.0], fill);
+        l.sheet.block([from, y - high / 2.0, to - from, high], fill);
         let text = position_line::screen(crate::steadiness::SeriesKind::Rate, rate);
-        l.sheet.text_right((l.right(), y), &text, BODY);
+        l.sheet.text_right((right_edge, figure_y), &text, of_it);
     }
     let zero = at(0.0);
     l.sheet
         .line((zero, top), (zero, foot + 4.0), 1.4, colour::ZERO);
     for (i, b) in bars.iter().enumerate() {
-        let y = top + l.row * (i as f32 + 0.5);
+        let y = middle(i, 0.46 * row);
         if let (Some(rate), Some(pm)) = (b.rate, b.pm) {
             let (from, to) = (at(rate - pm), at(rate + pm));
             l.sheet.line((from, y), (to, y), 1.2, colour::INK);
@@ -1136,12 +1235,15 @@ fn draw_differences(l: &mut Layout, rows: &[[String; 2]]) {
     }
 }
 
-/// What the signs mean, and what read the figures; the lines on the chart's
-/// bars too where it has any (`lines`).
-fn draw_key(l: &mut Layout, lines: bool) {
-    l.room(10.0 + 2.0 * LINE);
-    l.y += 10.0;
-    let drawn = match lines {
+/// What the signs mean, the lines on the chart's bars too where it has any,
+/// and what read the figures.
+fn key(parts: &[Part]) -> [String; 2] {
+    let lines = |p: &Part| match p {
+        Part::Chart(bars) => bars.iter().any(|b| b.pm.is_some()),
+        Part::TwoTests(t) => t.bars.iter().any(|b| b.pm.is_some()),
+        _ => false,
+    };
+    let drawn = match parts.iter().any(lines) {
         true => ", drawn as the black line on each bar",
         false => "",
     };
@@ -1149,8 +1251,15 @@ fn draw_key(l: &mut Layout, lines: bool) {
         "s/d is seconds a day: + gains, − loses. ± is the uncertainty of the figure before \
          it{drawn}."
     );
-    l.paragraph(&signs, SMALL);
-    l.paragraph(&format!("Read by {}.", text_report::software()), SMALL);
+    [signs, format!("Read by {}.", text_report::software())]
+}
+
+/// `line` with its full stop, to go on from.
+fn sentence(line: &str) -> String {
+    match line.ends_with(['.', '!', '?']) {
+        true => line.into(),
+        false => format!("{line}."),
+    }
 }
 
 fn draw_footers(l: &mut Layout) {
@@ -1180,6 +1289,7 @@ fn draw_footers(l: &mut Layout) {
 mod example;
 mod list;
 mod take_page;
+mod two_tests;
 
 pub use example::{example, Example};
 
