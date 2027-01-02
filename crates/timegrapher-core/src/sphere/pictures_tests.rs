@@ -281,6 +281,21 @@ fn the_labels_name_the_usual_six_and_the_ends() {
     let nine = p.marks(turned, PositionNames::HourDown).labels;
     let nine = nine.iter().find(|l| l.words == "9 Down").unwrap();
     assert!((nine.at[0] - 0.067).abs() < 0.001, "{:?}", nine.at);
+    // The ball has dots for the labelled positions alone.
+    let mut dots: Vec<usize> = p
+        .marks(Picture::Ball(FRONT), PositionNames::HourDown)
+        .dots
+        .iter()
+        .map(|d| d.position)
+        .collect();
+    dots.sort_unstable();
+    assert_eq!(dots, [0, 20]);
+    // A watch that loses time has a true minus.
+    let slow = SPHERE_50.figures(&two_rounds(&SPHERE_50, |side, _| pattern(side) - 20.0));
+    let slow = SPHERE_50.pictures(&slow);
+    for label in &slow.marks(Picture::Map, PositionNames::HourDown).labels[..2] {
+        assert!(label.words.contains(" \u{2212}"), "{}", label.words);
+    }
     let map = p.marks(Picture::Map, PositionNames::HourDown);
     assert_eq!(map.dots.len(), 51);
     assert_eq!(map.dots.iter().filter(|d| d.large).count(), 2);
@@ -348,6 +363,63 @@ fn unread_grey_is_no_rate_s_colour() {
                     assert!(d > 0.08, "dark {dark}: {unread:?} at {at}, {d}");
                 }
             }
+        }
+    }
+}
+
+/// Two tiles of the ball have a line between them, and the marked tile a
+/// wider one in a colour of its own.
+#[test]
+fn a_line_parts_the_tiles_and_a_wider_one_the_marked() {
+    let f = figures(&SPHERE_50);
+    let p = SPHERE_50.pictures(&f);
+    let ball = Picture::Ball(Turn {
+        yaw_deg: 0.0,
+        pitch_deg: 0.0,
+    });
+    let (plain, marked) = (
+        p.pixels(ball, 800, false, None),
+        p.pixels(ball, 800, false, Some(0)),
+    );
+    let ink = palette(false);
+    let tile = p.colour(f.positions[0].unwrap().rate_s_per_day);
+    let is = |got: Rgb, want: Rgb| {
+        [(got.r, want.r), (got.g, want.g), (got.b, want.b)]
+            .iter()
+            .all(|&(g, w)| g.abs_diff(w) < 12)
+    };
+    // 6 Down, in the middle, and the position nearest it.
+    let middle = p.sides[0];
+    let next = (1..50)
+        .max_by(|&a, &b| dot(p.sides[a], middle).total_cmp(&dot(p.sides[b], middle)))
+        .unwrap();
+    // `px` pixels from the line halfway between them, toward the middle.
+    let at = |px: f64| {
+        let half = dot(p.sides[next], middle).acos() / 2.0 - px / 400.0;
+        let away: [f64; 3] =
+            std::array::from_fn(|k| p.sides[next][k] - dot(p.sides[next], middle) * middle[k]);
+        let long = dot(away, away).sqrt();
+        let side = std::array::from_fn(|k| half.cos() * middle[k] + half.sin() * away[k] / long);
+        Axes::of(ball).places(side)[0]
+    };
+    assert!(is(pixel(&plain, at(0.0)).0, ink.sphere_seam));
+    assert!(is(pixel(&plain, at(2.7)).0, tile));
+    assert!(is(pixel(&marked, at(2.0)).0, ink.sphere_outline));
+    assert!(is(pixel(&marked, at(5.0)).0, tile));
+}
+
+/// Every tile whose edge is as near as the widest line reaches is in the
+/// list a pixel looks up: one left out would break the line.
+#[test]
+fn no_near_edge_is_left_out_of_the_grid() {
+    let list = LISTS[2];
+    let f = figures(list);
+    let p = list.pictures(&f);
+    for side in sides(50_000) {
+        let on = p.nearest(side);
+        for q in (0..p.sides.len()).filter(|&q| q != on) {
+            let near = p.to_edge(side, on, q) < NEAR_ROOM;
+            assert!(!near || p.grid.near(side).contains(&(q as u8)), "{side:?}");
         }
     }
 }
